@@ -22,7 +22,7 @@ import attrs
 import numpy as np
 
 from bores import logs
-from bores.blackoil.state import BlackOilModelState, load_model_state
+from bores.blackoil.state import BlackOilModelState
 from bores.constants import ConstantsContext
 from bores.errors import (
     CaseValidationError,
@@ -42,10 +42,10 @@ from bores.profile import (
     RunProfile,
     new_profile,
 )
-from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
+from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
@@ -462,47 +462,19 @@ def _run(
     attempt = new_profile() if profiling else None
     tick = clock.perf_counter_ns if profiling else read_nothing
 
+    state_builder = ModelStateBuilder(
+        case=case,
+        workspace=workspace,
+        simulation_workspace=simulation_workspace,
+        non_finite_state_action=runspec.output_options.non_finite_state_action,
+    )
+
     def build_state(at: Number) -> BlackOilModelState:
         building = tick()
         try:
-            return make_state(at)
+            return state_builder.build(time=at, step=summary.steps)
         finally:
             accepted_totals[OUTPUT] += tick() - building
-
-    def make_state(at: Number) -> BlackOilModelState:
-        simulation = workspace.inputs
-        source = case.source_model
-        if source is not None:
-            # Carries the wells' states too
-            return attrs.evolve(
-                load_model_state(
-                    source,
-                    case.model,
-                    simulation_workspace,
-                    temperature=simulation.temperature,
-                    time=at,
-                    dtype=case.output_dtype,
-                ),
-                step=summary.steps,
-            )
-        reservoir = case.model.reservoir
-        return BlackOilModelState(
-            reservoir=load_reservoir_state(
-                simulation.reservoir,
-                temperature=simulation.temperature,
-                pore_volumes=reservoir.compute_pore_volumes(simulation.reservoir.pressure),
-                pvt=case.model.fluid.pvt,
-                pvt_region_index=reservoir.regions.pvt_region
-                if reservoir.regions is not None
-                else None,
-                unit_system=case.model.unit_system,
-                hysteresis=simulation.hysteresis,
-                dtype=case.output_dtype,
-            ),
-            wells=None,
-            time=at,
-            step=summary.steps,
-        )
 
     def advance_schedule(at: Number) -> Boolean:
         nonlocal previous_time, previous_time_step, end_reason

@@ -14,7 +14,7 @@ Rich (editable, uncompiled) model; normalises all components to one unit system 
 `CompiledBlackOilModel(reservoir, fluid, wells: CompiledWellSystem|None, boundary_conditions: CompiledBoundaryConditions|None, unit_system)` NamedTuple. **This is the `ModelT` schedule actions mutate in place** (`Schedule[CompiledBlackOilModel]`).
 
 ## state.py
-`BlackOilModelState(reservoir: ReservoirState, wells: WellStates|None, time)` + `load_model_state(workspace…)` snapshot + `as_dataframe`.
+`BlackOilModelState(reservoir: ReservoirState, wells: WellStates|None, time)` + `as_dataframe`. A run builds its states in `simulation/case/states.py`.
 
 ## pressure.py
 `compute_phase_pressures(reference_pressure, capillary pressures, reference_phase…)`: water/oil/gas phase pressures from a reference-phase pressure (oil by default; `FluidPhase` reference allows gas–water models).

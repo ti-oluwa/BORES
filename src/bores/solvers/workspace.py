@@ -894,7 +894,9 @@ def build_solver_workspace(
         reservoir=reservoir_state,
         reservoir_model=reservoir,
         fluid=case.model.fluid,
-        temperature=np.asarray(case.initial_state.temperature, dtype=FLOAT),  # type: ignore[arg-type]
+        temperature=np.require(
+            case.initial_state.temperature, dtype=FLOAT, requirements=["C", "W"]
+        ),  # type: ignore[arg-type]
         salinity=simulation_workspace.salinity,
         hysteresis=simulation_workspace.hysteresis,
         pvt_region=typing.cast("IntCellArray", simulation_workspace.pvt_region),

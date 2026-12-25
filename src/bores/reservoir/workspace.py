@@ -7,28 +7,23 @@ import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.precision import get_compute_dtype
-from bores.reservoir.mass import compute_masses
 from bores.reservoir.state import Hysteresis, ReservoirState, advance_phase_hysteresis
 from bores.types import (
     Boolean,
     BooleanCellArray,
     CellArray,
-    FluidPhase,
-    IntCellArray,
     Number,
     NumberArray,
     OneDimension,
-    UnitSystem,
 )
 
 if typing.TYPE_CHECKING:
-    from bores.blackoil.pvt.regions import PVT
+    pass
 
 __all__ = [
     "HysteresisWorkspace",
     "ReservoirWorkspace",
     "build_reservoir_workspace",
-    "load_reservoir_state",
 ]
 
 
@@ -260,41 +255,6 @@ class ReservoirWorkspace(typing.NamedTuple):
         """
         return typing.cast(Self, build_reservoir_workspace(state=state, dtype=dtype))
 
-    def snapshot(
-        self,
-        *,
-        temperature: CellArray,
-        pore_volumes: CellArray,
-        pvt: "PVT",
-        pvt_region_index: IntCellArray | None = None,
-        unit_system: UnitSystem = UnitSystem.FIELD,
-        hysteresis: Hysteresis | HysteresisWorkspace | None = None,
-        dtype: npt.DTypeLike = None,
-    ) -> ReservoirState:
-        """
-        Returns an independent snapshot of the current reservoir state.
-
-        :param temperature: Reservoir temperature per cell - see `load_reservoir_state`.
-        :param pore_volumes: Pore volume at the current pressure - see `load_reservoir_state`.
-        :param pvt: PVT tables to compute masses from - see `load_reservoir_state`.
-        :param pvt_region_index: `PVTNUM` per cell. All region `1` if not given.
-        :param unit_system: The workspace's unit system.
-        :param hysteresis: Optional hysteresis history to include in the state.
-            If not given, the state will have no hysteresis history.
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
-        :returns: An immutable snapshot of the current reservoir state.
-        """
-        return load_reservoir_state(
-            self,
-            temperature=temperature,
-            pore_volumes=pore_volumes,
-            pvt=pvt,
-            pvt_region_index=pvt_region_index,
-            unit_system=unit_system,
-            hysteresis=hysteresis,
-            dtype=dtype,
-        )
-
 
 def build_reservoir_workspace(
     *, state: ReservoirState, dtype: npt.DTypeLike = None
@@ -352,98 +312,4 @@ def load_hysteresis(workspace: HysteresisWorkspace, *, dtype: npt.DTypeLike = No
         gas_reversal_saturation=typing.cast(
             "CellArray", np.array(workspace.gas_reversal_saturation, dtype=dtype, copy=True)
         ),
-    )
-
-
-def load_reservoir_state(
-    workspace: ReservoirWorkspace,
-    *,
-    temperature: CellArray,
-    pore_volumes: CellArray,
-    pvt: "PVT",
-    pvt_region_index: IntCellArray | None = None,
-    salinity: CellArray | None = None,
-    unit_system: UnitSystem = UnitSystem.FIELD,
-    hysteresis: Hysteresis | HysteresisWorkspace | None = None,
-    reference_phase: FluidPhase | None = None,
-    oil_water_capillary_pressure: CellArray | None = None,
-    gas_oil_capillary_pressure: CellArray | None = None,
-    gas_water_capillary_pressure: CellArray | None = None,
-    capillary_effects_enabled: Boolean = True,
-    dtype: npt.DTypeLike = None,
-) -> ReservoirState:
-    """
-    Loads an independent snapshot of the current reservoir state from a workspace.
-
-    :param workspace: The reservoir workspace to snapshot.
-    :param temperature: Reservoir temperature per cell.
-    :param pore_volumes: Pore volume at `workspace.pressure` (i.e. already
-        scaled by `rock.compressibility_table.pore_volume_multiplier` where
-        rock compressibility applies). See `compute_masses`.
-    :param pvt: PVT tables to compute masses from, by `PVTNUM` region.
-    :param pvt_region_index: `PVTNUM` per cell. All region `1` if not given.
-    :param salinity: Water salinity (ppm NaCl) per cell, used to compute the water mass. The
-        default salinity of each region's water table if not given.
-    :param unit_system: The workspace's unit system. Needed for masses'
-        `FIELD`-only ft3<->bbl correction between `Rs`/`Rv` and volumes,
-        and set directly as the returned state's own `unit_system`.
-    :param hysteresis: Optional hysteresis history to include in the state.
-        If not given, the state will have no hysteresis history.
-    :param reference_phase: The phase `workspace.pressure` belongs to, `Phases.reference_phase`.
-        See `compute_masses`.
-    :param oil_water_capillary_pressure: `Pcow` per cell, e.g. from the saturation function cache.
-        With the other capillary pressures it sets the pressure each phase's mass is computed at,
-        as in the PVT cache. See `compute_masses`.
-    :param gas_oil_capillary_pressure: `Pcgo` per cell.
-    :param gas_water_capillary_pressure: `Pcgw` per cell.
-    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
-    :returns: An immutable snapshot of the current reservoir state.
-    """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-    if isinstance(hysteresis, HysteresisWorkspace):
-        hysteresis = hysteresis.snapshot(dtype=dtype)
-
-    temperature = typing.cast(CellArray, np.asarray(temperature, dtype=dtype))
-    masses = compute_masses(
-        pressure=workspace.pressure,
-        temperature=temperature,
-        oil_saturation=workspace.oil_saturation,
-        water_saturation=workspace.water_saturation,
-        gas_saturation=workspace.gas_saturation,
-        solution_gor=workspace.solution_gor,
-        vaporized_oil_gas_ratio=workspace.vaporized_oil_gas_ratio,
-        pore_volumes=pore_volumes,
-        pvt=pvt,
-        pvt_region_index=pvt_region_index,
-        gas_solubility_in_water=workspace.gas_solubility_in_water,
-        salinity=salinity,
-        reference_phase=reference_phase,
-        oil_water_capillary_pressure=oil_water_capillary_pressure,
-        gas_oil_capillary_pressure=gas_oil_capillary_pressure,
-        gas_water_capillary_pressure=gas_water_capillary_pressure,
-        capillary_effects_enabled=capillary_effects_enabled,
-        unit_system=unit_system,
-        dtype=dtype,
-    )
-    return ReservoirState(
-        pressure=workspace.pressure.astype(dtype, copy=True),
-        temperature=temperature.astype(dtype, copy=True),
-        oil_saturation=workspace.oil_saturation.astype(dtype, copy=True),
-        water_saturation=workspace.water_saturation.astype(dtype, copy=True),
-        gas_saturation=workspace.gas_saturation.astype(dtype, copy=True),
-        solution_gor=workspace.solution_gor.astype(dtype, copy=True),
-        oil_bubble_point_pressure=workspace.oil_bubble_point_pressure.astype(dtype, copy=True),
-        vaporized_oil_gas_ratio=workspace.vaporized_oil_gas_ratio.astype(dtype, copy=True),
-        gas_dew_point_pressure=workspace.gas_dew_point_pressure.astype(dtype, copy=True),
-        gas_solubility_in_water=workspace.gas_solubility_in_water.astype(dtype, copy=True),
-        water_bubble_point_pressure=workspace.water_bubble_point_pressure.astype(dtype, copy=True),
-        oil_mass=masses.oil_mass,
-        water_mass=masses.water_mass,
-        free_gas_mass=masses.free_gas_mass,
-        dissolved_gas_mass_in_oil=masses.dissolved_gas_mass_in_oil,
-        dissolved_gas_mass_in_water=masses.dissolved_gas_mass_in_water,
-        vaporized_oil_mass_in_gas=masses.vaporized_oil_mass_in_gas,
-        hysteresis=hysteresis,
-        unit_system=unit_system,
     )

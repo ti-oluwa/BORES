@@ -217,7 +217,7 @@ class TestGroupAllocation:
 
     def test_a_group_member_is_reported_with_the_control_its_group_gave_it(self) -> None:
         from bores.wells.runtime.compile import ProducerControlModeTag
-        from bores.wells.runtime.workspace import load_wells_states
+        from bores.wells.runtime.states import load_wells_states
 
         workspace, _, _, _, system = build_group_system(return_system=True)
         compiled = system[0]

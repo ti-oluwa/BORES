@@ -6,7 +6,12 @@ from bores.simulation.runspec.options.model import (
     SaturationOptions,
 )
 from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
-from bores.simulation.runspec.options.output import MessageLimits, OutputOptions, ReportRequest
+from bores.simulation.runspec.options.output import (
+    MessageLimits,
+    NonFiniteStateAction,
+    OutputOptions,
+    ReportRequest,
+)
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
 
 __all__ = [
@@ -14,6 +19,7 @@ __all__ = [
     "MessageLimits",
     "ModelDimensions",
     "NewtonOptions",
+    "NonFiniteStateAction",
     "OutputOptions",
     "PhaseOptions",
     "PhysicsOptions",

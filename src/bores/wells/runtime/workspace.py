@@ -20,22 +20,9 @@ from bores.types import (
     ThreeDimensions,
     TwoDimensions,
 )
-from bores.utils import none_if_nan
-from bores.wells.base import Wells
 from bores.wells.hydraulics.base import BranchTree, ConnectionFluids
 from bores.wells.resolution.status import DETAIL_COLUMNS
-from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
-from bores.wells.runtime.decompile import (
-    decompile_limit,
-    decompile_perforations,
-    decompile_well_control,
-    has_decompilable_control,
-)
-from bores.wells.state import (
-    PerforationState,
-    WellState,
-    WellStates,
-)
+from bores.wells.runtime.compile import UNSET_INT
 
 STREAM_COMPONENTS = 6
 """
@@ -58,7 +45,6 @@ __all__ = [
     "build_wells_workspace",
     "compute_perforation_drawdown",
     "get_mixture_fractions",
-    "load_wells_states",
     "sum_connection_rates",
 ]
 
@@ -1175,103 +1161,3 @@ def accumulate_rates(
         surface_water_rate,
         surface_gas_rate,
     )
-
-
-def load_wells_states(
-    wells: Wells, compiled_system: CompiledWellSystem, workspace: WellsWorkspace
-) -> WellStates:
-    """
-    Loads `WellStates` from a resolved `WellsWorkspace`.
-
-    Only covers wells actually resolved this pass/step. A well whose
-    `WellStatus` is still `PENDING` (its BHP is left `NaN` by
-    `resolve_control`) is skipped rather than reported with meaningless
-    values. A group-controlled well is reported with the control its group allocated it this
-    pass. A well that was resolved as shut, because it is shut or has no open
-    connection in effect, is reported with `is_open=False`, no perforation states, zero
-    rates, and a `NaN` bottom-hole pressure, since it has no flowing pressure.
-
-    :param wells: The original rich `Wells` this system was compiled
-        from. This supplies each `PerforationState.perforation`, which the
-        compiled layer doesn't retain a reference to.
-    :param compiled_system: The system `workspace` was resolved against.
-    :param workspace: A `WellsWorkspace` from a completed resolve pass.
-    :returns: One `WellState` per resolved well, keyed by well name.
-    """
-    controls = compiled_system.controls
-    allocated = workspace.group_control_modes != UNSET_INT
-    if allocated.any():
-        control_modes = controls.control_modes.copy()
-        target_rates = controls.target_rates.copy()
-        control_modes[allocated] = workspace.group_control_modes[allocated]
-        target_rates[allocated] = workspace.group_target_rates[allocated]
-        controls = controls._replace(control_modes=control_modes, target_rates=target_rates)
-
-    perforations = compiled_system.perforations
-    unit_system = compiled_system.unit_system
-
-    states: dict[str, WellState] = {}
-    for well_row, well_name in enumerate(compiled_system.names):
-        bhp = workspace.bhps[well_row]
-        # A well resolved as shut flowed nothing, which `record_shut_well` writes as zero rates
-        # with no flowing pressure. A well never resolved has no rates either.
-        is_shut = math.isnan(bhp) and not math.isnan(workspace.oil_rates[well_row])
-        if math.isnan(bhp) and not is_shut:
-            continue  # Not resolved this pass (PENDING, or UNSET control)
-
-        row_start = perforations.well_offsets[well_row]
-        rich_perforations = decompile_perforations(wells, well_name, perforations, well_row)
-
-        perforation_states = []
-        for row in range(row_start, perforations.well_offsets[well_row + 1]):
-            pressure = workspace.connection_pressures[row]
-            if math.isnan(pressure):
-                continue  # this connection wasn't active this pass (shut or pending)
-
-            perforation_states.append(
-                PerforationState(
-                    perforation=rich_perforations[row - row_start],
-                    cell_index=perforations.cell_indices[row],
-                    flowing_pressure=pressure,
-                    rates=PhaseValues(
-                        oil=workspace.connection_oil_rates[row],
-                        water=workspace.connection_water_rates[row],
-                        gas=workspace.connection_gas_rates[row],
-                    ),
-                    unit_system=unit_system,
-                )
-            )
-
-        active_limit_row = workspace.active_limit_rows[well_row]
-        active_limit = (
-            None
-            if active_limit_row == UNSET_INT
-            else decompile_limit(controls, active_limit_row, unit_system)
-        )
-
-        states[well_name] = WellState(
-            well_name=well_name,
-            is_open=not is_shut and not workspace.economic_shutins[well_row],
-            active_control=(
-                decompile_well_control(controls, well_row, unit_system)
-                if has_decompilable_control(controls, well_row)
-                else None
-            ),
-            bhp=bhp,
-            perforation_states=tuple(perforation_states),
-            rates=PhaseValues(
-                oil=workspace.oil_rates[well_row],
-                water=workspace.water_rates[well_row],
-                gas=workspace.gas_rates[well_row],
-            ),
-            surface_rates=PhaseValues(
-                oil=workspace.surface_oil_rates[well_row],
-                water=workspace.surface_water_rates[well_row],
-                gas=workspace.surface_gas_rates[well_row],
-            ),
-            active_limit=active_limit,
-            thp=none_if_nan(workspace.thps[well_row]),
-            unit_system=unit_system,
-        )
-
-    return WellStates(states=states, unit_system=unit_system)

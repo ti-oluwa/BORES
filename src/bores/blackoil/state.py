@@ -6,20 +6,16 @@ import attrs
 import numpy.typing as npt
 from typing_extensions import Self
 
-from bores.blackoil.compile import CompiledBlackOilModel
-from bores.blackoil.model import BlackOilModel
 from bores.dataframes import AnyDataFrame, Backend, resolve_backend
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.reservoir.state import Hysteresis, ReservoirState
+from bores.reservoir.state import ReservoirState
 from bores.reservoir.state import as_dataframe as as_reservoir_dataframe
-from bores.reservoir.workspace import HysteresisWorkspace, load_reservoir_state
 from bores.serde.base import Serializable
-from bores.types import Boolean, CellArray, Integer, Number, UnitConversionTable, UnitSystem
+from bores.types import Boolean, Integer, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.updates import update
 from bores.utils import scale
-from bores.wells.runtime.workspace import load_wells_states
 from bores.wells.state import WellStates
 from bores.wells.state import as_dataframe as as_wells_dataframe
 
@@ -27,14 +23,11 @@ if typing.TYPE_CHECKING:
     import pandas as pd  # type: ignore[import]
     import polars as pl  # type: ignore[import]
 
-    from bores.simulation.case.workspace import SimulationWorkspace
 
-__all__ = ["BlackOilModelState", "as_dataframe", "load_model_state"]
+__all__ = ["BlackOilModelState", "as_dataframe"]
 
 ModelStatePart = typing.Literal["reservoir", "wells", "perforations"]
 """Which part of a `BlackOilModelState` `as_dataframe` reports."""
-
-_UNSET: typing.Any = object()
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -208,71 +201,6 @@ class BlackOilModelState(Serializable):
             not valid.
         """
         return update(self, **changes)
-
-
-def load_model_state(
-    model: BlackOilModel,
-    compiled_model: CompiledBlackOilModel,
-    workspace: "SimulationWorkspace",
-    *,
-    temperature: CellArray,
-    time: Number = 0.0,
-    hysteresis: Hysteresis | HysteresisWorkspace | None = _UNSET,
-    dtype: npt.DTypeLike = None,
-) -> BlackOilModelState:
-    """
-    Loads a `BlackOilModelState` snapshot from a running simulation's workspace.
-
-    :param model: The original rich model `compiled_model` was compiled
-        from. Supplies `wells.wells` (each well's own `Well`/`Perforation`
-        objects), which the compiled layer doesn't retain a reference to.
-    :param compiled_model: The compiled model `workspace` was built for.
-        Supplies `reservoir.compute_pore_volumes`, `reservoir.regions.pvt_region`,
-        `fluid.pvt`, and `wells` (for `load_wells_states`).
-    :param workspace: The running simulation's workspace, read for
-        `workspace.reservoir` and `workspace.wells`.
-    :param temperature: Reservoir temperature per cell. See `load_reservoir_state`.
-    :param time: Simulation time this state corresponds to, in `compiled_model.unit_system`.
-    :param hysteresis: Hysteresis history to include in the reservoir
-        state. Defaults to `workspace.hysteresis`, the run's own tracked
-        history, if any. Pass `None` explicitly to omit it even if the
-        workspace has one.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
-    :returns: `BlackOilModelState` combining the current reservoir state
-        and, if the model has wells, the current well states. `wells` is
-        `None` if the model has no wells.
-    :raises ValidationError: If `model.wells` or `compiled_model.wells` is
-        set but the other isn't. Both or neither must have wells.
-    """
-    if (model.wells is None) != (compiled_model.wells is None):
-        raise ValidationError(
-            "`model.wells` and `compiled_model.wells` must either both be "
-            "set or both be `None`. One is set and the other isn't."
-        )
-    if hysteresis is _UNSET:
-        hysteresis = workspace.hysteresis
-
-    reservoir_regions = compiled_model.reservoir.regions
-    reservoir_state = load_reservoir_state(
-        workspace.reservoir,
-        temperature=temperature,
-        pore_volumes=compiled_model.reservoir.compute_pore_volumes(workspace.reservoir.pressure),
-        pvt=compiled_model.fluid.pvt,
-        pvt_region_index=reservoir_regions.pvt_region if reservoir_regions is not None else None,
-        unit_system=compiled_model.unit_system,
-        hysteresis=hysteresis,
-        dtype=dtype,
-    )
-
-    wells_state: WellStates | None = None
-    if model.wells is not None and compiled_model.wells is not None:
-        wells_state = load_wells_states(
-            wells=model.wells.wells,
-            compiled_system=compiled_model.wells,
-            workspace=workspace.wells,
-        )
-
-    return BlackOilModelState(reservoir=reservoir_state, wells=wells_state, time=time)
 
 
 @typing.overload

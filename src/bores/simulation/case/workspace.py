@@ -192,13 +192,15 @@ def build_simulation_workspace(
     reference_phase = FluidPhase.OIL if has_oil else FluidPhase.WATER
     capillary_effects_enabled = runspec.physics_options.capillary_effects_enabled
     physics_cache = compute_physics_cache(
-        pressure=initial_state.pressure,
-        temperature=initial_state.temperature,
-        solution_gas_oil_ratio=initial_state.solution_gor,
-        vaporized_oil_ratio=initial_state.vaporized_oil_gas_ratio,
-        water_saturation=initial_state.water_saturation,
-        oil_saturation=initial_state.oil_saturation,
-        gas_saturation=initial_state.gas_saturation,
+        pressure=np.require(initial_state.pressure, requirements=["C", "W"]),
+        temperature=np.require(initial_state.temperature, requirements=["C", "W"]),
+        solution_gas_oil_ratio=np.require(initial_state.solution_gor, requirements=["C", "W"]),
+        vaporized_oil_ratio=np.require(
+            initial_state.vaporized_oil_gas_ratio, requirements=["C", "W"]
+        ),
+        water_saturation=np.require(initial_state.water_saturation, requirements=["C", "W"]),
+        oil_saturation=np.require(initial_state.oil_saturation, requirements=["C", "W"]),
+        gas_saturation=np.require(initial_state.gas_saturation, requirements=["C", "W"]),
         pvt_region=pvt_region,
         saturation_region=saturation_region,
         fluid=fluid,
@@ -210,7 +212,9 @@ def build_simulation_workspace(
         freeze_saturation_pressure=runspec.physics_options.freeze_saturation_pressure,
         frozen_bubble_point_pressure=frozen_bubble_point_pressure,
         frozen_dew_point_pressure=frozen_dew_point_pressure,
-        gas_solubility_in_water=initial_state.gas_solubility_in_water,
+        gas_solubility_in_water=np.require(
+            initial_state.gas_solubility_in_water, requirements=["C", "W"]
+        ),
         reference_phase=reference_phase,
         capillary_effects_enabled=capillary_effects_enabled,
         dtype=dtype,

@@ -1,5 +1,6 @@
 """What a run writes and reports."""
 
+import enum
 import typing
 
 import attrs
@@ -10,7 +11,27 @@ from bores.types import Boolean, Integer, Number
 from bores.updates import update
 from bores.validation import ValidationReport, validator
 
-__all__ = ["MessageLimits", "OutputOptions", "ReportRequest"]
+__all__ = [
+    "NON_FINITE_STATE_ACTION",
+    "MessageLimits",
+    "NonFiniteStateAction",
+    "OutputOptions",
+    "ReportRequest",
+]
+
+
+class NonFiniteStateAction(enum.Enum):
+    """What a run does when a model state it builds holds a value that is not finite."""
+
+    END = "end"
+    """End the run with an error that names the field and the first cell. The states yielded so far stay with the caller."""
+
+    WARN = "warn"
+    """Warn once for the state, naming the field and the first cell, and go on with the run."""
+
+
+NON_FINITE_STATE_ACTION = NonFiniteStateAction.END
+"""The default of `OutputOptions.non_finite_state_action`."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -109,6 +130,14 @@ class OutputOptions:
     Whether a state is also output at every report time of the case (a `TSTEP` or `DATES`
 
     boundary of a deck), whatever `output_frequency` says. The timer lands on each of them.
+    """
+
+    non_finite_state_action: NonFiniteStateAction = NON_FINITE_STATE_ACTION
+    """
+    What a run does when a model state it builds holds a value that is not finite (`NaN` or
+    infinity) in a field that must be finite: the pressure, the saturations, the dissolved and
+    vaporized ratios and the masses. The solve is not affected, as it checks its own residual, so
+    `WARN` lets a run that solves go on and still reports the state.
     """
 
     profile: Boolean = attrs.field(factory=default_profile)

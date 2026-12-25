@@ -126,7 +126,7 @@ class SimulationCase:
     """
     The model `model` was compiled from. 
     
-    Its wells are what `load_model_state` needs to give the states of a run their well states. 
+    Its wells are what a run reads to give its states their well states.
     `None` for a case built from a compiled model alone, whose states then carry no well information.
     """
 

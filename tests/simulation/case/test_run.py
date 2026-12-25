@@ -363,6 +363,32 @@ class TestYieldedWells:
 
 
 @pytest.mark.integration
+class TestYieldedStatesOfARun:
+    def test_a_state_does_not_change_when_the_run_goes_on(self) -> None:
+        generator = build_case().run(yield_states=True)
+        first = next(generator).state
+        kept = {
+            name: getattr(first.reservoir, name).copy()
+            for name in ("pressure", "gas_saturation", "solution_gor", "oil_mass")
+        }
+        for _ in generator:
+            pass
+        for name, values in kept.items():
+            np.testing.assert_array_equal(getattr(first.reservoir, name), values)
+
+    def test_a_run_can_start_from_a_state_another_run_yielded(self) -> None:
+        case = build_case()
+        states = [update.state for update in run(case, yield_states=True)]
+        assert not states[-1].reservoir.temperature.flags.writeable
+        restarted = case.update(initial_state=states[-1].reservoir)
+        updates = list(run(restarted, yield_states=True))
+        assert updates[-1].summary.steps >= 1
+        np.testing.assert_allclose(
+            updates[0].state.reservoir.pressure, states[-1].reservoir.pressure, rtol=1e-6
+        )
+
+
+@pytest.mark.integration
 class TestOutputAtReportTimes:
     @staticmethod
     def times(*, at_report_times: bool) -> tuple[list[Number], SimulationCase]:
