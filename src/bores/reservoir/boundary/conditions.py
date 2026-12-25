@@ -297,6 +297,7 @@ class BoundaryConditions:
         return attrs.evolve(
             self,
             regions=[region.convert(target, table=table) for region in self.regions],
+            unit_system=target,
         )
 
     def add_region(self, region: BoundaryRegion, unit_system: UnitSystem | None = None) -> Self:
