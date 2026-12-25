@@ -38,6 +38,10 @@ __all__ = [
     "build_region_multipliers",
 ]
 
+MAXIMUM_REGION_PAIRS: Integer = 10_000_000
+"""Most pairs of regions the records of `MULTREGT` may name, a defaulted region standing for every
+region the array holds."""
+
 AXIS_BITS = {"X": 1, "Y": 2, "Z": 4}
 """Bit of each axis in a direction mask."""
 
@@ -130,8 +134,8 @@ def build_region_multipliers(
     :param regions: The region arrays by `Regions` field name (`multnum`, `fluxnum`, `opernum`),
         `None` for one the deck does not have.
     :returns: A table for each array named, or `None` if the deck has no `MULTREGT`.
-    :raises ValidationError: If a record has a negative multiplier or names an array the deck
-        does not have.
+    :raises ValidationError: If a record has a negative or non-finite multiplier or names an array
+        the deck does not have, or the records pair more than `MAXIMUM_REGION_PAIRS` regions.
     :warns UserWarning: If a record names a region outside the numbers the array holds. A number
         inside that range that no cell has is left alone, since a generated table names them all.
     """
@@ -142,8 +146,13 @@ def build_region_multipliers(
     pairs: dict[str, dict[tuple[int, int], tuple[Number, int, int]]] = {}
     same: dict[str, dict[int, tuple[Number, int, int]]] = {}
     present: dict[str, IntCellArray] = {}
+    n_pairs = 0
     for record in records:
         multiplier = float(record["transmissibility_multiplier"])
+        if not np.isfinite(multiplier):
+            raise ValidationError(
+                f"`MULTREGT` has a multiplier, {multiplier}, that is not finite."
+            )
         if multiplier < 0.0:
             raise ValidationError(f"`MULTREGT` has a negative multiplier, {multiplier}.")
         name = REGION_ARRAYS[record["region_array"]]
@@ -179,6 +188,14 @@ def build_region_multipliers(
             )
         sources = [source] if source >= 0 else every.tolist()
         targets = [target] if target >= 0 else every.tolist()
+        # A record with defaulted regions pairs every region with every other
+        n_pairs += len(sources) * len(targets)
+        if n_pairs > MAXIMUM_REGION_PAIRS:
+            raise ValidationError(
+                f"`MULTREGT` pairs more than MAXIMUM_REGION_PAIRS ({MAXIMUM_REGION_PAIRS:,}) "
+                "regions with one another."
+            )
+
         for first in sources:
             for second in targets:
                 value = (multiplier, axes, connections)

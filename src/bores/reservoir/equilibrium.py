@@ -27,7 +27,11 @@ from bores.units import (
 )
 from bores.utils import scale
 
+MAXIMUM_EQUILIBRATION_SUBDIVISIONS: Integer = 1_000
+"""Most sub-divisions of a cell that `EquilibriumRegion.accuracy_flag` may ask for."""
+
 __all__ = [
+    "MAXIMUM_EQUILIBRATION_SUBDIVISIONS",
     "DepthTable",
     "Equilibrium",
     "EquilibriumRegion",
@@ -244,6 +248,8 @@ class EquilibriumRegion:
       (vertical-equilibrium averaging) initialization.
     - `<0` - `|N|` sub-divisions per cell using the tilted-cell variant,
       which additionally accounts for cell dip / non-horizontal faces.
+
+    `N` may not pass `MAXIMUM_EQUILIBRATION_SUBDIVISIONS`.
     """
 
     unit_system: UnitSystem = UnitSystem.FIELD
@@ -259,6 +265,12 @@ class EquilibriumRegion:
                 f"`goc_depth` ({self.goc_depth}) must be shallower than or "
                 f"equal to `woc_depth` ({self.woc_depth}) when both contacts "
                 "are present."
+            )
+        if abs(self.accuracy_flag) > MAXIMUM_EQUILIBRATION_SUBDIVISIONS:
+            raise ValidationError(
+                f"`accuracy_flag` ({self.accuracy_flag}) asks for more than "
+                f"MAXIMUM_EQUILIBRATION_SUBDIVISIONS ({MAXIMUM_EQUILIBRATION_SUBDIVISIONS:,}) "
+                "sub-divisions per cell."
             )
         if self.rsvd_table < 0 or self.rvvd_table < 0:
             raise ValidationError(

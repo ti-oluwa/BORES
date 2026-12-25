@@ -130,6 +130,39 @@ given, instead of on every call of the returned function. It must give the same 
 """
 
 
+MAXIMUM_HYDROSTATIC_STEPS: Integer = 10_000_000
+"""Most integration steps one hydrostatic column may take. A depth that is far too large (a
+corrupt cell, or a contact of `1e10`) would otherwise allocate arrays of that many steps."""
+
+
+def count_hydrostatic_steps(
+    reference_depth: Number, endpoint_depth: Number, step: Number
+) -> Integer:
+    """
+    Counts the integration steps of a hydrostatic column.
+
+    :param reference_depth: Depth the column starts at.
+    :param endpoint_depth: Depth the column ends at.
+    :param step: Length of one step.
+    :returns: The number of steps, at least 1.
+    :raises ValidationError: If a depth is not finite, or the column takes more than
+        `MAXIMUM_HYDROSTATIC_STEPS` steps.
+    """
+    span = abs(endpoint_depth - reference_depth)
+    if not np.isfinite(span):
+        raise ValidationError(
+            f"A hydrostatic column from depth {reference_depth} to {endpoint_depth} has no "
+            "finite length. Check the grid and the `EQUIL` contact and datum depths."
+        )
+    if span / step > MAXIMUM_HYDROSTATIC_STEPS:
+        raise ValidationError(
+            f"A hydrostatic column from depth {reference_depth:g} to {endpoint_depth:g} needs "
+            f"more than MAXIMUM_HYDROSTATIC_STEPS ({MAXIMUM_HYDROSTATIC_STEPS:,}) steps of "
+            f"{step:g}. Check the grid and the `EQUIL` contact and datum depths."
+        )
+    return max(1, int(np.ceil(span / step)))
+
+
 def _rk4_march(
     density_fn: DensityFunction,
     reference_depth: Number,
@@ -145,6 +178,8 @@ def _rk4_march(
 
     :returns: `(depths, pressures)`, both ascending in depth and spanning
         `[min(reference_depth, endpoint_depth), max(reference_depth, endpoint_depth)]`.
+    :raises ValidationError: If a depth is not finite or the column takes more than
+        `MAXIMUM_HYDROSTATIC_STEPS` steps.
     """
     if np.isclose(reference_depth, endpoint_depth):
         return np.array([reference_depth], dtype=dtype), np.array(
@@ -152,7 +187,7 @@ def _rk4_march(
         )
 
     direction = 1.0 if endpoint_depth > reference_depth else -1.0
-    n_steps = max(1, int(np.ceil(abs(endpoint_depth - reference_depth) / step)))
+    n_steps = count_hydrostatic_steps(reference_depth, endpoint_depth, step)
     h = direction * abs(endpoint_depth - reference_depth) / n_steps
 
     depths = np.empty(n_steps + 1, dtype=dtype)
@@ -203,6 +238,8 @@ def integrate_hydrostatic_pressure(
         worked out once per column instead of on every pass. It must agree with `density_fn`.
     :returns: `(depths, pressures)`, both ascending in depth and spanning
         `[min(reference_depth, endpoint_depth), max(reference_depth, endpoint_depth)]`.
+    :raises ValidationError: If a depth is not finite or the column takes more than
+        `MAXIMUM_HYDROSTATIC_STEPS` steps.
     """
     dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     fallback = functools.partial(
@@ -219,7 +256,7 @@ def integrate_hydrostatic_pressure(
         return fallback()
 
     direction = 1.0 if endpoint_depth > reference_depth else -1.0
-    n_steps = max(1, int(np.ceil(abs(endpoint_depth - reference_depth) / step)))
+    n_steps = count_hydrostatic_steps(reference_depth, endpoint_depth, step)
     h = direction * abs(endpoint_depth - reference_depth) / n_steps
     span = abs(endpoint_depth - reference_depth)
     if span > c.MAX_PLAUSIBLE_COLUMN_SPAN:
@@ -2152,6 +2189,40 @@ def initialize_tilted_subdivision_equilibrium(
     )
 
 
+MAXIMUM_REGION_KEY = 2**62
+"""Largest combined region key that is built by multiplying region numbers, which stays below the
+range of a 64-bit integer."""
+
+
+def group_region_numbers(*region_numbers: IntCellArray | None) -> IntCellArray:
+    """
+    Numbers the groups of cells that have the same region number in every given array.
+
+    The numbers of a group are combined as one mixed-radix number when that fits in a 64-bit
+    integer, which keeps the groups in the order of their numbers. Otherwise (the numbers are far
+    apart, or there are many distinct ones) each distinct combination gets a rank, so the
+    combined key can never wrap around and merge two groups.
+
+    :param region_numbers: One array of non-negative region numbers per cell for each region
+        family, `None` entries are skipped.
+    :returns: The group of every cell, as a number that is the same for cells of one group and
+        different between groups.
+    """
+    arrays = [numbers for numbers in region_numbers if numbers is not None]
+    radix_product = 1
+    for numbers in arrays:
+        radix_product *= int(numbers.max()) + 1
+
+    if radix_product <= MAXIMUM_REGION_KEY:
+        key = arrays[0].astype(np.int64)
+        for numbers in arrays[1:]:
+            key = key * (int(numbers.max()) + 1) + numbers
+        return typing.cast(IntCellArray, key)
+
+    _, inverse = np.unique(np.stack(arrays, axis=1), axis=0, return_inverse=True)
+    return typing.cast(IntCellArray, inverse.reshape(-1))
+
+
 def initialize_equilibrium_arrays(
     reservoir: Reservoir,
     pvt: PVT,
@@ -2262,13 +2333,11 @@ def initialize_equilibrium_arrays(
     # saturations, several saturation-function regions. Each cell takes the fluid properties and
     # the capillary pressure curves of its own regions, so the cells are grouped by all three, and
     # each group is equilibrated against the datum, contacts and tables of its equilibration region.
-    region_key = equilibrium_region_index.astype(np.int64)
-    pvt_count = int(pvt_region_index.max()) + 1
-    region_key = region_key * pvt_count + pvt_region_index
-    if satfunc is not None:
-        assert saturation_region_index is not None
-        saturation_count = int(saturation_region_index.max()) + 1
-        region_key = region_key * saturation_count + saturation_region_index
+    region_key = group_region_numbers(
+        equilibrium_region_index,
+        pvt_region_index,
+        saturation_region_index if satfunc is not None else None,
+    )
 
     # What scales each cell's curves, resolved once here as the simulator does
     endpoint_scaling = (

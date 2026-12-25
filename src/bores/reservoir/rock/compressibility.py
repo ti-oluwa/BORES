@@ -99,7 +99,8 @@ def evaluate_piecewise_table(
     pressure in `query`, writing into `out`. Callable from jitted code.
 
     Outside the table the value continues along the end-point slope and the derivative is
-    that slope. A value below `lower_bound` is raised to it and its derivative is zero.
+    that slope. A value below `lower_bound` is raised to it and its derivative is zero. A NaN
+    pressure gives NaN.
 
     :param pressures: Strictly increasing table pressures.
     :param coefficients: Shape `(4, n - 1)` piecewise coefficients.
@@ -111,6 +112,10 @@ def evaluate_piecewise_table(
     n_pieces = coefficients.shape[1]
     for k in range(query.shape[0]):
         pressure = query[k]
+        if np.isnan(pressure):
+            out[k] = np.nan
+            continue
+
         if pressure <= pressures[0]:
             slope = coefficients[2, 0]
             value = coefficients[3, 0] + slope * (pressure - pressures[0])
@@ -126,7 +131,7 @@ def evaluate_piecewise_table(
             ) * width + coefficients[3, last]
             value = end_value + slope * (pressure - pressures[n_pieces])
         else:
-            piece = np.searchsorted(pressures, pressure, side="right") - 1
+            piece = min(np.searchsorted(pressures, pressure, side="right") - 1, n_pieces - 1)
             offset = pressure - pressures[piece]
             c0 = coefficients[0, piece]
             c1 = coefficients[1, piece]

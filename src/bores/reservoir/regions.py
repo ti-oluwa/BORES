@@ -17,12 +17,18 @@ from bores.types import (
     IntArray,
     IntCellArray,
     Integer,
+    NumberArray,
     OneDimension,
 )
 from bores.updates import update
 from bores.validation import ValidationReport, validator
 
 __all__ = ["RegionGroups", "Regions", "group_cells_by_region"]
+
+MAXIMUM_DIRECT_REGION_KEYS: Integer = 1_000_000
+"""Region number pairs that `group_cells_by_region` counts directly, however few cells there are.
+More are counted by the rank of each number instead, so that a number of two billion does not take
+gigabytes."""
 
 
 def get_rock_region_keyword(deck_file: DeckFile) -> str:
@@ -162,7 +168,8 @@ def group_cells_by_region(
     :param saturation_region: Saturation region number of every cell.
     :param imbibition_region: Imbibition region number of every cell. Cells are grouped by
         saturation region alone when this is not given.
-    :returns: The cell groups.
+    :returns: The cell groups. Region numbers may be far apart: memory follows the number of
+        cells and of distinct numbers, not the largest number.
     :raises ValidationError: If the two arrays differ in size, or a region number is negative.
     """
     size = saturation_region.size
@@ -181,8 +188,27 @@ def group_cells_by_region(
     if saturation_region.min() < 0 or (use_imbibition_region and imbibition_region.min() < 0):
         raise ValidationError("Region numbers must not be negative.")
 
+    # The counting below takes memory for every region number up to the largest, so numbers
+    # that are far apart are replaced by their rank first, and put back at the end.
+    saturation_numbers: NumberArray[OneDimension] | None = None
+    imbibition_numbers: NumberArray[OneDimension] | None = None
     stride = int(imbibition_region.max()) + 1 if use_imbibition_region else 1
     key_count = (int(saturation_region.max()) + 1) * stride
+    if key_count > max(MAXIMUM_DIRECT_REGION_KEYS, 4 * size):
+        saturation_numbers, saturation_ranks = np.unique(saturation_region, return_inverse=True)
+        saturation_region = typing.cast(
+            IntCellArray, saturation_ranks.astype(saturation_region.dtype)
+        )
+        if use_imbibition_region:
+            imbibition_numbers, imbibition_ranks = np.unique(
+                imbibition_region, return_inverse=True
+            )
+            imbibition_region = typing.cast(
+                IntCellArray, imbibition_ranks.astype(imbibition_region.dtype)
+            )
+        stride = int(imbibition_region.max()) + 1 if use_imbibition_region else 1
+        key_count = (int(saturation_region.max()) + 1) * stride
+
     offsets = np.zeros(key_count + 1, dtype=np.int64)
     order = np.empty(size, dtype=np.int64)
     sort_cells_by_region(
@@ -202,6 +228,11 @@ def group_cells_by_region(
         saturation_regions.append(key // stride)
         imbibition_regions.append(key % stride if use_imbibition_region else 0)
         cell_indices.append(typing.cast(IntCellArray, order[offsets[key] : offsets[key + 1]]))
+
+    if saturation_numbers is not None:
+        saturation_regions = [int(saturation_numbers[rank]) for rank in saturation_regions]
+    if imbibition_numbers is not None:
+        imbibition_regions = [int(imbibition_numbers[rank]) for rank in imbibition_regions]
 
     if len(occupied) == 1:
         cell_indices = [None]
