@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.compiled.resolve`."""
+"""Tests for `bores.wells.resolution.solve.wells`."""
 
 import typing
 from collections.abc import Callable, Iterator

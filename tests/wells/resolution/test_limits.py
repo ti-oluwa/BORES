@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.limits`."""
+"""Tests for `bores.wells.resolution.controls`."""
 
 from collections.abc import Iterator
 

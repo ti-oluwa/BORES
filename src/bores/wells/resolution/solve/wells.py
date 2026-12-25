@@ -8,13 +8,11 @@ import typing
 import numba
 import numpy as np
 
-from bores.errors import StopSimulation
 from bores.types import (
     Boolean,
     IntArray,
     Integer,
     Number,
-    NumberArray,
     OneDimension,
     PhaseValues,
 )
@@ -26,8 +24,8 @@ from bores.wells.hydraulics.base import (
     SurfaceSample,
     WellBoreModel,
 )
-from bores.wells.hydraulics.vfp import VFPTables, get_lookup_variables_from_grid
-from bores.wells.resolution.compiled.common import (
+from bores.wells.hydraulics.vfp import VFPTables
+from bores.wells.resolution.controls import (
     INJECTOR_BHP,
     INJECTOR_KIND,
     INJECTOR_RATE,
@@ -41,12 +39,54 @@ from bores.wells.resolution.compiled.common import (
     PRODUCER_RESERVOIR_RATE,
     PRODUCER_THP,
     RESERVOIR_QUANTITY,
+    check_economic_violation,
+    find_bhp_bound,
     get_injected_phases,
     get_quantity_phases,
     is_producer_rate_mode,
     is_well_stopped,
 )
-from bores.wells.resolution.compiled.inputs import (
+from bores.wells.resolution.solve.connections import FixedPointResult
+from bores.wells.resolution.solve.search import (
+    bisect_rate,
+    bisect_thp,
+    get_rate_band,
+    get_reference_pressure_range,
+    get_search_value,
+    has_finite_rates,
+    record_unsettled,
+    record_vfp_lookup,
+    search_rate_near,
+    solve_connections,
+)
+from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.status import (
+    BRACKET_NOT_FINITE,
+    DETAIL_PRESSURE,
+    DETAIL_VALUE,
+    INVALID_VOLUME_FACTOR,
+    MISSING_SURFACE_SAMPLE,
+    MISSING_TUBING,
+    NON_FINITE_INPUT,
+    NON_FINITE_PRESSURE,
+    NON_FINITE_RATE,
+    NOT_ATTEMPTED,
+    NOT_CONVERGED,
+    NOTICE_RATE_TARGET_MISSED,
+    NOTICE_THP_TARGET_MISSED,
+    NOTICE_THP_UNAVAILABLE,
+    OUTSIDE_VFP_TABLE,
+    RESOLVED,
+    SHUT,
+    UNEXPECTED_FAILURE,
+    UNKNOWN_CONTROL_MODE,
+)
+from bores.wells.resolution.tubing.heads import (
+    classify_thp_failure,
+    compute_thp,
+    compute_well_zero_flow_density,
+)
+from bores.wells.resolution.well_pass.inputs import (
     CompiledScratch,
     CompiledSettings,
     CompiledSurfaceSamples,
@@ -57,404 +97,18 @@ from bores.wells.resolution.compiled.inputs import (
     CompiledWellOutputs,
     slice_connection_fluids,
 )
-from bores.wells.resolution.compiled.plan import (
+from bores.wells.resolution.well_pass.plan import (
     WellPass,
     build_well_pass,
     order_wells_for_threads,
 )
-from bores.wells.resolution.compiled.tubing import (
-    classify_thp_failure,
-    compute_thp,
-    compute_well_zero_flow_density,
-    get_vfp_grid,
-)
-from bores.wells.resolution.engine import (
-    describe_well_control,
-    get_rate_target_value,
-    warn_if_rate_target_missed,
-    warn_if_thp_target_missed,
-)
-from bores.wells.resolution.fixed_point import (
-    FixedPointResult,
-    bisect_uniform,
-    get_rate_band,
-    get_reference_pressure_range,
-    get_trial_pressure,
-    make_bracket,
-    narrow_bracket,
-    solve_uniform,
-)
-from bores.wells.resolution.limits import check_economic_violation, find_bhp_bound
-from bores.wells.resolution.spec import WellControlSpec
-from bores.wells.resolution.status import (
-    BRACKET_NOT_FINITE,
-    DETAIL_ITERATIONS,
-    DETAIL_LAST_RATE,
-    DETAIL_PRESSURE,
-    DETAIL_PREVIOUS_RATE,
-    DETAIL_TOLERANCE,
-    DETAIL_VALUE,
-    DETAIL_VFP_FLOW,
-    DETAIL_VFP_GAS_FRACTION,
-    DETAIL_VFP_LIFT,
-    DETAIL_VFP_TABLE,
-    DETAIL_VFP_WATER_FRACTION,
-    FIRST_FAILURE_CODE,
-    INVALID_VOLUME_FACTOR,
-    MISSING_SURFACE_SAMPLE,
-    MISSING_TUBING,
-    MISSING_VFP_TABLE,
-    NON_FINITE_INPUT,
-    NON_FINITE_PRESSURE,
-    NON_FINITE_RATE,
-    NOT_ATTEMPTED,
-    NOT_CONVERGED,
-    NOTICE_RATE_TARGET_MISSED,
-    NOTICE_TABLE_EXTRAPOLATED,
-    NOTICE_THP_TARGET_MISSED,
-    NOTICE_THP_UNAVAILABLE,
-    OUTSIDE_VFP_TABLE,
-    RESOLVED,
-    SHUT,
-    TOO_FEW_THPS,
-    UNEXPECTED_FAILURE,
-    UNKNOWN_CONTROL_MODE,
-    raise_well_failures,
+from bores.wells.resolution.well_pass.reports import (
+    describe_well_failure,
+    raise_failures,
+    raise_stop_simulation,
+    report_notices,
 )
 from bores.wells.workspace import PerforationWorkspace, WellsWorkspace, sum_connection_rates
-
-
-@numba.njit(cache=True, error_model="numpy")
-def solve_connections(
-    settings: CompiledSettings,
-    workspace: PerforationWorkspace,
-    reference_pressure: Number,
-    relevant_oil: Boolean,
-    relevant_water: Boolean,
-    relevant_gas: Boolean,
-    is_injector: Boolean,
-):
-    """
-    Solves a well's connection pressures and rates at a reference pressure. The pressure of every
-    connection is taken as given, less the head of its column, and the reference pressure acts on
-    every one of them.
-
-    :param settings: Numbers shared by every well.
-    :param workspace: The well's perforation workspace.
-    :param reference_pressure: The pressure at the well's datum.
-    :param relevant_oil: Whether oil counts toward the solve's total rate.
-    :param relevant_water: Whether water counts toward it.
-    :param relevant_gas: Whether gas counts toward it.
-    :param is_injector: Whether the well is an injector.
-    :returns: The `FixedPointResult`.
-    """
-    return solve_uniform(
-        reference_pressure=reference_pressure,
-        workspace=workspace,
-        relevant_oil=relevant_oil,
-        relevant_water=relevant_water,
-        relevant_gas=relevant_gas,
-        is_injector=is_injector,
-        radial_flow_constant=settings.radial_flow_constant,
-        max_iterations=settings.max_iterations,
-        tolerance=settings.tolerance,
-    )
-
-
-@numba.njit(cache=True, error_model="numpy")
-def bisect_rate(
-    settings: CompiledSettings,
-    workspace: PerforationWorkspace,
-    relevant_oil: Boolean,
-    relevant_water: Boolean,
-    relevant_gas: Boolean,
-    is_injector: Boolean,
-    target: Number,
-    low: Number,
-    high: Number,
-    reservoir_condition: Boolean,
-):
-    """
-    Finds the reference pressure that gives a well a target rate.
-
-    :param settings: Numbers shared by every well.
-    :param workspace: The well's perforation workspace.
-    :param relevant_oil: Whether oil counts toward the rate.
-    :param relevant_water: Whether water counts toward it.
-    :param relevant_gas: Whether gas counts toward it.
-    :param is_injector: Whether the well is an injector.
-    :param target: The target rate.
-    :param low: Lowest reference pressure to search.
-    :param high: Highest reference pressure to search.
-    :param reservoir_condition: Whether the target is a reservoir-condition rate.
-    :returns: The `BisectionResult`.
-    """
-    return bisect_uniform(
-        workspace=workspace,
-        relevant_oil=relevant_oil,
-        relevant_water=relevant_water,
-        relevant_gas=relevant_gas,
-        is_injector=is_injector,
-        radial_flow_constant=settings.radial_flow_constant,
-        max_iterations=settings.max_iterations,
-        tolerance=settings.tolerance,
-        target=target,
-        low=low,
-        high=high,
-        reservoir_condition=reservoir_condition,
-        max_bisections=settings.max_bisections,
-        rate_tolerance=settings.tolerance,
-    )
-
-
-@numba.njit(cache=True, error_model="numpy")
-def record_unsettled(
-    outputs: CompiledWellOutputs,
-    row: Integer,
-    pressure: Number,
-    result: FixedPointResult,
-    settings: CompiledSettings,
-) -> None:
-    """
-    Keeps the numbers of a connection pressure and rate solve that did not settle, for the message
-    of `NOT_CONVERGED`.
-
-    :param outputs: Where the pass writes, whose `failure_details` row of the well is written.
-    :param row: The well's row.
-    :param pressure: The reference pressure the solve ran at.
-    :param result: What the solve ended with.
-    :param settings: Numbers shared by every well.
-    """
-    outputs.failure_details[row, DETAIL_PRESSURE] = pressure
-    outputs.failure_details[row, DETAIL_PREVIOUS_RATE] = result.previous_total_rate
-    outputs.failure_details[row, DETAIL_LAST_RATE] = result.total_rate
-    outputs.failure_details[row, DETAIL_TOLERANCE] = settings.tolerance
-    outputs.failure_details[row, DETAIL_ITERATIONS] = settings.max_iterations
-
-
-@numba.njit(cache=True, error_model="numpy")
-def record_vfp_lookup(
-    vfps: CompiledVFPTables,
-    outputs: CompiledWellOutputs,
-    row: Integer,
-    surface_oil_rate: Number,
-    surface_water_rate: Number,
-    surface_gas_rate: Number,
-) -> None:
-    """
-    Keeps what a VFP table was looked up with, for the message of `OUTSIDE_VFP_TABLE`. The number
-    kept for the table is its place among the compiled tables, which the caller replaces with its
-    own number.
-
-    :param vfps: The VFP table of every well.
-    :param outputs: Where the pass writes, whose `failure_details` row of the well is written.
-    :param row: The well's row.
-    :param surface_oil_rate: Surface oil rate the table was looked up with.
-    :param surface_water_rate: Surface water rate.
-    :param surface_gas_rate: Surface gas rate.
-    """
-    index = vfps.well_indices[row]
-    if index < 0:
-        return
-    flow_rate, water_fraction, gas_fraction = get_lookup_variables_from_grid(
-        grid=get_vfp_grid(vfps=vfps, index=index),
-        oil_rate=surface_oil_rate,
-        water_rate=surface_water_rate,
-        gas_rate=surface_gas_rate,
-    )
-    outputs.failure_details[row, DETAIL_VFP_FLOW] = flow_rate
-    outputs.failure_details[row, DETAIL_VFP_WATER_FRACTION] = water_fraction
-    outputs.failure_details[row, DETAIL_VFP_GAS_FRACTION] = gas_fraction
-    outputs.failure_details[row, DETAIL_VFP_LIFT] = vfps.well_artificial_lift_quantities[row]
-    outputs.failure_details[row, DETAIL_VFP_TABLE] = index
-
-
-@numba.njit(cache=True, error_model="numpy")
-def has_finite_rates(result: FixedPointResult) -> bool:
-    """
-    Whether every rate of a solve is finite.
-
-    :param result: A solve of the well.
-    :returns: `False` if a reservoir or surface rate is `NaN` or infinite.
-    """
-    return (
-        math.isfinite(result.oil_rate)
-        and math.isfinite(result.water_rate)
-        and math.isfinite(result.gas_rate)
-        and math.isfinite(result.surface_oil_rate)
-        and math.isfinite(result.surface_water_rate)
-        and math.isfinite(result.surface_gas_rate)
-    )
-
-
-@numba.njit(cache=True, error_model="numpy")
-def bisect_thp(
-    settings: CompiledSettings,
-    wellbores: CompiledWellbores,
-    surface_samples: CompiledSurfaceSamples,
-    vfps: CompiledVFPTables,
-    tubing_fluids: CompiledTubingFluidTables,
-    row: Integer,
-    workspace: PerforationWorkspace,
-    outputs: CompiledWellOutputs,
-    reference_depth: Number,
-    relevant_oil: Boolean,
-    relevant_water: Boolean,
-    relevant_gas: Boolean,
-    is_injector: Boolean,
-    target: Number,
-    low: Number,
-    high: Number,
-    zero_flow_density: Number,
-) -> tuple[Integer, Number]:
-    """
-    Finds the bottom-hole pressure that gives a well a target tubing head pressure. Like its
-    counterpart for a single well it stops at the iteration limit with the last pressure it
-    tried, but reports a solve that did not converge.
-
-    A trial far from the answer can flow at a rate well outside a VFP table, where its
-    extrapolated pressure no longer rises with the tubing head pressure. That is a rate too high
-    for the pressure, which a producer answers with a higher pressure and an injector with a
-    lower one. An answer that stays outside the table is reported as such.
-
-    :param settings: Numbers shared by every well.
-    :param wellbores: The correlation of every well.
-    :param surface_samples: The surface samples of every well.
-    :param vfps: The VFP table of every well.
-    :param tubing_fluids: The tubing fluid table of every well.
-    :param row: The well's row. It must have a VFP table or a way to evaluate a tubing head
-        pressure.
-    :param workspace: The well's perforation workspace.
-    :param outputs: Where the pass writes, whose failure numbers of the well are written.
-    :param reference_depth: The well's bottom-hole pressure datum.
-    :param relevant_oil: Whether oil counts toward the solves' total rate.
-    :param relevant_water: Whether water counts toward it.
-    :param relevant_gas: Whether gas counts toward it.
-    :param is_injector: Whether the well is an injector.
-    :param target: The target tubing head pressure.
-    :param low: Lowest bottom-hole pressure to search.
-    :param high: Highest bottom-hole pressure to search.
-    :param zero_flow_density: Density of the column when nothing flows, for a VFP table or a
-        tubing fluid table.
-    :returns: `RESOLVED`, or the failure code, and the bottom-hole pressure.
-    """
-    bracket = make_bracket(low=low, high=high)
-    pressure = 0.5 * (low + high)
-    is_outside_table = False
-    for _ in range(settings.max_bisections):
-        pressure = get_trial_pressure(bracket=bracket)
-        result = solve_connections(
-            settings=settings,
-            workspace=workspace,
-            reference_pressure=pressure,
-            relevant_oil=relevant_oil,
-            relevant_water=relevant_water,
-            relevant_gas=relevant_gas,
-            is_injector=is_injector,
-        )
-        if not result.converged:
-            record_unsettled(
-                outputs=outputs, row=row, pressure=pressure, result=result, settings=settings
-            )
-            return NOT_CONVERGED, pressure
-        if not has_finite_rates(result=result):
-            return NON_FINITE_RATE, pressure
-        value = compute_thp(
-            wellbores=wellbores,
-            surface_samples=surface_samples,
-            vfps=vfps,
-            tubing_fluids=tubing_fluids,
-            row=row,
-            reference_depth=reference_depth,
-            reference_pressure=pressure,
-            rates=PhaseValues(
-                oil=float(result.oil_rate),
-                water=float(result.water_rate),
-                gas=float(result.gas_rate),
-            ),
-            surface_rates=PhaseValues(
-                oil=float(result.surface_oil_rate),
-                water=float(result.surface_water_rate),
-                gas=float(result.surface_gas_rate),
-            ),
-            is_injector=is_injector,
-            fluids=workspace.connection_fluids,
-            connection_oil_rates=workspace.connection_oil_rates,
-            connection_water_rates=workspace.connection_water_rates,
-            connection_gas_rates=workspace.connection_gas_rates,
-            zero_flow_density=zero_flow_density,
-        )
-        if not math.isfinite(value) and wellbores.tags[row] >= 0:
-            outputs.failure_details[row, DETAIL_PRESSURE] = pressure
-            return (
-                classify_thp_failure(
-                    wellbores=wellbores,
-                    surface_samples=surface_samples,
-                    tubing_fluids=tubing_fluids,
-                    row=row,
-                    rates=PhaseValues(
-                        oil=float(result.oil_rate),
-                        water=float(result.water_rate),
-                        gas=float(result.gas_rate),
-                    ),
-                    zero_flow_density=zero_flow_density,
-                ),
-                pressure,
-            )
-        if math.isnan(value):
-            is_outside_table = True
-            gap = 1.0 if is_injector else -1.0
-            record_vfp_lookup(
-                vfps=vfps,
-                outputs=outputs,
-                row=row,
-                surface_oil_rate=result.surface_oil_rate,
-                surface_water_rate=result.surface_water_rate,
-                surface_gas_rate=result.surface_gas_rate,
-            )
-        else:
-            is_outside_table = False
-            gap = value - target
-            if abs(gap) <= settings.tolerance * max(abs(target), 1.0):
-                break
-        bracket = narrow_bracket(
-            bracket=bracket, trial=pressure, gap=gap, increases_with_pressure=True
-        )
-    if is_outside_table:
-        return OUTSIDE_VFP_TABLE, pressure
-    return RESOLVED, pressure
-
-
-WARM_RATE_TRIALS = 3
-"""The most solves a rate search that starts at the last pressure may make before it gives up."""
-
-WARM_RATE_TOLERANCE = 1e-6
-"""
-The widest relative band a rate found from the last pressure may be off its target. A looser
-tolerance of the wells lets such a search stop wherever the last pressure happened to lie, which
-moves the rate from one Newton iteration to the next by that much and stalls the iteration.
-"""
-
-
-@numba.njit(cache=True, error_model="numpy")
-def get_search_value(
-    result: FixedPointResult, weights: NumberArray[OneDimension], reservoir_condition: Boolean
-) -> Number:
-    """
-    Gives the quantity a rate search matches to its target, as the bisectors take it.
-
-    :param result: A solve of the well.
-    :param weights: The well's surface rate weights.
-    :param reservoir_condition: Whether the target is a reservoir-condition rate.
-    :returns: The reservoir-condition total, or the weighted surface-condition one.
-    """
-    if reservoir_condition:
-        return result.oil_rate + result.water_rate + result.gas_rate
-    return (
-        weights[0] * result.surface_oil_rate
-        + weights[1] * result.surface_water_rate
-        + weights[2] * result.surface_gas_rate
-    )
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -488,109 +142,6 @@ def get_held_bhp_limit(
     if math.isnan(bound):
         return UNSET_INT, math.nan
     return previous_row, bound
-
-
-@numba.njit(cache=True, error_model="numpy")
-def search_rate_near(
-    settings: CompiledSettings,
-    wellbores: CompiledWellbores,
-    tubing_fluids: CompiledTubingFluidTables,
-    row: Integer,
-    workspace: PerforationWorkspace,
-    reference_depth: Number,
-    relevant_oil: Boolean,
-    relevant_water: Boolean,
-    relevant_gas: Boolean,
-    is_injector: Boolean,
-    target: Number,
-    low: Number,
-    high: Number,
-    reservoir_condition: Boolean,
-    start: Number,
-) -> tuple[Boolean, Number, FixedPointResult]:
-    """
-    Looks for the reference pressure that gives a well a target rate close to a pressure it was
-    at before, with a few solves, a step towards the target and then secant steps.
-
-    It matches to the band that `bisect_at` does, or `WARM_RATE_TOLERANCE` if that is wider. It gives up after `WARM_RATE_TRIALS` solves, on
-    a solve that does not settle, on a rate that is not finite, or on a pressure outside
-    `low` and `high`, and the caller then searches as `bisect_at` does. It does not search for a
-    target of zero.
-
-    :param settings: Numbers shared by every well.
-    :param wellbores: The correlation of every well.
-    :param tubing_fluids: The tubing fluid table of every well.
-    :param row: The well's row.
-    :param workspace: The well's perforation workspace.
-    :param reference_depth: The well's bottom-hole pressure datum.
-    :param relevant_oil: Whether oil counts toward the rate.
-    :param relevant_water: Whether water counts toward it.
-    :param relevant_gas: Whether gas counts toward it.
-    :param is_injector: Whether the well is an injector.
-    :param target: The target rate.
-    :param low: Lowest reference pressure to search.
-    :param high: Highest reference pressure to search.
-    :param reservoir_condition: Whether the target is a reservoir-condition rate.
-    :param start: The pressure to start from.
-    :returns: Whether a pressure matched, that pressure, and the solve at it.
-    """
-    result = FixedPointResult(
-        converged=False,
-        previous_total_rate=0.0,
-        total_rate=0.0,
-        oil_rate=0.0,
-        water_rate=0.0,
-        gas_rate=0.0,
-        surface_oil_rate=0.0,
-        surface_water_rate=0.0,
-        surface_gas_rate=0.0,
-    )
-    if target == 0.0 or not math.isfinite(start) or not (low < start < high):
-        return False, start, result
-
-    band = get_rate_band(
-        rate_tolerance=min(settings.tolerance, WARM_RATE_TOLERANCE), target=target, scale=0.0
-    )
-    trial = start
-    previous_trial = math.nan
-    previous_gap = math.nan
-    for attempt in range(WARM_RATE_TRIALS):
-        result = solve_connections(
-            settings=settings,
-            workspace=workspace,
-            reference_pressure=trial,
-            relevant_oil=relevant_oil,
-            relevant_water=relevant_water,
-            relevant_gas=relevant_gas,
-            is_injector=is_injector,
-        )
-        if not result.converged:
-            return False, trial, result
-        value = get_search_value(
-            result=result,
-            weights=workspace.surface_rate_weights,
-            reservoir_condition=reservoir_condition,
-        )
-        if not math.isfinite(value):
-            return False, trial, result
-
-        gap = value - target
-        if abs(gap) <= band:
-            return True, trial, result
-        if attempt == WARM_RATE_TRIALS - 1:
-            break
-        if math.isfinite(previous_gap) and gap != previous_gap:
-            following = trial - gap * (trial - previous_trial) / (gap - previous_gap)
-        else:
-            # A rate rises with the pressure of an injector and falls with that of a producer
-            step = 0.01 * max(abs(trial), 1.0)
-            following = trial + step if (gap < 0.0) == is_injector else trial - step
-        if not (low < following < high):
-            return False, trial, result
-        previous_trial = trial
-        previous_gap = gap
-        trial = following
-    return False, trial, result
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -1642,159 +1193,6 @@ def resolve_wells_kernel(
             relaxed_settings=relaxed_settings,
             cold=cold,
         )
-
-
-def describe_well_failure(
-    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace
-) -> typing.Callable[[Integer], str]:
-    """
-    Gives the function that starts the message of a well's failure: its name and the control it
-    was resolved under.
-
-    :param compiled_system: The compiled well system.
-    :param workspace: The wells workspace, whose group allocation is read.
-    :returns: A function from a well's row to its text, ending in `": "`.
-    """
-
-    def describe(well_row: Integer) -> str:
-        return (
-            f"Well {compiled_system.names[well_row]!r}, "
-            f"{describe_well_control(compiled_system=compiled_system, workspace=workspace, well_row=well_row)}: "
-        )
-
-    return describe
-
-
-def raise_stop_simulation(
-    *,
-    compiled_system: CompiledWellSystem,
-    workspace: WellsWorkspace,
-    rows: IntArray[OneDimension],
-) -> None:
-    """
-    Raises if a well of a pass breached an economic limit that is flagged to end the run.
-
-    :param compiled_system: The compiled well system.
-    :param workspace: The wells workspace the pass wrote.
-    :param rows: The wells of the pass.
-    :raises StopSimulation: Naming the first such well, in the order of `rows`.
-    """
-    shut = (workspace.statuses[rows] == RESOLVED) & (workspace.economic_shutins[rows] != 0)
-    if not shut.any():
-        return
-
-    end_run_flags = compiled_system.controls.limits.end_run_flags
-    for row in rows[shut]:
-        if end_run_flags[workspace.active_limit_rows[row]]:
-            raise StopSimulation(
-                f"Well {compiled_system.names[row]!r} breached an economic limit "
-                "flagged to end the run."
-            )
-
-
-def raise_failures(
-    *,
-    workspace: WellsWorkspace,
-    wells_pass: WellPass,
-    rows: IntArray[OneDimension],
-    describe: typing.Callable[[Integer], str],
-) -> None:
-    """
-    Raises the first failure of a pass, naming the others, if any well failed.
-
-    :param workspace: The wells workspace the pass wrote.
-    :param wells_pass: The pass, whose VFP tables give the number a failure names.
-    :param rows: The wells of the pass, in the order the first failure is chosen in.
-    :param describe: Given a well's row, the text its message starts with.
-    :raises BORESError: The exception of the first failure, of the class its code gives.
-    """
-    if not (workspace.statuses[rows] >= FIRST_FAILURE_CODE).any():
-        return
-
-    details = workspace.failure_details
-    for row in rows:
-        code = int(workspace.statuses[row])
-        table = wells_pass.selection.vfp_tables[row]
-        if code in (OUTSIDE_VFP_TABLE, TOO_FEW_THPS, MISSING_VFP_TABLE) and table is not None:
-            details[row, DETAIL_VFP_TABLE] = table.table_number
-    raise_well_failures(statuses=workspace.statuses, rows=rows, details=details, describe=describe)
-
-
-def report_notices(
-    *,
-    compiled_system: CompiledWellSystem,
-    workspace: WellsWorkspace,
-    wells_pass: WellPass,
-    rows: IntArray[OneDimension],
-) -> None:
-    """
-    Tells the user what a pass found that is not a failure: a rate or tubing head pressure target a
-    well did not reach, and a VFP table looked up outside its axes.
-
-    :param compiled_system: The compiled well system.
-    :param workspace: The wells workspace the pass wrote.
-    :param wells_pass: The pass.
-    :param rows: The wells of the pass.
-    """
-    controls = compiled_system.controls
-    inputs = wells_pass.inputs
-    names = compiled_system.names
-    flagged = rows[workspace.notices[rows] != 0]
-    for row in flagged:
-        notices = int(workspace.notices[row])
-        if notices & NOTICE_RATE_TARGET_MISSED:
-            achieved_rate = get_rate_target_value(
-                control_mode=inputs.control_modes[row],  # type: ignore[arg-type]
-                is_injector=inputs.well_kinds[row] == INJECTOR_KIND,
-                injected_phase=controls.injected_phases[row],  # type: ignore[arg-type]
-                rates=PhaseValues(
-                    oil=workspace.oil_rates[row],  # type: ignore[arg-type]
-                    water=workspace.water_rates[row],  # type: ignore[arg-type]
-                    gas=workspace.gas_rates[row],  # type: ignore[arg-type]
-                ),
-                surface_rates=PhaseValues(
-                    oil=workspace.surface_oil_rates[row],  # type: ignore[arg-type]
-                    water=workspace.surface_water_rates[row],  # type: ignore[arg-type]
-                    gas=workspace.surface_gas_rates[row],  # type: ignore[arg-type]
-                ),
-                surface_rate_weights=controls.surface_rate_weights[row],  # type: ignore[arg-type]
-            )
-            if achieved_rate is not None:
-                warn_if_rate_target_missed(
-                    well_name=names[row],
-                    target_rate=inputs.target_rates[row],  # type: ignore[arg-type]
-                    achieved_rate=achieved_rate,
-                )
-        if notices & NOTICE_THP_TARGET_MISSED:
-            warn_if_thp_target_missed(
-                well_name=names[row],
-                target_thp=inputs.target_thps[row],  # type: ignore[arg-type]
-                achieved_thp=workspace.thps[row],  # type: ignore[arg-type]
-            )
-
-    in_pass = np.zeros(len(names), dtype=np.bool_)
-    in_pass[rows] = True
-    for row, table in wells_pass.selection.plan.warning_tables:
-        if not in_pass[row] or workspace.statuses[row] != RESOLVED:
-            continue
-
-        thp = workspace.thps[row]
-        if not math.isfinite(thp):
-            continue
-
-        lookup = table.get_lookup_variables(
-            oil_rate=workspace.surface_oil_rates[row],
-            water_rate=workspace.surface_water_rates[row],
-            gas_rate=workspace.surface_gas_rates[row],
-        )
-        if table.warn_if_extrapolated(
-            flow_rate=lookup.flow_rate,
-            thp=thp,
-            water_fraction=lookup.water_fraction,
-            gas_fraction=lookup.gas_fraction,
-            artificial_lift_quantity=controls.artificial_lift_quantities[row],
-        ):
-            workspace.notices[row] |= NOTICE_TABLE_EXTRAPOLATED
 
 
 def resolve_pass(

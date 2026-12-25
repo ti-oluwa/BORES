@@ -292,7 +292,7 @@ class TestRedistributionRetiresShortMembers:
     def test_the_rounds_do_not_grow_and_the_group_delivers_the_same(self) -> None:
         import attrs
 
-        from bores.wells.resolution.groups.compiled import STATE_ROUNDS
+        from bores.wells.resolution.groups.rounds import STATE_ROUNDS
         from tests.wells.resolution.groups.factories import make_group_deck
 
         results = {}
@@ -339,12 +339,13 @@ class TestRedistributionFailure:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from bores.errors import BORESError
-        from bores.wells.resolution import compiled, system
+        from bores.wells.resolution import system
+        from bores.wells.resolution.solve import wells as solve_wells
         from bores.wells.resolution.status import RESOLVED
         from tests.wells.resolution.groups.factories import make_group_deck
 
         deck = make_group_deck(weak_wells=(0,))
-        solve_first = compiled.resolve_wells
+        solve_first = solve_wells.resolve_wells
 
         def poison_after_first_pass(**kwargs: typing.Any) -> typing.Any:
             wells_pass = solve_first(**kwargs)
@@ -352,7 +353,7 @@ class TestRedistributionFailure:
             wells_pass.fluids.pressures[start : start + 4] = np.nan
             return wells_pass
 
-        monkeypatch.setattr(system.compiled, "resolve_wells", poison_after_first_pass)
+        monkeypatch.setattr(system.solve_wells, "resolve_wells", poison_after_first_pass)
         with pytest.raises(BORESError, match=r"Group 'G0', Well 'W2'"):
             resolve_deck(deck)
         assert deck.workspace.statuses[4] == RESOLVED
@@ -401,7 +402,7 @@ class TestOrderRowsForThreads:
         ids=["chunks", "blocks"],
     )
     def test_the_order(self, chunk_size: int, expected: list[int]) -> None:
-        from bores.wells.resolution.groups.compiled import order_rows_for_threads
+        from bores.wells.resolution.groups.rounds import order_rows_for_threads
 
         rows = np.array([0, 1, 2, 3], dtype=np.int64)
         ordered = np.zeros(4, dtype=np.int64)

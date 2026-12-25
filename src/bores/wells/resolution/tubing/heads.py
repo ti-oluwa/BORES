@@ -79,21 +79,12 @@ from bores.wells.hydraulics.woldesemayat_ghajar import (
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     walk_perforation_pressures_from_table as walk_woldesemayat_ghajar_from_table,
 )
-from bores.wells.resolution.compiled.common import (
+from bores.wells.resolution.controls import (
     BEGGS_AND_BRILL,
     GRAY,
     HAGEDORN_BROWN,
     HOMOGENEOUS,
     INJECTOR_KIND,
-)
-from bores.wells.resolution.compiled.inputs import (
-    CompiledSurfaceSamples,
-    CompiledTubingFluidTables,
-    CompiledVFPTables,
-    CompiledWellbores,
-    build_compiled_fluid_tables,
-    build_compiled_wellbores,
-    slice_connection_fluids,
 )
 from bores.wells.resolution.status import (
     DETAIL_COLUMNS,
@@ -107,10 +98,14 @@ from bores.wells.resolution.status import (
     NOT_ATTEMPTED,
     RESOLVED,
 )
-from bores.wells.resolution.tubing import (
-    FlowingFluid,
-    compute_flowing_density,
-    compute_zero_flow_density,
+from bores.wells.resolution.well_pass.inputs import (
+    CompiledSurfaceSamples,
+    CompiledTubingFluidTables,
+    CompiledVFPTables,
+    CompiledWellbores,
+    build_compiled_fluid_tables,
+    build_compiled_wellbores,
+    slice_connection_fluids,
 )
 from bores.wells.workspace import ConnectionRates, PerforationWorkspace
 
@@ -1048,3 +1043,102 @@ def compute_heads_kernel(
             ):
                 inputs.statuses[row] = NO_SATURATION
     return failed
+
+
+class FlowingFluid(typing.NamedTuple):
+    """What a well's connections hold, characterised well enough to weigh a column of what it flows."""
+
+    oil_densities: NumberArray[OneDimension]
+    """Reservoir-condition oil density at each connection."""
+
+    water_densities: NumberArray[OneDimension]
+    """Reservoir-condition water density at each connection."""
+
+    gas_densities: NumberArray[OneDimension]
+    """Reservoir-condition gas density at each connection."""
+
+    zero_flow_density: Number
+    """
+    Density of the column when the well flows nothing: each flowing phase's density, weighted by
+    that phase's share of the well's total deliverability.
+    """
+
+
+@numba.njit(cache=True, error_model="numpy")
+def compute_zero_flow_density(
+    well_indices: NumberArray[OneDimension],
+    oil_mobilities: NumberArray[OneDimension],
+    water_mobilities: NumberArray[OneDimension],
+    gas_mobilities: NumberArray[OneDimension],
+    oil_densities: NumberArray[OneDimension],
+    water_densities: NumberArray[OneDimension],
+    gas_densities: NumberArray[OneDimension],
+    oil_flows: Boolean,
+    water_flows: Boolean,
+    gas_flows: Boolean,
+) -> Number:
+    oil_weights = well_indices * oil_mobilities
+    water_weights = well_indices * water_mobilities
+    gas_weights = well_indices * gas_mobilities
+
+    oil_total = oil_weights.sum()
+    water_total = water_weights.sum()
+    gas_total = gas_weights.sum()
+
+    oil_average = (
+        np.dot(oil_weights, oil_densities) / oil_total if oil_total > 0.0 else oil_densities.mean()
+    )
+    water_average = (
+        np.dot(water_weights, water_densities) / water_total
+        if water_total > 0.0
+        else water_densities.mean()
+    )
+    gas_average = (
+        np.dot(gas_weights, gas_densities) / gas_total if gas_total > 0.0 else gas_densities.mean()
+    )
+
+    oil_deliverability = oil_total if oil_flows else 0.0
+    water_deliverability = water_total if water_flows else 0.0
+    gas_deliverability = gas_total if gas_flows else 0.0
+    total_deliverability = oil_deliverability + water_deliverability + gas_deliverability
+
+    if total_deliverability > 0.0:
+        oil_fraction = oil_deliverability / total_deliverability
+        water_fraction = water_deliverability / total_deliverability
+        gas_fraction = gas_deliverability / total_deliverability
+    else:
+        flowing = int(oil_flows) + int(water_flows) + int(gas_flows)
+        oil_fraction = 1.0 / flowing if oil_flows else 0.0
+        water_fraction = 1.0 / flowing if water_flows else 0.0
+        gas_fraction = 1.0 / flowing if gas_flows else 0.0
+
+    return oil_fraction * oil_average + water_fraction * water_average + gas_fraction * gas_average
+
+
+@numba.njit(cache=True, error_model="numpy")
+def compute_flowing_density(
+    flowing_fluid: FlowingFluid, connection_rates: ConnectionRates
+) -> Number:
+    """
+    Computes the density of the mixture a well flows as its total mass rate over its total volume rate,
+    both at reservoir conditions, summed over every phase at every connection.
+
+    A well flowing nothing is given `flowing_fluid.zero_flow_density`.
+
+    :param flowing_fluid: What the well's connections hold.
+    :param connection_rates: Reservoir-condition rate of each phase at each connection.
+    :returns: The mixture density.
+    """
+    oil_rate = np.abs(connection_rates.oil)
+    water_rate = np.abs(connection_rates.water)
+    gas_rate = np.abs(connection_rates.gas)
+    volumetric_rate = oil_rate.sum() + water_rate.sum() + gas_rate.sum()
+    if volumetric_rate <= 0.0:
+        return flowing_fluid.zero_flow_density
+
+    mass_rate = (
+        np.dot(oil_rate, flowing_fluid.oil_densities)
+        + np.dot(water_rate, flowing_fluid.water_densities)
+        + np.dot(gas_rate, flowing_fluid.gas_densities)
+    )
+    return mass_rate / volumetric_rate

@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.compiled.derivatives`."""
+"""Tests for `bores.wells.resolution.derivatives.wells`."""
 
 import typing
 
@@ -29,9 +29,9 @@ from bores.wells.hydraulics.base import (
     compile_connection_derivatives,
     compile_connection_fluids,
 )
-from bores.wells.resolution.compiled.inputs import stack_connection_fluids
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
+from bores.wells.resolution.well_pass.inputs import stack_connection_fluids
 from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
 from tests.wells.factories import (

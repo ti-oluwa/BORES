@@ -30,7 +30,7 @@ from bores.wells.hydraulics.base import (
 )
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, get_stb_to_volume_factor
 from bores.wells.hydraulics.vfp import VFPGrid, VFPTable
-from bores.wells.resolution.compiled.common import (
+from bores.wells.resolution.controls import (
     BEGGS_AND_BRILL,
     CORRELATION_CLASSES,
     CORRELATION_TAGS,

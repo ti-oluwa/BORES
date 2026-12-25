@@ -2,10 +2,15 @@
 
 import logging
 import math
+import typing
+
+import numpy as np
 
 from bores.constants import c
+from bores.errors import StopSimulation
 from bores.types import (
     Boolean,
+    IntArray,
     Integer,
     Number,
     NumberArray,
@@ -19,6 +24,24 @@ from bores.wells.compile import (
     InjectorControlModeTag,
     ProducerControlModeTag,
     WellKind,
+)
+from bores.wells.resolution.controls import (
+    INJECTOR_KIND,
+)
+from bores.wells.resolution.status import (
+    DETAIL_VFP_TABLE,
+    FIRST_FAILURE_CODE,
+    MISSING_VFP_TABLE,
+    NOTICE_RATE_TARGET_MISSED,
+    NOTICE_TABLE_EXTRAPOLATED,
+    NOTICE_THP_TARGET_MISSED,
+    OUTSIDE_VFP_TABLE,
+    RESOLVED,
+    TOO_FEW_THPS,
+    raise_well_failures,
+)
+from bores.wells.resolution.well_pass.plan import (
+    WellPass,
 )
 from bores.wells.workspace import WellsWorkspace
 
@@ -193,3 +216,156 @@ def warn_if_rate_target_missed(
             achieved_rate,
             100.0 * miss,
         )
+
+
+def describe_well_failure(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace
+) -> typing.Callable[[Integer], str]:
+    """
+    Gives the function that starts the message of a well's failure: its name and the control it
+    was resolved under.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The wells workspace, whose group allocation is read.
+    :returns: A function from a well's row to its text, ending in `": "`.
+    """
+
+    def describe(well_row: Integer) -> str:
+        return (
+            f"Well {compiled_system.names[well_row]!r}, "
+            f"{describe_well_control(compiled_system=compiled_system, workspace=workspace, well_row=well_row)}: "
+        )
+
+    return describe
+
+
+def raise_stop_simulation(
+    *,
+    compiled_system: CompiledWellSystem,
+    workspace: WellsWorkspace,
+    rows: IntArray[OneDimension],
+) -> None:
+    """
+    Raises if a well of a pass breached an economic limit that is flagged to end the run.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The wells workspace the pass wrote.
+    :param rows: The wells of the pass.
+    :raises StopSimulation: Naming the first such well, in the order of `rows`.
+    """
+    shut = (workspace.statuses[rows] == RESOLVED) & (workspace.economic_shutins[rows] != 0)
+    if not shut.any():
+        return
+
+    end_run_flags = compiled_system.controls.limits.end_run_flags
+    for row in rows[shut]:
+        if end_run_flags[workspace.active_limit_rows[row]]:
+            raise StopSimulation(
+                f"Well {compiled_system.names[row]!r} breached an economic limit "
+                "flagged to end the run."
+            )
+
+
+def raise_failures(
+    *,
+    workspace: WellsWorkspace,
+    wells_pass: WellPass,
+    rows: IntArray[OneDimension],
+    describe: typing.Callable[[Integer], str],
+) -> None:
+    """
+    Raises the first failure of a pass, naming the others, if any well failed.
+
+    :param workspace: The wells workspace the pass wrote.
+    :param wells_pass: The pass, whose VFP tables give the number a failure names.
+    :param rows: The wells of the pass, in the order the first failure is chosen in.
+    :param describe: Given a well's row, the text its message starts with.
+    :raises BORESError: The exception of the first failure, of the class its code gives.
+    """
+    if not (workspace.statuses[rows] >= FIRST_FAILURE_CODE).any():
+        return
+
+    details = workspace.failure_details
+    for row in rows:
+        code = int(workspace.statuses[row])
+        table = wells_pass.selection.vfp_tables[row]
+        if code in (OUTSIDE_VFP_TABLE, TOO_FEW_THPS, MISSING_VFP_TABLE) and table is not None:
+            details[row, DETAIL_VFP_TABLE] = table.table_number
+    raise_well_failures(statuses=workspace.statuses, rows=rows, details=details, describe=describe)
+
+
+def report_notices(
+    *,
+    compiled_system: CompiledWellSystem,
+    workspace: WellsWorkspace,
+    wells_pass: WellPass,
+    rows: IntArray[OneDimension],
+) -> None:
+    """
+    Tells the user what a pass found that is not a failure: a rate or tubing head pressure target a
+    well did not reach, and a VFP table looked up outside its axes.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The wells workspace the pass wrote.
+    :param wells_pass: The pass.
+    :param rows: The wells of the pass.
+    """
+    controls = compiled_system.controls
+    inputs = wells_pass.inputs
+    names = compiled_system.names
+    flagged = rows[workspace.notices[rows] != 0]
+    for row in flagged:
+        notices = int(workspace.notices[row])
+        if notices & NOTICE_RATE_TARGET_MISSED:
+            achieved_rate = get_rate_target_value(
+                control_mode=inputs.control_modes[row],  # type: ignore[arg-type]
+                is_injector=inputs.well_kinds[row] == INJECTOR_KIND,
+                injected_phase=controls.injected_phases[row],  # type: ignore[arg-type]
+                rates=PhaseValues(
+                    oil=workspace.oil_rates[row],  # type: ignore[arg-type]
+                    water=workspace.water_rates[row],  # type: ignore[arg-type]
+                    gas=workspace.gas_rates[row],  # type: ignore[arg-type]
+                ),
+                surface_rates=PhaseValues(
+                    oil=workspace.surface_oil_rates[row],  # type: ignore[arg-type]
+                    water=workspace.surface_water_rates[row],  # type: ignore[arg-type]
+                    gas=workspace.surface_gas_rates[row],  # type: ignore[arg-type]
+                ),
+                surface_rate_weights=controls.surface_rate_weights[row],  # type: ignore[arg-type]
+            )
+            if achieved_rate is not None:
+                warn_if_rate_target_missed(
+                    well_name=names[row],
+                    target_rate=inputs.target_rates[row],  # type: ignore[arg-type]
+                    achieved_rate=achieved_rate,
+                )
+        if notices & NOTICE_THP_TARGET_MISSED:
+            warn_if_thp_target_missed(
+                well_name=names[row],
+                target_thp=inputs.target_thps[row],  # type: ignore[arg-type]
+                achieved_thp=workspace.thps[row],  # type: ignore[arg-type]
+            )
+
+    in_pass = np.zeros(len(names), dtype=np.bool_)
+    in_pass[rows] = True
+    for row, table in wells_pass.selection.plan.warning_tables:
+        if not in_pass[row] or workspace.statuses[row] != RESOLVED:
+            continue
+
+        thp = workspace.thps[row]
+        if not math.isfinite(thp):
+            continue
+
+        lookup = table.get_lookup_variables(
+            oil_rate=workspace.surface_oil_rates[row],
+            water_rate=workspace.surface_water_rates[row],
+            gas_rate=workspace.surface_gas_rates[row],
+        )
+        if table.warn_if_extrapolated(
+            flow_rate=lookup.flow_rate,
+            thp=thp,
+            water_fraction=lookup.water_fraction,
+            gas_fraction=lookup.gas_fraction,
+            artificial_lift_quantity=controls.artificial_lift_quantities[row],
+        ):
+            workspace.notices[row] |= NOTICE_TABLE_EXTRAPOLATED

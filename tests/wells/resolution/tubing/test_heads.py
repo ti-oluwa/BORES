@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.compiled.tubing`: the tubing head pressure in compiled code."""
+"""Tests for `bores.wells.resolution.tubing.heads`: the tubing head pressure in compiled code."""
 
 import typing
 
@@ -10,19 +10,6 @@ from bores.wells.base import WellType
 from bores.wells.hydraulics.base import WellBoreModel
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_fluid_table
 from bores.wells.hydraulics.vfp import VFPTable
-from bores.wells.resolution.compiled.inputs import (
-    build_compiled_fluid_tables,
-    build_compiled_surface_samples,
-    build_compiled_vfp_tables,
-    build_compiled_wellbores,
-)
-from bores.wells.resolution.compiled.tubing import (
-    classify_thp_failure,
-    compute_datum_shift,
-    compute_thp,
-    get_tubing_fluid_table,
-    get_vfp_grid,
-)
 from bores.wells.resolution.status import (
     INVALID_TUBING_DIAMETER,
     MISSING_COLUMN_DENSITY,
@@ -31,7 +18,20 @@ from bores.wells.resolution.status import (
     MISSING_SURFACE_VISCOSITY,
     NON_FINITE_PRESSURE,
 )
-from bores.wells.resolution.tubing import compute_zero_flow_density
+from bores.wells.resolution.tubing.heads import (
+    classify_thp_failure,
+    compute_datum_shift,
+    compute_thp,
+    compute_zero_flow_density,
+    get_tubing_fluid_table,
+    get_vfp_grid,
+)
+from bores.wells.resolution.well_pass.inputs import (
+    build_compiled_fluid_tables,
+    build_compiled_surface_samples,
+    build_compiled_vfp_tables,
+    build_compiled_wellbores,
+)
 from bores.wells.workspace import ConnectionRates
 from tests.wells.factories import (
     SURFACE,
@@ -354,7 +354,7 @@ class TestPairwiseSum:
 
     @pytest.mark.parametrize("count", [1, 3, 7, 8, 9, 15, 64, 127, 128, 129, 130, 255, 1000])
     def test_the_mean_has_the_bits_of_numpys(self, count: int) -> None:
-        from bores.wells.resolution.compiled.tubing import pairwise_mean
+        from bores.wells.resolution.tubing.heads import pairwise_mean
 
         values = np.random.default_rng(count).normal(3000.0, 300.0, count)
         assert pairwise_mean(values=values) == float(np.mean(values))

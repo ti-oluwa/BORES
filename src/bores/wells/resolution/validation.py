@@ -20,10 +20,10 @@ from bores.wells.compile import (
     WellKind,
 )
 from bores.wells.hydraulics.base import WellBoreModel
-from bores.wells.resolution.compiled.common import CORRELATION_TAGS
+from bores.wells.resolution.controls import CORRELATION_TAGS
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import TOO_FEW_THPS, format_failure
-from bores.wells.resolution.tubing import WellTubing, resolve_well_tubing
+from bores.wells.resolution.tubing.performance import WellTubing, resolve_well_tubing
 
 __all__ = ["validate_well_resolution"]
 

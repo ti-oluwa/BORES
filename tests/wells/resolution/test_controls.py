@@ -1,9 +1,9 @@
-"""Tests for `bores.wells.resolution.compiled.common`."""
+"""Tests for `bores.wells.resolution.controls`."""
 
 import numpy as np
 import pytest
 
-from bores.wells.resolution.compiled.common import (
+from bores.wells.resolution.controls import (
     INJECTOR_BHP,
     INJECTOR_CONTROLLABLE,
     INJECTOR_RATE,

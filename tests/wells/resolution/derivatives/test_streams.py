@@ -6,9 +6,7 @@ import pytest
 from bores.errors import ValidationError
 from bores.wells.base import FluidPhase
 from bores.wells.compile import STOPPED_WELL_TAG, ProducerControlModeTag
-from bores.wells.resolution.derivatives import (
-    solve_rate_derivatives_by_pressure,
-)
+from bores.wells.resolution.derivatives.connections import solve_rate_derivatives_by_pressure
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.workspace import STREAM_COMPONENTS
 from tests.wells.factories import (

@@ -27,7 +27,7 @@ from bores.wells.hydraulics.vfp import (
     VFPWaterFractionType,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode
-from bores.wells.resolution.tubing import FlowingFluid
+from bores.wells.resolution.tubing.heads import FlowingFluid
 from bores.wells.state import ConnectionSample
 from bores.wells.trajectory import WellTrajectory
 from bores.wells.workspace import ConnectionRates
@@ -106,7 +106,7 @@ def tubing_stand_ins(
 
 
 def flowing_fluid(*, zero_flow_density: Number = 50.0) -> FlowingFluid:
-    from bores.wells.resolution.tubing import FlowingFluid
+    from bores.wells.resolution.tubing.heads import FlowingFluid
 
     return FlowingFluid(
         oil_densities=np.array([50.0, 50.0]),
@@ -384,7 +384,7 @@ class TestTubingFromControls:
         self, tmp_path: Path
     ) -> None:
         from bores.wells.compile import UNSET_INT
-        from bores.wells.resolution.tubing import resolve_well_tubing
+        from bores.wells.resolution.tubing.performance import resolve_well_tubing
 
         system, tables = tubing_stand_ins(tmp_path, vfp_number=[3, UNSET_INT])
         with_table = resolve_well_tubing(
@@ -400,7 +400,7 @@ class TestTubingFromControls:
         assert not none.can_evaluate_thp
 
     def test_missing_table_number_in_the_collection_is_reported(self, tmp_path: Path) -> None:
-        from bores.wells.resolution.tubing import resolve_well_tubing
+        from bores.wells.resolution.tubing.performance import resolve_well_tubing
 
         system, tables = tubing_stand_ins(tmp_path, vfp_number=[9, 9])
         with pytest.raises(ValidationError, match="No producer VFP table numbered 9"):
@@ -411,7 +411,7 @@ class TestDatumShiftAndFlowingFluid:
     """Datum shift, flowing density and THP through the datum."""
 
     def test_flowing_density_is_mass_rate_over_volume_rate_across_connections(self) -> None:
-        from bores.wells.resolution.tubing import FlowingFluid, compute_flowing_density
+        from bores.wells.resolution.tubing.heads import FlowingFluid, compute_flowing_density
 
         fluid = FlowingFluid(
             oil_densities=np.array([40.0, 60.0]),
@@ -911,7 +911,7 @@ class TestThpControlSolution:
         self, caplog: pytest.LogCaptureFixture, target_thp: Number, warns: bool
     ) -> None:
         well = make_thp_well(kind="producer", target_thp=target_thp)
-        with caplog.at_level(logging.WARNING, logger="bores.wells.resolution.engine"):
+        with caplog.at_level(logging.WARNING, logger="bores.wells.resolution.well_pass.reports"):
             well.resolve(*NORMAL)
         assert ("did not reach its THP target" in caplog.text) is warns
         if warns:

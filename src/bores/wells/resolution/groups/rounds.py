@@ -35,7 +35,9 @@ from bores.wells.compile import (
     WellKind,
 )
 from bores.wells.hydraulics.base import ConnectionFluids
-from bores.wells.resolution.compiled.inputs import (
+from bores.wells.resolution.solve.wells import resolve_wells_kernel
+from bores.wells.resolution.status import FIRST_FAILURE_CODE, RESOLVED
+from bores.wells.resolution.well_pass.inputs import (
     CompiledScratch,
     CompiledSettings,
     CompiledSurfaceSamples,
@@ -45,15 +47,13 @@ from bores.wells.resolution.compiled.inputs import (
     CompiledWellInputs,
     CompiledWellOutputs,
 )
-from bores.wells.resolution.compiled.plan import WellPass
-from bores.wells.resolution.compiled.resolve import (
+from bores.wells.resolution.well_pass.plan import WellPass
+from bores.wells.resolution.well_pass.reports import (
     describe_well_failure,
     raise_failures,
     raise_stop_simulation,
     report_notices,
-    resolve_wells_kernel,
 )
-from bores.wells.resolution.status import FIRST_FAILURE_CODE, RESOLVED
 from bores.wells.workspace import WellsWorkspace
 
 __all__ = [

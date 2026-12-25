@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.compiled.plan`."""
+"""Tests for `bores.wells.resolution.well_pass.plan`."""
 
 import typing
 from collections.abc import Callable, Iterator
@@ -14,14 +14,14 @@ from bores.wells.compile import (
 )
 from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
-from bores.wells.resolution.compiled.plan import (
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.system import resolve_wells
+from bores.wells.resolution.well_pass.plan import (
     WellSelection,
     get_flowing_layout,
     order_wells_for_threads,
     select_wells,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
 from tests.wells.factories import (
     FIELDS,

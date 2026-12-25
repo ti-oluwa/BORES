@@ -28,7 +28,7 @@ from bores.types import (
     TwoDimensions,
 )
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
-from bores.wells.resolution.compiled.common import (
+from bores.wells.resolution.controls import (
     QUANTITY_BHP,
     QUANTITY_RESERVOIR_RATE,
     QUANTITY_SURFACE_RATE,
@@ -36,7 +36,7 @@ from bores.wells.resolution.compiled.common import (
     get_control_quantity,
     get_mode_quantity,
 )
-from bores.wells.resolution.groups.compiled import (
+from bores.wells.resolution.groups.rounds import (
     INJECTOR_GROUP_MODE,
     INJECTOR_KIND,
     PRODUCER_GROUP_MODE,

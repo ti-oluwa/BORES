@@ -23,18 +23,20 @@ from bores.wells.hydraulics.base import (
     WellBoreModel,
 )
 from bores.wells.hydraulics.vfp import VFPTables
-from bores.wells.resolution import compiled
-from bores.wells.resolution.compiled import compute_wells_derivatives
-from bores.wells.resolution.compiled.derivatives import stack_connection_derivatives
-from bores.wells.resolution.compiled.inputs import CompiledSurfaceSamples
+from bores.wells.resolution.derivatives.wells import (
+    compute_wells_derivatives,
+    stack_connection_derivatives,
+)
 from bores.wells.resolution.groups.allocation import allocate_groups, redistribute_groups
-from bores.wells.resolution.groups.compiled import get_group_scratch
 from bores.wells.resolution.groups.limits import (
     GroupEconomicLimitOutcome,
     enforce_groups,
     get_limit_scratch,
 )
+from bores.wells.resolution.groups.rounds import get_group_scratch
+from bores.wells.resolution.solve import wells as solve_wells
 from bores.wells.resolution.spec import UnitFactors, WellControlSpec
+from bores.wells.resolution.well_pass.inputs import CompiledSurfaceSamples
 from bores.wells.workspace import WellsWorkspace
 
 __all__ = ["resolve_wells"]
@@ -68,7 +70,7 @@ def resolve_wells(
        (`FLD`/`NONE`/`VREP`/`REIN`) is skipped. Its members are
        controlled some other way, not this group's own target.
     2. Resolves every well in effect, now that none are left in `GRUP` mode, in one compiled
-       pass across threads (`compiled.resolve_wells`): each under its control, or for no flow in
+       pass across threads (`solve.wells.resolve_wells`): each under its control, or for no flow in
        total if it is stopped or held to a rate of zero, or recorded as shut if nothing flows.
        A well that fails is raised once every well is written.
     3. Redistributes any shortfall left in a group's own target across
@@ -101,7 +103,7 @@ def resolve_wells(
         A solver turns it off inside its Newton iterations, where an unconverged pressure must
         not shut a well or cut a group's target for good, and checks once on the converged state.
         With it off the group limits are skipped and `economic_shutins` is left as it is.
-    :param stacked_fluids: Passed to `compiled.resolve_wells`: every well's connection fluids
+    :param stacked_fluids: Passed to `solve.wells.resolve_wells`: every well's connection fluids
         already stacked, with where each well's begin, in the compute precision.
     :param only_binding_thp: Skip the tubing head pressure derivatives of a well that is not held
         to its tubing head pressure.
@@ -141,7 +143,7 @@ def resolve_wells(
             compiled_system=compiled_system, workspace=workspace, scratch=scratch
         )
 
-    wells_pass = compiled.resolve_wells(
+    wells_pass = solve_wells.resolve_wells(
         compiled_system=compiled_system,
         workspace=workspace,
         spec=spec,

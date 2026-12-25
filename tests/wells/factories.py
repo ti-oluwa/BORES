@@ -37,9 +37,9 @@ from bores.wells.hydraulics.vfp import (
     VFPWaterFractionType,
 )
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
-from bores.wells.resolution.compiled.tubing import build_compiled_heads, compute_heads_kernel
 from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
+from bores.wells.resolution.tubing.heads import build_compiled_heads, compute_heads_kernel
 from bores.wells.state import ConnectionSample, ConnectionSampleDerivatives
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
 from tests.wells.golden import load_golden

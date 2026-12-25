@@ -29,7 +29,7 @@ from bores.wells.hydraulics.base import (
     WellBoreModel,
 )
 from bores.wells.hydraulics.vfp import VFPTable, VFPTables
-from bores.wells.resolution.compiled.common import (
+from bores.wells.resolution.controls import (
     INJECTOR_BHP,
     INJECTOR_CONTROLLABLE,
     INJECTOR_KIND,
@@ -39,7 +39,10 @@ from bores.wells.resolution.compiled.common import (
     PRODUCER_THP,
     is_mode_in,
 )
-from bores.wells.resolution.compiled.inputs import (
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.tubing.performance import resolve_well_tubing
+from bores.wells.resolution.validation import validate_well_resolution
+from bores.wells.resolution.well_pass.inputs import (
     CompiledScratch,
     CompiledSettings,
     CompiledSurfaceSamples,
@@ -57,9 +60,6 @@ from bores.wells.resolution.compiled.inputs import (
     build_well_outputs,
     stack_connection_fluids,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-from bores.wells.resolution.tubing import resolve_well_tubing
-from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.workspace import DerivativeScratch, WellsWorkspace
 
 

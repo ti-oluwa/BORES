@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.fixed_point`."""
+"""Tests for the rate searches of `bores.wells.resolution.solve.search`, over a stand-in solve."""
 
 import types
 import typing
@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from bores.types import Boolean, Number
-from bores.wells.resolution import fixed_point
-from bores.wells.resolution.fixed_point import FixedPointResult
+from bores.wells.resolution.solve import search
+from bores.wells.resolution.solve.connections import FixedPointResult
 
 
 def make_result(*, total_rate: Number) -> FixedPointResult:
@@ -30,7 +30,7 @@ def make_result(*, total_rate: Number) -> FixedPointResult:
 def run_the_workspace_helpers_in_python(monkeypatch: pytest.MonkeyPatch) -> None:
     """The searches run as Python here, so the helpers that read their stand-in workspace do."""
     for name in ("save_connection_rates", "restore_connection_rates"):
-        monkeypatch.setattr(fixed_point, name, getattr(fixed_point, name).py_func)
+        monkeypatch.setattr(search, name, getattr(search, name).py_func)
 
 
 def make_workspace() -> types.SimpleNamespace:
@@ -51,7 +51,7 @@ def search(
     high: Number,
     is_injector: Boolean,
     max_bisections: int = 200,
-) -> tuple[fixed_point.BisectionResult, list[Number]]:
+) -> tuple[search.BisectionResult, list[Number]]:
     """
     Runs the uniform rate search over a well whose rate at a reference pressure is `rate_at`,
     and returns what it ended with and the pressures it solved at.
@@ -65,8 +65,8 @@ def search(
         workspace.connection_oil_rates[:] = reference_pressure
         return make_result(total_rate=rate_at(reference_pressure))
 
-    monkeypatch.setattr(fixed_point, "solve_uniform", solve)
-    result = fixed_point.bisect_uniform.py_func(
+    monkeypatch.setattr(search, "solve_uniform", solve)
+    result = search.bisect_uniform.py_func(
         workspace=workspace,
         relevant_oil=True,
         relevant_water=False,
@@ -145,8 +145,8 @@ class TestRateSearch:
             # The nearest trial is the first above the jump, and the later ones are further off
             return make_result(total_rate=rate)._replace(converged=reference_pressure >= 2500.0)
 
-        monkeypatch.setattr(fixed_point, "solve_uniform", solve)
-        result = fixed_point.bisect_uniform.py_func(
+        monkeypatch.setattr(search, "solve_uniform", solve)
+        result = search.bisect_uniform.py_func(
             workspace=workspace,
             relevant_oil=True,
             relevant_water=False,
@@ -235,7 +235,7 @@ class TestReferencePressureRange:
         workspace = types.SimpleNamespace(
             connection_fluids=types.SimpleNamespace(pressures=np.array([3100.0, 3000.0, 3050.0]))
         )
-        lowest, highest = fixed_point.get_reference_pressure_range.py_func(
+        lowest, highest = search.get_reference_pressure_range.py_func(
             workspace=typing.cast("typing.Any", workspace)
         )
         assert (lowest, highest) == (3000.0, 3100.0)
