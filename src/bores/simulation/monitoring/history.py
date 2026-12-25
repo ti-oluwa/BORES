@@ -305,9 +305,10 @@ class StepReports(collections.abc.Sequence[StepReport]):
     def __getitem__(self, index: int, /) -> StepReport: ...
     @typing.overload
     def __getitem__(self, index: slice, /) -> list[StepReport]: ...
-    def __getitem__(self, index: int | slice, /) -> StepReport | list[StepReport]:
+    def __getitem__(self, index: int | slice, /) -> StepReport | list[StepReport]:  # type: ignore[override]
         if isinstance(index, slice):
             return [self[position] for position in range(*index.indices(len(self)))]
+
         history = self.history
         report = history._steps[index]
         position = index % len(history._steps)
@@ -319,6 +320,7 @@ class StepReports(collections.abc.Sequence[StepReport]):
         )
         if start == stop:
             return report
+
         wells = tuple(
             WellReport(
                 name=history._well_names[history._well_name[row]],
