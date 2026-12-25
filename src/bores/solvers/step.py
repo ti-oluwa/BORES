@@ -26,10 +26,9 @@ from bores.solvers.formulation import (
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.wells import (
-    couple_wells,
     has_economic_limits,
+    judge_economic_limits,
     restore_wells_step_start,
-    shut_economically_limited_wells,
 )
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
@@ -127,6 +126,7 @@ def solve_step(
     workspace.state.properties_current[0] = reusable
     if profile is not None:
         profile[STEP_BOUNDARY] += clock.perf_counter_ns() - started
+
     result = run_newton(
         workspace=workspace,
         time_step_size=time_step_size,
@@ -200,8 +200,7 @@ def _finish_step(
         # The last iteration solved the wells at this state, so they are solved again only to
         # judge the limits, and only if a well has one
         if has_economic_limits(terms=workspace.wells):
-            couple_wells(workspace=workspace, enforce_economic_limits=True)
-            shut_economically_limited_wells(terms=workspace.wells)
+            judge_economic_limits(workspace=workspace)
 
     boundary = workspace.boundary
     if boundary is not None:

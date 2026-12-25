@@ -1176,3 +1176,40 @@ class TestConnectionsInCellsWithoutARow:
         ledger = list(case.run())[-1].ledger
         assert ledger is not None
         assert max(abs(error) for error in ledger.relative_error) < 1e-6
+
+
+class TestJudgeEconomicLimits:
+    """A failed solve under group limits after the step converged does not end the run."""
+
+    def test_the_converged_wells_and_targets_are_put_back_and_the_failure_is_warned(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import types
+
+        from bores.solvers import wells as solver_wells
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck()
+        group_controls = deck.compiled.group_controls
+        assert group_controls is not None
+        targets = group_controls.target_rates.copy()
+        calls: list[bool] = []
+
+        def fail_when_enforcing(*, workspace: object, enforce_economic_limits: bool) -> None:
+            calls.append(enforce_economic_limits)
+            if enforce_economic_limits:
+                group_controls.target_rates[:] *= 0.5
+                deck.workspace.economic_shutins[0] = 1
+                raise WellConvergenceError("Group 'G0', Well 'W2': did not settle")
+
+        monkeypatch.setattr(solver_wells, "couple_wells", fail_when_enforcing)
+        stand_in = types.SimpleNamespace(
+            wells=types.SimpleNamespace(compiled=deck.compiled, workspace=deck.workspace)
+        )
+        with caplog.at_level("WARNING"):
+            shut = solver_wells.judge_economic_limits(workspace=stand_in)  # type: ignore[arg-type]
+        assert shut == 0
+        assert calls == [True, False]
+        np.testing.assert_array_equal(group_controls.target_rates, targets)
+        assert not deck.workspace.economic_shutins.any()
+        assert "Group 'G0', Well 'W2'" in caplog.text

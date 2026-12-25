@@ -53,8 +53,6 @@ from bores.wells.compile import (
     INJECTOR_KIND,
     UNSET_INT,
     CompiledWellSystem,
-    GroupKind,
-    InjectorControlModeTag,
     ProducerControlModeTag,
     WellKind,
 )
@@ -81,9 +79,8 @@ from bores.wells.hydraulics.hydrostatic import (
 )
 from bores.wells.resolution.derivatives import (
     get_control_derivatives,
-    get_control_quantity,
-    get_group_rate_derivatives,
 )
+from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.validation import validate_well_resolution
@@ -107,6 +104,7 @@ __all__ = [
     "find_invalid_well",
     "gather_slot_conditions",
     "get_cross_entries",
+    "judge_economic_limits",
     "record_wells_step_start",
     "refresh_well_layout",
     "restore_wells_step_start",
@@ -369,6 +367,43 @@ def has_economic_limits(*, terms: WellTerms) -> Boolean:
     :returns: `True` if a limit row carries a workover action.
     """
     return bool(np.any(terms.compiled.controls.limits.workover_actions != UNSET_INT))
+
+
+def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
+    """
+    Solves the wells of a converged step once more with their economic limits enforced, and shuts
+    the wells that breached one.
+
+    A well that fails in that solve, a member of a group among them, does not end the run: the
+    step has converged, and the limits are judged again at the end of the next one. The group
+    targets and shut-ins the failed call may have changed are put back, the wells are solved again
+    at the converged state without the limits, and a warning names what failed.
+
+    :param workspace: The solver workspace, at a converged step.
+    :returns: How many wells were shut.
+    :raises WellConvergenceError: If the wells cannot be solved at the converged state either.
+    """
+    terms = workspace.wells
+    if terms is None:
+        return 0
+
+    group_controls = terms.compiled.group_controls
+    saved_targets = group_controls.target_rates.copy() if group_controls is not None else None
+    saved_shutins = terms.workspace.economic_shutins.copy()
+    try:
+        couple_wells(workspace=workspace, enforce_economic_limits=True)
+    except WellConvergenceError as error:
+        if group_controls is not None and saved_targets is not None:
+            group_controls.target_rates[:] = saved_targets
+        terms.workspace.economic_shutins[:] = saved_shutins
+        logger.warning(
+            "The economic limits could not be judged at this step and are judged again at the "
+            "end of the next one: %s",
+            error,
+        )
+        couple_wells(workspace=workspace, enforce_economic_limits=False)
+        return 0
+    return shut_economically_limited_wells(terms=terms)
 
 
 def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
@@ -1180,84 +1215,15 @@ def compute_group_response(*, terms: WellTerms) -> None:
 
     :param terms: The well terms, after `compute_bhp_response`.
     """
-    compiled = terms.compiled
-    workspace = terms.workspace
-    group_controls = compiled.group_controls
-    offsets = compiled.perforations.well_offsets
-    entries: dict[int, list[tuple[int, FloatArray[OneDimension]]]] = {}
-    if group_controls is not None:
-        controls = compiled.controls
-        for group in range(len(group_controls.names)):
-            if np.isnan(group_controls.target_rates[group]):
-                continue
-            is_injection = group_controls.group_kinds[group] == GroupKind.INJECTOR
-            group_tag = (
-                InjectorControlModeTag.GROUP if is_injection else ProducerControlModeTag.GROUP
-            )
-            members = group_controls.member_well_indices[
-                group_controls.member_offsets[group] : group_controls.member_offsets[group + 1]
-            ]
-            held: list[int] = []
-            headroom: list[int] = []
-            for member in members:
-                if (
-                    controls.control_modes[member] != group_tag
-                    or workspace.group_control_modes[member] == UNSET_INT
-                ):
-                    continue
-                quantity, _ = get_control_quantity(
-                    compiled_system=compiled, workspace=workspace, well_row=member
-                )
-                if quantity in ("bhp", "thp"):
-                    held.append(member)
-                elif (
-                    quantity in ("surface_rate", "reservoir_rate")
-                    and workspace.active_limit_rows[member] == UNSET_INT
-                ):
-                    # A member held by a rate limit of its own delivers that rate, whatever the
-                    # group asks, so what the others make up for does not reach it
-                    headroom.append(member)
-
-            if not held or not headroom:
-                continue
-
-            weights = np.array([controls.guide_rates[member] for member in headroom])
-            weights = np.where(np.isnan(weights), 1.0, weights)
-            weights = weights / weights.sum()
-            # How the rate the held members deliver moves with their cells
-            held_derivatives: list[tuple[int, FloatArray[TwoDimensions]]] = []
-            for member in held:
-                rate = get_group_rate_derivatives(
-                    compiled_system=compiled, workspace=workspace, well_row=member
-                )
-                if rate is None:
-                    continue
-                start, stop = offsets[member], offsets[member + 1]
-                total = np.asarray(rate.dr_dx, dtype=np.float64) + (
-                    rate.dr_dbhp * terms.bhp_response[start:stop]
-                )
-                held_derivatives.append((start, np.where(np.isfinite(total), total, 0.0)))  # type: ignore[arg-type]
-
-            for member, weight in zip(headroom, weights, strict=True):
-                control = get_control_derivatives(
-                    compiled_system=compiled, workspace=workspace, well_row=member
-                )
-                if not control.dr_dbhp or not np.isfinite(control.dr_dbhp):
-                    continue
-                for start, total in held_derivatives:
-                    for k in range(total.shape[0]):
-                        response = -weight * total[k] / control.dr_dbhp
-                        if np.any(response):
-                            entries.setdefault(member, []).append((start + k, response))
-
-    count = 0
-    terms.partner_offsets[0] = 0
-    for well in range(len(compiled.names)):
-        for perforation, response in entries.get(well, ()):
-            terms.partner_perforations[count] = perforation
-            terms.partner_response[count] = response
-            count += 1
-        terms.partner_offsets[well + 1] = count
+    fill_group_partners(
+        compiled_system=terms.compiled,
+        workspace=terms.workspace,
+        bhp_response=terms.bhp_response,
+        partner_offsets=terms.partner_offsets,
+        partner_perforations=terms.partner_perforations,
+        partner_response=terms.partner_response,
+        plan_cache=terms.plan_cache,
+    )
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
