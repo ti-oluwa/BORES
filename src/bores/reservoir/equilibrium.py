@@ -1,4 +1,14 @@
-"""Reservoir equilibration (`EQUIL`) region data."""
+"""
+Reservoir equilibration (`EQUIL`) region data.
+
+References:
+    Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
+        London.
+
+Method: the `EQUIL` data (datum depth and pressure, fluid contacts and the capillary pressures at
+them) define a hydrostatic column in each phase. The initial state is built from it in
+`bores.initialization`.
+"""
 
 import typing
 

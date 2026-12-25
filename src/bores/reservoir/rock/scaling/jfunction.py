@@ -1,4 +1,14 @@
-"""`JFUNC`: capillary pressure curves given as dimensionless J-functions."""
+"""
+`JFUNC`: capillary pressure curves given as dimensionless J-functions.
+
+References:
+    Leverett, M. C. (1941). Capillary behavior in porous solids. Transactions of the AIME 142,
+        152-169.
+
+The J-function is `J = Pc sqrt(k / phi) / (sigma cos(theta))` (Leverett, 1941); `JFUNC` supplies
+the surface tension and contact angle, and the exponents and the permeability direction of the
+keyword.
+"""
 
 import typing
 
