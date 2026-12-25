@@ -464,16 +464,20 @@ def _run(
     attempt = new_profile() if profiling else None
     tick = clock.perf_counter_ns if profiling else read_nothing
 
-    state_builder = ModelStateBuilder(
-        case=case,
-        workspace=workspace,
-        simulation_workspace=simulation_workspace,
-        non_finite_state_action=runspec.output_options.non_finite_state_action,
-    )
+    # Made on the first state asked for, so a run that needs none allocates nothing for them
+    state_builder: ModelStateBuilder | None = None
 
     def build_state(at: Number) -> BlackOilModelState:
+        nonlocal state_builder
         building = tick()
         try:
+            if state_builder is None:
+                state_builder = ModelStateBuilder(
+                    case=case,
+                    workspace=workspace,
+                    simulation_workspace=simulation_workspace,
+                    non_finite_state_action=runspec.output_options.non_finite_state_action,
+                )
             return state_builder.build(time=at, step=summary.steps)
         finally:
             accepted_totals[OUTPUT] += tick() - building
@@ -516,7 +520,8 @@ def _run(
         if edited:
             # An item may have edited what the cached properties were evaluated from
             workspace.state.evaluated[0] = False
-            state_builder.mark_edited()
+            if state_builder is not None:
+                state_builder.mark_edited()
 
         if edited or first_advance:
             # Only an item that edits the model can open or shut a completion
@@ -608,11 +613,13 @@ def _run(
             solved = tick()
             if run_profile is not None and attempt is not None:
                 run_profile.add_attempt(profile=attempt, accepted=result.converged)
+
             if result.converged:
                 break
 
             if attempt is not None:
                 wasted_nanoseconds += sum(attempt[:NUMBER_OF_SOLVER_PHASES])
+
             summary.rejections += 1
             cuts += 1
             reason = result.reason.name if result.reason is not None else "STEP_LIMIT"
@@ -651,6 +658,7 @@ def _run(
                     f"{exc} The step was refused because of {reason}"
                     + (f": {result.detail}" if result.detail else ".")
                 ) from exc
+
             step_size = min(cut_size, step_size * timer.backoff_factor)
             cut_handled = tick()
             accepted_totals[CONTROL] += cut_handled - solved
@@ -675,6 +683,7 @@ def _run(
                     summary=summary,
                 )
                 accepted_totals[OUTPUT] += tick() - cut_handled
+
             if handle.stop_requested:
                 # The solver restored the state, so the run is as after the last accepted step
                 interrupted = True

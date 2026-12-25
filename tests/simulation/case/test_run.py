@@ -389,6 +389,45 @@ class TestYieldedStatesOfARun:
 
 
 @pytest.mark.integration
+class TestStateBuilderIsMadeWhenNeeded:
+    @pytest.fixture
+    def made(self, monkeypatch: pytest.MonkeyPatch) -> list[object]:
+        """Records every `ModelStateBuilder` the run makes."""
+        builders: list[object] = []
+        original = case_run.ModelStateBuilder
+
+        def record(**arguments: typing.Any) -> object:
+            builders.append(original(**arguments))
+            return builders[-1]
+
+        monkeypatch.setattr(case_run, "ModelStateBuilder", record)
+        return builders
+
+    def test_a_run_that_needs_no_state_makes_no_builder(self, made: list[object]) -> None:
+        for _ in run_case(build_case(), yield_states=False):
+            pass
+        assert made == []
+
+    def test_a_run_that_yields_states_makes_one_builder_for_all_of_them(
+        self, made: list[object]
+    ) -> None:
+        updates = list(run_case(build_case(), yield_states=True))
+        assert len(updates) > 2
+        assert len(made) == 1
+
+    def test_a_metric_that_reads_the_state_makes_the_builder_once(
+        self, made: list[object]
+    ) -> None:
+        metric = Metric(
+            name="mean_pressure",
+            compute=lambda context: float(context.state().reservoir.pressure.mean()),
+        )
+        for _ in run_case(build_case(), yield_states=False, metrics=[metric]):
+            pass
+        assert len(made) == 1
+
+
+@pytest.mark.integration
 class TestOutputAtReportTimes:
     @staticmethod
     def times(*, at_report_times: bool) -> tuple[list[Number], SimulationCase]:
