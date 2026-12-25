@@ -64,6 +64,7 @@ __all__ = [
     "ActivateCompletions",
     "ActivateWells",
     "ApplicationMode",
+    "ClearLimits",
     "GasOilRatioThreshold",
     "MultiplyConnectionFactors",
     "OpenWells",
@@ -1283,6 +1284,58 @@ class SetLimits(Action["CompiledBlackOilModel"]):
                 workover_actions=None if workover_actions is None else workover_actions[index],
                 end_runs=None if end_runs is None else end_runs[index],
             )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class ClearLimits(Action["CompiledBlackOilModel"]):
+    """
+    Takes every limit of the given kinds off the named wells, in place. A limit row stays in the
+    table but has no bounds, a workover action of none and does not end the run, so the kernels
+    skip it. A deck record that states a well's control again, or its economic limits, loads a
+    `ClearLimits` before the limits it sets, so that limits the new record leaves out do not
+    survive from an older one.
+    """
+
+    well_names: tuple[str, ...] = attrs.field(
+        converter=tuple, validator=attrs.validators.min_len(1)
+    )
+    """The wells to act on."""
+
+    kinds: tuple[LimitKind, ...] = attrs.field(
+        converter=tuple, validator=attrs.validators.min_len(1)
+    )
+    """The kinds of limit to clear."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Clears every limit row of the named wells that is of one of the kinds.
+
+        :param model: The model to change.
+        :param context: The current moment's context. Unused.
+        :returns: `model`, with the limits cleared.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        limits = wells.controls.limits
+        kinds = {int(kind) for kind in self.kinds}
+        rows = [
+            row
+            for well_row in np.atleast_1d(well_rows)
+            for row in limits.limit_rows(well_row=well_row)
+            if int(limits.kinds[row]) in kinds
+        ]
+        if not rows:
+            return model
+        row_array = np.asarray(rows, dtype=np.intp)
+        limits.set_min_value(row=row_array, value=np.nan)  # type: ignore[arg-type]
+        limits.set_max_value(row=row_array, value=np.nan)  # type: ignore[arg-type]
+        economic = [row for row in rows if int(limits.kinds[row]) == int(LimitKind.ECONOMIC)]
+        if economic:
+            economic_array = np.asarray(economic, dtype=np.intp)
+            limits.set_workover_action(row=economic_array, action=WorkoverAction.NONE)  # type: ignore[arg-type]
+            limits.set_end_run(row=economic_array, end_run=False)  # type: ignore[arg-type]
+        return model
 
 
 @attrs.frozen(kw_only=True, slots=True)

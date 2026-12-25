@@ -3,8 +3,13 @@
 import numpy as np
 
 from bores.types import UnitSystem
-from bores.wells.controls import BHPLimit, WellControls
-from bores.wells.runtime.compile import LimitColumns, LimitKind
+from bores.wells.controls import BHPLimit, EconomicQuantity, RateQuantity, WellControls
+from bores.wells.runtime.compile import (
+    ECONOMIC_QUANTITY_TAG,
+    RATE_QUANTITY_TAG,
+    LimitColumns,
+    LimitKind,
+)
 
 
 class TestReservedLimitRows:
@@ -30,3 +35,20 @@ class TestReservedLimitRows:
             controls={}, unit_system=UnitSystem.FIELD, reserved_limits={"A": (LimitKind.BHP,)}
         )
         assert controls.convert(UnitSystem.SI).reserved_limits == {"A": (LimitKind.BHP,)}
+
+    def test_a_rate_and_an_economic_limit_are_reserved_by_their_quantity(self) -> None:
+        columns = LimitColumns()
+        columns.extend(
+            (),
+            reserved=(
+                (LimitKind.RATE, RateQuantity.LIQUID),
+                (LimitKind.ECONOMIC, EconomicQuantity.WATER_CUT),
+            ),
+        )
+        assert columns.kinds == [LimitKind.RATE, LimitKind.ECONOMIC]
+        assert columns.quantities == [
+            RATE_QUANTITY_TAG[RateQuantity.LIQUID],
+            ECONOMIC_QUANTITY_TAG[EconomicQuantity.WATER_CUT],
+        ]
+        assert np.isnan(columns.max_values).all()
+        assert columns.end_run_flags == [0, 0]

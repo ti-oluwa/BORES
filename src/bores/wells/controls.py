@@ -27,6 +27,7 @@ __all__ = [
     "ProducerControlMode",
     "RateLimit",
     "RateQuantity",
+    "ReservedLimit",
     "THPLimit",
     "WellControl",
     "WellControls",
@@ -802,6 +803,13 @@ class InjectorControl(WellControl):
         )
 
 
+ReservedLimit: typing.TypeAlias = "int | tuple[int, RateQuantity | EconomicQuantity | None]"
+"""
+A limit row a schedule fills in after the run starts: a `LimitKind` for a `BHP` or `THP` limit,
+or a `(LimitKind, quantity)` pair for a rate or economic limit.
+"""
+
+
 class WellControls:
     """Name-keyed, mutable mapping from well name to its current `WellControl`."""
 
@@ -811,7 +819,7 @@ class WellControls:
         self,
         controls: typing.Mapping[str, WellControl],
         unit_system: UnitSystem | None = None,
-        reserved_limits: typing.Mapping[str, typing.Iterable[int]] | None = None,
+        reserved_limits: typing.Mapping[str, typing.Iterable[ReservedLimit]] | None = None,
     ) -> None:
         """
         Creates the collection from a mapping from well name to well control.
@@ -819,12 +827,13 @@ class WellControls:
         :param controls: Mapping from well name to WellControl.
         :param unit_system: Target unit system for every control. None
             requires all controls to already share the same unit system.
-        :param reserved_limits: Mapping from well name to the `BHP` and `THP` limit kinds the
-            schedule sets after the start, so the compiled table has a row for each.
+        :param reserved_limits: Mapping from well name to the limits the schedule sets after
+            the start, so the compiled table has a row for each. A limit is a kind (`BHP` or
+            `THP`) or a `(kind, quantity)` pair for a rate or economic limit.
         :raises ValidationError: If unit_system is None and the controls
             don't all share one unit system.
         """
-        self.reserved_limits: dict[str, tuple[int, ...]] = {
+        self.reserved_limits: dict[str, tuple[ReservedLimit, ...]] = {
             name: tuple(kinds) for name, kinds in (reserved_limits or {}).items()
         }
         if unit_system is None:

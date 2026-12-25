@@ -2079,15 +2079,20 @@ class LimitColumns:
         """`1` for a limit that ends the run when breached, otherwise `0`."""
 
     def extend(
-        self, limits: typing.Iterable[Limit], reserved: typing.Iterable[LimitKind] = ()
+        self,
+        limits: typing.Iterable[Limit],
+        reserved: typing.Iterable[
+            LimitKind | tuple[LimitKind, RateQuantity | EconomicQuantity | None]
+        ] = (),
     ) -> None:
         """
         Adds one well's or group's limits as the next block of rows.
 
         :param limits: Limits to add. An empty sequence adds a block with no rows.
-        :param reserved: Kinds of `BHP` and `THP` limit a schedule sets later in the run. Each one
-            the block has no limit of gets an inert row (`NaN` bounds) that the schedule fills in,
-            since the table cannot grow once the run has started.
+        :param reserved: The limits a schedule sets later in the run, each a kind (`BHP`, `THP`) or a
+            `(kind, quantity)` pair for a rate or economic limit. Each one the block has no limit
+            of gets an inert row (`NaN` bounds) that the schedule fills in, since the table cannot
+            grow once the run has started.
         :raises ValidationError: If `limits` contains an unrecognized `Limit` subtype.
         """
         kinds = self.kinds
@@ -2121,14 +2126,28 @@ class LimitColumns:
                 end_run_flags.append(1 if limit.end_run else 0)
             else:
                 raise ValidationError(f"Unknown Limit type: {type(limit)!r}.")
-        for kind in reserved:
-            if kind not in kinds[self.offsets[-1] :]:
-                kinds.append(kind)
-                quantities.append(UNSET_INT)
-                min_values.append(np.nan)
-                max_values.append(np.nan)
-                workover_actions.append(UNSET_INT)
-                end_run_flags.append(0)
+
+        for item in reserved:
+            kind, quantity = item if isinstance(item, tuple) else (item, None)
+            if isinstance(quantity, RateQuantity):
+                quantity_tag = RATE_QUANTITY_TAG[quantity]
+            elif isinstance(quantity, EconomicQuantity):
+                quantity_tag = ECONOMIC_QUANTITY_TAG[quantity]
+            else:
+                quantity_tag = UNSET_INT
+            block = range(self.offsets[-1], len(kinds))
+            if any(kinds[row] == kind and quantities[row] == quantity_tag for row in block):
+                continue
+            kinds.append(kind)
+            quantities.append(quantity_tag)
+            min_values.append(np.nan)
+            max_values.append(np.nan)
+            workover_actions.append(
+                WORKOVER_ACTION_TAG[WorkoverAction.NONE]
+                if kind == LimitKind.ECONOMIC
+                else UNSET_INT
+            )
+            end_run_flags.append(0)
         self.offsets.append(len(kinds))
 
     def to_arrays(

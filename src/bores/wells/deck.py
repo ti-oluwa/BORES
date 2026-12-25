@@ -38,6 +38,7 @@ from bores.wells.controls import (
     ProducerControlMode,
     RateLimit,
     RateQuantity,
+    ReservedLimit,
     THPLimit,
     WellControl,
     WellControls,
@@ -69,6 +70,7 @@ from bores.wells.runtime.compile import LimitKind
 from bores.wells.schedule import (
     ActivateCompletions,
     ActivateWells,
+    ClearLimits,
     GasOilRatioThreshold,
     MultiplyConnectionFactors,
     RateThreshold,
@@ -1349,8 +1351,8 @@ def apply_economic_limits(
 
     If a well has more than one `WECON` record over the schedule, only the
     most recent one that has already taken effect is used. A reissue
-    replaces that well's earlier economic limits rather than adding to
-    them, matching how a well's other controls are reissued.
+    replaces all of that well's earlier economic limits, and a record with no limits
+    withdraws them, matching how a well's other controls are reissued.
 
     :param controls: Well controls to update.
     :param wecon_records: Every `WECON` record in the deck.
@@ -1363,13 +1365,8 @@ def apply_economic_limits(
     for well_name, record in current_records.items():
         current_control = controls[well_name]
         new_limits = load_economic_limits_from_record(record, unit_system=unit_system)
-        if not new_limits:
-            continue
-        new_quantities = {limit.quantity for limit in new_limits}
         kept_limits = tuple(
-            limit
-            for limit in current_control.limits
-            if not (isinstance(limit, EconomicLimit) and limit.quantity in new_quantities)
+            limit for limit in current_control.limits if not isinstance(limit, EconomicLimit)
         )
         controls.set(well_name, attrs.evolve(current_control, limits=kept_limits + new_limits))
 
@@ -1443,9 +1440,8 @@ def apply_group_economic_limits(
     `group_controls`, in place, using whichever `GECON` record is in
     effect for that group at a given point in the schedule.
 
-    A reissue replaces that group's earlier economic limits rather than
-    adding to them, matching `apply_economic_limits`' own well-level
-    behavior. Deciding which member well to act on when a group's limit
+    A reissue replaces all of that group's earlier economic limits, and a record with no
+    limits withdraws them, matching `apply_economic_limits`' own well-level behavior. Deciding which member well to act on when a group's limit
     is breached isn't implemented - this only loads and stores the
     limits themselves.
 
@@ -1461,15 +1457,7 @@ def apply_group_economic_limits(
     for group_name, record in current_records.items():
         current_control = group_controls[group_name]
         new_limits = load_group_economic_limits_from_record(record, unit_system=unit_system)
-        if not new_limits:
-            continue
-        new_quantities = {limit.quantity for limit in new_limits}
-        kept_limits = tuple(
-            limit for limit in current_control.limits if limit.quantity not in new_quantities
-        )
-        group_controls.set(
-            group_name, attrs.evolve(current_control, limits=kept_limits + new_limits)
-        )
+        group_controls.set(group_name, attrs.evolve(current_control, limits=new_limits))
 
 
 def apply_weltarg(
@@ -1892,18 +1880,19 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> W
     return load_well_segments(deck_file, wells, compdat_records=compdat, current_time=current_time)
 
 
-def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[LimitKind, ...]]:
+def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[ReservedLimit, ...]]:
     """
-    Finds the `BHP` and `THP` limits each well is given at any time of the schedule.
+    Finds the limits each well is given at any time of the schedule, other than at the start.
 
-    The compiled limits table is fixed when the run starts, so a limit a later `WCONPROD` or
-    `WCONINJE` sets must have its row from the start, empty until then.
+    The compiled limits table is fixed when the run starts, so a limit a later `WCONPROD`,
+    `WCONINJE`, `WCONHIST` or `WECON` sets must have its row from the start, empty until then:
+    a `BHP` or `THP` limit by its kind, a rate or economic limit by its kind and quantity.
 
     :param deck_file: Parsed deck.
-    :returns: The limit kinds by well name, for the wells that have any.
+    :returns: The limits by well name, for the wells that have any.
     """
     unit_system = deck_file.unit_system
-    found: dict[str, set[LimitKind]] = {}
+    found: dict[str, set[ReservedLimit]] = {}
     for keyword, load in (
         ("WCONPROD", load_producer_control_from_record),
         ("WCONHIST", load_history_producer_control_from_record),
@@ -1922,7 +1911,18 @@ def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[LimitKind, ...]
                     found.setdefault(record["well"], set()).add(LimitKind.BHP)
                 elif isinstance(limit, THPLimit):
                     found.setdefault(record["well"], set()).add(LimitKind.THP)
-    return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+                elif isinstance(limit, RateLimit):
+                    found.setdefault(record["well"], set()).add((LimitKind.RATE, limit.quantity))
+    for record in deck_file.get_shared("WECON") or []:
+        for limit in load_economic_limits_from_record(record, unit_system=unit_system):
+            found.setdefault(record["well"], set()).add((LimitKind.ECONOMIC, limit.quantity))
+
+    def order(item: ReservedLimit) -> tuple[int, str]:
+        if isinstance(item, tuple):
+            return int(item[0]), "" if item[1] is None else item[1].value
+        return int(item), ""
+
+    return {name: tuple(sorted(limits, key=order)) for name, limits in found.items()}
 
 
 def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellControls:
@@ -2204,11 +2204,12 @@ def load_well_schedule(
     via an additional `SetLimits` action.
 
     Every `SetLimits`/`SetGroupLimit` action here can only patch a limit
-    row the well/group already had for that kind/quantity at compile
-    time. Neither `CompiledLimits`' nor `CompiledGroupLimits`' CSR table
-    can grow a new row mid-schedule. A `WCONPROD` reissue's rate limits
-    (its rates other than the controlling one) patch the well's rate limits the same way,
-    so a rate limit the well never had at compile time raises when its action runs.
+    row that exists from the start of the run, since the limits table cannot grow once the run
+    has started. `load_reserved_limits` gives a well a row for every rate, `BHP`, `THP` and
+    economic limit any of its records names, empty until its record is due. A `WCONPROD`,
+    `WCONHIST` or `WCONINJE` reissue first clears the well's `BHP`, `THP` and rate limits
+    (`ClearLimits`), and a `WECON` clears its economic ones, so a limit the new record leaves out
+    does not survive from an older one. A group's limit rows are not reserved.
 
     A `WLIFT` item with trigger conditions holds across checks, so it runs once by default.
     Advance the returned schedule with a `Firings` to count that.
@@ -2249,6 +2250,15 @@ def load_well_schedule(
 
     def is_due(record: typing.Mapping[str, typing.Any]) -> bool:
         return record.get("schedule_time", 0.0) > compiled_at
+
+    for keyword in ("GCONPROD", "GCONINJE", "WGRUPCON"):
+        later = [r for r in deck_file.get_shared(keyword) or empty if is_due(r)]
+        if later:
+            warnings.warn(
+                f"{len(later)} `{keyword}` record(s) come after the start of the run and are "
+                "not applied: group controls are read at the start only.",
+                stacklevel=2,
+            )
 
     for record in deck_file.get_shared("WELSPECS") or empty:
         if not is_due(record):
@@ -2449,6 +2459,17 @@ def load_well_schedule(
                 name=f"{prefix}-lift:{record['well']}@{schedule_time}",
             )
         )
+        # A record states the well's control again, so limits it leaves out do not survive
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=ClearLimits(
+                    well_names=(record["well"],),
+                    kinds=(LimitKind.BHP, LimitKind.THP, LimitKind.RATE),
+                ),
+                name=f"{prefix}-clearlimits:{record['well']}@{schedule_time}",
+            )
+        )
         for limit in control.limits:
             if isinstance(limit, BHPLimit):
                 kind = LimitKind.BHP
@@ -2527,6 +2548,15 @@ def load_well_schedule(
                 name=f"wconinje-lift:{record['well']}@{schedule_time}",
             )
         )
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=ClearLimits(
+                    well_names=(record["well"],), kinds=(LimitKind.BHP, LimitKind.THP)
+                ),
+                name=f"wconinje-clearlimits:{record['well']}@{schedule_time}",
+            )
+        )
         for limit in control.limits:
             if isinstance(limit, BHPLimit):
                 kind = LimitKind.BHP
@@ -2594,6 +2624,14 @@ def load_well_schedule(
         if not is_due(record):
             continue
         schedule_time = record["schedule_time"]
+        # A `WECON` states all of the well's economic limits again, and one with none withdraws them
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=ClearLimits(well_names=(record["well"],), kinds=(LimitKind.ECONOMIC,)),
+                name=f"wecon-clear:{record['well']}@{schedule_time}",
+            )
+        )
         for limit in (
             limit.convert(target_unit_system)
             for limit in load_economic_limits_from_record(record, unit_system=deck_unit_system)

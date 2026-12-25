@@ -13,6 +13,7 @@ from bores.schedule import ThresholdEvent
 from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
 from bores.types import Number, PhaseValues, UnitSystem
 from bores.units import get_conversion_factors
+from bores.utils import none_if_nan
 from bores.wells.base import WellType
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.runtime.compile import CompiledWellControls
@@ -657,3 +658,95 @@ class TestScheduledDeckTargetsAndLimits:
         assert action.kinds == (LimitKind.RATE,)
         assert action.quantities == RateQuantity.LIQUID
         assert action.max_values == pytest.approx(600.0)
+
+
+class TestReissuedLimits:
+    """A record that states a well's control or economic limits again replaces the older ones."""
+
+    FIRST = (
+        "WCONPROD\n 'P1' OPEN ORAT 20000 2* 2000 1* 3000 /\n/\n"
+        "WECON\n 'P1' 100 2* 0.9 /\n/\nTSTEP\n 31 /\n"
+    )
+
+    def limits_after(self, tmp_path: Path, second: str) -> tuple[np.ndarray, np.ndarray]:
+        """The limit arrays of a well that ran the schedule, and of one compiled at the end."""
+        from bores.wells.controls import WellControls
+        from bores.wells.deck import (
+            load_reserved_limits,
+            load_well_controls,
+            load_well_schedule,
+        )
+        from bores.wells.runtime.compile import compile_well_controls
+        from bores.wells.schedule import ClearLimits, SetLimits
+
+        deck = deck_from(tmp_path, self.FIRST + second + "TSTEP\n 31 /\n")
+        wells = {"P1": types.SimpleNamespace(well_type=WellType.PRODUCER)}
+        start = load_well_controls(deck, current_time=0.0)
+        start = WellControls(
+            controls=dict(start.controls),
+            unit_system=start.unit_system,
+            reserved_limits=load_reserved_limits(deck),
+        )
+        compiled = compile_well_controls(names=["P1"], controls=start, wells=wells)
+        model = types.SimpleNamespace(
+            wells=types.SimpleNamespace(controls=compiled, well_row=lambda *, name: [0])
+        )
+        for item in load_well_schedule(deck, compiled_at=0.0):
+            if isinstance(item.action, (ClearLimits, SetLimits)):
+                item.action(model, None)
+        end = load_well_controls(deck, current_time=31.0)
+        end = WellControls(
+            controls=dict(end.controls),
+            unit_system=end.unit_system,
+            reserved_limits=load_reserved_limits(deck),
+        )
+        direct = compile_well_controls(names=["P1"], controls=end, wells=wells)
+        return compiled.limits, direct.limits
+
+    @pytest.mark.parametrize(
+        "second",
+        [
+            "WCONPROD\n 'P1' OPEN LRAT 1* 1* 1* 30000 1* 1500 /\n/\n",
+            "WCONPROD\n 'P1' OPEN BHP 1* 2* 5000 1* 1500 /\n/\n",
+            "WECON\n 'P1' 0 /\n/\n",
+            "WECON\n 'P1' 50 /\n/\n",
+        ],
+        ids=["liquid rate raised", "bhp control", "wecon withdrawn", "wecon relaxed"],
+    )
+    def test_the_limits_after_the_schedule_are_those_compiled_at_the_later_time(
+        self, tmp_path: Path, second: str
+    ) -> None:
+        ran, direct = self.limits_after(tmp_path, second)
+
+        def active(limits, row: int):
+            return (int(limits.kinds[row]), int(limits.quantities[row]))
+
+        def table(limits) -> dict[tuple[int, int], tuple[float | None, float | None]]:
+            return {
+                active(limits, row): (
+                    none_if_nan(float(limits.min_values[row])),
+                    none_if_nan(float(limits.max_values[row])),
+                )
+                for row in range(len(limits.kinds))
+                if not (np.isnan(limits.min_values[row]) and np.isnan(limits.max_values[row]))
+            }
+
+        assert table(ran) == table(direct)
+
+    def test_an_economic_and_a_rate_limit_first_given_later_have_rows_from_the_start(
+        self, tmp_path: Path
+    ) -> None:
+        from bores.wells.controls import EconomicQuantity, RateQuantity
+        from bores.wells.deck import load_reserved_limits
+        from bores.wells.runtime.compile import LimitKind
+
+        deck = deck_from(
+            tmp_path,
+            "WCONPROD\n 'P1' OPEN BHP 1* 2* 1* 1* 1500 /\n/\nTSTEP\n 31 /\n"
+            "WCONPROD\n 'P1' OPEN ORAT 300 2* 600 1* 80 /\n/\n"
+            "WECON\n 'P1' 100 /\n/\nTSTEP\n 31 /\n",
+        )
+        assert set(load_reserved_limits(deck)["P1"]) >= {
+            (LimitKind.RATE, RateQuantity.LIQUID),
+            (LimitKind.ECONOMIC, EconomicQuantity.OIL_RATE),
+        }
