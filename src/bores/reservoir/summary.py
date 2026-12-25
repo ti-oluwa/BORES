@@ -60,6 +60,8 @@ __all__ = [
     "FPR",
     "FPRH",
     "FWIP",
+    "FWIPG",
+    "FWIPL",
     "RGIP",
     "RGIPG",
     "RGIPL",
@@ -70,6 +72,8 @@ __all__ = [
     "RPR",
     "RPRH",
     "RWIP",
+    "RWIPG",
+    "RWIPL",
     "AquiferAveragePressure",
     "AquiferVector",
     "AquiferWaterInflux",
@@ -95,6 +99,8 @@ __all__ = [
     "FieldOilInPlaceInOil",
     "FieldPoreVolume",
     "FieldWaterInPlace",
+    "FieldWaterInPlaceInGas",
+    "FieldWaterInPlaceInWater",
     "InPlaceQuantity",
     "PressureWeight",
     "RegionAveragePressure",
@@ -107,6 +113,8 @@ __all__ = [
     "RegionOilInPlaceInOil",
     "RegionPoreVolume",
     "RegionWaterInPlace",
+    "RegionWaterInPlaceInGas",
+    "RegionWaterInPlaceInWater",
     "compute_cell_in_place",
     "get_stock_tank_barrels_per_volume",
 ]
@@ -134,7 +142,13 @@ class InPlaceQuantity(enum.Enum):
     """Free gas, the gas in the gas phase."""
 
     WATER = "water"
-    """Stock-tank water."""
+    """Stock-tank water: the water in the water phase plus the water vaporized in free gas."""
+
+    WATER_IN_WATER_PHASE = "water_in_water_phase"
+    """Stock-tank water that sits in the water phase."""
+
+    WATER_IN_GAS_PHASE = "water_in_gas_phase"
+    """Stock-tank water vaporized in free gas. Zero where the model has no vaporized water-gas ratio."""
 
 
 class PressureWeight(enum.Enum):
@@ -238,12 +252,43 @@ def compute_cell_in_place(
             ),
         )
 
-    def free_gas() -> CellArray:
+    def water_vapor_ratio() -> CellArray:
+        # NaN says the cell's gas is saturated with its vapor, which the PVT cache gives
         return shared(
-            "free_gas",
+            "water_vapor_ratio",
             lambda: typing.cast(
                 "CellArray",
-                state.gas_saturation * pore_volumes / pvt.gas_formation_volume_factor,
+                np.where(
+                    np.isnan(state.vaporized_water_gas_ratio),
+                    finite_or_zero(pvt.vaporized_water_gas_ratio),
+                    state.vaporized_water_gas_ratio,
+                ),
+            ),
+        )
+
+    def free_gas() -> CellArray:
+        # The cache's gas volume factor is that of gas saturated with its vapor. Gas that holds
+        # less takes the volume of the vapor it holds
+        def compute() -> CellArray:
+            gas_volume_factor = pvt.gas_formation_volume_factor
+            if state.water_vapor_volume_ratio.any():
+                k = state.water_vapor_volume_ratio
+                gas_volume_factor = (
+                    gas_volume_factor
+                    * (1.0 + k * water_vapor_ratio())
+                    / (1.0 + k * finite_or_zero(pvt.vaporized_water_gas_ratio))
+                )
+            return typing.cast(
+                "CellArray", state.gas_saturation * pore_volumes / gas_volume_factor
+            )
+
+        return shared("free_gas", compute)
+
+    def vaporized_water() -> CellArray:
+        return shared(
+            "vaporized_water",
+            lambda: typing.cast(
+                "CellArray", water_vapor_ratio() * free_gas() / barrels_per_volume
             ),
         )
 
@@ -261,10 +306,13 @@ def compute_cell_in_place(
             "total_water",
             lambda: typing.cast(
                 "CellArray",
-                water_volume()
-                + finite_or_zero(pvt.vaporized_water_gas_ratio) * free_gas() / barrels_per_volume,
+                water_volume() + vaporized_water(),
             ),
         )
+    if quantity is InPlaceQuantity.WATER_IN_WATER_PHASE:
+        return water_volume()
+    if quantity is InPlaceQuantity.WATER_IN_GAS_PHASE:
+        return vaporized_water()
     if quantity is InPlaceQuantity.OIL_IN_OIL_PHASE:
         return oil_in_oil_phase()
     if quantity is InPlaceQuantity.GAS_FREE:
@@ -826,6 +874,22 @@ class FieldWaterInPlace(FieldInPlace):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class FieldWaterInPlaceInWater(FieldInPlace):
+    """Stock-tank water in the whole field that sits in the water phase (`FWIPL`)."""
+
+    mnemonic = "FWIPL"
+    quantity = InPlaceQuantity.WATER_IN_WATER_PHASE
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class FieldWaterInPlaceInGas(FieldInPlace):
+    """Stock-tank water in the whole field that is vaporized in free gas (`FWIPG`)."""
+
+    mnemonic = "FWIPG"
+    quantity = InPlaceQuantity.WATER_IN_GAS_PHASE
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class RegionOilInPlace(RegionInPlace):
     """
     Stock-tank oil in a fluid-in-place region (`ROIP`).
@@ -887,6 +951,22 @@ class RegionWaterInPlace(RegionInPlace):
 
     mnemonic = "RWIP"
     quantity = InPlaceQuantity.WATER
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionWaterInPlaceInWater(RegionInPlace):
+    """Stock-tank water in a fluid-in-place region that sits in the water phase (`RWIPL`)."""
+
+    mnemonic = "RWIPL"
+    quantity = InPlaceQuantity.WATER_IN_WATER_PHASE
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionWaterInPlaceInGas(RegionInPlace):
+    """Stock-tank water in a fluid-in-place region that is vaporized in free gas (`RWIPG`)."""
+
+    mnemonic = "RWIPG"
+    quantity = InPlaceQuantity.WATER_IN_GAS_PHASE
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1336,6 +1416,8 @@ FGIP = FieldGasInPlace
 FGIPL = FieldGasInPlaceDissolved
 FGIPG = FieldGasInPlaceFree
 FWIP = FieldWaterInPlace
+FWIPL = FieldWaterInPlaceInWater
+FWIPG = FieldWaterInPlaceInGas
 ANQT = AquiferWaterInflux
 ANQR = AquiferWaterRate
 ANQP = AquiferAveragePressure
@@ -1349,6 +1431,8 @@ RGIP = RegionGasInPlace
 RGIPL = RegionGasInPlaceDissolved
 RGIPG = RegionGasInPlaceFree
 RWIP = RegionWaterInPlace
+RWIPL = RegionWaterInPlaceInWater
+RWIPG = RegionWaterInPlaceInGas
 BPORV = BlockPoreVolume
 BPR = BlockPressure
 BPRESSUR = BlockPressure

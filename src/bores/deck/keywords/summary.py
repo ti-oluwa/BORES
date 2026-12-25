@@ -112,6 +112,8 @@ __all__ = [
     "FPRH",
     "FWCT",
     "FWIP",
+    "FWIPG",
+    "FWIPL",
     "FWIR",
     "FWIT",
     "FWPR",
@@ -133,6 +135,8 @@ __all__ = [
     "RPTSOL",
     "RUNSUM",
     "RWIP",
+    "RWIPG",
+    "RWIPL",
     "TIMESTEP",
     "WBHP",
     "WGIR",
@@ -343,6 +347,12 @@ FGIPG = SummaryVectorKeyword("FGIPG")
 FWIP = SummaryVectorKeyword("FWIP")
 """`FWIP` - stock-tank water in place in the field. Takes no object list (whole field)."""
 
+FWIPL = SummaryVectorKeyword("FWIPL")
+"""`FWIPL` - stock-tank water in place in the field that sits in the water phase. Takes no object list (whole field)."""
+
+FWIPG = SummaryVectorKeyword("FWIPG")
+"""`FWIPG` - stock-tank water in place in the field that is vaporized in free gas. Takes no object list (whole field)."""
+
 ANQT = SummaryVectorKeyword("ANQT")
 """`ANQT [aquifer1 aquifer2 ...] /` - water each numerical aquifer (`AQUNUM`) has put into the reservoir so far."""
 
@@ -360,6 +370,12 @@ RPRH = SummaryVectorKeyword("RPRH")
 
 RPORV = SummaryVectorKeyword("RPORV")
 """`RPORV [region1 region2 ...] /` - pore volume of each fluid-in-place region at the current pressure (see `ROIP`)."""
+
+RWIPL = SummaryVectorKeyword("RWIPL")
+"""`RWIPL [region1 region2 ...] /` - stock-tank water in place in each region that sits in the water phase (see `ROIP`)."""
+
+RWIPG = SummaryVectorKeyword("RWIPG")
+"""`RWIPG [region1 region2 ...] /` - stock-tank water in place in each region that is vaporized in free gas (see `ROIP`)."""
 
 ROIPL = SummaryVectorKeyword("ROIPL")
 """`ROIPL [region1 region2 ...] /` - stock-tank oil in place in each region that sits in the oil phase (see `ROIP`)."""

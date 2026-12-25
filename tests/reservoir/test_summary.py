@@ -31,6 +31,8 @@ def make_workspace(pressure: Number = 3000.0) -> SimpleNamespace:
         gas_saturation=np.array([0.2, 0.1, 0.3, 0.7]),
         solution_gor=np.array([500.0, 400.0, 300.0, 200.0]),
         gas_solubility_in_water=np.array([20.0, 20.0, 10.0, np.nan]),
+        vaporized_water_gas_ratio=np.full(4, np.nan),
+        water_vapor_volume_ratio=np.zeros(4),
     )
     pvt = types.SimpleNamespace(
         oil_formation_volume_factor=np.array([1.2, 1.25, 1.3, 1.35]),
@@ -38,6 +40,7 @@ def make_workspace(pressure: Number = 3000.0) -> SimpleNamespace:
         gas_formation_volume_factor=np.array([0.005, 0.005, 0.006, 0.006]),
         vaporized_oil_gas_ratio=np.array([1e-4, 2e-4, np.nan, 5e-5]),
         solution_gas_oil_ratio=np.array([500.0, 400.0, 300.0, 200.0]),
+        vaporized_water_gas_ratio=np.full(4, np.nan),
     )
     return types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
 
@@ -110,6 +113,8 @@ def region_workspace() -> SimpleNamespace:
         gas_saturation=np.array([0.2, 0.1, 0.3, 0.4]),
         solution_gor=np.array([500.0, 400.0, 300.0, 200.0]),
         gas_solubility_in_water=np.array([20.0, 20.0, 10.0, 10.0]),
+        vaporized_water_gas_ratio=np.full(4, np.nan),
+        water_vapor_volume_ratio=np.zeros(4),
     )
     pvt = types.SimpleNamespace(
         oil_formation_volume_factor=np.array([1.2, 1.25, 1.3, 1.35]),
@@ -117,6 +122,7 @@ def region_workspace() -> SimpleNamespace:
         gas_formation_volume_factor=np.array([0.005, 0.005, 0.006, 0.006]),
         vaporized_oil_gas_ratio=np.array([1e-4, 2e-4, np.nan, 5e-5]),
         solution_gas_oil_ratio=np.array([500.0, 400.0, 300.0, 200.0]),
+        vaporized_water_gas_ratio=np.full(4, np.nan),
     )
     return types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
 
@@ -326,6 +332,24 @@ class TestRegionInPlaceFromDeck:
             for quantity in getattr(item.action, "quantities", ())
         }
         assert {"RegionOilInPlace:2", "RegionGasInPlace:1"} <= names
+
+    def test_deck_loads_the_water_phase_and_gas_phase_water_vectors(self, tmp_path: Path) -> None:
+        path = tmp_path / "w.DATA"
+        path.write_text(
+            "RUNSPEC\nFIELD\nSUMMARY\nFWIPL\nFWIPG\nRWIPL\n 2 /\nRWIPG\n/\nTSTEP\n 10 /\n"
+        )
+        items = load_summary_schedule(DeckFile(path))
+        names = {
+            type(quantity).__name__ + ":" + str(getattr(quantity, "region", ""))
+            for item in items
+            for quantity in getattr(item.action, "quantities", ())
+        }
+        assert {
+            "FieldWaterInPlaceInWater:",
+            "FieldWaterInPlaceInGas:",
+            "RegionWaterInPlaceInWater:2",
+            "RegionWaterInPlaceInGas:1",
+        } <= names
 
 
 class TestRegionInPlaceAtPressure:
@@ -540,6 +564,8 @@ def make_large_case(n_cells: int = 6000) -> tuple[SimpleNamespace, SimpleNamespa
         gas_saturation=saturations[:, 2],
         solution_gor=generator.uniform(100.0, 900.0, n_cells),
         gas_solubility_in_water=generator.uniform(1.0, 30.0, n_cells),
+        vaporized_water_gas_ratio=np.full(n_cells, np.nan),
+        water_vapor_volume_ratio=np.zeros(n_cells),
     )
     pvt = types.SimpleNamespace(
         oil_formation_volume_factor=generator.uniform(1.1, 1.5, n_cells),
@@ -547,6 +573,7 @@ def make_large_case(n_cells: int = 6000) -> tuple[SimpleNamespace, SimpleNamespa
         gas_formation_volume_factor=generator.uniform(0.003, 0.01, n_cells),
         vaporized_oil_gas_ratio=generator.uniform(0.0, 1e-3, n_cells),
         solution_gas_oil_ratio=state.solution_gor,
+        vaporized_water_gas_ratio=np.full(n_cells, np.nan),
     )
     workspace = types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
     volumes = generator.uniform(500.0, 5000.0, n_cells)
@@ -566,6 +593,8 @@ REGION_VECTORS = [
     (rs.RegionGasInPlaceDissolved, rs.InPlaceQuantity.GAS_IN_LIQUID),
     (rs.RegionGasInPlaceFree, rs.InPlaceQuantity.GAS_FREE),
     (rs.RegionWaterInPlace, rs.InPlaceQuantity.WATER),
+    (rs.RegionWaterInPlaceInWater, rs.InPlaceQuantity.WATER_IN_WATER_PHASE),
+    (rs.RegionWaterInPlaceInGas, rs.InPlaceQuantity.WATER_IN_GAS_PHASE),
 ]
 
 
@@ -716,3 +745,75 @@ class TestBlockPoreVolumeSharesPoreVolumes:
         ]
         assert values == PORE_VOLUMES.tolist()
         assert len(calls) == 1
+
+
+class TestWaterInPlaceOfAGasThatCarriesWater:
+    """
+    Water in place of a gas-water model: the water in the water phase, plus the water the gas
+    carries as vapor. A cell whose gas fills the pore space carries less than it could, and its gas
+    takes the volume of the vapor it holds.
+    """
+
+    SATURATED_RATIO = 2e-5
+    DRY_RATIO = 1e-5
+    VOLUME_RATIO = 0.3
+    GAS_FVF = 0.005
+
+    @pytest.fixture
+    def vapor_workspace(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        state = types.SimpleNamespace(
+            pressure=np.full(4, 3000.0),
+            oil_saturation=np.zeros(4),
+            water_saturation=np.array([0.6, 0.0, 0.5, 0.0]),
+            gas_saturation=np.array([0.4, 1.0, 0.5, 1.0]),
+            solution_gor=np.zeros(4),
+            gas_solubility_in_water=np.zeros(4),
+            vaporized_water_gas_ratio=np.array([np.nan, self.DRY_RATIO, np.nan, 0.0]),
+            water_vapor_volume_ratio=np.full(4, self.VOLUME_RATIO),
+        )
+        pvt = types.SimpleNamespace(
+            oil_formation_volume_factor=np.ones(4),
+            water_formation_volume_factor=np.full(4, 1.02),
+            gas_formation_volume_factor=np.full(4, self.GAS_FVF),
+            vaporized_oil_gas_ratio=np.zeros(4),
+            solution_gas_oil_ratio=np.zeros(4),
+            vaporized_water_gas_ratio=np.full(4, self.SATURATED_RATIO),
+        )
+        workspace = types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        return workspace
+
+    def expected(self) -> tuple[np.ndarray, np.ndarray]:
+        """The water in the water phase and in the gas phase of each cell, by hand."""
+        k, saturated = self.VOLUME_RATIO, self.SATURATED_RATIO
+        ratio = np.array([saturated, self.DRY_RATIO, saturated, 0.0])
+        gas_fvf = self.GAS_FVF * (1.0 + k * ratio) / (1.0 + k * saturated)
+        saturation = np.array([0.4, 1.0, 0.5, 1.0])
+        free_gas = saturation * PORE_VOLUMES / gas_fvf
+        in_water = np.array([0.6, 0.0, 0.5, 0.0]) * PORE_VOLUMES / 1.02
+        return in_water, ratio * free_gas / c.CUBIC_FEET_TO_STB
+
+    def test_the_water_phase_and_the_gas_phase_add_up_to_the_water_in_place(
+        self, vapor_workspace: SimpleNamespace
+    ) -> None:
+        in_water, in_gas = self.expected()
+        model = make_model()
+        assert rs.FWIPL()(model, None) == pytest.approx(in_water.sum())
+        assert rs.FWIPG()(model, None) == pytest.approx(in_gas.sum())
+        assert rs.FWIP()(model, None) == pytest.approx((in_water + in_gas).sum())
+
+    def test_a_region_reports_the_water_of_its_own_cells(
+        self, vapor_workspace: SimpleNamespace
+    ) -> None:
+        in_water, in_gas = self.expected()
+        model = make_model(regions=[1, 1, 2, 2])
+        assert rs.RWIPL(region=2)(model, None) == pytest.approx(in_water[2:].sum())
+        assert rs.RWIPG(region=1)(model, None) == pytest.approx(in_gas[:2].sum())
+
+    def test_a_dry_cell_holds_less_water_than_one_saturated_with_it(
+        self, vapor_workspace: SimpleNamespace
+    ) -> None:
+        _, in_gas = self.expected()
+        saturated = self.SATURATED_RATIO * PORE_VOLUMES[1] / self.GAS_FVF / c.CUBIC_FEET_TO_STB
+        assert 0.0 < in_gas[1] < saturated
+        assert in_gas[3] == 0.0

@@ -35,6 +35,8 @@ FIELD_SUMMARY_VECTORS: dict[str, type[rs.FieldVector]] = {
     "FGIPL": rs.FieldGasInPlaceDissolved,
     "FGIPG": rs.FieldGasInPlaceFree,
     "FWIP": rs.FieldWaterInPlace,
+    "FWIPL": rs.FieldWaterInPlaceInWater,
+    "FWIPG": rs.FieldWaterInPlaceInGas,
 }
 """Deck mnemonic to the `bores.reservoir.summary` class it requests. Field-wide, no object list."""
 
@@ -49,6 +51,8 @@ REGION_SUMMARY_VECTORS: dict[str, type[rs.RegionVector]] = {
     "RGIPL": rs.RegionGasInPlaceDissolved,
     "RGIPG": rs.RegionGasInPlaceFree,
     "RWIP": rs.RegionWaterInPlace,
+    "RWIPL": rs.RegionWaterInPlaceInWater,
+    "RWIPG": rs.RegionWaterInPlaceInGas,
 }
 """Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per `FIPNUM` region."""
 
