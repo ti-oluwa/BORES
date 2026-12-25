@@ -1,6 +1,7 @@
 """Tests for `bores.deck.core`: tokenising, records, headers, arrays and schedule dates."""
 
 import itertools
+import os
 import random
 import typing
 import warnings
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 
 from bores.datastructures import GridDimensions
-from bores.deck import Deck, DeckFile
+from bores.deck import Deck, DeckFile, core
 from bores.deck import keywords as keyword_module
 from bores.deck.core import (
     INCLUDE_SCAN_CHUNK,
@@ -139,6 +140,117 @@ def reference(
 
 def clock(body: str, **kwargs: bool) -> list[Number]:
     return DeckFile("METRIC\n" + body, **kwargs).report_times
+
+
+class TestIncludeRoot:
+    """`include_root` confines what `INCLUDE` may read, and none leaves it as open as it was."""
+
+    @pytest.fixture
+    def project(self, tmp_path: Path) -> Path:
+        (tmp_path / "outside.inc").write_text("PORO\n 3*0.9 /\n")
+        (tmp_path / "root").mkdir()
+        (tmp_path / "root" / "poro.inc").write_text("PORO\n 3*0.2 /\n")
+        return tmp_path
+
+    @staticmethod
+    def write_deck(project: Path, *, include: str) -> Path:
+        main = project / "root" / "main.DATA"
+        main.write_text(f"METRIC\nSPECGRID\n 3 1 1 1 F /\nINCLUDE\n '{include}' /\n")
+        return main
+
+    def test_an_include_inside_the_root_is_read(self, project: Path) -> None:
+        main = self.write_deck(project, include="poro.inc")
+        deck = DeckFile(main, include_root=project / "root")
+        assert deck.get("PORO").tolist() == [0.2, 0.2, 0.2]
+
+    @pytest.mark.parametrize("kind", ["parent", "absolute", "symlink", "nested"])
+    def test_an_include_that_leaves_the_root_is_refused_without_its_contents(
+        self, project: Path, kind: str
+    ) -> None:
+        outside = project / "outside.inc"
+        if kind == "parent":
+            main = self.write_deck(project, include="../outside.inc")
+        elif kind == "absolute":
+            main = self.write_deck(project, include=str(outside))
+        elif kind == "symlink":
+            try:
+                (project / "root" / "link.inc").symlink_to(outside)
+            except OSError:
+                pytest.skip("symbolic links are not available")
+            main = self.write_deck(project, include="link.inc")
+        else:
+            (project / "root" / "nested.inc").write_text(f"INCLUDE\n '{outside}' /\n")
+            main = self.write_deck(project, include="nested.inc")
+        with pytest.raises(DeckParseError, match="include_root") as error:
+            DeckFile(main, include_root=project / "root")
+        assert "0.9" not in str(error.value)
+
+    def test_a_missing_file_outside_the_root_does_not_say_whether_it_exists(
+        self, project: Path
+    ) -> None:
+        main = self.write_deck(project, include="../nothing.inc")
+        with pytest.raises(DeckParseError, match="include_root"):
+            DeckFile(main, include_root=project / "root")
+
+    def test_without_a_root_any_file_is_followed(self, project: Path) -> None:
+        main = self.write_deck(project, include="../outside.inc")
+        assert DeckFile(main).get("PORO").tolist() == [0.9, 0.9, 0.9]
+
+    def test_the_deck_itself_need_not_be_below_the_root(self, project: Path) -> None:
+        main = self.write_deck(project, include="poro.inc")
+        elsewhere = project / "elsewhere"
+        elsewhere.mkdir()
+        deck = DeckFile(main, include_root=project / "root")
+        assert deck.path == main
+        assert DeckFile(main, include_root=elsewhere.parent / "root").path == main
+
+
+class TestIncludeLimits:
+    """Includes that multiply, or that are not files, do not exhaust the machine."""
+
+    def test_directives_over_the_count_are_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "a.inc").write_text("-- nothing\n")
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\n" + "INCLUDE\n 'a.inc' /\n" * 5)
+        monkeypatch.setattr(core, "MAXIMUM_INCLUDE_COUNT", 4)
+        with pytest.raises(DeckParseError, match="MAXIMUM_INCLUDE_COUNT"):
+            DeckFile(main)
+
+    def test_includes_that_double_at_each_level_end_at_the_limit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for level in range(20):
+            (tmp_path / f"{level}.inc").write_text(f"INCLUDE\n '{level + 1}.inc' /\n" * 2)
+        (tmp_path / "20.inc").write_text("-- end\n")
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\nINCLUDE\n '0.inc' /\n")
+        with pytest.raises(DeckParseError, match="MAXIMUM_INCLUDE_COUNT"):
+            DeckFile(main)
+
+    def test_a_deck_that_expands_over_the_size_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "a.inc").write_text("-- " + "x" * 200 + "\n")
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\n" + "INCLUDE\n 'a.inc' /\n" * 5)
+        monkeypatch.setattr(core, "MAXIMUM_DECK_BYTES", 600)
+        with pytest.raises(DeckParseError, match="MAXIMUM_DECK_BYTES"):
+            DeckFile(main)
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+    def test_a_pipe_as_the_deck_is_refused_and_not_waited_for(self, tmp_path: Path) -> None:
+        path = tmp_path / "deck.DATA"
+        os.mkfifo(path)
+        with pytest.raises(DeckParseError, match="not a regular file"):
+            DeckFile(path)
+
+    def test_a_grid_declared_over_the_cell_limit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with pytest.raises(DeckParseError, match="MAXIMUM_GRID_CELLS"):
+            DeckFile.from_text("METRIC\nSPECGRID\n 100000 100000 100000 1 F /\n")
 
 
 class TestRecordBodies:

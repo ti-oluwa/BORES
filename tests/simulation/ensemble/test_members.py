@@ -9,6 +9,7 @@ import pytest
 
 import bores.simulation.ensemble.members as members_module
 from bores.deck import DeckFile
+from bores.deck.core import DeckParseError
 from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import ValidationError
 from bores.simulation.case.base import SimulationCase
@@ -51,6 +52,21 @@ class TestDeckMember:
         assert (copy.encoding, copy.unit_system) == ("utf-8", UnitSystem.FIELD)
         assert (copy.temperature, copy.changes) == (200.0, {"title": "changed"})
 
+    def test_the_include_root_survives_a_pickle(self, tmp_path: Path) -> None:
+        member = DeckMember(deck=SPE1_DECK, include_root=tmp_path)
+        assert pickle.loads(pickle.dumps(member)).include_root == tmp_path
+        parsed = DeckMember(deck=DeckFile(SPE1_DECK, encoding="utf-8", include_root=tmp_path))
+        assert pickle.loads(pickle.dumps(parsed)).include_root == tmp_path
+
+    def test_a_member_builds_its_deck_with_its_include_root(self, tmp_path: Path) -> None:
+        (tmp_path / "deck").mkdir()
+        (tmp_path / "outside.inc").write_text("-- nothing\n")
+        deck = tmp_path / "deck" / "main.DATA"
+        deck.write_text("METRIC\nINCLUDE\n '../outside.inc' /\n")
+        member = DeckMember(deck=deck, include_root=tmp_path / "deck")
+        with pytest.raises(DeckParseError, match="include_root"):
+            member.build()
+
     def test_a_parsed_deck_that_could_not_be_read_again_is_not_pickled(self) -> None:
         text = DeckFile(SPE1_DECK.read_text(), unit_system=UnitSystem.FIELD)
         with pytest.raises(ValidationError, match="parsed from text"):
@@ -63,8 +79,8 @@ class TestDeckMember:
     def test_settings_of_the_parser_are_refused_for_a_parsed_deck(
         self, deck_file: DeckFile
     ) -> None:
-        with pytest.raises(ValidationError, match="encoding, strict"):
-            DeckMember(deck=deck_file, encoding="utf-8", strict=True)
+        with pytest.raises(ValidationError, match="encoding, strict, include_root"):
+            DeckMember(deck=deck_file, encoding="utf-8", strict=True, include_root="x")
 
 
 @pytest.mark.integration

@@ -97,13 +97,28 @@ class TestDescribeSource:
             (functools.partial(build, days=1.0), functools.partial(build, days=2.0)),
             (DeckMember(deck="METRIC\n/\n"), DeckMember(deck="FIELD\n/\n")),
             (DeckMember(deck="a.DATA"), DeckMember(deck="a.DATA", strict=True)),
+            (DeckMember(deck="a.DATA"), DeckMember(deck="a.DATA", include_root="/data")),
         ],
-        ids=["function", "partial", "deck text", "deck setting"],
+        ids=["function", "partial", "deck text", "deck setting", "include root"],
     )
     def test_another_source_has_another_text(self, source: typing.Any, other: typing.Any) -> None:
         text = self.describe(source)
         assert text == self.describe(source) != self.describe(other)
         assert not is_opaque(text)
+
+    def test_a_member_without_an_include_root_is_described_as_it_was_before_there_was_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        described: list[typing.Any] = []
+        real_compute = Digester.compute
+
+        def compute(self: Digester, value: typing.Any) -> tuple[str, bool]:
+            described.append(value)
+            return real_compute(self, value)
+
+        monkeypatch.setattr(Digester, "compute", compute)
+        self.describe(DeckMember(deck="a.DATA", strict=True))
+        assert described == [{"strict": True}]
 
     @pytest.mark.parametrize(
         "source",

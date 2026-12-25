@@ -1,10 +1,13 @@
 """Tests for `bores.grids.io.meshio`."""
 
 import warnings
+from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 import pytest
 
+from bores.errors import GridExportError, GridImportError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
@@ -105,3 +108,57 @@ class TestMeshioVtk:
 
         with pytest.warns(UserWarning, match="bounding box"):
             mesh_io.dump_mesh(voronoi_grid(), file_format="vtk")
+
+
+class TestFilesThatNameOtherFiles:
+    """Formats that read other files for the mesh are read only when the caller says so."""
+
+    @pytest.fixture
+    def mesh_io(self) -> ModuleType:
+        pytest.importorskip("meshio")
+        from bores.grids.io import meshio
+
+        return meshio
+
+    @pytest.fixture
+    def secret(self, tmp_path: Path) -> Path:
+        path = tmp_path / "secret.inp"
+        path.write_text("*NODE\n1, 0.0, 0.0, 0.0\n")
+        return path
+
+    def test_an_abaqus_file_that_includes_another_is_refused_by_default(
+        self, mesh_io: ModuleType, tmp_path: Path, secret: Path
+    ) -> None:
+        mesh = tmp_path / "mesh.inp"
+        mesh.write_text(f"*INCLUDE, INPUT={secret}\n")
+        with pytest.raises(GridImportError, match="allow_external_files"):
+            mesh_io.load_mesh(mesh)
+
+    @pytest.mark.parametrize("name", ["mesh.xdmf", "mesh.med", "mesh.h5m"])
+    def test_a_format_that_opens_other_files_is_refused_by_default(
+        self, mesh_io: ModuleType, tmp_path: Path, name: str
+    ) -> None:
+        mesh = tmp_path / name
+        mesh.write_bytes(b"not read")
+        with pytest.raises(GridImportError, match="allow_external_files"):
+            mesh_io.load_mesh(mesh)
+        with pytest.raises(GridImportError, match="allow_external_files"):
+            mesh_io.load_mesh(b"not read", file_format=name.rpartition(".")[2])
+
+    def test_the_caller_can_allow_them(
+        self, mesh_io: ModuleType, tmp_path: Path, secret: Path
+    ) -> None:
+        mesh = tmp_path / "mesh.inp"
+        mesh.write_text(f"*INCLUDE, INPUT={secret}\n")
+        with pytest.raises(GridImportError) as error:
+            mesh_io.load_mesh(mesh, allow_external_files=True)
+        assert "allow_external_files" not in str(error.value)
+
+    @pytest.mark.parametrize("file_format", ["../x", "vtu/../../x", "", "no-such-format", "VTU\n"])
+    def test_a_format_that_is_not_one_of_meshios_is_refused(
+        self, mesh_io: ModuleType, file_format: str
+    ) -> None:
+        with pytest.raises(GridImportError, match="format"):
+            mesh_io.load_mesh(b"x", file_format=file_format)
+        with pytest.raises(GridExportError, match="format"):
+            mesh_io.dump_mesh(None, file_format=file_format)  # type: ignore[call-overload]
