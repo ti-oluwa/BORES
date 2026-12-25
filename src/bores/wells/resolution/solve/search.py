@@ -479,16 +479,20 @@ def search_rate_near(
         gap = value - target
         if abs(gap) <= band:
             return True, trial, result
+
         if attempt == WARM_RATE_TRIALS - 1:
             break
+
         if math.isfinite(previous_gap) and gap != previous_gap:
             following = trial - gap * (trial - previous_trial) / (gap - previous_gap)
         else:
             # A rate rises with the pressure of an injector and falls with that of a producer
             step = 0.01 * max(abs(trial), 1.0)
             following = trial + step if (gap < 0.0) == is_injector else trial - step
+
         if not (low < following < high):
             return False, trial, result
+
         previous_trial = trial
         previous_gap = gap
         trial = following
@@ -617,6 +621,7 @@ def narrow_bracket(
         low_gap = 0.5 * bracket.low_gap if bracket.last_side == 1 else bracket.low_gap
         high_gap = gap
         last_side = 1
+
     if interpolated and (high - low) > 0.5 * width:
         slow_steps = bracket.slow_steps + 1
     else:
@@ -808,6 +813,7 @@ def bisect_uniform(
         if is_finishing:
             # The nearest trial's own rates, so that it settles as it did
             restore_connection_rates(workspace=workspace, saved=saved)
+
         result = solve_uniform(
             reference_pressure=trial,
             workspace=workspace,
@@ -821,6 +827,7 @@ def bisect_uniform(
         )
         if is_finishing:
             break
+
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
