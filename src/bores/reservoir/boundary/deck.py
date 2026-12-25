@@ -160,8 +160,10 @@ def resolve_aquancon_connections(
     `connection_multiplier`. A face attached by more than one record of the same aquifer
     adds the coefficients up.
 
-    Only faces on the edge of the active grid can be connected, which is what
-    `connect_adjoining_active_cell = NO` (the default) asks for. A record that sets it to
+    Only faces on the edge of the grid itself can be connected, which is what
+    `connect_adjoining_active_cell = NO` (the default) asks for. A face between an active and
+    an inactive cell is not on the edge of the grid, so it is left out with a warning and the
+    aquifer's influx goes to the faces that are. A record that sets it to
     `YES` and has cells in its box whose face adjoins another active cell is an error,
     since connecting those faces is not supported. A cell that `claimed_cells` says another
     aquifer already holds is also an error, whichever of its faces is connected.

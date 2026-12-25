@@ -524,6 +524,21 @@ class CarterTracyAquifer(BoundaryCondition):
     **Carter-Tracy recurrence** (Carter & Tracy, 1960, Eq. 3) - see
     `compute_incremental_influx`.
 
+    **Validity.** The recurrence is an approximation of the superposition it replaces, and it
+    is only good for a boundary pressure that changes slowly. Measured against the exact
+    superposition with dimensionless influence functions:
+
+    - A constant pressure drop is within 2% for an infinite aquifer and 0.2% for a bounded one,
+      with 30 steps or more over the run.
+    - A steadily growing drop in an infinite aquifer is about 7% low however small the steps.
+    - A drop followed by full recovery is about 17% high (infinite) or 7% low (bounded).
+    - One step for the whole time is 14% to 100% off, so the first step after the start
+      should be small.
+
+    This is a property of the method and not of the code. Whether a run is inside these limits
+    depends on its step sizes and pressure history, which are not known when the aquifer is
+    built, so no warning is raised here.
+
     **Dimensionless time** (FIELD units, Carter & Tracy 1960, Eq. 1):
 
         tD = 6.328e-3 * k * t / (φ * μ_w * ct * r_w²)
