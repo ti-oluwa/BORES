@@ -168,6 +168,11 @@ class TestReadRegularFile:
         path.write_bytes(b"abcd")
         assert read_regular_file(path, maximum_bytes=4) == b"abcd"
 
+    def test_a_limit_far_above_the_file_allocates_only_the_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "data"
+        path.write_bytes(b"abcd")
+        assert read_regular_file(path, maximum_bytes=2**46) == b"abcd"
+
     def test_a_file_over_the_limit_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "data"
         path.write_bytes(b"abcde")

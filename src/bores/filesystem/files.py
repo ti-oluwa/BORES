@@ -70,7 +70,8 @@ def read_regular_file(path: Path, *, maximum_bytes: Integer) -> bytes:
     """
     Reads a file that has to be a regular file of a limited size. The type and the size are those
     of the file that is opened, so a name that is swapped for a link or a pipe between a check and
-    the read is not read: a pipe is never waited for, and a device is never read.
+    the read is not read: a pipe is never waited for, and a device is never read. Only as many
+    bytes as the file has are asked for, so a large limit allocates nothing.
 
     :param path: The file.
     :param maximum_bytes: The most bytes the file may hold.
@@ -91,7 +92,9 @@ def read_regular_file(path: Path, *, maximum_bytes: Integer) -> bytes:
                 f"{maximum_bytes:,}."
             )
         with open(descriptor, "rb", closefd=False) as file:
-            data = file.read(maximum_bytes + 1)
+            # Only as many bytes as the file has, and one more to see that it did not grow past
+            # the limit meanwhile, so that a large limit allocates nothing
+            data = file.read(min(maximum_bytes, status.st_size) + 1)
     finally:
         os.close(descriptor)
 

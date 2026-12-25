@@ -1,15 +1,13 @@
 """Shared implementation of the stores that keep every entry in one text file."""
 
 import logging
-import os
-import stat
 import typing
 from abc import abstractmethod
 from os import PathLike
 from pathlib import Path
 
-from bores.errors import StorageError, UnsafeDataError
-from bores.filesystem.files import retry_while_open
+from bores.errors import StorageError
+from bores.filesystem.files import read_regular_file, retry_while_open
 from bores.serde.base import SerializableT
 from bores.serde.limits import get_entry_limit
 from bores.serde.stores.base import (
@@ -23,7 +21,7 @@ from bores.serde.stores.base import (
     validate_path,
 )
 from bores.serde.stores.utils import from_storable, to_storable
-from bores.types import Integer, Number
+from bores.types import Number
 
 __all__ = ["ListFileStore"]
 
@@ -31,41 +29,6 @@ logger = logging.getLogger(__name__)
 
 EntryRecord = dict[str, typing.Any]
 """One persisted entry: `_index`, `_group_name`, `_meta` and the dumped `data`."""
-
-
-def _read_regular_file(path: Path, *, maximum_bytes: Integer) -> bytes:
-    """
-    Reads a regular file of a limited size. Only as many bytes as the file has are asked for, so a
-    large limit allocates nothing.
-
-    :param path: The file.
-    :param maximum_bytes: The most bytes the file may hold.
-    :returns: The content.
-    :raises UnsafeDataError: If the file is not a regular file or has more than `maximum_bytes`.
-    :raises OSError: If the file cannot be opened or read.
-    """
-    descriptor = os.open(
-        path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    )
-    try:
-        status = os.fstat(descriptor)
-        if not stat.S_ISREG(status.st_mode):
-            raise UnsafeDataError(f"Cannot read {str(path)!r}: it is not a regular file.")
-        if status.st_size > maximum_bytes:
-            raise UnsafeDataError(
-                f"Cannot read {str(path)!r}: it has {status.st_size:,} bytes, over the limit of "
-                f"{maximum_bytes:,}."
-            )
-        with open(descriptor, "rb", closefd=False) as file:
-            # One more than it had, to see that it did not grow past the limit meanwhile
-            data = file.read(min(maximum_bytes, status.st_size) + 1)
-    finally:
-        os.close(descriptor)
-    if len(data) > maximum_bytes:
-        raise UnsafeDataError(
-            f"Cannot read {str(path)!r}: it is over the limit of {maximum_bytes:,} bytes."
-        )
-    return data
 
 
 def _entry_meta(record: EntryRecord) -> EntryMeta:
@@ -126,7 +89,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         :raises UnsafeDataError: If the file is not a regular file or is over the limit.
         """
         limit = get_entry_limit()
-        return retry_while_open(lambda: _read_regular_file(self.filepath, maximum_bytes=limit))
+        return retry_while_open(lambda: read_regular_file(self.filepath, maximum_bytes=limit))
 
     @abstractmethod
     def _read_items(self) -> list[EntryRecord]:
