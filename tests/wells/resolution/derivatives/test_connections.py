@@ -158,7 +158,7 @@ class TestWellDerivatives:
             tubing=homogeneous_wellbore(tubing_inner_diameter=0.25),
             surface_sample=sample,
         )
-        well.resolve(*NORMAL, bhp=bhp, derivatives=True)
+        well.resolve(*NORMAL, bhp=bhp, derivatives=True, freeze_heads=True)
         derivatives = get_well_derivatives(
             compiled_system=well.system, workspace=well.workspace, well_row=0
         )
@@ -219,11 +219,13 @@ class TestWellDerivatives:
         assert not derivatives.dq_dx.any()
         assert not derivatives.dqs_dbhp.any()
 
-    def test_injector_crossflow_reports_the_formation_fluid_it_produces(self) -> None:
+    def test_injector_crossflow_takes_back_the_phase_it_injects_and_no_other(self) -> None:
         well = Well(kind="injector", bhp=3000.0)
         well.resolve(*CROSSFLOW)
         workspace = well.workspace
-        assert workspace.connection_oil_rates[2] < 0.0
+        assert workspace.connection_water_rates[2] < 0.0
+        assert not workspace.connection_oil_rates.any()
+        assert not workspace.connection_gas_rates.any()
         np.testing.assert_allclose(workspace.oil_rates[0], workspace.connection_oil_rates.sum())
         np.testing.assert_allclose(workspace.gas_rates[0], workspace.connection_gas_rates.sum())
         _, surface = well.get_rates(CROSSFLOW)
