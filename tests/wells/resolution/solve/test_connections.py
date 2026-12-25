@@ -42,7 +42,7 @@ def make_workspace() -> types.SimpleNamespace:
     )
 
 
-def search(
+def run_search(
     monkeypatch: pytest.MonkeyPatch,
     *,
     rate_at: typing.Callable[[Number], Number],
@@ -100,7 +100,7 @@ class TestRateSearch:
         slope: Number,
         expected: Number,
     ) -> None:
-        result, _ = search(
+        result, _ = run_search(
             monkeypatch,
             rate_at=lambda pressure: slope * (pressure - intercept),
             target=25_000.0,
@@ -115,7 +115,7 @@ class TestRateSearch:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # An injector whose rate goes from backflow to far above the target at one pressure.
-        result, _ = search(
+        result, _ = run_search(
             monkeypatch,
             rate_at=lambda pressure: -4.8e5 if pressure < 2500.0 else 9.3e6,
             target=1.28e6,
@@ -172,7 +172,7 @@ class TestRateSearch:
     def test_a_search_stops_once_its_bracket_has_closed_on_a_jump(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _, solved = search(
+        _, solved = run_search(
             monkeypatch,
             rate_at=lambda pressure: -4.8e5 if pressure < 2500.0 else 9.3e6,
             target=1.28e6,
@@ -185,7 +185,7 @@ class TestRateSearch:
     def test_a_producer_whose_rate_jumps_ends_on_the_side_that_flows_the_right_way(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        result, _ = search(
+        result, _ = run_search(
             monkeypatch,
             rate_at=lambda pressure: 9.3e6 if pressure < 2500.0 else -4.8e5,
             target=1.28e6,
@@ -200,7 +200,7 @@ class TestRateSearch:
     def test_a_target_beyond_the_rate_at_the_bracket_ends_on_the_nearest_bound(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        result, _ = search(
+        result, _ = run_search(
             monkeypatch,
             rate_at=lambda pressure: 100.0 * (6000.0 - pressure),
             target=1e9,
@@ -215,7 +215,7 @@ class TestRateSearch:
     def test_the_answer_is_solved_again_when_it_was_not_the_last_trial(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        result, solved = search(
+        result, solved = run_search(
             monkeypatch,
             rate_at=lambda pressure: -4.8e5 if pressure < 2500.0 else 9.3e6,
             target=1.28e6,
