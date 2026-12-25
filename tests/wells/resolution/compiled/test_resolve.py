@@ -30,22 +30,22 @@ from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import FIRST_FAILURE_CODE
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
-from tests.wells.golden import record_golden
 from tests.wells.factories import (
     CORRELATIONS,
     FIELDS,
     SURFACE,
     Well,
+    get_workspace_fields,
     make_connection_fluids,
     make_crossflow_fluids,
     make_mixed_wells,
     make_vfp_table,
     make_vfp_tables,
-    get_workspace_fields,
     reference_workspace,
     resolve_well_workspace,
     resolve_wells_by_reference,
 )
+from tests.wells.golden import record_golden
 
 
 def precision(request: pytest.FixtureRequest) -> Iterator[type[np.floating]]:

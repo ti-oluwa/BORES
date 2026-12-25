@@ -60,12 +60,11 @@ __all__ = [
     "get_gravitational_acceleration",
     "get_hydrostatic_divisor",
     "get_unit_system_constant",
+    "has_two_phase_surface_properties",
     "make_single_bore_tree",
     "plan_connection_walk",
     "plan_tree_walk",
     "pool_liquid_phase",
-    "require_static_column_density",
-    "require_two_phase_surface_properties",
     "smooth_step",
 ]
 
@@ -190,13 +189,12 @@ def compute_mixture_density(rates: PhaseValues, densities: PhaseValues) -> Numbe
 
     :param rates: Rate of each phase.
     :param densities: Density of each phase, at the same condition as `rates`.
-    :returns: Mixture density.
-    :raises ValueError: If `rates` sums to zero. Use
-        `compute_static_hydrostatic_drop` for a well with no flow.
+    :returns: Mixture density, `NaN` if `rates` sums to zero (a well with no flow has the density
+        of `compute_static_mixture_density`).
     """
     total_rate = rates.oil + rates.water + rates.gas
     if total_rate == 0:
-        raise ValueError("`rates` sums to zero; use the static no-flow case instead")
+        return math.nan
     return (
         rates.oil * densities.oil + rates.water * densities.water + rates.gas * densities.gas
     ) / total_rate
@@ -209,13 +207,11 @@ def compute_mixture_viscosity(rates: PhaseValues, viscosities: PhaseValues) -> N
 
     :param rates: Rate of each phase.
     :param viscosities: Viscosity of each phase, at the same condition as `rates`.
-    :returns: Mixture viscosity.
-    :raises ValueError: If `rates` sums to zero. Use
-        `compute_static_hydrostatic_drop` for a well with no flow.
+    :returns: Mixture viscosity, `NaN` if `rates` sums to zero.
     """
     total_rate = rates.oil + rates.water + rates.gas
     if total_rate == 0:
-        raise ValueError("`rates` sums to zero; use the static no-flow case instead")
+        return math.nan
     return (
         rates.oil * viscosities.oil + rates.water * viscosities.water + rates.gas * viscosities.gas
     ) / total_rate
@@ -240,11 +236,10 @@ def compute_superficial_velocity(
         wellbore correlation's hydrostatic term already uses, in every
         unit system (FIELD: ft/s; METRIC/SI: m/s; LAB: cm/s).
     :returns: Superficial velocity, per second, in the model's own
-        unit system's length unit.
-    :raises ValueError: If `tubing_inner_diameter` isn't positive.
+        unit system's length unit. `NaN` if `tubing_inner_diameter` isn't positive.
     """
     if tubing_inner_diameter <= 0.0:
-        raise ValueError("`tubing_inner_diameter` must be positive")
+        return math.nan
     cross_sectional_area = math.pi * (tubing_inner_diameter / 2.0) ** 2
     return (rate * rate_time_factor) / cross_sectional_area
 
@@ -296,8 +291,8 @@ def compute_surface_mixture_density(
     :param density: Mixture density at surface conditions, or `NaN` if not given.
     :param densities: Density of each phase at surface conditions, `NaN` if not given.
     :param rates: Rate of each phase, at surface conditions.
-    :returns: Mixture density at surface conditions.
-    :raises ValueError: If neither a mixture density nor all three phase densities were given.
+    :returns: Mixture density at surface conditions. `NaN` if neither a mixture density nor all
+        three phase densities were given.
     """
     if not math.isnan(density):
         return density
@@ -306,7 +301,7 @@ def compute_surface_mixture_density(
     water = _value_of_absent_phase(densities.water, rates.water)
     gas = _value_of_absent_phase(densities.gas, rates.gas)
     if math.isnan(oil) or math.isnan(water) or math.isnan(gas):
-        raise ValueError("Surface mixture density computation needs `density` or `densities`")
+        return math.nan
     return compute_mixture_density(
         rates=rates, densities=PhaseValues(oil=oil, water=water, gas=gas)
     )
@@ -323,8 +318,8 @@ def compute_surface_mixture_viscosity(
     :param viscosity: Mixture viscosity at surface conditions, or `NaN` if not given.
     :param viscosities: Viscosity of each phase at surface conditions, `NaN` if not given.
     :param rates: Rate of each phase, at surface conditions.
-    :returns: Mixture viscosity at surface conditions.
-    :raises ValueError: If neither a mixture viscosity nor all three phase viscosities were given.
+    :returns: Mixture viscosity at surface conditions. `NaN` if neither a mixture viscosity nor
+        all three phase viscosities were given.
     """
     if not math.isnan(viscosity):
         return viscosity
@@ -332,55 +327,35 @@ def compute_surface_mixture_viscosity(
     water = _value_of_absent_phase(viscosities.water, rates.water)
     gas = _value_of_absent_phase(viscosities.gas, rates.gas)
     if math.isnan(oil) or math.isnan(water) or math.isnan(gas):
-        raise ValueError(
-            "Surface mixture viscosity computation needs `viscosity` or `viscosities`"
-        )
+        return math.nan
     return compute_mixture_viscosity(
         rates=rates, viscosities=PhaseValues(oil=oil, water=water, gas=gas)
     )
 
 
 @numba.njit(cache=True, error_model="numpy")
-def require_two_phase_surface_properties(
+def has_two_phase_surface_properties(
     densities: PhaseValues,
     viscosities: PhaseValues,
     gas_liquid_surface_tension: Number,
-) -> None:
+) -> Boolean:
     """
-    Checks that the surface properties a two-phase slip correlation needs were given.
+    Tells whether the surface properties a two-phase slip correlation needs were given.
 
     :param densities: Density of each phase at surface conditions.
     :param viscosities: Viscosity of each phase at surface conditions.
     :param gas_liquid_surface_tension: Surface tension between the gas and liquid phases.
-    :raises ValueError: If any of them is `NaN`.
+    :returns: `False` if any of them is `NaN`.
     """
-    if math.isnan(densities.oil) or math.isnan(densities.water) or math.isnan(densities.gas):
-        raise ValueError("`densities` is required for a two-phase wellbore model.")
-    if math.isnan(viscosities.oil) or math.isnan(viscosities.water) or math.isnan(viscosities.gas):
-        raise ValueError("`viscosities` is required for a two-phase wellbore model.")
-    if math.isnan(gas_liquid_surface_tension):
-        raise ValueError(
-            "`gas_liquid_surface_tension` is required for a two-phase wellbore model."
-        )
-
-
-@numba.njit(cache=True, error_model="numpy")
-def require_static_column_density(density: Number) -> Number:
-    """
-    Gets the density of the fluid column in a well with no flow.
-
-    With no flow there are no rates to weight the phases by, so the column's density has to be
-    given directly.
-
-    :param density: Mixture density at surface conditions, `NaN` if not given.
-    :returns: The same density.
-    :raises ValueError: If no density was given.
-    """
-    if math.isnan(density):
-        raise ValueError(
-            "A well with no flow needs `density` to give the density of the fluid column."
-        )
-    return density
+    return not (
+        math.isnan(densities.oil)
+        or math.isnan(densities.water)
+        or math.isnan(densities.gas)
+        or math.isnan(viscosities.oil)
+        or math.isnan(viscosities.water)
+        or math.isnan(viscosities.gas)
+        or math.isnan(gas_liquid_surface_tension)
+    )
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -443,11 +418,10 @@ def compute_friction_factor(
         treated as fully turbulent. Only used by the simplified correlation.
     :param friction_max_iterations: Maximum iterations. Only used by Colebrook.
     :param friction_tolerance: Convergence tolerance. Only used by Colebrook.
-    :returns: Darcy friction factor.
-    :raises ValueError: If `reynolds_number` isn't positive.
+    :returns: Darcy friction factor. `NaN` if `reynolds_number` isn't positive.
     """
     if reynolds_number <= 0.0:
-        raise ValueError("`reynolds_number` must be positive")
+        return math.nan
 
     if method == 0:
         if reynolds_number <= laminar_reynolds_limit:
@@ -1610,12 +1584,11 @@ def compute_static_mixture_density(saturations: PhaseValues, densities: PhaseVal
 
     :param saturations: Saturation of each phase.
     :param densities: Density of each phase.
-    :returns: Saturation-weighted mixture density.
-    :raises ValueError: If `saturations` sums to zero.
+    :returns: Saturation-weighted mixture density. `NaN` if `saturations` sums to zero.
     """
     total_saturation = saturations.oil + saturations.water + saturations.gas
     if total_saturation == 0:
-        raise ValueError("`saturations` sums to zero; cannot derive a static density")
+        return math.nan
     return (
         saturations.oil * densities.oil
         + saturations.water * densities.water

@@ -54,7 +54,9 @@ def record_golden(*, source: str, fields: typing.Mapping[str, typing.Any]) -> No
     :raises RuntimeError: If the generator did not start the session.
     """
     if RECORDED is None:
-        raise RuntimeError("Golden values are written only by tests/wells/resolution/data/generate.py")
+        raise RuntimeError(
+            "Golden values are written only by tests/wells/resolution/data/generate.py"
+        )
     test = get_current_test()
     number = _next_number(test=test, source=source)
     values = RECORDED.setdefault(source, {})
@@ -79,7 +81,9 @@ def load_golden(*, source: str) -> dict[str, FloatArray]:
     number = _next_number(test=test, source=source)
     prefix = f"{test}{KEY_SEPARATOR}{number}{KEY_SEPARATOR}"
     fields = {
-        key[len(prefix) :]: value for key, value in _loaded[source].items() if key.startswith(prefix)
+        key[len(prefix) :]: value
+        for key, value in _loaded[source].items()
+        if key.startswith(prefix)
     }
     if not fields:
         raise KeyError(f"No golden value in '{source}.npz' for request {number} of '{test}'")

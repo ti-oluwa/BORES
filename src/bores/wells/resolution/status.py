@@ -76,9 +76,6 @@ INVALID_TUBING_DIAMETER = 36
 NO_SATURATION = 37
 """The saturations at a connection sum to zero, so there is no fluid to weigh."""
 
-VISCOSITY_OVERFLOW = 38
-"""The viscosity mixture of a correlation overflowed."""
-
 UNKNOWN_CORRELATION = 39
 """The well has a wellbore model whose correlation is not one this build knows."""
 
@@ -281,12 +278,6 @@ FAILURES: typing.Mapping[int, Failure] = {
         name="NO_SATURATION",
         exception=ValidationError,
         template="`saturations` sums to zero; cannot derive a static density",
-        retries=False,
-    ),
-    VISCOSITY_OVERFLOW: Failure(
-        name="VISCOSITY_OVERFLOW",
-        exception=WellConvergenceError,
-        template="The viscosity mixture of the wellbore model overflowed.",
         retries=False,
     ),
     UNKNOWN_CORRELATION: Failure(

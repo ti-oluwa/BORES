@@ -2,6 +2,7 @@
 Tags, control mode tables and phase helpers the compiled passes share.
 """
 
+import math
 import typing
 
 import numba
@@ -13,10 +14,12 @@ from bores.types import (
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
 )
 from bores.wells.compile import (
     STOPPED_WELL_TAG,
+    UNSET_INT,
     InjectorControlModeTag,
     LimitKind,
     ProducerControlModeTag,
@@ -129,6 +132,21 @@ LIMIT_THP = int(LimitKind.THP)
 LIMIT_ECONOMIC = int(LimitKind.ECONOMIC)
 RESERVOIR_QUANTITY = 4
 
+QUANTITY_NONE = 0
+"""A well that is shut, shut in or held to nothing."""
+
+QUANTITY_BHP = 1
+"""A well held to its bottom-hole pressure."""
+
+QUANTITY_THP = 2
+"""A well held to its tubing head pressure."""
+
+QUANTITY_RESERVOIR_RATE = 3
+"""A well held to a rate at reservoir conditions."""
+
+QUANTITY_SURFACE_RATE = 4
+"""A well held to a rate at surface conditions."""
+
 
 @numba.njit(cache=True, error_model="numpy")
 def get_quantity_phases(quantity: Integer) -> tuple[bool, bool, bool]:
@@ -188,3 +206,137 @@ def is_well_stopped(
     if open_status == STOPPED_WELL:
         return True
     return (not is_injector) and is_producer_rate_mode(mode) and target_rate == 0.0
+
+
+@numba.njit(cache=True, error_model="numpy")
+def get_weight(flag: Boolean) -> Number:
+    """
+    :param flag: Whether a phase counts.
+    :returns: One if it does, zero if not.
+    """
+    return 1.0 if flag else 0.0
+
+
+@numba.njit(cache=True, error_model="numpy")
+def get_mode_quantity(
+    mode: Integer,
+    is_injector: Boolean,
+    injected_phase: Integer,
+    surface_rate_weights: NumberArray[OneDimension],
+) -> tuple[Integer, Number, Number, Number]:
+    """
+    Finds the quantity a control mode holds a well to.
+
+    :param mode: The control mode tag, of an injector or of a producer.
+    :param is_injector: Whether the well is an injector.
+    :param injected_phase: The phase an injector injects.
+    :param surface_rate_weights: What a unit of each phase's surface rate counts toward a rate.
+    :returns: The `QUANTITY_*` the mode holds the well to, and the weights of the oil, water and
+        gas rate in it.
+    """
+    if is_injector:
+        injected_oil, injected_water, injected_gas = get_injected_phases(phase=injected_phase)
+        oil, water, gas = (
+            get_weight(flag=injected_oil),
+            get_weight(flag=injected_water),
+            get_weight(flag=injected_gas),
+        )
+        if mode == INJECTOR_BHP:
+            return QUANTITY_BHP, 1.0, 1.0, 1.0
+        if mode == INJECTOR_THP:
+            return QUANTITY_THP, 1.0, 1.0, 1.0
+        if mode == INJECTOR_RATE:
+            return QUANTITY_SURFACE_RATE, oil, water, gas
+        if mode == INJECTOR_RESERVOIR_RATE:
+            return QUANTITY_RESERVOIR_RATE, oil, water, gas
+        return QUANTITY_NONE, 1.0, 1.0, 1.0
+    if mode == PRODUCER_BHP:
+        return QUANTITY_BHP, 1.0, 1.0, 1.0
+    if mode == PRODUCER_THP:
+        return QUANTITY_THP, 1.0, 1.0, 1.0
+    if mode == PRODUCER_RESERVOIR_RATE:
+        return QUANTITY_RESERVOIR_RATE, 1.0, 1.0, 1.0
+    if mode == PRODUCER_HISTORY_RATE:
+        return (
+            QUANTITY_SURFACE_RATE,
+            surface_rate_weights[0],
+            surface_rate_weights[1],
+            surface_rate_weights[2],
+        )
+    if 0 <= mode <= 3:
+        oil, water, gas = get_quantity_phases(quantity=mode)
+        return (
+            QUANTITY_SURFACE_RATE,
+            get_weight(flag=oil),
+            get_weight(flag=water),
+            get_weight(flag=gas),
+        )
+    return QUANTITY_NONE, 1.0, 1.0, 1.0
+
+
+@numba.njit(cache=True, error_model="numpy")
+def get_control_quantity(
+    bhp: Number,
+    is_shut_in: Boolean,
+    open_status: Integer,
+    is_injector: Boolean,
+    mode: Integer,
+    target_rate: Number,
+    injected_phase: Integer,
+    surface_rate_weights: NumberArray[OneDimension],
+    limit_row: Integer,
+    limit_kinds: IntArray[OneDimension],
+    limit_quantities: IntArray[OneDimension],
+) -> tuple[Integer, Number, Number, Number]:
+    """
+    Finds the quantity a well is held to: its binding limit if one limited it in the last solve,
+    else the control it was resolved under.
+
+    :param bhp: The well's bottom-hole pressure, `NaN` for a well that was not resolved.
+    :param is_shut_in: Whether an economic limit shut the well in.
+    :param open_status: The well's open status.
+    :param is_injector: Whether the well is an injector.
+    :param mode: The control mode in effect, with a group's allocation in place.
+    :param target_rate: The rate target in effect, with a group's allocation in place.
+    :param injected_phase: The phase an injector injects.
+    :param surface_rate_weights: What a unit of each phase's surface rate counts toward a rate.
+    :param limit_row: The row of the limit that bound the well, `UNSET_INT` if none did.
+    :param limit_kinds: The kind of every limit row.
+    :param limit_quantities: The quantity of every rate limit row.
+    :returns: The `QUANTITY_*` the well is held to, `QUANTITY_NONE` for a well that is shut, shut in
+        or held to nothing, and the weights of the oil, water and gas rate in it.
+    """
+    if math.isnan(bhp) or is_shut_in:
+        return QUANTITY_NONE, 1.0, 1.0, 1.0
+    if is_well_stopped(
+        open_status=open_status, is_injector=is_injector, mode=mode, target_rate=target_rate
+    ):
+        # Held to no flow in total, whatever it was asked for: every phase at the surface for a
+        # producer, and the injected phase at the reservoir for an injector
+        if is_injector:
+            injected_oil, injected_water, injected_gas = get_injected_phases(phase=injected_phase)
+            return (
+                QUANTITY_RESERVOIR_RATE,
+                get_weight(flag=injected_oil),
+                get_weight(flag=injected_water),
+                get_weight(flag=injected_gas),
+            )
+        return QUANTITY_SURFACE_RATE, 1.0, 1.0, 1.0
+    if limit_row == UNSET_INT:
+        return get_mode_quantity(
+            mode=mode,
+            is_injector=is_injector,
+            injected_phase=injected_phase,
+            surface_rate_weights=surface_rate_weights,
+        )
+    kind = limit_kinds[limit_row]
+    if kind == LIMIT_BHP:
+        return QUANTITY_BHP, 1.0, 1.0, 1.0
+    if kind == LIMIT_THP:
+        return QUANTITY_THP, 1.0, 1.0, 1.0
+    if kind == LIMIT_RATE:
+        quantity = limit_quantities[limit_row]
+        oil, water, gas = get_quantity_phases(quantity=quantity)  # type: ignore[arg-type]
+        code = QUANTITY_RESERVOIR_RATE if quantity == RESERVOIR_QUANTITY else QUANTITY_SURFACE_RATE
+        return code, get_weight(flag=oil), get_weight(flag=water), get_weight(flag=gas)
+    return QUANTITY_NONE, 1.0, 1.0, 1.0

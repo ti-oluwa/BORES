@@ -567,13 +567,14 @@ class TestSurfaceMixtureOfAbsentPhase:
         assert density == pytest.approx((10.0 * 62.0 + 30.0 * 0.1) / 40.0)
         assert viscosity == pytest.approx((10.0 * 0.5 + 30.0 * 0.02) / 40.0)
 
-    def test_a_flowing_phase_without_a_density_still_raises(self) -> None:
+    def test_a_flowing_phase_without_a_density_gives_nan(self) -> None:
         from bores.types import PhaseValues
         from bores.wells.hydraulics.base import compute_surface_mixture_density
 
-        with pytest.raises(ValueError, match="needs"):
+        assert np.isnan(
             compute_surface_mixture_density(
                 self.NAN,
                 PhaseValues(oil=self.NAN, water=62.0, gas=0.1),
                 PhaseValues(oil=5.0, water=10.0, gas=30.0),
             )
+        )

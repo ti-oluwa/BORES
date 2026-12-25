@@ -64,24 +64,29 @@ from bores.wells.coupling import (
     refresh_flowing_layout,
 )
 from bores.wells.hydraulics.base import (
-    BranchTree,
     ConnectionDerivatives,
     ConnectionFluids,
-    PhaseValues,
-    SurfaceSample,
     WellBoreModel,
-    make_single_bore_tree,
 )
-from bores.wells.hydraulics.dispatch import compute_perforation_pressures
 from bores.wells.hydraulics.hydrostatic import (
     get_pressure_per_density_and_depth,
-    walk_hydrostatic_pressures,
+)
+from bores.wells.resolution.compiled.inputs import (
+    CompiledSurfaceSamples,
+    build_compiled_surface_samples,
+)
+from bores.wells.resolution.compiled.tubing import (
+    CompiledHeads,
+    build_compiled_heads,
+    compute_heads_kernel,
+    pairwise_mean,
 )
 from bores.wells.resolution.derivatives import (
     get_control_derivatives,
 )
 from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.workspace import WellsWorkspace
@@ -361,12 +366,24 @@ def refresh_well_layout(
 
 def has_economic_limits(*, terms: WellTerms) -> Boolean:
     """
-    Whether any well has an economic limit (`WECON`) that could shut it.
+    Whether any well or group has an economic limit (`WECON`, `GECON`) that could act on it.
+
+    The answer depends only on the compiled system, so it is worked out once for each and kept.
 
     :param terms: The well terms.
-    :returns: `True` if a limit row carries a workover action.
+    :returns: `True` if a well's or a group's limit row carries a workover action.
     """
-    return bool(np.any(terms.compiled.controls.limits.workover_actions != UNSET_INT))
+    compiled = terms.compiled
+    kept = terms.plan_cache.get("has_economic_limits")
+    if kept is not None and kept[0] is compiled:
+        return kept[1]
+
+    found = bool(np.any(compiled.controls.limits.workover_actions != UNSET_INT))
+    group_controls = compiled.group_controls
+    if not found and group_controls is not None:
+        found = bool(np.any(group_controls.limits.workover_actions != UNSET_INT))
+    terms.plan_cache["has_economic_limits"] = (compiled, found)
+    return found
 
 
 def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
@@ -660,34 +677,96 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
     )
 
 
-def has_wellbore_model(*, terms: WellTerms, well_row: Integer) -> Boolean:
+class HeadsCache(typing.NamedTuple):
+    """What the column heads are worked out from, kept while the wells stay as they were."""
+
+    models: list[WellBoreModel | None]
+    """Per well, its `WellBoreModel` as it was when this was made, compared by identity."""
+
+    schedule_statuses: IntArray[OneDimension]
+    """Per well, a copy of its schedule status."""
+
+    open_statuses: IntArray[OneDimension]
+    """Per well, a copy of its open status."""
+
+    offsets: IntArray[OneDimension]
+    """A copy of the flowing layout's `flowing_offsets`."""
+
+    rows: IntArray[OneDimension]
+    """A copy of the flowing layout's `flowing_perforations`, for the connections that flow."""
+
+    inputs: CompiledHeads
+    """What the kernel reads."""
+
+    has_flowing_model: Boolean
+    """Whether any well that flows has a `WellBoreModel`."""
+
+    first_without_model: Integer
+    """The row of the first well that flows and has no `WellBoreModel`, `-1` if none."""
+
+    sample_rows: IntArray[OneDimension]
+    """The wells that flow and need a surface sample: a correlation and no tubing fluid table."""
+
+
+def get_heads_cache(*, terms: WellTerms) -> HeadsCache:
     """
-    Whether a well's tubing performance is a `WellBoreModel`.
+    Gives what the column heads are worked out from, made again only if a tubing object, a status
+    of a well or the flowing layout changed.
 
     :param terms: The well terms.
-    :param well_row: The well's row.
-    :returns: `True` for a well with a wellbore model, `False` for one with a VFP table or none.
-    """
-    return isinstance(terms.get_tubing_performance(well_row), WellBoreModel)
-
-
-def get_wells_that_flow(*, terms: WellTerms) -> list[int]:
-    """
-    The rows of the wells that are in effect, not shut and have a flowing connection.
-
-    :param terms: The well terms.
-    :returns: The rows, a stopped well that crossflows among them. A shut well, one the schedule has not brought into effect, and one with no
-        flowing connection take no part in how pressures are held.
+    :returns: The cache, kept in `terms.plan_cache`.
     """
     compiled = terms.compiled
-    offsets = terms.coupling.flowing_offsets
-    return [
+    coupling = terms.coupling
+    n_slots = int(coupling.flowing_offsets[-1])
+    models = [
+        tubing if isinstance(tubing, WellBoreModel) else None
+        for tubing in map(terms.get_tubing_performance, range(len(compiled.names)))
+    ]
+    kept: HeadsCache | None = terms.plan_cache.get("heads")
+    if (
+        kept is not None
+        and all(a is b for a, b in zip(kept.models, models, strict=True))
+        and np.array_equal(kept.schedule_statuses, compiled.schedule_statuses)
+        and np.array_equal(kept.open_statuses, compiled.open_statuses)
+        and np.array_equal(kept.offsets, coupling.flowing_offsets)
+        and np.array_equal(kept.rows, coupling.flowing_perforations[:n_slots])
+    ):
+        return kept
+
+    offsets = coupling.flowing_offsets
+    flowing = [
         row
         for row in range(len(compiled.names))
         if compiled.schedule_statuses[row] != 0
         and compiled.open_statuses[row] != 0
         and offsets[row + 1] > offsets[row]
     ]
+    rows = coupling.flowing_perforations[:n_slots]
+    cache = HeadsCache(
+        models=models,
+        schedule_statuses=compiled.schedule_statuses.copy(),
+        open_statuses=compiled.open_statuses.copy(),
+        offsets=offsets.copy(),
+        rows=rows.copy(),  # type: ignore[arg-type]
+        inputs=build_compiled_heads(
+            compiled_system=compiled,
+            flowing_rows=rows,  # type: ignore[arg-type]
+            wellbore_models=models,
+        ),
+        has_flowing_model=any(models[row] is not None for row in flowing),
+        first_without_model=next((row for row in flowing if models[row] is None), -1),
+        sample_rows=np.array(
+            [
+                row
+                for row in flowing
+                if models[row] is not None and models[row].tubing_fluid_table is None  # type: ignore[union-attr]
+            ],
+            dtype=np.int64,
+        ),
+    )
+    terms.plan_cache["heads"] = cache
+    return cache
 
 
 def holds_connection_heads(*, terms: WellTerms) -> Boolean:
@@ -706,20 +785,16 @@ def holds_connection_heads(*, terms: WellTerms) -> Boolean:
         wellbore model, naming the well. Such a well has no pressure to hold.
     """
     mode = terms.spec.connection_pressure_mode
-    flowing = get_wells_that_flow(terms=terms)
-    if mode == ConnectionPressureMode.HYDRAULIC:
-        for row in flowing:
-            if not has_wellbore_model(terms=terms, well_row=row):
-                raise ValidationError(
-                    f"Well {terms.compiled.names[row]!r} has no `WellBoreModel` assigned, and "
-                    "`spec.connection_pressure_mode` is `HYDRAULIC`. Assign it a `WellBoreModel`, "
-                    "or set `connection_pressure_mode` to `ConnectionPressureMode.HYDROSTATIC` or "
-                    "`ConnectionPressureMode.UNIFORM_BHP`."
-                )
+    cache = get_heads_cache(terms=terms)
+    if mode == ConnectionPressureMode.HYDRAULIC and cache.first_without_model >= 0:
+        raise ValidationError(
+            f"Well {terms.compiled.names[cache.first_without_model]!r} has no `WellBoreModel` "
+            "assigned, and `spec.connection_pressure_mode` is `HYDRAULIC`. Assign it a "
+            "`WellBoreModel`, or set `connection_pressure_mode` to "
+            "`ConnectionPressureMode.HYDROSTATIC` or `ConnectionPressureMode.UNIFORM_BHP`."
+        )
 
-    return mode == ConnectionPressureMode.HYDROSTATIC or any(
-        has_wellbore_model(terms=terms, well_row=row) for row in flowing
-    )
+    return mode == ConnectionPressureMode.HYDROSTATIC or cache.has_flowing_model
 
 
 def compute_connection_heads(*, terms: WellTerms) -> None:
@@ -736,98 +811,43 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
     bottom-hole pressure the well had at the start of the step, or the mean pressure of its
     connections' cells if it has none yet. A well without one holds the hydrostatic column in
     `ConnectionPressureMode.HYDROSTATIC`, and none in the other modes. Every well has none with
-    gravity off.
+    gravity off. One compiled call weighs every well.
 
     :param terms: The well terms, with the coupling buffers gathered at the current iterate.
     :raises WellConvergenceError: If the head of a well is not finite, naming the well.
     """
     coupling = terms.coupling
-    compiled = terms.compiled
-    perforations = compiled.perforations
     workspace = terms.workspace
     heads = terms.connection_heads
-    heads[:] = 0.0
     if terms.hydrostatic_scale == 0:
+        heads[:] = 0.0
         return
 
-    scale = float(get_pressure_per_density_and_depth(terms.spec.unit_system))
-    single_bore = make_single_bore_tree(dtype=np.float64)
-    hydrostatic = terms.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
-    for well_row in range(len(compiled.names)):
-        start = int(coupling.flowing_offsets[well_row])
-        stop = int(coupling.flowing_offsets[well_row + 1])
-        if stop <= start:
-            continue
-
-        tubing = terms.get_tubing_performance(well_row)
-        has_model = isinstance(tubing, WellBoreModel)
-        if not (has_model or hydrostatic):
-            continue
-
-        rows = coupling.flowing_perforations[start:stop]
-        first = compiled.branch_offsets[well_row]
-        last = compiled.branch_offsets[well_row + 1]
-        branches = (
-            single_bore
-            if first == last
-            else BranchTree(
-                branch_indices=perforations.branch_indices[rows],  # type: ignore[arg-type]
-                branch_numbers=compiled.branch_numbers[first:last],  # type: ignore[arg-type]
-                branch_parents=compiled.branch_parents[first:last],  # type: ignore[arg-type]
-                junction_measured_depths=compiled.junction_measured_depths[first:last],  # type: ignore[arg-type]
-                junction_depths=compiled.junction_depths[first:last],  # type: ignore[arg-type]
-            )
+    cache = get_heads_cache(terms=terms)
+    failed = compute_heads_kernel(
+        heads_inputs=cache.inputs,
+        flowing_offsets=coupling.flowing_offsets,
+        flowing_rows=coupling.flowing_perforations,
+        fluids=coupling.fluids,
+        bhps=workspace.bhps,
+        oil_rates=workspace.connection_oil_rates,
+        water_rates=workspace.connection_water_rates,
+        gas_rates=workspace.connection_gas_rates,
+        hydrostatic=terms.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC,
+        pressure_per_density_and_depth=float(
+            get_pressure_per_density_and_depth(terms.spec.unit_system)
+        ),
+        heads=heads,
+    )
+    if failed:
+        names = terms.compiled.names
+        statuses = cache.inputs.statuses
+        raise_well_failures(
+            statuses=statuses,
+            rows=np.flatnonzero(statuses >= FIRST_FAILURE_CODE),
+            details=cache.inputs.details,
+            describe=lambda well_row: f"Well {names[well_row]!r}: ",
         )
-        # A connection that was never solved has no rate yet, which counts as none
-        reference_pressure = 0.0
-        if has_model:
-            reference_pressure = float(workspace.bhps[well_row])
-            if not math.isfinite(reference_pressure):
-                reference_pressure = float(np.mean(coupling.fluids.pressures[start:stop]))
-
-        well_heads = heads[start:stop]
-        arguments = dict(
-            reference_depth=float(compiled.reference_depths[well_row]),
-            reference_measured_depth=float(compiled.reference_measured_depths[well_row]),
-            reference_pressure=reference_pressure,
-            representative_depths=np.asarray(
-                perforations.representative_depths[rows], dtype=np.float64
-            ),
-            representative_measured_depths=np.asarray(
-                perforations.representative_measured_depths[rows], dtype=np.float64
-            ),
-            connection_fluids=get_well_connection_fluids(coupling, well_row=well_row),
-            connection_oil_rates=np.nan_to_num(
-                np.asarray(workspace.connection_oil_rates[rows], dtype=np.float64)
-            ),
-            connection_water_rates=np.nan_to_num(
-                np.asarray(workspace.connection_water_rates[rows], dtype=np.float64)
-            ),
-            connection_gas_rates=np.nan_to_num(
-                np.asarray(workspace.connection_gas_rates[rows], dtype=np.float64)
-            ),
-            branches=branches,
-        )
-        if has_model:
-            compute_perforation_pressures(
-                wellbore=tubing,
-                is_injector=bool(compiled.well_kinds[well_row] == INJECTOR_KIND),
-                out=well_heads,
-                **arguments,
-            )
-            well_heads -= reference_pressure
-            if not np.isfinite(well_heads).all():
-                well_heads[:] = 0.0
-                raise WellConvergenceError(
-                    f"Well {compiled.names[well_row]!r}: the weight and friction of its wellbore "
-                    "at the rates of the last step are not finite."
-                )
-        else:
-            walk_hydrostatic_pressures(
-                pressure_per_density_and_depth=scale,
-                pressures=well_heads,  # type: ignore[arg-type]
-                **arguments,  # type: ignore[arg-type]
-            )
 
 
 def couple_wells(
@@ -878,7 +898,6 @@ def couple_wells(
     # by the resolve and derivative passes
     fluids_of: dict[Integer, ConnectionFluids] = {}
     derivatives_of: dict[Integer, ConnectionDerivatives] = {}
-    samples_of: dict[Integer, SurfaceSample | None] = {}
 
     def get_fluids(well_row: Integer) -> ConnectionFluids:
         if well_row not in fluids_of:
@@ -890,13 +909,6 @@ def couple_wells(
             derivatives_of[well_row] = get_well_connection_derivatives(coupling, well_row=well_row)
         return derivatives_of[well_row]
 
-    def get_sample(well_row: Integer) -> SurfaceSample | None:
-        if well_row not in samples_of:
-            samples_of[well_row] = get_surface_sample(
-                workspace=workspace, coupling=coupling, well_row=well_row
-            )
-        return samples_of[well_row]
-
     response_done = np.zeros(len(terms.compiled.names), dtype=bool)
     resolve_wells(
         compiled_system=terms.compiled,
@@ -905,7 +917,7 @@ def couple_wells(
         get_tubing_performance=terms.get_tubing_performance,
         get_connection_fluids=get_fluids,
         get_connection_derivatives=get_derivatives,
-        get_surface_sample=get_sample,
+        surface_samples=get_surface_samples(workspace=workspace, terms=terms),
         enforce_economic_limits=enforce_economic_limits,
         only_binding_thp=True,
         stacked_fluids=(coupling.fluids, coupling.flowing_offsets[:-1].astype(np.int64)),  # type: ignore[arg-type]
@@ -990,53 +1002,127 @@ def raise_on_invalid_well(*, terms: WellTerms) -> None:
     )
 
 
-def get_surface_sample(
-    *, workspace: "SolverWorkspace", coupling: WellCouplingBuffers, well_row: Integer
-) -> SurfaceSample | None:
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def fill_surface_samples(
+    rows: IntArray[OneDimension],
+    flowing_offsets: IntArray[OneDimension],
+    perforation_cells: IntArray[OneDimension],
+    cell_to_row: IntArray[OneDimension],
+    surface_densities: FloatArray[TwoDimensions],
+    temperatures: NumberArray[OneDimension],
+    x: FloatArray[TwoDimensions],
+    oil_viscosities: NumberArray[OneDimension],
+    water_viscosities: NumberArray[OneDimension],
+    gas_viscosities: NumberArray[OneDimension],
+    density_factor: Number,
+    temperature_factor: Number,
+    temperature_offset: Number,
+    pressure_factor: Number,
+    samples: CompiledSurfaceSamples,
+) -> None:
     """
-    The fluids a well's tubing head pressure is computed with, taken from its connections.
+    Writes the fluids a well's tubing head pressure is computed with, taken from its connections,
+    into `samples`.
 
-    The phase densities are the stock-tank densities of its first connection's cell. The phase
-    viscosities are the average over its connections, at reservoir conditions, as nothing here
-    evaluates the PVT at surface conditions. The surface tension is the one given to every cell.
+    The phase densities are the stock-tank densities of the cell of the well's first connection
+    that the solver solves for. The phase viscosities are the average over its connections, at
+    reservoir conditions, as nothing here evaluates the PVT at surface conditions. The surface
+    tension is that of the oil at that cell's temperature and pressure. A well with no flowing
+    connection in a cell the solver solves for has no sample.
+
+    :param rows: The wells that need a sample.
+    :param flowing_offsets: Per well, where its flowing connections start. One extra entry.
+    :param perforation_cells: The cell of each flowing connection.
+    :param cell_to_row: The row of each cell among the cells the solver solves for, negative
+        for a cell it does not.
+    :param surface_densities: Per row, the stock-tank density of oil, water and gas.
+    :param temperatures: The temperature of every cell.
+    :param x: The unknowns, whose first column is the pressure.
+    :param oil_viscosities: The oil viscosity at each flowing connection.
+    :param water_viscosities: The water viscosity at each flowing connection.
+    :param gas_viscosities: The gas viscosity at each flowing connection.
+    :param density_factor: What turns a density into field units.
+    :param temperature_factor: What turns a temperature into field units.
+    :param temperature_offset: What is added to it after.
+    :param pressure_factor: What turns a pressure into field units.
+    :param samples: Written for `rows`. The other wells' entries are not read.
+    """
+    for row in rows:
+        start = flowing_offsets[row]
+        stop = flowing_offsets[row + 1]
+        cell = -1
+        for slot in range(start, stop):
+            if cell_to_row[perforation_cells[slot]] >= 0:
+                cell = perforation_cells[slot]
+                break
+        if cell < 0:
+            samples.available[row] = 0
+            samples.density[row] = math.nan
+            samples.viscosity[row] = math.nan
+            samples.oil_density[row] = math.nan
+            samples.water_density[row] = math.nan
+            samples.gas_density[row] = math.nan
+            samples.oil_viscosity[row] = math.nan
+            samples.water_viscosity[row] = math.nan
+            samples.gas_viscosity[row] = math.nan
+            samples.gas_liquid_surface_tension[row] = math.nan
+            continue
+
+        solver_row = cell_to_row[cell]
+        oil = surface_densities[solver_row, 0]
+        samples.available[row] = 1
+        samples.density[row] = math.nan
+        samples.viscosity[row] = math.nan
+        samples.oil_density[row] = oil
+        samples.water_density[row] = surface_densities[solver_row, 1]
+        samples.gas_density[row] = surface_densities[solver_row, 2]
+        samples.oil_viscosity[row] = pairwise_mean(values=oil_viscosities[start:stop])  # type: ignore[arg-type]
+        samples.water_viscosity[row] = pairwise_mean(values=water_viscosities[start:stop])  # type: ignore[arg-type]
+        samples.gas_viscosity[row] = pairwise_mean(values=gas_viscosities[start:stop])  # type: ignore[arg-type]
+        samples.gas_liquid_surface_tension[row] = _compute_surface_tension(
+            float(oil) * density_factor,
+            float(temperatures[cell]) * temperature_factor + temperature_offset,
+            float(x[solver_row, 0]) * pressure_factor,
+        )
+
+
+def get_surface_samples(
+    *, workspace: "SolverWorkspace", terms: WellTerms
+) -> CompiledSurfaceSamples:
+    """
+    Gives the surface samples of the wells whose tubing head pressure is found by a correlation
+    with no fluid table, written for the current iterate into arrays kept in the plan cache.
 
     :param workspace: The solver workspace.
-    :param coupling: The wells' coupling buffers, at the current iterate.
-    :param well_row: The well's row.
-    :returns: The sample, `None` for a well with no flowing connection.
+    :param terms: The well terms.
+    :returns: The samples. A well that needs none has none.
     """
-    start = coupling.flowing_offsets[well_row]
-    stop = coupling.flowing_offsets[well_row + 1]
-    if stop <= start:
-        return None
-
-    # The first connection in a cell the solver solves for
-    cell_to_row = workspace.topology.active.cell_to_row
-    slots = coupling.perforation_cells[start:stop]
-    active = np.flatnonzero(cell_to_row[slots] >= 0)
-    if active.size == 0:
-        return None
-    cell = slots[active[0]]
-    row = cell_to_row[cell]
-    oil, water, gas = workspace.static.surface_densities[row]
+    coupling = terms.coupling
+    cache = get_heads_cache(terms=terms)
+    samples: CompiledSurfaceSamples | None = terms.plan_cache.get("surface_samples")
+    if samples is None or samples.available.shape[0] != len(terms.compiled.names):
+        samples = build_compiled_surface_samples(samples=[None] * len(terms.compiled.names))
+        terms.plan_cache["surface_samples"] = samples
     to_field = workspace.static.to_field_units
-    tension = compute_gas_liquid_surface_tension(
-        oil_density=float(oil) * to_field["density"],
-        temperature=float(np.asarray(workspace.inputs.temperature).ravel()[cell])
-        * to_field["temperature"]
-        + to_field["temperature_offset"],
-        pressure=float(workspace.state.x[row, 0]) * to_field["pressure"],
-    )
     fluids = coupling.fluids
-    return SurfaceSample(
-        densities=PhaseValues(oil=oil, water=water, gas=gas),
-        viscosities=PhaseValues(
-            oil=fluids.oil_viscosities[start:stop].mean(),
-            water=fluids.water_viscosities[start:stop].mean(),
-            gas=fluids.gas_viscosities[start:stop].mean(),
-        ),
-        gas_liquid_surface_tension=tension,
+    fill_surface_samples(
+        rows=cache.sample_rows,
+        flowing_offsets=coupling.flowing_offsets,
+        perforation_cells=coupling.perforation_cells,
+        cell_to_row=workspace.topology.active.cell_to_row,
+        surface_densities=workspace.static.surface_densities,
+        temperatures=np.asarray(workspace.inputs.temperature).ravel(),  # type: ignore[arg-type]
+        x=workspace.state.x,
+        oil_viscosities=fluids.oil_viscosities,
+        water_viscosities=fluids.water_viscosities,
+        gas_viscosities=fluids.gas_viscosities,
+        density_factor=to_field["density"],
+        temperature_factor=to_field["temperature"],
+        temperature_offset=to_field["temperature_offset"],
+        pressure_factor=to_field["pressure"],
+        samples=samples,
     )
+    return samples
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

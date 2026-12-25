@@ -56,6 +56,7 @@ __all__ = [
     "apply_non_darcy_correction_to_well_indices",
     "build_derivative_scratch",
     "build_perforation_workspace",
+    "build_thread_derivative_scratch",
     "build_wells_workspace",
     "compute_perforation_drawdown",
     "get_connection_rates",
@@ -500,6 +501,25 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         dqs_dx=buffer(size * size),
         dqs_dbhp=buffer(size),
     )
+
+
+def build_thread_derivative_scratch(
+    *, max_connections: Integer, thread_count: Integer
+) -> DerivativeScratch:
+    """
+    Allocates the buffers of `DerivativeScratch` once for every thread of a parallel pass, each
+    buffer one row per thread, so that a pass over the wells allocates none.
+
+    :param max_connections: The most connections any one well has.
+    :param thread_count: How many threads may work at once, the limit of the threading layer
+        and not the number in use, so that a thread id is always inside the block.
+    :returns: Buffers of shape `(thread_count, entries)`, in double precision. They are not
+        initialized: the pass writes a buffer before it reads it.
+    """
+    single = build_derivative_scratch(max_connections=max_connections)
+    return DerivativeScratch(
+        *(np.zeros((int(thread_count), buffer.shape[0]), dtype=np.float64) for buffer in single)
+    )  # type: ignore[arg-type]
 
 
 class WellsWorkspace(typing.NamedTuple):

@@ -28,7 +28,7 @@ from bores.types import (
     PhaseValues,
     TwoDimensions,
 )
-from bores.wells.compile import UNSET_INT, CompiledWellSystem, ProducerControlModeTag
+from bores.wells.compile import CompiledWellSystem
 from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionDerivatives,
@@ -41,20 +41,13 @@ from bores.wells.resolution.compiled.common import (
     HELD_PRESSURE,
     HOMOGENEOUS,
     HYDROSTATIC_PRESSURE,
-    INJECTOR_BHP,
     INJECTOR_KIND,
-    INJECTOR_RATE,
-    INJECTOR_RESERVOIR_RATE,
-    INJECTOR_THP,
-    LIMIT_BHP,
-    LIMIT_RATE,
-    LIMIT_THP,
-    PRODUCER_BHP,
-    PRODUCER_RESERVOIR_RATE,
-    PRODUCER_THP,
+    QUANTITY_RESERVOIR_RATE,
+    QUANTITY_SURFACE_RATE,
+    QUANTITY_THP,
+    get_control_quantity,
     get_injected_phases,
-    get_quantity_phases,
-    is_well_stopped,
+    get_weight,
 )
 from bores.wells.resolution.compiled.inputs import (
     CompiledSettings,
@@ -68,6 +61,7 @@ from bores.wells.resolution.compiled.inputs import (
 )
 from bores.wells.resolution.compiled.plan import (
     WellPass,
+    WellPlan,
     order_wells_for_threads,
     refresh_well_targets,
 )
@@ -108,10 +102,11 @@ from bores.wells.resolution.status import (
     raise_well_failures,
 )
 from bores.wells.workspace import (
-    STREAM_COMPONENTS,
     DerivativeScratch,
     PerforationWorkspace,
     WellsWorkspace,
+    apply_non_darcy_correction_to_well_indices,
+    build_thread_derivative_scratch,
 )
 
 __all__ = [
@@ -120,16 +115,6 @@ __all__ = [
     "compute_wells_derivatives_kernel",
     "stack_connection_derivatives",
 ]
-
-QUANTITY_NONE = 0
-QUANTITY_BHP = 1
-QUANTITY_THP = 2
-QUANTITY_RESERVOIR_RATE = 3
-QUANTITY_SURFACE_RATE = 4
-"""What a well is held to, as `get_control_quantity` names it."""
-
-HISTORY_RATE = int(ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE)
-"""The producer mode that holds a well to a surface rate of its own weights."""
 
 WALK_HYDROSTATIC_TOKEN = WALK_TOKENS[WALK_HYDROSTATIC]
 WALK_HOMOGENEOUS_TOKEN = WALK_TOKENS[WALK_HOMOGENEOUS]
@@ -186,132 +171,6 @@ class CompiledDerivativeOutputs(typing.NamedTuple):
 
 
 @numba.njit(cache=True, error_model="numpy")
-def get_weight(flag: Boolean) -> Number:
-    """
-    Turns whether a phase counts into its weight.
-
-    :param flag: Whether the phase counts.
-    :returns: One if it does, zero if not.
-    """
-    return 1.0 if flag else 0.0
-
-
-@numba.njit(cache=True, error_model="numpy")
-def get_mode_code(
-    mode: Integer,
-    is_injector: Boolean,
-    injected_phase: Integer,
-    surface_rate_weights: NumberArray[OneDimension],
-) -> tuple[Integer, Number, Number, Number]:
-    """
-    Finds the quantity a control mode holds a well to, as `get_mode_quantity` does.
-
-    :param mode: The control mode tag, of an injector or of a producer.
-    :param is_injector: Whether the well is an injector.
-    :param injected_phase: The phase an injector injects.
-    :param surface_rate_weights: What a unit of each phase's surface rate counts toward a rate.
-    :returns: The quantity code and the weights of the oil, water and gas rate in it.
-    """
-    if is_injector:
-        injected_oil, injected_water, injected_gas = get_injected_phases(phase=injected_phase)
-        oil, water, gas = (
-            get_weight(flag=injected_oil),
-            get_weight(flag=injected_water),
-            get_weight(flag=injected_gas),
-        )
-        if mode == INJECTOR_BHP:
-            return QUANTITY_BHP, 1.0, 1.0, 1.0
-        if mode == INJECTOR_THP:
-            return QUANTITY_THP, 1.0, 1.0, 1.0
-        if mode == INJECTOR_RATE:
-            return QUANTITY_SURFACE_RATE, oil, water, gas
-        if mode == INJECTOR_RESERVOIR_RATE:
-            return QUANTITY_RESERVOIR_RATE, oil, water, gas
-        return QUANTITY_NONE, 1.0, 1.0, 1.0
-    if mode == PRODUCER_BHP:
-        return QUANTITY_BHP, 1.0, 1.0, 1.0
-    if mode == PRODUCER_THP:
-        return QUANTITY_THP, 1.0, 1.0, 1.0
-    if mode == PRODUCER_RESERVOIR_RATE:
-        return QUANTITY_RESERVOIR_RATE, 1.0, 1.0, 1.0
-    if mode == HISTORY_RATE:
-        return (
-            QUANTITY_SURFACE_RATE,
-            surface_rate_weights[0],
-            surface_rate_weights[1],
-            surface_rate_weights[2],
-        )
-    if 0 <= mode <= 3:
-        oil, water, gas = get_quantity_phases(quantity=mode)
-        return (
-            QUANTITY_SURFACE_RATE,
-            get_weight(flag=oil),
-            get_weight(flag=water),
-            get_weight(flag=gas),
-        )
-    return QUANTITY_NONE, 1.0, 1.0, 1.0
-
-
-@numba.njit(cache=True, error_model="numpy")
-def get_control_code(
-    row: Integer,
-    inputs: CompiledWellInputs,
-    outputs: CompiledWellOutputs,
-) -> tuple[Integer, Number, Number, Number]:
-    """
-    Finds the quantity a well is held to, as `get_control_quantity` does: its binding limit if one
-    limited it in the last solve, else the control it was resolved under.
-
-    :param row: The well's row.
-    :param inputs: What is read about every well, whose control modes have the group's allocation
-        in place.
-    :param outputs: The resolved wells.
-    :returns: The quantity code and the weights of the oil, water and gas rate in it.
-    """
-    if math.isnan(outputs.bhps[row]) or outputs.economic_shutins[row]:
-        return QUANTITY_NONE, 1.0, 1.0, 1.0
-    is_injector = inputs.well_kinds[row] == INJECTOR_KIND
-    if is_well_stopped(
-        open_status=inputs.open_statuses[row],
-        is_injector=is_injector,
-        mode=inputs.control_modes[row],
-        target_rate=inputs.target_rates[row],
-    ):
-        # Held to no flow in total, whatever it was asked for: every phase at the surface for a
-        # producer, and the injected phase at the reservoir for an injector
-        if is_injector:
-            injected_oil, injected_water, injected_gas = get_injected_phases(
-                phase=inputs.injected_phases[row]
-            )
-            return (
-                QUANTITY_RESERVOIR_RATE,
-                get_weight(flag=injected_oil),
-                get_weight(flag=injected_water),
-                get_weight(flag=injected_gas),
-            )
-        return QUANTITY_SURFACE_RATE, 1.0, 1.0, 1.0
-    limit_row = outputs.active_limit_rows[row]
-    if limit_row != UNSET_INT:
-        kind = inputs.limit_kinds[limit_row]
-        if kind == LIMIT_BHP:
-            return QUANTITY_BHP, 1.0, 1.0, 1.0
-        if kind == LIMIT_THP:
-            return QUANTITY_THP, 1.0, 1.0, 1.0
-        if kind == LIMIT_RATE:
-            quantity = inputs.limit_quantities[limit_row]
-            oil, water, gas = get_quantity_phases(quantity=quantity)  # type: ignore[arg-type]
-            code = QUANTITY_RESERVOIR_RATE if quantity == 4 else QUANTITY_SURFACE_RATE
-            return code, get_weight(flag=oil), get_weight(flag=water), get_weight(flag=gas)
-        return QUANTITY_NONE, 1.0, 1.0, 1.0
-    return get_mode_code(
-        mode=inputs.control_modes[row],
-        is_injector=inputs.well_kinds[row] == INJECTOR_KIND,
-        injected_phase=inputs.injected_phases[row],
-        surface_rate_weights=inputs.surface_rate_weights[row],
-    )
-
-
-@numba.njit(cache=True, error_model="numpy")
 def compute_response_of_well(
     row: Integer,
     code: Integer,
@@ -327,7 +186,7 @@ def compute_response_of_well(
     pressure.
 
     :param row: The well's row.
-    :param code: What the well is held to, `get_control_code`.
+    :param code: What the well is held to, `get_control_quantity`.
     :param weight_oil: Weight of the oil rate in a rate control.
     :param weight_water: Weight of the water rate in a rate control.
     :param weight_gas: Weight of the gas rate in a rate control.
@@ -377,36 +236,6 @@ def compute_response_of_well(
                 )
             value = -dr_dx / dr_dbhp
             response[index, slot] = value if math.isfinite(value) else 0.0
-
-
-@numba.njit(cache=True, error_model="numpy")
-def correct_well_indices(
-    static_well_indices: NumberArray[OneDimension],
-    connection_conductivities: NumberArray[OneDimension],
-    connection_gas_rates: NumberArray[OneDimension],
-    d_factor: Number,
-    out_well_indices: NumberArray[OneDimension],
-) -> None:
-    """
-    Corrects each connection's well index for non-Darcy flow, as
-    `apply_non_darcy_correction_to_well_indices` does, on one thread.
-
-    :param static_well_indices: Each connection's well index at zero rate.
-    :param connection_conductivities: Each connection's Peaceman numerator, `NaN` at an
-        overridden connection.
-    :param connection_gas_rates: Each connection's own gas rate.
-    :param d_factor: The well's non-Darcy flow coefficient, `NaN` for none.
-    :param out_well_indices: Written, the corrected well index of each connection.
-    """
-    for index in range(static_well_indices.shape[0]):
-        conductivity = connection_conductivities[index]
-        if math.isnan(d_factor) or math.isnan(conductivity):
-            out_well_indices[index] = static_well_indices[index]
-        else:
-            out_well_indices[index] = 1.0 / (
-                1.0 / static_well_indices[index]
-                + d_factor * abs(connection_gas_rates[index]) / conductivity
-            )
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -569,49 +398,48 @@ def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> Conn
 
 
 @numba.njit(cache=True, error_model="numpy")
-def allocate_scratch(count: Integer) -> DerivativeScratch:
+def get_thread_scratch(block: DerivativeScratch, thread: Integer) -> DerivativeScratch:
     """
-    Allocates the buffers of one well's derivative computation, as `build_derivative_scratch` does
-    for the well with the most connections.
+    Gives one thread its buffers out of the block of every thread's.
 
-    :param count: The well's flowing connections.
-    :returns: Buffers, all `NaN`, in double precision.
+    :param block: Buffers of shape `(thread_count, entries)`, `build_thread_derivative_scratch`.
+    :param thread: The thread's id, below the thread count the block was built for.
+    :returns: The thread's own buffers, views of the block.
     """
-    size = 3 * count
     return DerivativeScratch(
-        oil_rates=np.full(count, np.nan),
-        water_rates=np.full(count, np.nan),
-        gas_rates=np.full(count, np.nan),
-        connection_pressures=np.full(count, np.nan),
-        well_indices=np.full(count, np.nan),
-        shifted_oil_rates=np.full(size * count, np.nan),
-        shifted_water_rates=np.full(size * count, np.nan),
-        shifted_gas_rates=np.full(size * count, np.nan),
-        forward_pressures=np.full(size * count, np.nan),
-        backward_pressures=np.full(size * count, np.nan),
-        dpc_dq=np.full(count * size, np.nan),
-        dpc_dbhp=np.full(count, np.nan),
-        dpc_dx=np.full(count * size, np.nan),
-        fluids=np.full(20 * count, np.nan),
-        fluid_base=np.full(20, np.nan),
-        fluids_saved=np.full(20 * count, np.nan),
-        segments=np.full(15 * count, np.nan),
-        fluid_direction=np.full(20, np.nan),
-        dq_dpc=np.full(count * 3, np.nan),
-        dq_dx_direct=np.full(count * 9, np.nan),
-        dq_dqg=np.full(count * 3, np.nan),
-        dq_dstream=np.full(3 * STREAM_COMPONENTS * count, np.nan),
-        dstream_dq=np.full(3 * STREAM_COMPONENTS * count, np.nan),
-        dstream_dx=np.full(3 * STREAM_COMPONENTS * count, np.nan),
-        stream_dpc=np.full(STREAM_COMPONENTS * count, np.nan),
-        stream_dcells=np.full(STREAM_COMPONENTS * size, np.nan),
-        stream_total=np.full(STREAM_COMPONENTS * (size + 1), np.nan),
-        system=np.full(size * size, np.nan),
-        right_hand_side=np.full(size * (size + 1), np.nan),
-        dq_dx=np.full(size * size, np.nan),
-        dq_dbhp=np.full(size, np.nan),
-        dqs_dx=np.full(size * size, np.nan),
-        dqs_dbhp=np.full(size, np.nan),
+        oil_rates=block.oil_rates[thread],
+        water_rates=block.water_rates[thread],
+        gas_rates=block.gas_rates[thread],
+        connection_pressures=block.connection_pressures[thread],
+        well_indices=block.well_indices[thread],
+        shifted_oil_rates=block.shifted_oil_rates[thread],
+        shifted_water_rates=block.shifted_water_rates[thread],
+        shifted_gas_rates=block.shifted_gas_rates[thread],
+        forward_pressures=block.forward_pressures[thread],
+        backward_pressures=block.backward_pressures[thread],
+        dpc_dq=block.dpc_dq[thread],
+        dpc_dbhp=block.dpc_dbhp[thread],
+        dpc_dx=block.dpc_dx[thread],
+        fluids=block.fluids[thread],
+        fluid_base=block.fluid_base[thread],
+        fluids_saved=block.fluids_saved[thread],
+        segments=block.segments[thread],
+        fluid_direction=block.fluid_direction[thread],
+        dq_dpc=block.dq_dpc[thread],
+        dq_dx_direct=block.dq_dx_direct[thread],
+        dq_dqg=block.dq_dqg[thread],
+        dq_dstream=block.dq_dstream[thread],
+        dstream_dq=block.dstream_dq[thread],
+        dstream_dx=block.dstream_dx[thread],
+        stream_dpc=block.stream_dpc[thread],
+        stream_dcells=block.stream_dcells[thread],
+        stream_total=block.stream_total[thread],
+        system=block.system[thread],
+        right_hand_side=block.right_hand_side[thread],
+        dq_dx=block.dq_dx[thread],
+        dq_dbhp=block.dq_dbhp[thread],
+        dqs_dx=block.dqs_dx[thread],
+        dqs_dbhp=block.dqs_dbhp[thread],
     )
 
 
@@ -880,6 +708,7 @@ def differentiate_well(
     all_derivatives: ConnectionDerivatives,
     outputs: CompiledWellOutputs,
     derivative_outputs: CompiledDerivativeOutputs,
+    scratch: DerivativeScratch,
 ) -> Integer:
     """
     Computes one resolved well's derivatives and the response of its bottom-hole pressure, as
@@ -897,6 +726,7 @@ def differentiate_well(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
+    :param scratch: The thread's buffers, of at least the well's connections.
     :returns: `RESOLVED`, or `NON_FINITE_DERIVATIVE` if the derivatives of the connection rates
         are not finite, in which case none are written for the well.
     """
@@ -923,10 +753,19 @@ def differentiate_well(
         derivative_outputs.bhp_response[start:stop] = 0.0
         return RESOLVED
 
-    code, weight_oil, weight_water, weight_gas = get_control_code(
-        row=row, inputs=inputs, outputs=outputs
+    code, weight_oil, weight_water, weight_gas = get_control_quantity(
+        bhp=bhp,
+        is_shut_in=outputs.economic_shutins[row] != 0,
+        open_status=inputs.open_statuses[row],
+        is_injector=inputs.well_kinds[row] == INJECTOR_KIND,
+        mode=inputs.control_modes[row],
+        target_rate=inputs.target_rates[row],
+        injected_phase=inputs.injected_phases[row],
+        surface_rate_weights=inputs.surface_rate_weights[row],
+        limit_row=outputs.active_limit_rows[row],
+        limit_kinds=inputs.limit_kinds,
+        limit_quantities=inputs.limit_quantities,
     )
-    scratch = allocate_scratch(count=count)
     is_injector = inputs.well_kinds[row] == INJECTOR_KIND
     if is_injector:
         injected_oil, injected_water, injected_gas = get_injected_phases(
@@ -998,7 +837,7 @@ def differentiate_well(
         vaporized_oil_ratios=cell.vaporized_oil_gas_ratios,
         stb_to_volume_factor=settings.stb_to_volume_factor,
     )
-    correct_well_indices(
+    apply_non_darcy_correction_to_well_indices(
         static_well_indices=workspace.static_well_indices,
         connection_conductivities=workspace.connection_conductivities,
         connection_gas_rates=scratch.gas_rates[:count],  # type: ignore[arg-type]
@@ -1398,6 +1237,7 @@ def differentiate_well_safely(
     all_derivatives: ConnectionDerivatives,
     outputs: CompiledWellOutputs,
     derivative_outputs: CompiledDerivativeOutputs,
+    scratch: DerivativeScratch,
 ) -> Integer:
     """
     Differentiates one well, and turns an exception a kernel should not have raised into a code, so
@@ -1414,6 +1254,7 @@ def differentiate_well_safely(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
+    :param scratch: The thread's buffers.
     :returns: What `differentiate_well` gives, or `UNEXPECTED_FAILURE`.
     """
     code = UNEXPECTED_FAILURE
@@ -1430,6 +1271,7 @@ def differentiate_well_safely(
             all_derivatives=all_derivatives,
             outputs=outputs,
             derivative_outputs=derivative_outputs,
+            scratch=scratch,
         )
     except Exception:
         code = UNEXPECTED_FAILURE
@@ -1449,10 +1291,11 @@ def compute_wells_derivatives_kernel(
     all_derivatives: ConnectionDerivatives,
     outputs: CompiledWellOutputs,
     derivative_outputs: CompiledDerivativeOutputs,
+    scratch_block: DerivativeScratch,
 ) -> None:
     """
     Computes the derivatives of the wells in `rows`, in parallel, each as `differentiate_well`
-    does. Each well works in buffers of its own, and writes only its own rows and blocks. A well
+    does. Each thread works in buffers of its own, and a well writes only its own rows and blocks. A well
     whose derivatives cannot be had has its status set to the code of what failed.
 
     :param rows: The rows of the wells to compute.
@@ -1466,9 +1309,11 @@ def compute_wells_derivatives_kernel(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells, and the status of each.
     :param derivative_outputs: Where the derivatives and the response are written.
+    :param scratch_block: Every thread's buffers, `build_thread_derivative_scratch`.
     """
     for index in numba.prange(rows.shape[0]):
         row = rows[index]
+        scratch = get_thread_scratch(block=scratch_block, thread=numba.get_thread_id())
         code = differentiate_well_safely(
             row=row,
             inputs=inputs,
@@ -1481,6 +1326,7 @@ def compute_wells_derivatives_kernel(
             all_derivatives=all_derivatives,
             outputs=outputs,
             derivative_outputs=derivative_outputs,
+            scratch=scratch,
         )
         if code >= FIRST_FAILURE_CODE:
             outputs.statuses[row] = code
@@ -1508,6 +1354,22 @@ def stack_connection_derivatives(
             for index in range(len(ConnectionDerivatives._fields))
         )
     )  # type: ignore[arg-type]
+
+
+def get_scratch_block(*, plan: WellPlan) -> DerivativeScratch:
+    """
+    Gives the buffers every thread works in, made once per plan and per threading limit.
+
+    :param plan: The plan of the wells.
+    :returns: The block, sized by the well with the most flowing connections and by the most
+        threads the threading layer can run.
+    """
+    key = (int(np.diff(plan.flowing_offsets).max(initial=0)), numba.config.NUMBA_NUM_THREADS)
+    block = plan.derivative_blocks.get(key)
+    if block is None:
+        block = build_thread_derivative_scratch(max_connections=key[0], thread_count=key[1])
+        plan.derivative_blocks[key] = block
+    return block
 
 
 def compute_wells_derivatives(
@@ -1564,6 +1426,7 @@ def compute_wells_derivatives(
         chunk_size=0,
     )
     compute_wells_derivatives_kernel(
+        scratch_block=get_scratch_block(plan=wells_pass.selection.plan),
         rows=kernel_rows,
         inputs=wells_pass.inputs,
         wellbores=wells_pass.wellbores,

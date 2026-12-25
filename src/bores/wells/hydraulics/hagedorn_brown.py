@@ -37,11 +37,10 @@ from bores.wells.hydraulics.base import (
     compute_superficial_velocity,
     get_hydrostatic_divisor,
     get_unit_system_constant,
+    has_two_phase_surface_properties,
     make_single_bore_tree,
     plan_tree_walk,
     pool_liquid_phase,
-    require_static_column_density,
-    require_two_phase_surface_properties,
     smooth_step,
     validate_tubing_fluid_options,
 )
@@ -685,8 +684,7 @@ def compute_regime_segment_drop(
     :param liquid_surface_tension: Gas-liquid surface tension.
     :param pressure: Local pressure, needed by the holdup correlation.
     :param is_injector: Whether this well is an injector.
-    :returns: Pressure drop for this segment.
-    :raises OverflowError: If the holdup-weighted viscosity overflows.
+    :returns: Pressure drop for this segment, `NaN` if the holdup-weighted viscosity overflows.
     """
     mixture_velocity = superficial_liquid_velocity + superficial_gas_velocity
 
@@ -756,10 +754,7 @@ def compute_regime_segment_drop(
             1.0 - in_situ_holdup
         )
         if math.isinf(holdup_weighted_viscosity):
-            raise OverflowError(
-                "The holdup-weighted viscosity overflowed; check the liquid and gas viscosities "
-                "and the holdup."
-            )
+            return PressureDrop(hydrostatic=math.nan, friction=math.nan, acceleration=math.nan)
         reynolds_number = (
             in_situ_density
             * mixture_velocity
@@ -829,8 +824,7 @@ def compute_segment_drop(
     :param liquid_surface_tension: Gas-liquid surface tension.
     :param pressure: Pressure in the segment.
     :param is_injector: Whether the well injects.
-    :returns: Pressure drop for this segment.
-    :raises OverflowError: If the holdup-weighted viscosity overflows.
+    :returns: Pressure drop for this segment, `NaN` if the holdup-weighted viscosity overflows.
     """
     weight = compute_bubble_flow_weight(
         superficial_liquid_velocity=superficial_liquid_velocity,
@@ -993,8 +987,8 @@ def walk_perforation_pressures(
     :param hydrostatic_divisor: The model's unit system's gravitational factor times its
         hydrostatic area factor, which turns the weight of a static column into a pressure.
     :param branches: How the branches of the wellbore join, with no laterals for a single bore.
-    :param pressures: Output array, one entry per connection.
-    :raises ValueError: If a connection with no flow beneath it has saturations that sum to zero.
+    :param pressures: Output array, one entry per connection. A connection with no flow beneath
+        it whose saturations sum to zero gets `NaN`.
     """
     walk = plan_tree_walk(
         reference_depth=reference_depth,
@@ -1222,8 +1216,7 @@ def compute_tubing_head_pressure(
         are all required, as a two-phase correlation needs a real liquid/gas
         split, not just a single mixture value.
     :param is_injector: Whether this well is an injector.
-    :returns: Tubing head pressure.
-    :raises ValueError: If `densities`, `viscosities` or
+    :returns: Tubing head pressure. `NaN` if `densities`, `viscosities` or
         `gas_liquid_surface_tension` is `NaN`, or if the well has no flow and `density` is `NaN`.
     """
     dz = 0.0 - reference_depth
@@ -1231,7 +1224,7 @@ def compute_tubing_head_pressure(
     friction_sign = -1.0 if is_injector else 1.0
 
     if total_rate == 0:
-        static_density = require_static_column_density(density=surface_sample.density)
+        static_density = surface_sample.density
         return (
             reference_pressure
             - static_density * model.gravitational_acceleration * abs(dz) * model.hydrostatic_scale
@@ -1240,11 +1233,12 @@ def compute_tubing_head_pressure(
     densities = surface_sample.densities
     viscosities = surface_sample.viscosities
     gas_liquid_surface_tension = surface_sample.gas_liquid_surface_tension
-    require_two_phase_surface_properties(
+    if not has_two_phase_surface_properties(
         densities=densities,
         viscosities=viscosities,
         gas_liquid_surface_tension=gas_liquid_surface_tension,
-    )
+    ):
+        return math.nan
 
     (
         liquid_rate,
@@ -1433,12 +1427,11 @@ def compute_tubing_head_pressure_from_table(
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param is_injector: Whether this well is an injector.
     :param static_density: Density of the column when the well has no flow. `NaN` if unknown.
-    :returns: Tubing head pressure.
-    :raises ValueError: If the well has no flow and `static_density` is `NaN`.
+    :returns: Tubing head pressure. `NaN` if the well has no flow and `static_density` is `NaN`.
     """
     length = abs(0.0 - reference_depth)
     if surface_rates.oil + surface_rates.water + surface_rates.gas == 0:
-        density = require_static_column_density(density=static_density)
+        density = static_density
         return (
             reference_pressure
             - density * model.gravitational_acceleration * length * model.hydrostatic_scale
@@ -1498,8 +1491,8 @@ def walk_perforation_pressures_from_table(
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param is_injector: Whether this well is an injector.
     :param branches: How the branches of the wellbore join, with no laterals for a single bore.
-    :param pressures: Output array, one entry per connection.
-    :raises ValueError: If a connection with no flow beneath it has saturations that sum to zero.
+    :param pressures: Output array, one entry per connection. A connection with no flow beneath
+        it whose saturations sum to zero gets `NaN`.
     """
     surface_oil_rates, surface_water_rates, surface_gas_rates = compute_connection_surface_rates(
         connection_oil_rates=connection_oil_rates,

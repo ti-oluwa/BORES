@@ -42,7 +42,6 @@ from bores.wells.hydraulics.base import (
     get_unit_system_constant,
     make_single_bore_tree,
     plan_tree_walk,
-    require_static_column_density,
     validate_tubing_fluid_options,
 )
 from bores.wells.hydraulics.tubing_fluids import (
@@ -362,8 +361,8 @@ def walk_perforation_pressures(
     :param hydrostatic_divisor: The model's unit system's gravitational factor times its
         hydrostatic area factor, which turns the weight of a static column into a pressure.
     :param branches: How the branches of the wellbore join, with no laterals for a single bore.
-    :param pressures: Output array, one entry per connection.
-    :raises ValueError: If a connection with no flow beneath it has saturations that sum to zero.
+    :param pressures: Output array, one entry per connection. A connection with no flow beneath
+        it whose saturations sum to zero gets `NaN`.
     """
     walk = plan_tree_walk(
         reference_depth=reference_depth,
@@ -556,17 +555,16 @@ def compute_tubing_head_pressure(
         viscosity, or all three phase densities and viscosities. A well with no flow needs the
         mixture density.
     :param is_injector: Whether this well is an injector.
-    :returns: Tubing head pressure.
-    :raises ValueError: If neither a mixture density nor all three phase densities, or neither a
-        mixture viscosity nor all three phase viscosities, were given, or if the well has no flow
-        and no mixture density was given.
+    :returns: Tubing head pressure. `NaN` if neither a mixture density nor all three phase
+        densities, or neither a mixture viscosity nor all three phase viscosities, were given, or
+        if the well has no flow and no mixture density was given.
     """
     dz = 0.0 - reference_depth
     total_rate = rates.oil + rates.water + rates.gas
     friction_sign = -1.0 if is_injector else 1.0
 
     if total_rate == 0:
-        static_density = require_static_column_density(density=surface_sample.density)
+        static_density = surface_sample.density
         return (
             reference_pressure
             - static_density * model.gravitational_acceleration * abs(dz) * model.hydrostatic_scale
@@ -727,12 +725,11 @@ def compute_tubing_head_pressure_from_table(
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param is_injector: Whether this well is an injector.
     :param static_density: Density of the column when the well has no flow. `NaN` if unknown.
-    :returns: Tubing head pressure.
-    :raises ValueError: If the well has no flow and `static_density` is `NaN`.
+    :returns: Tubing head pressure. `NaN` if the well has no flow and `static_density` is `NaN`.
     """
     length = abs(0.0 - reference_depth)
     if surface_rates.oil + surface_rates.water + surface_rates.gas == 0:
-        density = require_static_column_density(density=static_density)
+        density = static_density
         return (
             reference_pressure
             - density * model.gravitational_acceleration * length * model.hydrostatic_scale
@@ -792,8 +789,8 @@ def walk_perforation_pressures_from_table(
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param is_injector: Whether this well is an injector.
     :param branches: How the branches of the wellbore join, with no laterals for a single bore.
-    :param pressures: Output array, one entry per connection.
-    :raises ValueError: If a connection with no flow beneath it has saturations that sum to zero.
+    :param pressures: Output array, one entry per connection. A connection with no flow beneath
+        it whose saturations sum to zero gets `NaN`.
     """
     surface_oil_rates, surface_water_rates, surface_gas_rates = compute_connection_surface_rates(
         connection_oil_rates=connection_oil_rates,

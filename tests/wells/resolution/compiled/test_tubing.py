@@ -1,5 +1,7 @@
 """Tests for `bores.wells.resolution.compiled.tubing`: the tubing head pressure in compiled code."""
 
+import typing
+
 import numpy as np
 import pytest
 
@@ -15,10 +17,19 @@ from bores.wells.resolution.compiled.inputs import (
     build_compiled_wellbores,
 )
 from bores.wells.resolution.compiled.tubing import (
+    classify_thp_failure,
     compute_datum_shift,
     compute_thp,
     get_tubing_fluid_table,
     get_vfp_grid,
+)
+from bores.wells.resolution.status import (
+    INVALID_TUBING_DIAMETER,
+    MISSING_COLUMN_DENSITY,
+    MISSING_SURFACE_DENSITY,
+    MISSING_SURFACE_TENSION,
+    MISSING_SURFACE_VISCOSITY,
+    NON_FINITE_PRESSURE,
 )
 from bores.wells.resolution.tubing import (
     FlowingFluid,
@@ -257,3 +268,141 @@ class TestTubingHeadPressure:
     def test_a_vfp_table_that_gives_no_thp_gives_nan(self) -> None:
         table = make_vfp_table(bhp_falls_with_thp=True)
         assert np.isnan(find_thp_in_compiled_code(wellbore=None, table=table))
+
+
+class TestFailureOfAThpThatIsNotFinite:
+    """A correlation that cannot give a tubing head pressure gives `NaN`, and the cause is named."""
+
+    NAN = float("nan")
+
+    @staticmethod
+    def classify(
+        *, correlation: str, sample: typing.Any, rates: PhaseValues, diameter: float = 0.25
+    ) -> int:
+        wellbore = WELLBORES[correlation](tubing_inner_diameter=diameter)
+        return classify_thp_failure(
+            wellbores=build_compiled_wellbores(wellbore_models=[wellbore]),
+            surface_samples=build_compiled_surface_samples(samples=[sample]),
+            tubing_fluids=build_compiled_fluid_tables(wellbore_models=[wellbore]),
+            row=0,
+            rates=rates,
+            zero_flow_density=float("nan"),
+        )
+
+    @pytest.mark.parametrize(
+        ("correlation", "sample", "rates", "diameter", "code"),
+        [
+            ("beggs_brill", SURFACE, RESERVOIR_RATES, 0.0, INVALID_TUBING_DIAMETER),
+            (
+                "beggs_brill",
+                SURFACE._replace(density=NAN),
+                PhaseValues(oil=0.0, water=0.0, gas=0.0),
+                0.25,
+                MISSING_COLUMN_DENSITY,
+            ),
+            (
+                "beggs_brill",
+                SURFACE._replace(densities=PhaseValues(oil=NAN, water=62.0, gas=0.05)),
+                RESERVOIR_RATES,
+                0.25,
+                MISSING_SURFACE_DENSITY,
+            ),
+            (
+                "gray",
+                SURFACE._replace(viscosities=PhaseValues(oil=0.8, water=NAN, gas=0.02)),
+                RESERVOIR_RATES,
+                0.25,
+                MISSING_SURFACE_VISCOSITY,
+            ),
+            (
+                "hagedorn_brown",
+                SURFACE._replace(gas_liquid_surface_tension=NAN),
+                RESERVOIR_RATES,
+                0.25,
+                MISSING_SURFACE_TENSION,
+            ),
+            (
+                "homogeneous",
+                SURFACE._replace(density=NAN, densities=PhaseValues(oil=NAN, water=NAN, gas=NAN)),
+                RESERVOIR_RATES,
+                0.25,
+                MISSING_SURFACE_DENSITY,
+            ),
+            (
+                "homogeneous",
+                SURFACE._replace(
+                    viscosity=NAN, viscosities=PhaseValues(oil=NAN, water=NAN, gas=NAN)
+                ),
+                RESERVOIR_RATES,
+                0.25,
+                MISSING_SURFACE_VISCOSITY,
+            ),
+            ("beggs_brill", SURFACE, RESERVOIR_RATES, 0.25, NON_FINITE_PRESSURE),
+        ],
+        ids=[
+            "tubing_diameter",
+            "column_density",
+            "surface_density",
+            "surface_viscosity",
+            "surface_tension",
+            "mixture_density",
+            "mixture_viscosity",
+            "nothing_found",
+        ],
+    )
+    def test_each_cause_gets_its_own_code(
+        self, correlation: str, sample: typing.Any, rates: PhaseValues, diameter: float, code: int
+    ) -> None:
+        assert (
+            self.classify(correlation=correlation, sample=sample, rates=rates, diameter=diameter)
+            == code
+        )
+
+    def test_a_phase_that_does_not_flow_needs_no_density_in_a_mixture(self) -> None:
+        sample = SURFACE._replace(
+            density=self.NAN, densities=PhaseValues(oil=62.0, water=self.NAN, gas=0.05)
+        )
+        rates = PhaseValues(oil=100.0, water=0.0, gas=10.0)
+        assert self.classify(correlation="homogeneous", sample=sample, rates=rates) == (
+            NON_FINITE_PRESSURE
+        )
+
+    @pytest.mark.parametrize("correlation", sorted(WELLBORES))
+    def test_a_surface_sample_without_a_density_gives_a_thp_that_is_not_a_number(
+        self, correlation: str
+    ) -> None:
+        wellbore = WELLBORES[correlation](tubing_inner_diameter=0.25)
+        sample = SURFACE._replace(
+            density=self.NAN, densities=PhaseValues(oil=self.NAN, water=self.NAN, gas=self.NAN)
+        )
+        value = compute_thp(
+            wellbores=build_compiled_wellbores(wellbore_models=[wellbore]),
+            surface_samples=build_compiled_surface_samples(samples=[sample]),
+            vfps=build_compiled_vfp_tables(
+                vfp_tables=[None], artificial_lift_quantities=np.zeros(1)
+            ),
+            tubing_fluids=build_compiled_fluid_tables(wellbore_models=[wellbore]),
+            row=0,
+            reference_depth=REFERENCE_DEPTH,
+            reference_pressure=2500.0,
+            rates=RESERVOIR_RATES,
+            surface_rates=SURFACE_RATES,
+            is_injector=False,
+            fluids=make_connection_fluids(),
+            connection_oil_rates=CONNECTION_OIL_RATES,
+            connection_water_rates=CONNECTION_WATER_RATES,
+            connection_gas_rates=CONNECTION_GAS_RATES,
+            zero_flow_density=50.0,
+        )
+        assert np.isnan(value)
+
+
+class TestPairwiseSum:
+    """The sum is what `numpy` gives, bit for bit, whatever the number of values."""
+
+    @pytest.mark.parametrize("count", [1, 3, 7, 8, 9, 15, 64, 127, 128, 129, 130, 255, 1000])
+    def test_the_mean_has_the_bits_of_numpys(self, count: int) -> None:
+        from bores.wells.resolution.compiled.tubing import pairwise_mean
+
+        values = np.random.default_rng(count).normal(3000.0, 300.0, count)
+        assert pairwise_mean(values=values) == float(np.mean(values))

@@ -3,19 +3,42 @@ What relates a well's bottom-hole pressure to its tubing head pressure, evaluate
 kernels: a hydraulics correlation, a tubing fluid table or a VFP table.
 """
 
-import numba
+import math
+import typing
 
-from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, PhaseValues
-from bores.wells.hydraulics.base import ConnectionFluids, SurfaceSample
+import numba
+import numpy as np
+
+from bores.types import (
+    Boolean,
+    IntArray,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+    PhaseValues,
+    TwoDimensions,
+)
+from bores.wells.hydraulics.base import BranchTree, ConnectionFluids, SurfaceSample
 from bores.wells.hydraulics.beggs_and_brill import (
     compute_tubing_head_pressure as thp_beggs_and_brill,
 )
 from bores.wells.hydraulics.beggs_and_brill import (
     compute_tubing_head_pressure_from_table as thp_from_table_beggs_and_brill,
 )
+from bores.wells.hydraulics.beggs_and_brill import (
+    walk_perforation_pressures as walk_beggs_and_brill,
+)
+from bores.wells.hydraulics.beggs_and_brill import (
+    walk_perforation_pressures_from_table as walk_beggs_and_brill_from_table,
+)
 from bores.wells.hydraulics.gray import compute_tubing_head_pressure as thp_gray
 from bores.wells.hydraulics.gray import (
     compute_tubing_head_pressure_from_table as thp_from_table_gray,
+)
+from bores.wells.hydraulics.gray import walk_perforation_pressures as walk_gray
+from bores.wells.hydraulics.gray import (
+    walk_perforation_pressures_from_table as walk_gray_from_table,
 )
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_tubing_head_pressure as thp_hagedorn_brown,
@@ -23,12 +46,21 @@ from bores.wells.hydraulics.hagedorn_brown import (
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_tubing_head_pressure_from_table as thp_from_table_hagedorn_brown,
 )
+from bores.wells.hydraulics.hagedorn_brown import walk_perforation_pressures as walk_hagedorn_brown
+from bores.wells.hydraulics.hagedorn_brown import (
+    walk_perforation_pressures_from_table as walk_hagedorn_brown_from_table,
+)
 from bores.wells.hydraulics.homogeneous import (
     compute_tubing_head_pressure as thp_homogeneous,
 )
 from bores.wells.hydraulics.homogeneous import (
     compute_tubing_head_pressure_from_table as thp_from_table_homogeneous,
 )
+from bores.wells.hydraulics.homogeneous import walk_perforation_pressures as walk_homogeneous
+from bores.wells.hydraulics.homogeneous import (
+    walk_perforation_pressures_from_table as walk_homogeneous_from_table,
+)
+from bores.wells.hydraulics.hydrostatic import walk_hydrostatic_pressures
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable
 from bores.wells.hydraulics.vfp import (
     VFPGrid,
@@ -41,17 +73,39 @@ from bores.wells.hydraulics.woldesemayat_ghajar import (
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     compute_tubing_head_pressure_from_table as thp_from_table_woldesemayat_ghajar,
 )
+from bores.wells.hydraulics.woldesemayat_ghajar import (
+    walk_perforation_pressures as walk_woldesemayat_ghajar,
+)
+from bores.wells.hydraulics.woldesemayat_ghajar import (
+    walk_perforation_pressures_from_table as walk_woldesemayat_ghajar_from_table,
+)
 from bores.wells.resolution.compiled.common import (
     BEGGS_AND_BRILL,
     GRAY,
     HAGEDORN_BROWN,
     HOMOGENEOUS,
+    INJECTOR_KIND,
 )
 from bores.wells.resolution.compiled.inputs import (
     CompiledSurfaceSamples,
     CompiledTubingFluidTables,
     CompiledVFPTables,
     CompiledWellbores,
+    build_compiled_fluid_tables,
+    build_compiled_wellbores,
+    slice_connection_fluids,
+)
+from bores.wells.resolution.status import (
+    DETAIL_COLUMNS,
+    INVALID_TUBING_DIAMETER,
+    MISSING_COLUMN_DENSITY,
+    MISSING_SURFACE_DENSITY,
+    MISSING_SURFACE_TENSION,
+    MISSING_SURFACE_VISCOSITY,
+    NO_SATURATION,
+    NON_FINITE_PRESSURE,
+    NOT_ATTEMPTED,
+    RESOLVED,
 )
 from bores.wells.resolution.tubing import (
     FlowingFluid,
@@ -61,7 +115,11 @@ from bores.wells.resolution.tubing import (
 from bores.wells.workspace import ConnectionRates, PerforationWorkspace
 
 __all__ = [
+    "CompiledHeads",
+    "build_compiled_heads",
+    "classify_thp_failure",
     "compute_datum_shift",
+    "compute_heads_kernel",
     "compute_thp",
     "compute_well_zero_flow_density",
     "get_surface_sample",
@@ -424,3 +482,569 @@ def compute_thp(
         surface_sample=sample,
         is_injector=is_injector,
     )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def get_tubing_diameter(wellbores: CompiledWellbores, row: Integer) -> Number:
+    """
+    :param wellbores: The correlation of every well.
+    :param row: The well's row. It must have a wellbore model.
+    :returns: The inner diameter of the well's tubing.
+    """
+    tag = wellbores.tags[row]
+    index = wellbores.indices[row]
+    if tag == HOMOGENEOUS:
+        return wellbores.homogeneous[index].tubing_inner_diameter  # type: ignore[arg-type]
+    if tag == BEGGS_AND_BRILL:
+        return wellbores.beggs_and_brill[index].tubing_inner_diameter  # type: ignore[arg-type]
+    if tag == HAGEDORN_BROWN:
+        return wellbores.hagedorn_brown[index].tubing_inner_diameter  # type: ignore[arg-type]
+    if tag == GRAY:
+        return wellbores.gray[index].tubing_inner_diameter  # type: ignore[arg-type]
+    return wellbores.woldesemayat_ghajar[index].tubing_inner_diameter  # type: ignore[arg-type]
+
+
+@numba.njit(cache=True, error_model="numpy")
+def classify_thp_failure(
+    wellbores: CompiledWellbores,
+    surface_samples: CompiledSurfaceSamples,
+    tubing_fluids: CompiledTubingFluidTables,
+    row: Integer,
+    rates: PhaseValues,
+    zero_flow_density: Number,
+) -> Integer:
+    """
+    Says why a correlation gave a tubing head pressure that is not finite, from the first of
+    these that fits: the tubing diameter is not positive, nothing flows and nothing gives the
+    density of the column, the surface sample lacks the density, the viscosity or (for a
+    two-phase correlation) the surface tension the correlation needs, or none of these. Called
+    only for a value that is not finite, so a good solve pays nothing for it.
+
+    :param wellbores: The correlation of every well.
+    :param surface_samples: The surface samples of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
+    :param row: The well's row. It must have a wellbore model.
+    :param rates: The reservoir-condition phase rates the tubing head pressure was asked for.
+    :param zero_flow_density: Density of the column when nothing flows, for a tubing fluid table.
+    :returns: The failure code: `INVALID_TUBING_DIAMETER`, `MISSING_COLUMN_DENSITY`,
+        `MISSING_SURFACE_DENSITY`, `MISSING_SURFACE_VISCOSITY`, `MISSING_SURFACE_TENSION`, or
+        `NON_FINITE_PRESSURE` for what is left.
+    """
+    if not get_tubing_diameter(wellbores=wellbores, row=row) > 0.0:
+        return INVALID_TUBING_DIAMETER
+    no_flow = rates.oil + rates.water + rates.gas == 0.0
+    if tubing_fluids.well_indices[row] >= 0:
+        if no_flow and math.isnan(zero_flow_density):
+            return MISSING_COLUMN_DENSITY
+        return NON_FINITE_PRESSURE
+    if no_flow:
+        if math.isnan(surface_samples.density[row]):
+            return MISSING_COLUMN_DENSITY
+        return NON_FINITE_PRESSURE
+
+    two_phase = wellbores.tags[row] != HOMOGENEOUS
+    oil_density = surface_samples.oil_density[row]
+    water_density = surface_samples.water_density[row]
+    gas_density = surface_samples.gas_density[row]
+    oil_viscosity = surface_samples.oil_viscosity[row]
+    water_viscosity = surface_samples.water_viscosity[row]
+    gas_viscosity = surface_samples.gas_viscosity[row]
+    if two_phase:
+        if math.isnan(oil_density) or math.isnan(water_density) or math.isnan(gas_density):
+            return MISSING_SURFACE_DENSITY
+        if math.isnan(oil_viscosity) or math.isnan(water_viscosity) or math.isnan(gas_viscosity):
+            return MISSING_SURFACE_VISCOSITY
+        if math.isnan(surface_samples.gas_liquid_surface_tension[row]):
+            return MISSING_SURFACE_TENSION
+        return NON_FINITE_PRESSURE
+    # A phase that does not flow adds nothing to the mixture, whatever its property
+    if math.isnan(surface_samples.density[row]) and (
+        (rates.oil != 0.0 and math.isnan(oil_density))
+        or (rates.water != 0.0 and math.isnan(water_density))
+        or (rates.gas != 0.0 and math.isnan(gas_density))
+    ):
+        return MISSING_SURFACE_DENSITY
+    if math.isnan(surface_samples.viscosity[row]) and (
+        (rates.oil != 0.0 and math.isnan(oil_viscosity))
+        or (rates.water != 0.0 and math.isnan(water_viscosity))
+        or (rates.gas != 0.0 and math.isnan(gas_viscosity))
+    ):
+        return MISSING_SURFACE_VISCOSITY
+    return NON_FINITE_PRESSURE
+
+
+class CompiledHeads(typing.NamedTuple):
+    """
+    What the weight of each well's column between its reference depth and its connections is
+    worked out from, besides the rates and fluids of the step. It holds the wells' geometry and
+    correlations, laid out by the flowing connections, and is kept while they stay as they were.
+    """
+
+    wellbores: CompiledWellbores
+    """The correlation of every well."""
+
+    tubing_fluids: CompiledTubingFluidTables
+    """The tubing fluid table of every well."""
+
+    reference_depths: NumberArray[OneDimension]
+    """Per well, its reference depth, in double precision."""
+
+    reference_measured_depths: NumberArray[OneDimension]
+    """Per well, the measured depth along its bore of its reference depth."""
+
+    is_injector: IntArray[OneDimension]
+    """Per well, `1` for an injector."""
+
+    branch_offsets: IntArray[OneDimension]
+    """Per well, where its laterals start in the arrays below. One extra entry."""
+
+    branch_numbers: IntArray[OneDimension]
+    """The deck branch number of each lateral."""
+
+    branch_parents: IntArray[OneDimension]
+    """The branch each lateral leaves."""
+
+    junction_measured_depths: NumberArray[OneDimension]
+    """Measured depth on its parent branch at which each lateral leaves it."""
+
+    junction_depths: NumberArray[OneDimension]
+    """True vertical depth at which each lateral leaves its parent branch."""
+
+    depths: NumberArray[OneDimension]
+    """Vertical depth of each flowing connection, in double precision."""
+
+    measured_depths: NumberArray[OneDimension]
+    """Measured depth of each flowing connection, in double precision."""
+
+    branch_indices: IntArray[OneDimension]
+    """The branch each flowing connection is on."""
+
+    oil_rates: NumberArray[OneDimension]
+    """Scratch, one entry per flowing connection: its oil rate, a rate that is not known as none."""
+
+    water_rates: NumberArray[OneDimension]
+    """Scratch, as `oil_rates`, for water."""
+
+    gas_rates: NumberArray[OneDimension]
+    """Scratch, as `oil_rates`, for gas."""
+
+    statuses: IntArray[OneDimension]
+    """
+    Per well, what the kernel did: `NOT_ATTEMPTED` if the well holds no head, `RESOLVED`, or a
+    failure code. Written by the kernel.
+    """
+
+    details: NumberArray[TwoDimensions]
+    """Per well, the numbers that explain a failure, as `raise_well_failures` reads them."""
+
+
+def build_compiled_heads(
+    *,
+    compiled_system: typing.Any,
+    flowing_rows: IntArray[OneDimension],
+    wellbore_models: typing.Sequence[typing.Any],
+) -> CompiledHeads:
+    """
+    Lays out what the column heads are worked out from, for the flowing connections as they are.
+
+    :param compiled_system: The compiled well system.
+    :param flowing_rows: The row in the per-connection arrays of the system of each flowing
+        connection, well after well.
+    :param wellbore_models: Per well, its `WellBoreModel`, `None` for a well with none.
+    :returns: The inputs.
+    """
+    perforations = compiled_system.perforations
+    n_wells = len(compiled_system.names)
+    return CompiledHeads(
+        wellbores=build_compiled_wellbores(wellbore_models=list(wellbore_models)),
+        tubing_fluids=build_compiled_fluid_tables(wellbore_models=list(wellbore_models)),
+        reference_depths=np.asarray(compiled_system.reference_depths, dtype=np.float64),
+        reference_measured_depths=np.asarray(
+            compiled_system.reference_measured_depths, dtype=np.float64
+        ),
+        is_injector=(compiled_system.well_kinds == INJECTOR_KIND).astype(np.int64),
+        branch_offsets=np.asarray(compiled_system.branch_offsets, dtype=np.int64),
+        branch_numbers=np.asarray(compiled_system.branch_numbers, dtype=np.int64),
+        branch_parents=np.asarray(compiled_system.branch_parents, dtype=np.int64),
+        junction_measured_depths=np.asarray(
+            compiled_system.junction_measured_depths, dtype=np.float64
+        ),
+        junction_depths=np.asarray(compiled_system.junction_depths, dtype=np.float64),
+        depths=np.asarray(perforations.representative_depths[flowing_rows], dtype=np.float64),
+        measured_depths=np.asarray(
+            perforations.representative_measured_depths[flowing_rows], dtype=np.float64
+        ),
+        branch_indices=np.asarray(perforations.branch_indices[flowing_rows], dtype=np.int64),
+        oil_rates=np.zeros(len(flowing_rows), dtype=np.float64),
+        water_rates=np.zeros(len(flowing_rows), dtype=np.float64),
+        gas_rates=np.zeros(len(flowing_rows), dtype=np.float64),
+        statuses=np.zeros(n_wells, dtype=np.int64),
+        details=np.zeros((n_wells, DETAIL_COLUMNS), dtype=np.float64),
+    )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def pairwise_mean(values: NumberArray[OneDimension]) -> Number:
+    """
+    Averages values by summing them in pairs, in the order `numpy` sums a contiguous array, so
+    that the result has the same bits as `numpy.mean` of it.
+
+    :param values: The values. At least one.
+    :returns: Their mean.
+    """
+    return pairwise_sum(values=values, start=0, count=values.shape[0]) / values.shape[0]
+
+
+@numba.njit(cache=True, error_model="numpy")
+def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integer) -> Number:
+    """
+    Sums `count` values from `start` as `numpy` sums a contiguous array: in order below eight, in
+    eight running sums up to one hundred and twenty eight, and by halves above.
+
+    :param values: The values.
+    :param start: Where the sum starts.
+    :param count: How many values to sum.
+    :returns: Their sum.
+    """
+    if count < 8:
+        total = 0.0
+        for index in range(count):
+            total += values[start + index]
+        return total
+    if count <= 128:
+        r0 = values[start]
+        r1 = values[start + 1]
+        r2 = values[start + 2]
+        r3 = values[start + 3]
+        r4 = values[start + 4]
+        r5 = values[start + 5]
+        r6 = values[start + 6]
+        r7 = values[start + 7]
+        index = 8
+        while index < count - (count % 8):
+            r0 += values[start + index]
+            r1 += values[start + index + 1]
+            r2 += values[start + index + 2]
+            r3 += values[start + index + 3]
+            r4 += values[start + index + 4]
+            r5 += values[start + index + 5]
+            r6 += values[start + index + 6]
+            r7 += values[start + index + 7]
+            index += 8
+        total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
+        while index < count:
+            total += values[start + index]
+            index += 1
+        return total
+    half = count // 2
+    half -= half % 8
+    return pairwise_sum(values=values, start=start, count=half) + pairwise_sum(
+        values=values, start=start + half, count=count - half
+    )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def compute_heads_kernel(
+    heads_inputs: CompiledHeads,
+    flowing_offsets: IntArray[OneDimension],
+    flowing_rows: IntArray[OneDimension],
+    fluids: ConnectionFluids,
+    bhps: NumberArray[OneDimension],
+    oil_rates: NumberArray[OneDimension],
+    water_rates: NumberArray[OneDimension],
+    gas_rates: NumberArray[OneDimension],
+    hydrostatic: Boolean,
+    pressure_per_density_and_depth: Number,
+    heads: NumberArray[OneDimension],
+) -> Integer:
+    """
+    Works out the weight of the fluid between each well's reference depth and its connections,
+    from the connection rates and fluids as they are now, one well after another.
+
+    A well with a wellbore model holds the model's own walk, friction included, taken from the
+    bottom-hole pressure it had, or the mean pressure of its connections' cells if it has none
+    yet, less that pressure. A well without a model holds the hydrostatic column if `hydrostatic`,
+    and no head otherwise, as does a well with no flowing connection. A rate that is not known
+    counts as none. A well whose head is not finite has none and a failure code in
+    `heads_inputs.statuses`.
+
+    :param heads_inputs: The wells' geometry and correlations, and the scratch and the statuses.
+    :param flowing_offsets: Per well, where its flowing connections start. One extra entry.
+    :param flowing_rows: The perforation row of each flowing connection.
+    :param fluids: Reservoir conditions at the flowing connections, well after well.
+    :param bhps: Per well, the bottom-hole pressure it had, `NaN` if none yet.
+    :param oil_rates: The oil rate of every perforation of every well.
+    :param water_rates: The water rate of every perforation of every well.
+    :param gas_rates: The gas rate of every perforation of every well.
+    :param hydrostatic: Whether a well without a model holds the hydrostatic column.
+    :param pressure_per_density_and_depth: The pressure of a column of density one and depth one.
+    :param heads: Written, the head of each flowing connection. Zero where there is none.
+    :returns: How many wells failed.
+    """
+    inputs = heads_inputs
+    wellbores = inputs.wellbores
+    failed = 0
+    heads[: flowing_offsets[-1]] = 0.0
+    for row in range(inputs.statuses.shape[0]):
+        start = flowing_offsets[row]
+        stop = flowing_offsets[row + 1]
+        tag = wellbores.tags[row]
+        has_model = tag >= 0
+        if stop <= start or not (has_model or hydrostatic):
+            inputs.statuses[row] = NOT_ATTEMPTED
+            continue
+
+        for index in range(start, stop):
+            perforation = flowing_rows[index]
+            oil = oil_rates[perforation]
+            water = water_rates[perforation]
+            gas = gas_rates[perforation]
+            inputs.oil_rates[index] = 0.0 if math.isnan(oil) else oil
+            inputs.water_rates[index] = 0.0 if math.isnan(water) else water
+            inputs.gas_rates[index] = 0.0 if math.isnan(gas) else gas
+
+        # A well that was never solved has no pressure yet, so the cells' mean stands in for it
+        reference_pressure = 0.0
+        if has_model:
+            reference_pressure = bhps[row]
+            if not math.isfinite(reference_pressure):
+                reference_pressure = pairwise_mean(values=fluids.pressures[start:stop])
+
+        first = inputs.branch_offsets[row]
+        last = inputs.branch_offsets[row + 1]
+        # A well with only a main bore has no laterals, and no branch is read
+        tree = BranchTree(
+            branch_indices=inputs.branch_indices[start:stop]
+            if last > first
+            else inputs.branch_indices[start:start],
+            branch_numbers=inputs.branch_numbers[first:last],
+            branch_parents=inputs.branch_parents[first:last],
+            junction_measured_depths=inputs.junction_measured_depths[first:last],
+            junction_depths=inputs.junction_depths[first:last],
+        )
+        well_fluids = slice_connection_fluids(fluids=fluids, start=start, stop=stop)
+        well_heads = heads[start:stop]
+        reference_depth = inputs.reference_depths[row]
+        reference_measured_depth = inputs.reference_measured_depths[row]
+        is_injector = inputs.is_injector[row] == 1
+        oil_slice = inputs.oil_rates[start:stop]
+        water_slice = inputs.water_rates[start:stop]
+        gas_slice = inputs.gas_rates[start:stop]
+        depths = inputs.depths[start:stop]
+        measured_depths = inputs.measured_depths[start:stop]
+        if not has_model:
+            walk_hydrostatic_pressures(
+                reference_depth=reference_depth,
+                reference_measured_depth=reference_measured_depth,
+                reference_pressure=reference_pressure,
+                representative_depths=depths,
+                representative_measured_depths=measured_depths,
+                connection_fluids=well_fluids,
+                connection_oil_rates=oil_slice,
+                connection_water_rates=water_slice,
+                connection_gas_rates=gas_slice,
+                branches=tree,
+                pressure_per_density_and_depth=pressure_per_density_and_depth,
+                pressures=well_heads,
+            )
+        else:
+            index = wellbores.indices[row]
+            scale = wellbores.unit_scales[row]
+            table_index = inputs.tubing_fluids.well_indices[row]
+            if inputs.tubing_fluids.pressures_from_table[row] == 1 and table_index >= 0:
+                table = get_tubing_fluid_table(tables=inputs.tubing_fluids, index=table_index)
+                if tag == HOMOGENEOUS:
+                    walk_homogeneous_from_table(
+                        model=wellbores.homogeneous[index],  # type: ignore[arg-type]
+                        reference_depth=reference_depth,
+                        reference_measured_depth=reference_measured_depth,
+                        reference_pressure=reference_pressure,
+                        connection_oil_rates=oil_slice,
+                        connection_water_rates=water_slice,
+                        connection_gas_rates=gas_slice,
+                        representative_depths=depths,
+                        representative_measured_depths=measured_depths,
+                        connection_fluids=well_fluids,
+                        tubing_fluid_table=table,
+                        is_injector=is_injector,
+                        branches=tree,
+                        pressures=well_heads,
+                    )
+                elif tag == BEGGS_AND_BRILL:
+                    walk_beggs_and_brill_from_table(
+                        model=wellbores.beggs_and_brill[index],  # type: ignore[arg-type]
+                        reference_depth=reference_depth,
+                        reference_measured_depth=reference_measured_depth,
+                        reference_pressure=reference_pressure,
+                        connection_oil_rates=oil_slice,
+                        connection_water_rates=water_slice,
+                        connection_gas_rates=gas_slice,
+                        representative_depths=depths,
+                        representative_measured_depths=measured_depths,
+                        connection_fluids=well_fluids,
+                        tubing_fluid_table=table,
+                        is_injector=is_injector,
+                        branches=tree,
+                        pressures=well_heads,
+                    )
+                elif tag == HAGEDORN_BROWN:
+                    walk_hagedorn_brown_from_table(
+                        model=wellbores.hagedorn_brown[index],  # type: ignore[arg-type]
+                        reference_depth=reference_depth,
+                        reference_measured_depth=reference_measured_depth,
+                        reference_pressure=reference_pressure,
+                        connection_oil_rates=oil_slice,
+                        connection_water_rates=water_slice,
+                        connection_gas_rates=gas_slice,
+                        representative_depths=depths,
+                        representative_measured_depths=measured_depths,
+                        connection_fluids=well_fluids,
+                        tubing_fluid_table=table,
+                        is_injector=is_injector,
+                        branches=tree,
+                        pressures=well_heads,
+                    )
+                elif tag == GRAY:
+                    walk_gray_from_table(
+                        model=wellbores.gray[index],  # type: ignore[arg-type]
+                        reference_depth=reference_depth,
+                        reference_measured_depth=reference_measured_depth,
+                        reference_pressure=reference_pressure,
+                        connection_oil_rates=oil_slice,
+                        connection_water_rates=water_slice,
+                        connection_gas_rates=gas_slice,
+                        representative_depths=depths,
+                        representative_measured_depths=measured_depths,
+                        connection_fluids=well_fluids,
+                        tubing_fluid_table=table,
+                        is_injector=is_injector,
+                        branches=tree,
+                        pressures=well_heads,
+                    )
+                else:
+                    walk_woldesemayat_ghajar_from_table(
+                        model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
+                        reference_depth=reference_depth,
+                        reference_measured_depth=reference_measured_depth,
+                        reference_pressure=reference_pressure,
+                        connection_oil_rates=oil_slice,
+                        connection_water_rates=water_slice,
+                        connection_gas_rates=gas_slice,
+                        representative_depths=depths,
+                        representative_measured_depths=measured_depths,
+                        connection_fluids=well_fluids,
+                        tubing_fluid_table=table,
+                        is_injector=is_injector,
+                        branches=tree,
+                        pressures=well_heads,
+                    )
+            elif tag == HOMOGENEOUS:
+                walk_homogeneous(
+                    model=wellbores.homogeneous[index],  # type: ignore[arg-type]
+                    reference_depth=reference_depth,
+                    reference_measured_depth=reference_measured_depth,
+                    reference_pressure=reference_pressure,
+                    connection_oil_rates=oil_slice,
+                    connection_water_rates=water_slice,
+                    connection_gas_rates=gas_slice,
+                    representative_depths=depths,
+                    representative_measured_depths=measured_depths,
+                    connection_fluids=well_fluids,
+                    is_injector=is_injector,
+                    hydrostatic_divisor=scale,
+                    branches=tree,
+                    pressures=well_heads,
+                )
+            elif tag == BEGGS_AND_BRILL:
+                walk_beggs_and_brill(
+                    model=wellbores.beggs_and_brill[index],  # type: ignore[arg-type]
+                    reference_depth=reference_depth,
+                    reference_measured_depth=reference_measured_depth,
+                    reference_pressure=reference_pressure,
+                    connection_oil_rates=oil_slice,
+                    connection_water_rates=water_slice,
+                    connection_gas_rates=gas_slice,
+                    representative_depths=depths,
+                    representative_measured_depths=measured_depths,
+                    connection_fluids=well_fluids,
+                    is_injector=is_injector,
+                    hydrostatic_divisor=scale,
+                    branches=tree,
+                    pressures=well_heads,
+                )
+            elif tag == HAGEDORN_BROWN:
+                walk_hagedorn_brown(
+                    model=wellbores.hagedorn_brown[index],  # type: ignore[arg-type]
+                    reference_depth=reference_depth,
+                    reference_measured_depth=reference_measured_depth,
+                    reference_pressure=reference_pressure,
+                    connection_oil_rates=oil_slice,
+                    connection_water_rates=water_slice,
+                    connection_gas_rates=gas_slice,
+                    representative_depths=depths,
+                    representative_measured_depths=measured_depths,
+                    connection_fluids=well_fluids,
+                    is_injector=is_injector,
+                    hydrostatic_divisor=scale,
+                    branches=tree,
+                    pressures=well_heads,
+                )
+            elif tag == GRAY:
+                walk_gray(
+                    model=wellbores.gray[index],  # type: ignore[arg-type]
+                    reference_depth=reference_depth,
+                    reference_measured_depth=reference_measured_depth,
+                    reference_pressure=reference_pressure,
+                    connection_oil_rates=oil_slice,
+                    connection_water_rates=water_slice,
+                    connection_gas_rates=gas_slice,
+                    representative_depths=depths,
+                    representative_measured_depths=measured_depths,
+                    connection_fluids=well_fluids,
+                    is_injector=is_injector,
+                    hydrostatic_divisor=scale,
+                    branches=tree,
+                    pressures=well_heads,
+                )
+            else:
+                walk_woldesemayat_ghajar(
+                    model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
+                    reference_depth=reference_depth,
+                    reference_measured_depth=reference_measured_depth,
+                    reference_pressure=reference_pressure,
+                    connection_oil_rates=oil_slice,
+                    connection_water_rates=water_slice,
+                    connection_gas_rates=gas_slice,
+                    representative_depths=depths,
+                    representative_measured_depths=measured_depths,
+                    connection_fluids=well_fluids,
+                    is_injector=is_injector,
+                    hydrostatic_divisor=scale,
+                    branches=tree,
+                    pressures=well_heads,
+                )
+            # The pressures the walk gave are the column and the reference pressure together
+            for position in range(stop - start):
+                well_heads[position] -= reference_pressure
+
+        finite = True
+        for position in range(stop - start):
+            if not math.isfinite(well_heads[position]):
+                finite = False
+        if finite:
+            inputs.statuses[row] = RESOLVED
+            continue
+
+        well_heads[:] = 0.0
+        failed += 1
+        inputs.statuses[row] = NON_FINITE_PRESSURE
+        # No fluid to weigh: a connection whose saturations sum to zero
+        for index in range(start, stop):
+            if (
+                fluids.oil_saturations[index]
+                + fluids.water_saturations[index]
+                + fluids.gas_saturations[index]
+                == 0.0
+            ):
+                inputs.statuses[row] = NO_SATURATION
+    return failed

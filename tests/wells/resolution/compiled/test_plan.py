@@ -12,6 +12,7 @@ from bores.wells.compile import (
     CompiledWellSystem,
     ProducerControlModeTag,
 )
+from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.resolution.compiled.plan import (
     WellSelection,
@@ -141,6 +142,8 @@ class TestWellPlan:
             lambda system, workspace: system.open_statuses.__setitem__(0, 0),
             lambda system, workspace: system.perforations.completion_statuses.__setitem__(0, 0),
             lambda system, workspace: system.perforations.schedule_statuses.__setitem__(0, 0),
+            lambda system, workspace: system.perforations.row_statuses.__setitem__(0, 0),
+            lambda system, workspace: system.crossflow_flags.__setitem__(0, 0),
             lambda system, workspace: system.controls.control_modes.__setitem__(
                 0, ProducerControlModeTag.OIL_RATE
             ),
@@ -157,6 +160,8 @@ class TestWellPlan:
             "open_status",
             "completion_status",
             "connection_schedule_status",
+            "connection_row_status",
+            "crossflow_flag",
             "control_mode",
             "vfp_table_number",
             "group_control_mode",
@@ -419,3 +424,38 @@ class TestSelectionByTarget:
         assert self.select(system, workspace).taken == [0, 1, 2]
         workspace.group_target_rates[1] = 50.0
         assert self.select(system, workspace).taken == [0, 1, 2]
+
+
+class TestStackedLayout:
+    """The fluids a pass is given are the fluids of the connections that flow now."""
+
+    @staticmethod
+    def resolve(system: CompiledWellSystem, workspace: WellsWorkspace) -> None:
+        count = 3
+        fluids = make_connection_fluids(count=count)
+        n_wells = len(system.names)
+        stacked = ConnectionFluids(
+            *(np.tile(values, n_wells) for values in fluids)  # type: ignore[arg-type]
+        )
+        resolve_wells(
+            compiled_system=system,
+            workspace=workspace,
+            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+            get_tubing_performance=lambda row: None,
+            get_connection_fluids=lambda row: fluids,
+            stacked_fluids=(stacked, count * np.arange(n_wells, dtype=np.int64)),
+        )
+
+    def test_fluids_gathered_for_the_connections_that_flow_are_taken(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3, n_connections=3)
+        self.resolve(system, workspace)
+        assert np.isfinite(workspace.bhps).all()
+
+    def test_a_connection_shut_after_the_fluids_were_gathered_is_refused_naming_the_well(
+        self,
+    ) -> None:
+        system, workspace = make_mixed_wells(n_wells=3, n_connections=3)
+        offsets = system.perforations.well_offsets
+        system.perforations.completion_statuses[offsets[1] + 1] = 0
+        with pytest.raises(ValidationError, match="Well 'W1'"):
+            self.resolve(system, workspace)

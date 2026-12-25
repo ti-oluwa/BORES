@@ -60,9 +60,7 @@ from bores.wells.resolution.compiled.inputs import (
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.tubing import resolve_well_tubing
 from bores.wells.resolution.validation import validate_well_resolution
-from bores.wells.workspace import (
-    WellsWorkspace,
-)
+from bores.wells.workspace import DerivativeScratch, WellsWorkspace
 
 
 def order_wells_for_threads(
@@ -317,6 +315,9 @@ class WellPlan(typing.NamedTuple):
     vfps: dict[tuple[int, ...], CompiledVFPTables]
     """The compiled VFP tables of the wells a call took, by which tables they are."""
 
+    derivative_blocks: dict[tuple[int, int], DerivativeScratch]
+    """The buffers every thread computes derivatives in, by most connections and thread limit."""
+
 
 def plan_wells(
     *,
@@ -425,6 +426,7 @@ def plan_wells(
         wellbores={},
         tubing_fluids={},
         vfps={},
+        derivative_blocks={},
     )
 
 
@@ -528,6 +530,7 @@ def build_well_inputs(
     compiled_system: CompiledWellSystem,
     selection: WellSelection,
     fluid_starts: IntArray[OneDimension],
+    surface_samples: CompiledSurfaceSamples,
     dtype: np.dtype,
 ) -> CompiledWellInputs:
     """
@@ -536,6 +539,7 @@ def build_well_inputs(
     :param compiled_system: The compiled well system.
     :param selection: The wells taken, `select_wells`.
     :param fluid_starts: Per well, where its connections start in the stacked connection fluids.
+    :param surface_samples: The surface samples of every well.
     :param dtype: The compute precision.
     :returns: The inputs. Per-connection values are of the flowing connections only.
     """
@@ -546,7 +550,6 @@ def build_well_inputs(
     control_modes = selection.control_modes
     target_rates = selection.target_rates
     wellbore_models = selection.wellbore_models
-    surface_sample_by_well = selection.surface_sample_by_well
     flowing_rows = selection.plan.flowing_rows
     flowing_offsets = selection.plan.flowing_offsets
     branch_indices = perforations.branch_indices
@@ -603,10 +606,10 @@ def build_well_inputs(
                     int(
                         table is not None
                         or (wellbore is not None and wellbore.tubing_fluid_table is not None)
-                        or (wellbore is not None and sample is not None)
+                        or (wellbore is not None and surface_samples.available[row] == 1)
                     )
-                    for wellbore, sample, table in zip(
-                        wellbore_models, surface_sample_by_well, selection.vfp_tables, strict=True
+                    for row, (wellbore, table) in enumerate(
+                        zip(wellbore_models, selection.vfp_tables, strict=True)
                     )
                 ],
                 dtype=np.int64,
@@ -677,6 +680,7 @@ def build_well_pass(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
+    surface_samples: CompiledSurfaceSamples | None = None,
     stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
     plan_cache: dict[str, typing.Any] | None = None,
 ) -> WellPass:
@@ -689,7 +693,10 @@ def build_well_pass(
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :param get_connection_fluids: Given a well row, its flowing connections' conditions. Not
         called when `stacked_fluids` is given.
-    :param get_surface_sample: Given a well row, its surface fluid properties, if any.
+    :param get_surface_sample: Given a well row, its surface fluid properties, if any. Not called
+        when `surface_samples` is given.
+    :param surface_samples: The surface samples of every well already as arrays, for a caller that
+        fills them itself.
     :param stacked_fluids: The connection fluids of every well already in one array per property,
         well after well, and where each well's begin.
     :param plan_cache: Where the plan of the wells is kept between calls.
@@ -704,9 +711,11 @@ def build_well_pass(
         workspace=workspace,
         spec=spec,
         get_tubing_performance=get_tubing_performance,
-        get_surface_sample=get_surface_sample,
+        get_surface_sample=None if surface_samples is not None else get_surface_sample,
         plan_cache=plan_cache,
     )
+    if surface_samples is None:
+        surface_samples = build_compiled_surface_samples(samples=selection.surface_sample_by_well)
     # The pass rewrites its own modes when a group allocates again, never those the plan keeps
     selection = selection._replace(control_modes=selection.control_modes.copy())
     plan = selection.plan
@@ -721,6 +730,13 @@ def build_well_pass(
             )
         kernel_fluids = stacked_fluids[0]
         fluid_starts[taken] = stacked_fluids[1][taken]
+        check_stacked_layout(
+            compiled_system=compiled_system,
+            counts=counts,
+            taken=taken,
+            starts=stacked_fluids[1],
+            total=len(stacked_fluids[0].pressures),
+        )
     else:
         flowing = [row for row in selection.taken if counts[row] > 0]
         gathered: list[ConnectionFluids] = []
@@ -762,10 +778,11 @@ def build_well_pass(
             compiled_system=compiled_system,
             selection=selection,
             fluid_starts=fluid_starts,
+            surface_samples=surface_samples,
             dtype=dtype,
         ),
         wellbores=get_compiled_wellbores(selection=selection),
-        surface_samples=build_compiled_surface_samples(samples=selection.surface_sample_by_well),
+        surface_samples=surface_samples,
         vfps=get_compiled_vfps(selection=selection, compiled_system=compiled_system),
         tubing_fluids=get_compiled_tubing_fluids(selection=selection),
         fluids=kernel_fluids,
@@ -781,6 +798,43 @@ def build_well_pass(
         relative_costs=typing.cast("NumberArray[OneDimension]", relative_costs),
         spec=spec,
     )
+
+
+def check_stacked_layout(
+    *,
+    compiled_system: CompiledWellSystem,
+    counts: IntArray[OneDimension],
+    taken: IntArray[OneDimension],
+    starts: IntArray[OneDimension],
+    total: Integer,
+) -> None:
+    """
+    Checks that each well the pass takes has as many connections in the stacked fluids as it has
+    flowing connections now, which they would not after a completion was opened or shut, or a
+    well's crossflow or row status changed, since the fluids were gathered.
+
+    :param compiled_system: The compiled well system, for the names.
+    :param counts: Per well, its flowing connections now.
+    :param taken: The rows of the wells the pass takes.
+    :param starts: Per well, where its connections begin in the stacked fluids.
+    :param total: The connections in the stacked fluids.
+    :raises ValidationError: Naming the first well whose stacked connections differ from its
+        flowing connections.
+    """
+    rows = taken[counts[taken] > 0]
+    if len(rows) == 0:
+        return
+    bounds = np.append(np.unique(starts[starts >= 0]), total)
+    stacked = bounds[np.searchsorted(bounds, starts[rows], side="right")] - starts[rows]
+    wrong = np.flatnonzero(stacked != counts[rows])
+    if len(wrong):
+        row = int(rows[wrong[0]])
+        raise ValidationError(
+            f"Well '{compiled_system.names[row]}' has {counts[row]} flowing connections but "
+            f"{stacked[wrong[0]]} connections in the stacked fluids. A completion, a row status "
+            "or the crossflow of the well changed after the fluids were gathered; gather them "
+            "again."
+        )
 
 
 def refresh_well_targets(

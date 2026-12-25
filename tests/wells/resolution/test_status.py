@@ -156,3 +156,22 @@ class TestKernelErrorModel:
             if models != ["numpy"]:
                 missing.append(name)
         assert missing == []
+
+
+class TestKernelsDoNotRaise:
+    """A kernel returns a value or a code for a bad number, never an exception or an assertion."""
+
+    @pytest.mark.parametrize("path", WELL_KERNEL_FILES, ids=lambda path: path.name)
+    def test_no_compiled_function_of_the_well_pass_raises_or_asserts(
+        self, path: pathlib.Path
+    ) -> None:
+        jitted = {name for name, _ in get_jit_decorators(path)}
+        offending = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.FunctionDef) and node.name in jitted:
+                offending.extend(
+                    node.name
+                    for child in ast.walk(node)
+                    if isinstance(child, ast.Raise | ast.Assert)
+                )
+        assert offending == []

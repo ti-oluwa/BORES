@@ -70,6 +70,7 @@ from bores.wells.resolution.compiled.plan import (
     refresh_well_targets,
 )
 from bores.wells.resolution.compiled.tubing import (
+    classify_thp_failure,
     compute_thp,
     compute_well_zero_flow_density,
     get_tubing_fluid_table,
@@ -657,10 +658,24 @@ def bisect_thp(
             connection_gas_rates=workspace.connection_gas_rates,
             zero_flow_density=zero_flow_density,
         )
+        if not math.isfinite(value) and wellbores.tags[row] >= 0:
+            outputs.failure_details[row, DETAIL_PRESSURE] = pressure
+            return (
+                classify_thp_failure(
+                    wellbores=wellbores,
+                    surface_samples=surface_samples,
+                    tubing_fluids=tubing_fluids,
+                    row=row,
+                    rates=PhaseValues(
+                        oil=float(result.oil_rate),
+                        water=float(result.water_rate),
+                        gas=float(result.gas_rate),
+                    ),
+                    zero_flow_density=zero_flow_density,
+                ),
+                pressure,
+            )
         if math.isnan(value):
-            if wellbores.tags[row] >= 0:
-                outputs.failure_details[row, DETAIL_PRESSURE] = pressure
-                return NON_FINITE_PRESSURE, pressure
             is_outside_table = True
             gap = 1.0 if is_injector else -1.0
             record_vfp_lookup(
@@ -1445,9 +1460,18 @@ def resolve_well_once(
                 connection_gas_rates=nominal_gas,  # type: ignore[arg-type]
                 zero_flow_density=zero_flow_density,
             )
+            if not math.isfinite(current_thp) and wellbores.tags[row] >= 0:
+                return classify_thp_failure(
+                    wellbores=wellbores,
+                    surface_samples=surface_samples,
+                    tubing_fluids=tubing_fluids,
+                    row=row,
+                    rates=PhaseValues(
+                        oil=float(rates.oil), water=float(rates.water), gas=float(rates.gas)
+                    ),
+                    zero_flow_density=zero_flow_density,
+                )
             if math.isnan(current_thp):
-                if wellbores.tags[row] >= 0:
-                    return NON_FINITE_PRESSURE
                 record_vfp_lookup(
                     vfps=vfps,
                     outputs=outputs,
@@ -1667,32 +1691,28 @@ def resolve_well_once(
             thp_surface_water = surface_rates.water
             thp_surface_gas = surface_rates.gas
 
-        # With no flow, the fluid in a correlation's tubing is unknown unless the sample says
-        no_flow = not (thp_oil + thp_water + thp_gas)
-        needs_sample = wellbores.tags[row] >= 0 and tubing_fluids.well_indices[row] < 0
-        if needs_sample and no_flow and math.isnan(surface_samples.density[row]):
+        # A pressure that cannot be found is reported as `NaN`, whatever the reason
+        thp_value = compute_thp(
+            wellbores=wellbores,
+            surface_samples=surface_samples,
+            vfps=vfps,
+            tubing_fluids=tubing_fluids,
+            row=row,
+            reference_depth=reference_depth,
+            reference_pressure=bhp,
+            rates=PhaseValues(oil=thp_oil, water=thp_water, gas=thp_gas),
+            surface_rates=PhaseValues(
+                oil=thp_surface_oil, water=thp_surface_water, gas=thp_surface_gas
+            ),
+            is_injector=is_injector,
+            fluids=cell,
+            connection_oil_rates=thp_connection_oil,  # type: ignore[arg-type]
+            connection_water_rates=thp_connection_water,  # type: ignore[arg-type]
+            connection_gas_rates=thp_connection_gas,  # type: ignore[arg-type]
+            zero_flow_density=zero_flow_density,
+        )
+        if not math.isfinite(thp_value):
             thp_value = math.nan
-        else:
-            thp_value = compute_thp(
-                wellbores=wellbores,
-                surface_samples=surface_samples,
-                vfps=vfps,
-                tubing_fluids=tubing_fluids,
-                row=row,
-                reference_depth=reference_depth,
-                reference_pressure=bhp,
-                rates=PhaseValues(oil=thp_oil, water=thp_water, gas=thp_gas),
-                surface_rates=PhaseValues(
-                    oil=thp_surface_oil, water=thp_surface_water, gas=thp_surface_gas
-                ),
-                is_injector=is_injector,
-                fluids=cell,
-                connection_oil_rates=thp_connection_oil,  # type: ignore[arg-type]
-                connection_water_rates=thp_connection_water,  # type: ignore[arg-type]
-                connection_gas_rates=thp_connection_gas,  # type: ignore[arg-type]
-                zero_flow_density=zero_flow_density,
-            )
-        if math.isnan(thp_value):
             notice |= NOTICE_THP_UNAVAILABLE
 
     # What the user is told about: a target the well did not reach
@@ -2208,6 +2228,7 @@ def resolve_wells(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
+    surface_samples: CompiledSurfaceSamples | None = None,
     stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
     plan_cache: dict[str, typing.Any] | None = None,
     cold: Boolean = False,
@@ -2226,7 +2247,9 @@ def resolve_wells(
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :param get_connection_fluids: Given a well row, its flowing connections' conditions. Not called
         when `stacked_fluids` is given.
-    :param get_surface_sample: Given a well row, its surface fluid properties, if any.
+    :param get_surface_sample: Given a well row, its surface fluid properties, if any. Not called
+        when `surface_samples` is given.
+    :param surface_samples: The surface samples of every well already as arrays.
     :param stacked_fluids: The connection fluids of every well already in one array per property,
         well after well, and where each well's begin, in the compute precision.
     :param plan_cache: Where the plan of the wells is kept between calls.
@@ -2244,6 +2267,7 @@ def resolve_wells(
         get_tubing_performance=get_tubing_performance,
         get_connection_fluids=get_connection_fluids,
         get_surface_sample=get_surface_sample,
+        surface_samples=surface_samples,
         stacked_fluids=stacked_fluids,
         plan_cache=plan_cache,
     )

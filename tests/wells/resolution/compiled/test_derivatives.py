@@ -215,7 +215,7 @@ def stack_derivatives(*, parts: list[ConnectionDerivatives]) -> ConnectionDeriva
 
 
 def run(
-    scenario: Scenario, *, stacked: bool
+    scenario: Scenario, *, stacked: bool, plan_cache: dict[str, typing.Any] | None = None
 ) -> tuple[WellsWorkspace, FloatArray[TwoDimensions], IntArray[OneDimension]]:
     """
     Resolves the wells with their derivatives, a well at a time or the compiled pass over all of
@@ -284,6 +284,7 @@ def run(
         stacked_derivatives=stack_derivatives(parts=derivatives),
         bhp_response=response,
         response_done=response_done,
+        plan_cache=plan_cache,
     )
     return workspace, response, np.flatnonzero(~response_done)
 
@@ -563,3 +564,40 @@ class TestCompiledDerivativesOfWellsWithTubingTables:
             for row in range(2)
         }
         assert_same_as_one_at_a_time(scenario._replace(tubing=tubing), taken=2, tolerance=1e-8)
+
+
+class TestThreadScratch:
+    """The derivative pass works in buffers made once, and reads none of them before writing it."""
+
+    @staticmethod
+    def run_with(cache: dict, *, poison: float | None) -> tuple:
+        scenario = make_scenario(
+            correlation="held",
+            modes=(ProducerControlModeTag.OIL_RATE, InjectorControlModeTag.RATE),
+        )
+        if poison is not None:
+            for block in cache["plan"].derivative_blocks.values():
+                for buffer in block:
+                    buffer[...] = poison
+        workspace, response, _ = run(scenario, stacked=True, plan_cache=cache)
+        return workspace, response
+
+    @pytest.mark.parametrize("poison", [np.nan, 1e300])
+    def test_a_buffer_filled_with_anything_gives_the_same_bits(self, poison: float) -> None:
+        cache: dict = {}
+        expected, expected_response = self.run_with(cache, poison=None)
+        actual, response = self.run_with(cache, poison=poison)
+        for field in DERIVATIVE_FIELDS:
+            np.testing.assert_array_equal(
+                getattr(actual, field), getattr(expected, field), err_msg=field
+            )
+        np.testing.assert_array_equal(response, expected_response)
+
+    def test_the_buffers_are_the_same_arrays_over_repeated_calls(self) -> None:
+        cache: dict = {}
+        self.run_with(cache, poison=None)
+        first = [buffer for block in cache["plan"].derivative_blocks.values() for buffer in block]
+        self.run_with(cache, poison=None)
+        second = [buffer for block in cache["plan"].derivative_blocks.values() for buffer in block]
+        assert len(first) == len(second) > 0
+        assert all(a is b for a, b in zip(first, second, strict=True))

@@ -1,5 +1,6 @@
 """Dispatch wellbore pressure calculations to the configured correlation."""
 
+import math
 import typing
 
 import numpy as np
@@ -253,6 +254,23 @@ def compute_perforation_pressures_from_table(
     return pressures
 
 
+def check_tubing_head_pressure(value: Number) -> Number:
+    """
+    :param value: A tubing head pressure a correlation returned.
+    :returns: `value`.
+    :raises ValueError: If it is `NaN`: the surface sample lacks a density, a viscosity or a
+        surface tension the correlation needs, a well with no flow has no density, or the tubing
+        diameter is not positive.
+    """
+    if math.isnan(value):
+        raise ValueError(
+            "The tubing head pressure is not defined: the surface sample lacks a density, "
+            "viscosity or surface tension the correlation needs, a well with no flow has no "
+            "`density`, or the tubing inner diameter is not positive."
+        )
+    return value
+
+
 def compute_tubing_head_pressure(
     *, wellbore: WellBoreModel | None, **kwargs: typing.Any
 ) -> Number:
@@ -276,7 +294,9 @@ def compute_tubing_head_pressure(
     compute = THP_SOLVERS.get(wellbore.name)
     if compute is None:
         raise ValidationError(f"Unknown `WellBoreModel` name: {wellbore.name!r}")
-    return typing.cast(Number, compute(model=wellbore.options, **kwargs))
+    return check_tubing_head_pressure(
+        typing.cast(Number, compute(model=wellbore.options, **kwargs))
+    )
 
 
 def compute_tubing_head_pressure_from_table(
@@ -299,7 +319,11 @@ def compute_tubing_head_pressure_from_table(
     compute = THP_FROM_TABLE_SOLVERS.get(wellbore.name)
     if compute is None:
         raise ValidationError(f"Unknown `WellBoreModel` name: {wellbore.name!r}")
-    return typing.cast(
-        Number,
-        compute(model=wellbore.options, tubing_fluid_table=wellbore.tubing_fluid_table, **kwargs),
+    return check_tubing_head_pressure(
+        typing.cast(
+            Number,
+            compute(
+                model=wellbore.options, tubing_fluid_table=wellbore.tubing_fluid_table, **kwargs
+            ),
+        )
     )

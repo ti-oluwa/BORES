@@ -26,6 +26,7 @@ from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution import compiled
 from bores.wells.resolution.compiled import compute_wells_derivatives
 from bores.wells.resolution.compiled.derivatives import stack_connection_derivatives
+from bores.wells.resolution.compiled.inputs import CompiledSurfaceSamples
 from bores.wells.resolution.groups.allocation import allocate_groups, redistribute_groups
 from bores.wells.resolution.groups.compiled import get_group_scratch
 from bores.wells.resolution.groups.limits import (
@@ -47,6 +48,7 @@ def resolve_wells(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
+    surface_samples: CompiledSurfaceSamples | None = None,
     get_connection_derivatives: typing.Callable[[Integer], ConnectionDerivatives] | None = None,
     enforce_economic_limits: Boolean | None = None,
     only_binding_thp: Boolean = False,
@@ -146,6 +148,7 @@ def resolve_wells(
         get_tubing_performance=get_tubing_performance,
         get_connection_fluids=get_connection_fluids,
         get_surface_sample=get_surface_sample,
+        surface_samples=surface_samples,
         stacked_fluids=stacked_fluids,
         plan_cache=plan_cache,
     )
