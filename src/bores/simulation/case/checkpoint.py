@@ -116,6 +116,9 @@ class RunCheckpoint(StoreSerializable):
     summary_memory: dict[str, dict[str, Number]]
     """What the summary vectors remember from one call to the next, which `summary` does not dump."""
 
+    disabled: str = ""
+    """What the run left out (`RunSpec.disabled`), as text. A restart must leave out the same."""
+
 
 def walk_arrays(value: object, path: str, found: dict[str, np.ndarray], seen: set[int]) -> None:
     """
@@ -133,13 +136,14 @@ def walk_arrays(value: object, path: str, found: dict[str, np.ndarray], seen: se
         seen.add(id(value))
         found[path] = value
         return
+
     if isinstance(value, dict):
         seen.add(id(value))
         for key, item in value.items():
             walk_arrays(item, f"{path}[{key!r}]", found, seen)
     elif isinstance(value, tuple) and hasattr(value, "_fields"):
         seen.add(id(value))
-        for name in value._fields:
+        for name in value._fields:  # type: ignore[attr-defined]
             if name.endswith(CHECKPOINT_EXCLUDED_CACHE_SUFFIX):
                 continue
             walk_arrays(getattr(value, name), f"{path}.{name}", found, seen)

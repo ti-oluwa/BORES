@@ -35,7 +35,7 @@ from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import StepReport
 from bores.timestep.control import Timer
 from bores.types import Integer, Number
-from tests.solvers.factories import make_tiny_case
+from tests.solvers.factories import make_aquifer, make_bounded_case, make_tiny_case
 
 DAYS = 35.0
 """Days the members simulate: a handful of steps, and the first monthly report."""
@@ -252,3 +252,19 @@ def make_stop_waiter(
 ) -> list[RunObserver]:
     """A `member_observers` that gives a `StopWaiter` to some members, or all of them."""
     return [StopWaiter(**options)] if members is None or member in members else []
+
+
+def build_disabled_case() -> SimulationCase:
+    """A case that leaves its injector and its east aquifer out of the run."""
+    case, _ = make_bounded_case(
+        name="layered_five_spot",
+        sides={
+            "east": make_aquifer(model="fetkovich", initial_pressure=4650.0, strength=0.01),
+        },
+        with_wells=True,
+    )
+    return case.update(
+        runspec=lambda runspec: runspec.update(
+            timer=attrs.evolve(runspec.timer, simulation_time=5.0)
+        )
+    ).disable(wells="INJ", aquifers="east")

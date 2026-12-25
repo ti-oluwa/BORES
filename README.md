@@ -275,6 +275,19 @@ tighter = case.update(
 
 A copy has its own timer and summary, so it runs from the start even if the original has already run. And if you misspell a field, BORES refuses it and tells you the closest name it knows.
 
+### Switch parts of a case off
+
+Sometimes you want to know what a run does without one piece of it. What if the injector never starts? What if the aquifer isn't there? You don't have to build a second case for that. `disable` gives you a copy of the case that leaves those parts out of its run:
+
+```python
+no_injection = case.disable(wells="INJ")
+*_, summary = bores.run(no_injection)
+```
+
+Each argument takes `True` for all of it, or a name (or a list of names). You can switch off `wells`, `schedule` (the items by name, and the report times stay), `aquifers`, `boundaries` (every boundary condition, or only the kinds you list) and `connections` (a well and the layers to shut, such as `{"PROD": [1, 2]}`). A disabled well stays in the case but flows nothing, and the schedule can't bring it back. The run then gives what you'd get from a case built without that part.
+
+If you mistype a name, BORES refuses it and lists the names the case has, so `case.disable(wells="INJECTOR")` tells you the wells are `PROD` and `INJ`.
+
 ### Tune the solver
 
 The defaults suit most cases. When a hard case needs some help, you can change the Newton iteration and the linear solvers through options:

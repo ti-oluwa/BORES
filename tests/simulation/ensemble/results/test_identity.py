@@ -21,6 +21,8 @@ from bores.simulation.ensemble.results.identity import (
     is_opaque,
     make_plain,
 )
+from bores.simulation.runspec.base import RunSpec
+from bores.simulation.runspec.options.disabled import DisabledComponents
 from bores.types import Number, UnitSystem
 
 
@@ -152,3 +154,25 @@ class TestDescribeSourceAlternatives:
     ) -> None:
         texts = self.describe(deck, tmp_path)
         assert not any("bytes" in text for text in texts)
+
+
+class TestDisabledPartsInADigest:
+    """A run spec that disables nothing has the digest it had before it could disable anything."""
+
+    def test_an_empty_set_is_left_out_of_the_digest_and_a_set_is_not(self) -> None:
+        empty = RunSpec()
+        assert Digester().compute(empty) == Digester().compute(
+            RunSpec(disabled=DisabledComponents())
+        )
+        disabled = RunSpec(disabled=DisabledComponents(wells="INJ"))
+        assert Digester().compute(disabled) != Digester().compute(empty)
+        assert Digester().compute(disabled) != Digester().compute(
+            RunSpec(disabled=DisabledComponents(wells="PROD"))
+        )
+
+    def test_the_digest_of_the_fields_is_that_of_the_class_without_the_field(self) -> None:
+        field = next(f for f in attrs.fields(RunSpec) if f.name == "disabled")
+        assert Digester._is_unchanged_default(RunSpec(), field)
+        assert not Digester._is_unchanged_default(
+            RunSpec(disabled=DisabledComponents(aquifers=True)), field
+        )

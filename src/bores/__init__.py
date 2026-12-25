@@ -45,6 +45,7 @@ from .simulation.monitoring.metrics import process_rss as process_rss
 from .simulation.monitoring.observers import RunObserver as RunObserver
 from .simulation.run import run as run
 from .simulation.run import states_of as states_of
+from .simulation.runspec.options.disabled import DisabledComponents as DisabledComponents
 from .simulation.runspec.options.newton import NewtonOptions as NewtonOptions
 from .timestep import Time as Time
 from .timestep import Timer as Timer
@@ -60,6 +61,7 @@ __all__ = [
     "BORESError",
     "DeckFile",
     "DeckMember",
+    "DisabledComponents",
     "Ensemble",
     "EnsembleEvent",
     "EnsembleObserver",

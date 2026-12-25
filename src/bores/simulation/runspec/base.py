@@ -6,6 +6,7 @@ import attrs
 from typing_extensions import Self
 
 from bores.constants import Constants
+from bores.simulation.runspec.options.disabled import DisabledComponents
 from bores.simulation.runspec.options.model import (
     EquilibrationOptions,
     ModelDimensions,
@@ -89,6 +90,11 @@ class RunSpec:
     the unit system of the run.
     """
 
+    disabled: DisabledComponents = attrs.field(
+        factory=DisabledComponents, metadata={"digest_unless_default": True}
+    )
+    """The parts of the case this run leaves out. Nothing, by default."""
+
     data_check_only: Boolean = False
     """
     Whether the run only loads and checks its input without simulating (`NOSIM`).
@@ -149,6 +155,7 @@ class RunSpec:
         phase_options: Change[PhaseOptions] | Unset = UNSET,
         output_options: Change[OutputOptions] | Unset = UNSET,
         well_solve: Change[WellSolveOptions] | Unset = UNSET,
+        disabled: Change[DisabledComponents] | Unset = UNSET,
         data_check_only: Change[Boolean] | Unset = UNSET,
     ) -> Self:
         """

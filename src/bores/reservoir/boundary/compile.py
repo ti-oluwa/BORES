@@ -42,6 +42,7 @@ __all__ = [
     "CompiledBoundaryConditions",
     "CompiledProductivityIndices",
     "compile_boundary_conditions",
+    "drop_boundaries",
     "get_unconstrained_face_mask",
     "restrict_to_faces",
     "share_total_fluxes",
@@ -807,3 +808,94 @@ def restrict_to_faces(
         aquifer_owner_depths=compiled.aquifer_owner_depths[keep_all],
         static_flux_values=flux_values,
     )
+
+
+def drop_boundaries(
+    compiled: CompiledBoundaryConditions,
+    *,
+    aquifers: typing.Collection[str] | Boolean = False,
+    constant_pressure: Boolean = False,
+    constant_flux: Boolean = False,
+    productivity_index: Boolean = False,
+) -> CompiledBoundaryConditions:
+    """
+    Takes boundary conditions out of the compiled set. What is left is what the model would have
+    compiled to without them, so every array stays consistent with the rows that remain.
+
+    :param compiled: The compiled boundary conditions.
+    :param aquifers: Names of the aquifers to take out, or `True` for every one.
+    :param constant_pressure: Whether to take out every `ConstantPressureBoundary` face.
+    :param constant_flux: Whether to take out every `ConstantFluxBoundary` face.
+    :param productivity_index: Whether to take out every `ProductivityIndexBoundary` region.
+    :returns: The compiled boundary conditions that remain, or `compiled` if nothing was asked.
+    """
+    changes: dict[str, typing.Any] = {}
+    if aquifers is not False and len(compiled.aquifer_names) > 0:
+        names = compiled.aquifer_names
+        drop = np.array([aquifers is True or name in aquifers for name in names], dtype=np.bool_)  # type: ignore[operator]
+        if drop.any():
+            table = compiled.aquifers
+            keep_rows = ~drop
+            keep_faces = np.repeat(keep_rows, np.diff(table.region_offsets))
+            table_lengths = np.diff(table.influence_table_offsets)
+            keep_table = np.repeat(keep_rows, table_lengths)
+            region_offsets = np.concatenate([
+                [0],
+                np.cumsum(np.diff(table.region_offsets)[keep_rows]),
+            ])
+            table_offsets = np.concatenate([[0], np.cumsum(table_lengths[keep_rows])])
+            changes.update(
+                aquifers=CompiledAquifers(
+                    kinds=table.kinds[keep_rows],  # type: ignore[arg-type]
+                    region_offsets=region_offsets.astype(table.region_offsets.dtype),  # type: ignore[arg-type]
+                    owner_cells=table.owner_cells[keep_faces],  # type: ignore[arg-type]
+                    face_positions=table.face_positions[keep_faces],  # type: ignore[arg-type]
+                    face_weights=table.face_weights[keep_faces],  # type: ignore[arg-type]
+                    initial_pressures=table.initial_pressures[keep_rows],  # type: ignore[arg-type]
+                    influence_table_offsets=table_offsets.astype(
+                        table.influence_table_offsets.dtype
+                    ),  # type: ignore[arg-type]
+                    influence_table_times=table.influence_table_times[keep_table],  # type: ignore[arg-type]
+                    influence_table_pressures=table.influence_table_pressures[keep_table],  # type: ignore[arg-type]
+                    aquifer_constants=table.aquifer_constants[keep_rows],  # type: ignore[arg-type]
+                    dimensionless_time_scales=table.dimensionless_time_scales[keep_rows],  # type: ignore[arg-type]
+                    bounded=table.bounded[keep_rows],  # type: ignore[arg-type]
+                    dimensionless_radius_ratios=table.dimensionless_radius_ratios[keep_rows],  # type: ignore[arg-type]
+                    bessel_roots=table.bessel_roots[keep_rows],  # type: ignore[arg-type]
+                    pd_coefficients=table.pd_coefficients[keep_rows],  # type: ignore[arg-type]
+                    pd_prime_coefficients=table.pd_prime_coefficients[keep_rows],  # type: ignore[arg-type]
+                    linear_coefficients=table.linear_coefficients[keep_rows],  # type: ignore[arg-type]
+                    constant_coefficients=table.constant_coefficients[keep_rows],  # type: ignore[arg-type]
+                    productivity_indices=table.productivity_indices[keep_rows],  # type: ignore[arg-type]
+                    encroachable_waters=table.encroachable_waters[keep_rows],  # type: ignore[arg-type]
+                ),
+                aquifer_names=tuple(
+                    name for name, drop_one in zip(names, drop, strict=True) if not drop_one
+                ),
+                aquifer_owner_depths=compiled.aquifer_owner_depths[keep_faces],
+                aquifer_water_gradients=compiled.aquifer_water_gradients[keep_rows],
+            )
+
+    if constant_pressure:
+        changes.update(
+            static_pressure_values=np.zeros_like(compiled.static_pressure_values),
+            static_is_dirichlet=np.zeros_like(compiled.static_is_dirichlet),
+            static_inflow_phases=np.full_like(compiled.static_inflow_phases, NO_PHASE_TAG),
+        )
+    if constant_flux:
+        changes.update(
+            static_flux_values=np.zeros_like(compiled.static_flux_values),
+            static_flux_phases=np.full_like(compiled.static_flux_phases, NO_PHASE_TAG),
+            static_flux_surface=np.zeros_like(compiled.static_flux_surface),
+            static_flux_regions=np.full_like(compiled.static_flux_regions, -1),
+            flux_region_totals=compiled.flux_region_totals[:0],
+        )
+    if productivity_index:
+        empty = np.zeros(0, dtype=bool)
+        changes.update(
+            productivity_indices=CompiledProductivityIndices(
+                *(array[empty] for array in compiled.productivity_indices)  # type: ignore[arg-type]
+            ),
+            productivity_index_names=(),
+        )
+    return compiled._replace(**changes) if changes else compiled

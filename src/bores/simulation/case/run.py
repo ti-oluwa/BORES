@@ -51,6 +51,7 @@ from bores.simulation.case.checkpoint import (
     apply_workspace_arrays,
     collect_workspace_arrays,
 )
+from bores.simulation.case.disabled import apply_disabled, describe_disabled
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
@@ -450,13 +451,23 @@ def _run(
 
     object.__setattr__(case, "_has_run", True)
     case = attrs.evolve(case, runspec=runspec)
-    case.sync_timer()
     wells = case.model.wells
     if wells is not None:
         # Schedule actions and economic limits write the compiled wells in place. The run works on
         # its own copy of those arrays, so the case (and every copy made from it) is left as it was
         # and a second run starts from the same controls. Geometry stays shared.
         case = attrs.evolve(case, model=case.model._replace(wells=wells.copy_mutable()))
+
+    disabled_text = describe_disabled(case=case)
+    if restart is not None and restart.disabled != disabled_text:
+        raise ValidationError(
+            f"The checkpoint was taken with {restart.disabled or 'nothing'} disabled, and this "
+            f"run disables {disabled_text or 'nothing'}. Restart it with the same."
+        )
+
+    # The parts left out are gone before the timer learns of the schedule and before any array is built
+    case = apply_disabled(case=case)
+    case.sync_timer()
 
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.
@@ -482,7 +493,7 @@ def _run(
         firings = Firings(
             counts=dict(restart.firings_counts),
             last_times=dict(restart.firings_last_times),
-            applied=restart.firings_applied,
+            applied=int(restart.firings_applied),
             uncarried=dict(restart.firings_uncarried),
         )
         if restart.firings_uncarried:
@@ -493,6 +504,7 @@ def _run(
                 "everything it edits is in a checkpoint.",
                 stacklevel=2,
             )
+
         summary.steps = restart.steps
         summary.rejections = restart.rejections
         summary.newton_iterations = restart.newton_iterations
@@ -523,6 +535,7 @@ def _run(
             maximum_mass_balance_error=summary.maximum_mass_balance_error,
             time=summary.time,
             summary=copy.deepcopy(case.summary),
+            disabled=disabled_text,
             summary_memory={
                 str(key): dict(memory) for key, memory in case.summary.run_memory.items()
             },
@@ -631,6 +644,9 @@ def _run(
         run_id=handle.id,
     )
     notify(observers, "on_run_start", run_info, summary=summary)
+    if disabled_text:
+        logger.info("Left out of this run: %s.", disabled_text)
+
     logs.log_event(
         logger,
         logging.INFO,

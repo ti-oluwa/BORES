@@ -135,7 +135,11 @@ class Digester:
                 [value.grid, value.rock, value.regions, value.faults, value.unit_system],
             )
         if attrs.has(type(value)):
-            names = [field.name for field in attrs.fields(type(value)) if field.init]
+            names = [
+                field.name
+                for field in attrs.fields(type(value))
+                if field.init and not self._is_unchanged_default(value, field)
+            ]
             return self._visit_all(_name(value), [getattr(value, name, None) for name in names])
         if dataclasses.is_dataclass(value):
             names = [field.name for field in dataclasses.fields(value) if field.init]
@@ -144,6 +148,20 @@ class Digester:
             return self._combine(_name(value), pickle.dumps(value, protocol=4)), True
         except Exception:
             return self._combine(_name(value)), False
+
+    @staticmethod
+    def _is_unchanged_default(value: typing.Any, field: "attrs.Attribute[typing.Any]") -> Boolean:
+        """
+        Whether a field marked `digest_unless_default` still has its default, so that adding the
+        field to a class left the digest of every object that does not use it as it was.
+        """
+        if not field.metadata.get("digest_unless_default"):
+            return False
+
+        default = field.default
+        if isinstance(default, attrs.Factory):  # type: ignore[arg-type]
+            default = default.factory()  # type: ignore[union-attr]
+        return getattr(value, field.name) == default
 
     def _visit_all(self, kind: str, values: typing.Iterable[typing.Any]) -> tuple[bytes, Boolean]:
         """Digests several values in their order."""

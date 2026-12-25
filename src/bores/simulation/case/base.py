@@ -28,8 +28,10 @@ from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import Temperature
 from bores.schedule.base import Schedule
 from bores.schedule.summary import SummaryReport
+from bores.simulation.case.disabled import check_disabled
 from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.simulation.runspec.base import RunSpec
+from bores.simulation.runspec.options.disabled import DisabledComponents
 from bores.timestep import TimeTargets, TimeTargetSource
 from bores.types import (
     Boolean,
@@ -186,6 +188,8 @@ class SimulationCase:
         self.runspec.validate(report=report)
         self.schedule.validate(report=report)
         self.initial_state.validate(report=report)
+        for problem in check_disabled(case=self):
+            report.error(source=self, message=problem)
 
         n_cells = self.model.reservoir.n_cells
         if self.initial_state.pressure.shape == (n_cells,):
@@ -454,6 +458,54 @@ class SimulationCase:
             # Whoever tunes the timer of one case does not mean the other
             resolved["runspec"] = attrs.evolve(new_runspec, timer=attrs.evolve(timer))
         return rebuild(self, resolved)
+
+    def disable(
+        self,
+        *,
+        wells: "Boolean | str | typing.Collection[str]" = False,
+        connections: "Boolean | typing.Mapping[str, Boolean | Integer | typing.Collection[Integer]]" = False,
+        schedule: "Boolean | str | typing.Collection[str]" = False,
+        aquifers: "Boolean | str | typing.Collection[str]" = False,
+        boundaries: "Boolean | str | typing.Collection[str]" = False,
+    ) -> Self:
+        """
+        Returns a copy of the case that leaves parts out of its run, as if it had been built
+        without them. Each argument is `True` (all of it), or the names of what to leave out. What
+        the case already disables stays disabled.
+
+        ```python
+        case = case.disable(wells="INJ", aquifers=True)
+        case = case.disable(connections={"PROD": [1, 2]}, boundaries=["constant_flux"])
+        ```
+
+        :param wells: Wells to switch off. They flow nothing, and no schedule item brings them back.
+        :param connections: A mapping of a well name to the 1-based layers whose connections to
+            shut, or `True` for all of its connections. The well stays on.
+        :param schedule: Names of the schedule items to drop, or `True` for all. The report times
+            stay.
+        :param aquifers: Names of the aquifers to take out, or `True` for all.
+        :param boundaries: Kinds of boundary condition to take out (`"aquifers"`,
+            `"constant_pressure"`, `"constant_flux"`, `"productivity_index"`), or `True` for all.
+        :returns: The new case.
+        :raises ValidationError: If a name or a kind is not one the case has. The error lists the
+            valid ones.
+        """
+        addition = DisabledComponents(
+            wells=wells,
+            connections=connections,
+            schedule=schedule,
+            aquifers=aquifers,
+            boundaries=boundaries,
+        )
+        changed = self.update(
+            runspec=lambda runspec: runspec.update(
+                disabled=lambda current: current.merge(addition)
+            )
+        )
+        problems = check_disabled(case=changed)
+        if problems:
+            raise ValidationError(" ".join(problems))
+        return changed
 
     def build_workspace(
         self, *, dtype: npt.DTypeLike = None, diagnostics: Boolean = False
