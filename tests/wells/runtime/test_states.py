@@ -93,6 +93,18 @@ class TestWellStates:
         assert not states.states["P1"].is_open
         assert states.states["P1"].perforation_states == ()
 
+    def test_a_well_an_economic_limit_shut_after_it_was_resolved_is_reported_shut(self) -> None:
+        """The limit's flag is cleared once the well's open status is `SHUT`, and the rates stay."""
+        from bores.wells.base import CompletionStatus
+
+        wells, compiled, workspace = build_resolved_system()
+        compiled.set_open_status(well_row=0, status=CompletionStatus.SHUT)
+        assert not workspace.economic_shutins.any()
+        states = load_wells_states(wells=wells, compiled_system=compiled, workspace=workspace)
+        assert not states.states["P1"].is_open
+        assert states.states["P1"].perforation_states == ()
+        assert states.states["I1"].is_open
+
     def test_a_connection_without_a_flowing_pressure_is_not_reported(self) -> None:
         wells, compiled, workspace = build_resolved_system()
         workspace.connection_pressures[0] = np.nan

@@ -32,6 +32,9 @@ LIMIT_COLUMNS = 6
 CONNECTION_COLUMNS = 6
 """Columns of the connection stamp: what `decompile_perforation` reads of a connection row."""
 
+SHUT_WELL_TAG = 0
+"""The value `CompiledWellSystem.open_statuses` holds for a shut well."""
+
 UNBUILT: typing.Any = object()
 """Marks a cached description that has to be built, as opposed to one that could not be."""
 
@@ -207,8 +210,8 @@ class WellStatesBuilder:
         are reported in both cases.
 
         :returns: One `WellState` per resolved well, keyed by well name. A well still `PENDING`
-            is left out. A well resolved as shut, or held shut by an economic limit, is reported
-            with `is_open=False`, no perforation states and a `NaN` bottom-hole pressure, and its
+            is left out. A well resolved as shut, shut by an economic limit, or whose open status
+            is `SHUT`, is reported with `is_open=False` and no perforation states, and its
             connections are not described.
         :warns UserWarning: For each well whose control, limit or connection cannot be described.
         """
@@ -252,6 +255,7 @@ class WellStatesBuilder:
         thps = workspace.thps.tolist()
         active_limit_rows = workspace.active_limit_rows.tolist()
         economic_shutins = workspace.economic_shutins.tolist()
+        open_statuses = compiled_system.open_statuses.tolist()
 
         states: dict[str, WellState] = {}
         for well_row, well_name in enumerate(compiled_system.names):
@@ -262,7 +266,13 @@ class WellStatesBuilder:
             if math.isnan(bhp) and not is_shut:
                 continue  # Not resolved this pass (PENDING, or UNSET control)
 
-            is_open = not is_shut and not economic_shutins[well_row]
+            # An economic limit that was judged on the converged step has shut the well by now:
+            # its flag is cleared and its open status is `SHUT`, while its rates are the step's
+            is_open = (
+                not is_shut
+                and not economic_shutins[well_row]
+                and open_statuses[well_row] != SHUT_WELL_TAG
+            )
             perforation_states: list[PerforationState] = []
             if is_open:
                 start = well_offsets[well_row]
