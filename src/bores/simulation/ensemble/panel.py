@@ -83,6 +83,7 @@ NOTES_SHOWN = 3
 MINIMUM_WIDTH = 60
 """The panel's width in columns below which only the columns that cannot be left out are drawn."""
 
+
 RECORD_INTERVAL = 5.0
 """The default of `EnsemblePanelObserver.record_interval`: seconds between two saved snapshots."""
 
@@ -477,6 +478,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         with self.lock:
             self.summary = summary
             self.error = error
+            self.is_compiling = False
             live, self.live = self.live, None
         try:
             self.save_snapshot(force=True, final=True)
@@ -728,8 +730,9 @@ class EnsemblePanelObserver(EnsembleObserver):
             if any(row.attempts > 1 for row in shown):
                 available.add("try")
 
+            panel_width = console.width
             kept = self.pick_columns(
-                width=console.width,
+                width=panel_width,
                 member_width=member_width,
                 metrics=len(metrics),
                 available=available,
@@ -792,7 +795,7 @@ class EnsemblePanelObserver(EnsembleObserver):
                 subtitle=subtitle,
                 border_style=border,
                 padding=self.padding,
-                expand=False,
+                width=panel_width,
             )
 
     def make_snapshot(self, *, final: Boolean) -> dict[str, typing.Any]:

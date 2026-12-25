@@ -28,6 +28,7 @@ import collections
 import contextlib
 import ctypes
 import gc
+import io
 import logging
 import multiprocessing
 import os
@@ -76,10 +77,12 @@ __all__ = [
     "AssignmentReceiver",
     "EventSender",
     "MemberReport",
+    "OutputForwarder",
     "ReleaseRequest",
     "RunAssignment",
     "StopRequest",
     "WorkerMessage",
+    "WorkerOutput",
     "WorkerProcess",
     "WorkerReady",
     "WorkerSettings",
@@ -93,6 +96,9 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+OUTPUT_LINE_LIMIT = 65536
+"""Characters a worker may write without a line feed before they are sent as a line."""
 
 WORKER_MARKER = "BORES_ENSEMBLE_WORKER"
 """Environment variable with the parent's process id that a worker process has until it is up. An
@@ -217,7 +223,18 @@ class MemberReport:
     """Whether the worker was asked to end, so it takes no other member."""
 
 
-WorkerMessage: typing.TypeAlias = WorkerReady | MemberEvent | MemberReport
+@attrs.frozen(kw_only=True)
+class WorkerOutput:
+    """Text a worker wrote to its standard output or error, for the parent to write instead."""
+
+    stream: str
+    """`"stdout"` or `"stderr"`."""
+
+    text: str
+    """What was written, whole lines, each with its line feed."""
+
+
+WorkerMessage: typing.TypeAlias = WorkerReady | MemberEvent | MemberReport | WorkerOutput
 """What a worker sends."""
 
 
@@ -277,6 +294,71 @@ class EventSender:
             except OSError:
                 # The parent is gone. `AssignmentReceiver` sees that too and ends the worker
                 return
+
+
+class OutputForwarder(io.TextIOBase):
+    """
+    A text stream that sends what is written to it to the parent, a line at a time.
+
+    A worker shares the terminal with the parent. Text it wrote there itself, a warning say, would
+    land inside the live display of the parent and leave part of a frame behind. The parent
+    writes it instead, through whatever it has put in place of its own streams.
+    """
+
+    def __init__(self, *, sender: EventSender, stream: str) -> None:
+        """
+        :param sender: Where the lines go.
+        :param stream: `"stdout"` or `"stderr"`, which the parent writes them to.
+        """
+        super().__init__()
+        self._sender = sender
+        self._stream = stream
+        self._lock = threading.Lock()
+        self._partial = ""
+        """The text after the last line feed, which waits for the rest of its line."""
+
+    @property
+    def encoding(self) -> str:  # type: ignore[override]
+        """The encoding the stream claims, which text is not encoded with."""
+        return "utf-8"
+
+    def writable(self) -> bool:
+        return True
+
+    def isatty(self) -> bool:
+        return False
+
+    def write(self, text: str) -> int:
+        """
+        Takes text and sends the lines it completes.
+
+        :param text: What is written.
+        :returns: The number of characters taken.
+        """
+        with self._lock:
+            self._partial += text
+            head, separator, self._partial = self._partial.rpartition("\n")
+            ready = head + separator
+            if len(self._partial) > OUTPUT_LINE_LIMIT:
+                ready += self._partial + "\n"
+                self._partial = ""
+        if ready:
+            self._send(ready)
+        return len(text)
+
+    def flush(self) -> None:
+        """Sends the line that is not ended, if there is one."""
+        with self._lock:
+            rest, self._partial = self._partial, ""
+        if rest:
+            self._send(rest + "\n")
+
+    def _send(self, text: str) -> None:
+        try:
+            self._sender.post(WorkerOutput(stream=self._stream, text=text))
+        except Exception:
+            # There is nowhere else to write it, and a member must not fail over its output
+            pass
 
 
 class AssignmentReceiver:
@@ -531,6 +613,9 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
     )
     leave_on_sigterm(receiver)
     sender = EventSender(connection=outbox, name=f"{settings.name}-sender")
+    # What the member writes goes through the parent, which owns the terminal and its live display
+    sys.stdout = OutputForwarder(sender=sender, stream="stdout")
+    sys.stderr = OutputForwarder(sender=sender, stream="stderr")
 
     # A member of a deck that follows one of the same deck does not parse it again
     LAST_DECK.is_enabled = True
@@ -552,6 +637,8 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
         memory = release_memory()
         sender.post(MemberReport(ended=ended, memory=memory, is_last=receiver.is_leaving))
         del ended
+    sys.stdout.flush()
+    sys.stderr.flush()
     sender.close()
 
 

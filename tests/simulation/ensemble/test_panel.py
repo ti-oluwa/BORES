@@ -233,6 +233,52 @@ class TestNarrowTerminal:
         assert shown == sorted(shown) and shown[0] < shown[-1]
 
 
+class TestLiveFrames:
+    """What stays on the terminal: output written during the display, and the last frame."""
+
+    def test_a_line_written_during_the_display_first_takes_the_frame_away(self) -> None:
+        panel, console, _ = make_panel(width=100)
+        start(panel)
+        panel.on_member_start("a", RUN)
+        panel.on_member_progress(make_progress(member="a", step=2, days=10.0))
+        height = len(draw(panel, console).splitlines())
+        assert panel.live is not None
+        panel.live.refresh()
+        console.print("a line from elsewhere")
+        panel.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a",)), None)
+        written = typing.cast("io.StringIO", console.file).getvalue()
+        before = written.split("a line from elsewhere")[0]
+        assert before.endswith("\x1b[2K" + "\x1b[1A\x1b[2K" * (height - 1))
+
+    def test_the_last_frame_does_not_say_compiling(self) -> None:
+        panel, console, _ = make_panel(width=100)
+        start(panel, pilot=True)
+        assert "compiling" in draw(panel, console)
+        panel.on_member_start("a", RUN)
+        panel.on_member_progress(make_progress(member="a", step=1, days=5.0))
+        assert "compiling" not in draw(panel, console)
+        panel.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a",)), None)
+        assert "compiling" not in console.export_text()
+
+    def test_compiling_goes_when_the_ensemble_ends_before_any_step(self) -> None:
+        panel, console, _ = make_panel(width=100)
+        start(panel, pilot=True)
+        panel.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a",)), None)
+        assert "compiling" not in draw(panel, console)
+
+    @pytest.mark.parametrize("width", [80, 100, 160, 300])
+    def test_the_frame_is_as_wide_whatever_it_shows(self, width: int) -> None:
+        panel, console, _ = make_panel(width=width)
+        start(panel, pilot=True)
+        widths = {max(map(len, draw(panel, console).splitlines()))}
+        panel.on_member_start("a", RUN)
+        widths.add(max(map(len, draw(panel, console).splitlines())))
+        panel.on_member_progress(make_progress(member="a", step=5, days=25.0))
+        widths.add(max(map(len, draw(panel, console).splitlines())))
+        panel.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a",)), None)
+        assert len(widths) == 1
+
+
 class TestFailuresInTheDisplay:
     """The panel never raises, so a bad member or a bad metric cannot end the ensemble's display."""
 

@@ -23,10 +23,12 @@ from bores.simulation.ensemble.executors.worker import (
     AssignmentReceiver,
     EventSender,
     MemberReport,
+    OutputForwarder,
     ReleaseRequest,
     RunAssignment,
     StopRequest,
     WorkerMessage,
+    WorkerOutput,
     WorkerProcess,
     WorkerReady,
     classify_exit,
@@ -124,6 +126,47 @@ class TestEventSender:
         sender.post(make_started())
         sender.post(make_report())
         sender.close()
+
+
+class RecordingSender:
+    """Keeps what is posted."""
+
+    def __init__(self) -> None:
+        self.messages: list[WorkerMessage] = []
+
+    def post(self, message: WorkerMessage) -> None:
+        self.messages.append(message)
+
+
+class TestOutputForwarder:
+    def make(self, stream: str = "stderr") -> tuple[OutputForwarder, RecordingSender]:
+        sender = RecordingSender()
+        return OutputForwarder(sender=typing.cast("typing.Any", sender), stream=stream), sender
+
+    def test_whole_lines_are_sent_and_the_rest_waits_for_its_line_feed(self) -> None:
+        forwarder, sender = self.make()
+        forwarder.write("warning one\nwarning ")
+        assert sender.messages == [WorkerOutput(stream="stderr", text="warning one\n")]
+        forwarder.write("two\n")
+        assert sender.messages[-1] == WorkerOutput(stream="stderr", text="warning two\n")
+
+    def test_a_line_that_is_not_ended_is_sent_when_it_is_flushed(self) -> None:
+        forwarder, sender = self.make(stream="stdout")
+        forwarder.write("no line feed")
+        assert sender.messages == []
+        forwarder.flush()
+        assert sender.messages == [WorkerOutput(stream="stdout", text="no line feed\n")]
+
+    def test_it_is_no_terminal(self) -> None:
+        forwarder, _ = self.make()
+        assert not forwarder.isatty()
+
+    def test_a_sender_that_fails_does_not_fail_the_writer(self) -> None:
+        forwarder = OutputForwarder(
+            sender=typing.cast("typing.Any", types.SimpleNamespace(post=lambda message: 1 / 0)),
+            stream="stderr",
+        )
+        assert forwarder.write("text\n") == 5
 
 
 class TestAssignmentReceiver:

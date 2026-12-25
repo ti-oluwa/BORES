@@ -69,6 +69,7 @@ import logging
 import multiprocessing
 import pickle
 import shutil
+import sys
 import tempfile
 import threading
 import time as clock
@@ -101,6 +102,7 @@ from bores.simulation.ensemble.executors.worker import (
     RunAssignment,
     StopRequest,
     WorkerMessage,
+    WorkerOutput,
     WorkerProcess,
     WorkerReady,
     WorkerSettings,
@@ -517,6 +519,10 @@ class ProcessExecutor:
             self._has_started_one = True
             return
 
+        if isinstance(message, WorkerOutput):
+            self._write_output(message)
+            return
+
         if not isinstance(message, MemberReport):
             if isinstance(message, MemberProgressed):
                 worker.memory = int(message.memory or 0)
@@ -542,6 +548,16 @@ class ProcessExecutor:
             self._dismiss(worker)
         elif worker.baseline is None:
             worker.baseline = int(message.memory)
+
+    @staticmethod
+    def _write_output(message: WorkerOutput) -> None:
+        """Writes what a worker wrote, to the streams of this process, which a live display owns."""
+        stream = sys.stderr if message.stream == "stderr" else sys.stdout
+        try:
+            stream.write(message.text)
+            stream.flush()
+        except Exception as error:
+            logger.debug("A worker's output could not be written (%r).", error)
 
     def _handle_exit(self, worker: WorkerProcess) -> None:
         """Takes a dead worker out and says what became of its member."""
