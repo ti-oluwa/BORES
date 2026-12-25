@@ -1,4 +1,13 @@
-"""The results directory of an ensemble, and going on from what an earlier run left in it."""
+"""
+The results directory of an ensemble, and going on from what an earlier run left in it.
+
+**Who may write to it**: use a directory that only you, or people you trust, can write to. The
+directory refuses a link in the places it uses, a result file that names another place, and a file
+that is not what it claims, but it cannot tell a received directory from one you wrote. Read the
+results of someone else, do not resume into them. Files follow the umask: set `umask 077`, or
+`EnsembleOutput(private=True)` for a directory only you can open. `summary.json` holds the path of the
+deck and, for a failed member, the traceback, so look at it before the directory is shared.
+"""
 
 import json
 import logging

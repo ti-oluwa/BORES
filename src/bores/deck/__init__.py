@@ -21,6 +21,10 @@ DeckFile.from_bytes(raw_bytes)
 # Malformed or ambiguous input warns by default; `strict=True` raises `DeckParseError` instead.
 df = DeckFile("model.DATA", strict=True)
 ```
+
+**Decks you do not trust**: an `INCLUDE` may name any file the process can read, which is what a
+deck of your own needs. Pass `include_root` to confine every include to one directory, and do not
+show the parse errors to whoever sent the deck: they quote the deck's lines.
 """
 
 from bores.deck.core import Deck, DeckParseError, Record, parse_repeat_token, tokenize

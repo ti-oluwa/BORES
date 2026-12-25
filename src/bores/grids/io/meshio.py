@@ -7,6 +7,10 @@ converting each `meshio` cell block to a `{"cell_type": ..., "connectivity": ...
 **Dependencies**:
 
 `meshio` must be installed (`pip install meshio`).
+
+**Files that name other files**: Abaqus, XDMF and MED files can name files beside them, which are
+read too. `load_mesh` refuses those formats unless `allow_external_files=True`; pass it only for
+meshes you trust.
 """
 
 import tempfile

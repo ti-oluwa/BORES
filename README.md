@@ -405,6 +405,18 @@ bores.configure_logging(
 
 A sink is `"stderr"`, `"stdout"`, a file path, `"loguru"`, a callable or an object with `write(event)`. Routes match a logger name pattern, a field (`"well=PROD-1"`) or a level (`"level>=WARNING"`). Records carry fields such as `step` and `time_days`, and `format="json"` writes one JSON object per line. Environment variables `BORES_LOG`, `BORES_LOG_FILE` and `BORES_LOG_FORMAT` are read with `configure_logging(from_environment=True)`. `NO_COLOR` turns colour off and `FORCE_COLOR` forces it on.
 
+## Security
+
+BORES reads files as data and refuses what it cannot read safely: stores run no code from a file, open no other file for it and limit what a file may make it allocate (`load_limits(array_bytes=..., entry_bytes=...)` lowers the limits for one call; the defaults are 8 GiB for an array and 32 GiB for an entry). A results directory refuses symbolic links and files that are not what they claim, with `UnsafePathError` or `UnsafeDataError`. These two errors are not `ValueError` or `OSError`, so code that retries after "damaged data" does not take them.
+
+What code cannot fix is yours to keep in mind:
+
+- Never unpickle a case, a `RunSpec` or an ensemble member that you did not write.
+- A deck's `INCLUDE` may name any file the process can read. Pass `include_root=` to `DeckFile` or `DeckMember` to confine includes to one directory, and do not show parse errors to whoever sent the deck. Meshes of Abaqus, XDMF and MED name other files and are read only with `load_mesh(..., allow_external_files=True)`.
+- Use a results directory that only you or people you trust can write to. Read the results of someone else; do not resume into them. Files follow the umask, so use `umask 077` or `EnsembleOutput(private=True)` for a directory only you can open. `summary.json` holds the path of the deck and, for a failed member, the traceback.
+- Numba's cache directory must be writable by you alone; BORES warns once when it is not.
+- HDF5 and the compressors are C libraries: keep them up to date, and read files from strangers in a process with few rights.
+
 ## Features
 
 - **Grids**: Cartesian, corner-point and polyhedral, with faults, NNCs and transmissibility multipliers; GRDECL, VTU, meshio and Gmsh input and output.

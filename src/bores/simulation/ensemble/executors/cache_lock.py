@@ -9,6 +9,9 @@ points at the other version's code, and a later process computes wrong numbers w
 
 Each worker process calls it before it runs a kernel. Importing this module changes nothing.
 
+The cache directory must be one that only you can write to: a directory that others write to is
+warned about once, because a compiled function that someone else saved there runs as yours.
+
 The lock covers saves, not loads. A load that meets a half-made save finds no data file and
 compiles again, except just after the source of a kernel was edited, when a stale file may still
 have the name. Do not edit the kernels while an ensemble runs.

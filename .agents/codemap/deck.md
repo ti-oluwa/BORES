@@ -2,6 +2,9 @@
 
 Docs: `docs/deck-keyword-map.md` is **generated** by `scripts/keyword_map.py` (keyword → defining file → modules that read it → unread fields). Regenerate, don't hand-edit.
 
+## Safety
+`core.py`: `MAXIMUM_DECK_BYTES` (4 GiB), `MAXIMUM_INCLUDE_COUNT` (10 000), `MAXIMUM_GRID_CELLS`; `IncludeBudget` counts bytes and includes over one deck; `resolve_includes(..., include_root=, budget=)` refuses (`DeckParseError`) an include outside `include_root` before it checks the file exists, naming the directive and not the contents; `read_deck_file` opens a regular file only (`O_NONBLOCK`, `fstat`) and caps its size. `DeckFile(include_root=)` / `from_file` keep it as an absolute path; `DeckMember.include_root` and the identity digest carry it.
+
 ## Pipeline
 `DeckFile(path|text, keywords=DEFAULT_KEYWORDS, strict=False, encoding=…)` (`file.py`, 1134L; also `from_file/from_text/from_bytes`; `DeckFile.path` is the absolute path it was read from, `None` for raw text or bytes, and `DeckFile.encoding` the encoding, so another process can read the same deck again)
 → `Deck` (`core.py`): one linear scan of comment-stripped, `INCLUDE`-resolved text (an include path with backslashes is tried with `/` when the literal name is not a file) into `Record`s (keyword name + raw body, with locations for error messages); tokenizer `tokenize`, repeat tokens `3*0.1` via `parse_repeat_token`, `NumericRun`/`parse_numeric_runs`.

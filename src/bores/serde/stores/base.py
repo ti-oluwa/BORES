@@ -435,7 +435,7 @@ def validate_path(
     Validates and normalizes a filepath for state storage. Nothing is created.
 
     :param filepath: Path to validate
-    :param expected_extension: Expected file extension (e.g., '.pkl', '.h5', '.npz')
+    :param expected_extension: Expected file extension (e.g., '.h5', '.zarr', '.json')
         If None, no extension validation is performed
     :param is_directory: If True, validates that the path is suitable for a directory
         (no extension or matches expected extension for directory-based stores)
