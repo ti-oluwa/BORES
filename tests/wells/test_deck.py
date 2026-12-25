@@ -6,6 +6,7 @@ import typing
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -41,6 +42,7 @@ from bores.wells.deck import (
     load_group_economic_limits_from_record,
     load_producer_control_from_record,
     load_summary_quantities,
+    load_well_from_records,
     load_wells,
     load_wells_from_records,
     positive_or_none,
@@ -1403,6 +1405,23 @@ class TestWellSegments:
         )
         assert self.stations(well) == [(0.0, 8000.0), (50.0, 8020.0), (100.0, 8040.0)]
 
+    def test_a_completion_of_a_well_that_welspecs_does_not_define_is_not_read_for_its_layers(
+        self,
+    ) -> None:
+        text = (
+            DECK
+            + self.WELLS
+            + "COMPDAT\n 'Q' 1 1 1 1000000000 OPEN /\n/\n"
+            + "WELSEGS\n 'P' 8000 100 1* INC /\n 2 2 1 1 100 100 0.5 /\n/\n"
+            + self.COMPSEGS.format(first="110 150", second="150 190")
+        )
+        with pytest.warns(UserWarning, match="'Q'.*does not define"):
+            well = load_segmented_well(text)
+        assert [(p.top_md, p.bottom_md) for p in well.perforations] == [
+            (110.0, 150.0),
+            (150.0, 190.0),
+        ]
+
     def test_a_segment_whose_outlet_is_never_defined_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="never defined"):
             self.apply(
@@ -1954,3 +1973,39 @@ class TestDeckWellReferenceDepth:
     def test_a_multi_segment_well_is_referenced_at_its_top_segment(self) -> None:
         well = TestDeckLaterals().apply(TestDeckLaterals.INCREMENTAL)
         assert well.reference_depth == 8000.0
+
+
+class TestLoadWellsFromRecords:
+    """A well that `WELSPECS` names more than once is built from its last record."""
+
+    def test_a_repeated_well_uses_its_last_record(self) -> None:
+        grid = make_cartesian_grid(nx=10, ny=10, nz=3, dx=100.0, dy=100.0, dz=10.0)
+        deck = DeckFile(
+            HEADER
+            + "WELSPECS\n 'W' 'G' 1 1 1* 'OIL' /\n 'V' 'G' 2 2 1* 'OIL' /\n 'W' 'G' 3 3 1* 'OIL' /\n/\n"
+            + "COMPDAT\n 'W' 3 3 1 1 'OPEN' 1* 1* 0.5 /\n 'V' 2 2 1 1 'OPEN' 1* 1* 0.5 /\n/\n",
+            encoding="utf-8",
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            wells = load_wells_from_records(grid, deck.get(k.WELSPECS), deck.get(k.COMPDAT))
+
+        assert list(wells) == ["W", "V"]
+        assert tuple(wells["W"].surface_location) == pytest.approx((250.0, 250.0))
+
+    def test_many_repeats_of_one_well_build_it_once(self) -> None:
+        grid = make_cartesian_grid(nx=10, ny=10, nz=3, dx=100.0, dy=100.0, dz=10.0)
+        repeats = "WELSPECS\n" + " 'W' 'G' 1 1 1* 'OIL' /\n" * 2000 + "/\n"
+        deck = DeckFile(
+            HEADER + repeats + "COMPDAT\n 'W' 1 1 1 1 'OPEN' 1* 1* 0.5 /\n/\n", encoding="utf-8"
+        )
+
+        with mock.patch(
+            "bores.wells.deck.load_well_from_records", wraps=load_well_from_records
+        ) as spy:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                load_wells_from_records(grid, deck.get(k.WELSPECS), deck.get(k.COMPDAT))
+
+        assert spy.call_count == 1

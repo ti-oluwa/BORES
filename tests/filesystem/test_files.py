@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from bores.filesystem.files import exists_now, read_file_bytes, retry_while_open, sync_directory
+from bores.errors import UnsafeDataError
+from bores.filesystem.files import (
+    exists_now,
+    read_file_bytes,
+    read_regular_file,
+    retry_while_open,
+    sync_directory,
+)
 from bores.types import Number
 
 
@@ -151,3 +158,33 @@ class TestExistsNow:
         stale = StaleNameCache(monkeypatch, path=path)
         assert not exists_now(path, platform="win32")
         assert stale.refreshed == []
+
+
+class TestReadRegularFile:
+    """Only a regular file within the limit is read."""
+
+    def test_a_file_at_the_limit_is_read(self, tmp_path: Path) -> None:
+        path = tmp_path / "data"
+        path.write_bytes(b"abcd")
+        assert read_regular_file(path, maximum_bytes=4) == b"abcd"
+
+    def test_a_file_over_the_limit_is_refused(self, tmp_path: Path) -> None:
+        path = tmp_path / "data"
+        path.write_bytes(b"abcde")
+        with pytest.raises(UnsafeDataError, match="limit"):
+            read_regular_file(path, maximum_bytes=4)
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+    def test_a_pipe_is_refused_without_waiting_for_a_writer(self, tmp_path: Path) -> None:
+        path = tmp_path / "pipe"
+        os.mkfifo(path)
+        with pytest.raises(UnsafeDataError, match="not a regular file"):
+            read_regular_file(path, maximum_bytes=4)
+
+    def test_a_directory_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises((UnsafeDataError, OSError)):
+            read_regular_file(tmp_path, maximum_bytes=4)
+
+    def test_a_missing_file_raises_os_error(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            read_regular_file(tmp_path / "missing", maximum_bytes=4)

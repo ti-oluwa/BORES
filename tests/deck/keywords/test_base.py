@@ -11,12 +11,14 @@ import pytest
 
 from bores.deck import DEFAULT_KEYWORDS, DeckFile, tvdpf, tvdpf_tracer
 from bores.deck.core import DeckParseError
+from bores.deck.keywords import base as keywords_base
 from bores.deck.keywords.base import (
     Field,
     FlagKeyword,
     RepeatedRecordKeyword,
     ScheduledRecordKeyword,
     TableKeyword,
+    expand_well_patterns,
     timedelta_to_timeunit,
 )
 from bores.deck.keywords.runspec import TitleKeyword
@@ -943,3 +945,54 @@ class TestNorneKeywords:
     def test_registered_keyword_names_are_unique(self) -> None:
         names = [keyword.name for keyword in DEFAULT_KEYWORDS]
         assert len(names) == len(set(names))
+
+
+DEFINED_WELLS = [("P1", 0.0), ("P2", 0.0), ("I1", 0.0), ("LATE", 10.0)]
+
+
+class TestExpandWellPatterns:
+    """Well name patterns expand to the wells they fit, up to a limit."""
+
+    def expand(self, names: list[str], time: float = 0.0) -> list[str]:
+        records = [{"well": name, "schedule_time": time} for name in names]
+        expanded = expand_well_patterns(records, keyword="WCONPROD", defined_wells=DEFINED_WELLS)
+        return [record["well"] for record in expanded]
+
+    def test_a_pattern_expands_to_the_wells_defined_by_its_time(self) -> None:
+        assert self.expand(["P*"]) == ["P1", "P2"]
+        assert self.expand(["*"], time=10.0) == ["P1", "P2", "I1", "LATE"]
+        assert self.expand(["*"], time=0.0) == ["P1", "P2", "I1"]
+
+    def test_a_repeated_pattern_gives_the_same_expansion_each_time(self) -> None:
+        assert self.expand(["P?", "P?", "I1"]) == ["P1", "P2", "P1", "P2", "I1"]
+
+    def test_records_at_the_limit_are_expanded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(keywords_base, "MAXIMUM_EXPANDED_RECORDS", 7)
+        assert len(self.expand(["P*", "P*", "*"])) == 7
+
+    def test_records_past_the_limit_are_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(keywords_base, "MAXIMUM_EXPANDED_RECORDS", 6)
+        with pytest.raises(DeckParseError, match="MAXIMUM_EXPANDED_RECORDS"):
+            self.expand(["P*", "P*", "*"])
+
+
+class TestFieldNonFinite:
+    """A number field takes finite numbers, and infinity only when it declares it."""
+
+    @pytest.mark.parametrize("raw", ["nan", "NaN", "inf", "-inf", "1e999"])
+    def test_a_number_that_is_not_finite_is_refused(self, raw: str) -> None:
+        with pytest.raises(DeckParseError, match="finite"):
+            Field("x", float).parse(raw, "KW")
+
+    @pytest.mark.parametrize("raw", ["inf", "-inf", "1e999"])
+    def test_infinity_is_accepted_by_a_field_that_allows_it(self, raw: str) -> None:
+        value = Field("x", float, allow_infinite=True).parse(raw, "KW")
+        assert value is not None and abs(value) == float("inf")
+
+    def test_nan_is_refused_even_where_infinity_is_allowed(self) -> None:
+        with pytest.raises(DeckParseError, match="finite"):
+            Field("x", float, allow_infinite=True).parse("nan", "KW")
+
+    def test_a_finite_number_and_a_string_are_read_as_before(self) -> None:
+        assert Field("x", float).parse("2.5", "KW") == 2.5
+        assert Field("x", str).parse("nan", "KW") == "nan"

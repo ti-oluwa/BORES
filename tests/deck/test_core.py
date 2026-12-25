@@ -3,6 +3,7 @@
 import itertools
 import os
 import random
+import time
 import typing
 import warnings
 from collections.abc import Callable
@@ -24,8 +25,10 @@ from bores.deck.core import (
     parse_numeric_runs,
     split_segments,
     strip_comments,
+    tokenize,
 )
 from bores.deck.keywords import DISGASW, OLDTRAN, RUNSUM
+from bores.deck.keywords import base as keywords_base
 from bores.deck.keywords.base import ArrayKeyword
 from bores.deck.keywords.summary import MnemonicReportKeyword
 from bores.deck.operators import get_box_view
@@ -249,7 +252,7 @@ class TestIncludeLimits:
     def test_a_grid_declared_over_the_cell_limit_is_refused(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        with pytest.raises(DeckParseError, match="MAXIMUM_GRID_CELLS"):
+        with pytest.raises(DeckParseError, match="more than the 100,000,000 cells"):
             DeckFile.from_text("METRIC\nSPECGRID\n 100000 100000 100000 1 F /\n")
 
 
@@ -1050,3 +1053,220 @@ class TestBoxView:
         strided = np.zeros(2 * self.DIMS.n_cells)[::2]
         with pytest.raises(ValueError, match="contiguous"):
             get_box_view(strided, (0, 2, 0, 1, 0, 1), self.DIMS)  # type: ignore[arg-type]
+
+
+class TestTokenize:
+    """Repeat groups expand to tokens, up to a limit."""
+
+    def test_a_repeat_group_expands_to_its_value(self) -> None:
+        assert tokenize("3*1.5 2 'A B'") == ["1.5", "1.5", "1.5", "2", "A B"]
+
+    def test_a_bare_count_expands_to_defaults(self) -> None:
+        assert tokenize("2*") == ["1*", "1*"]
+
+    def test_adjacent_quoted_strings_are_each_restored(self) -> None:
+        assert tokenize("'A''B' 'C' \"D E\"") == ["AB", "C", "D E"]
+
+    def test_a_repeat_group_that_is_not_expanded_costs_nothing(self) -> None:
+        assert tokenize("1000000000*1", expand_repeats=False) == ["1000000000*1"]
+
+    def test_a_record_may_expand_to_exactly_the_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(core, "MAXIMUM_RECORD_TOKENS", 10)
+        assert len(tokenize("4*1 6*2")) == 10
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "11*1",
+            "5*1 6*2",
+            "5*1 5*1 1*1",
+            "1000000000*1",
+            "9" * 100 + "*1",
+            "9" * 6000 + "*1",
+        ],
+    )
+    def test_a_record_that_expands_past_the_limit_is_refused(
+        self, text: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(core, "MAXIMUM_RECORD_TOKENS", 10)
+        with pytest.raises(DeckParseError, match="MAXIMUM_RECORD_TOKENS"):
+            tokenize(text)
+
+    def test_a_schedule_record_with_a_huge_repeat_is_refused_while_the_deck_is_read(self) -> None:
+        with pytest.raises(DeckParseError, match="MAXIMUM_RECORD_TOKENS"):
+            DeckFile.from_text("METRIC\nTSTEP\n 1000000000*1 /\n")
+
+
+class TestNulCharacters:
+    """A NUL character marks a quoted string while tokenizing, so decks may not hold one."""
+
+    @pytest.mark.parametrize("how", ["text", "bytes", "file"])
+    def test_a_deck_with_a_nul_is_refused(self, how: str, tmp_path: Path) -> None:
+        text = "METRIC\nSPECGRID\n 2 1 1 1 F /\nTITLE\n 'A\x000\x00' /\n"
+        with pytest.raises(DeckParseError, match="NUL"):
+            if how == "text":
+                DeckFile.from_text(text)
+            elif how == "bytes":
+                DeckFile.from_bytes(text.encode("ascii"))
+            else:
+                path = tmp_path / "deck.DATA"
+                path.write_bytes(text.encode("ascii"))
+                DeckFile.from_file(path)
+
+
+class TestDeckScan:
+    """A deck holds a limited number of keyword lines."""
+
+    def test_a_deck_at_the_limit_is_scanned(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(core, "MAXIMUM_DECK_RECORDS", 3)
+        assert len(scan("A\nB\nC\n").records) == 3
+
+    def test_a_deck_over_the_limit_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(core, "MAXIMUM_DECK_RECORDS", 3)
+        with pytest.raises(DeckParseError, match="MAXIMUM_DECK_RECORDS"):
+            scan("A\nB\nC\nD\n")
+
+
+class TestCopyChain:
+    """`COPY` records that copy from one another are followed only so far."""
+
+    @staticmethod
+    def chain(links: int) -> DeckFile:
+        body = "PORO\n 0.1 0.2 0.3 /\n"
+        names = ("PORO", "PERMX")
+        for link in range(links):
+            body += f"COPY\n '{names[link % 2]}' '{names[(link + 1) % 2]}' /\n/\n"
+        return make_arrays_and_schedule_correctness(body)
+
+    def test_a_long_chain_gives_the_value_of_a_direct_assignment(self) -> None:
+        deck = self.chain(100)
+        assert deck.get("PERMX").tolist() == [0.1, 0.2, 0.3]
+        assert deck.get("PORO").tolist() == [0.1, 0.2, 0.3]
+
+    def test_a_chain_that_keeps_more_bytes_than_the_limit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(keywords_base, "MAXIMUM_COPY_BYTES", 5 * 3 * 8)
+        deck = self.chain(40)
+        with pytest.raises(DeckParseError, match="MAXIMUM_COPY_BYTES"):
+            deck.get("PERMX")
+
+    def test_a_chain_followed_deeper_than_the_limit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(keywords_base, "MAXIMUM_COPY_DEPTH", 1)
+        deck = self.chain(6)
+        with pytest.raises(DeckParseError, match="MAXIMUM_COPY_DEPTH"):
+            deck.get("PERMX")
+
+
+class TestResolveIncludes:
+    """`INCLUDE` directives are found in linear time, and names are checked as written."""
+
+    def test_a_long_run_of_include_words_without_a_slash_returns_quickly(self) -> None:
+        text = "METRIC\n" + "INCLUDE-" * 125_000 + "\n"
+        start = time.perf_counter()
+        DeckFile.from_text(text)
+        assert time.perf_counter() - start < 5.0
+
+    @pytest.mark.parametrize(
+        "name", ["\\\\host\\share\\x.inc", "C:\\data\\x.inc", "//host/share/x.inc"]
+    )
+    def test_a_network_or_drive_name_is_refused_before_it_is_resolved(
+        self, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = core.canonical_path
+
+        def refusing(path: Path) -> Path:
+            assert "host" not in str(path) and "data" not in str(path)
+            return original(path)
+
+        monkeypatch.setattr(core, "canonical_path", refusing)
+        main = tmp_path / "main.DATA"
+        main.write_text(f"METRIC\nINCLUDE\n '{name}' /\n")
+        with pytest.raises(DeckParseError, match="include_root"):
+            DeckFile(main, include_root=tmp_path)
+
+    def test_a_name_the_system_refuses_is_a_missing_file(self, tmp_path: Path) -> None:
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\nINCLUDE\n '" + "a" * 300 + ".inc' /\n")
+        with pytest.raises(DeckParseError, match="does not exist") as error:
+            DeckFile(main)
+        assert str(tmp_path) not in str(error.value)
+
+    def test_the_file_that_was_checked_is_the_file_that_is_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "poro.inc").write_text("PORO\n 3*0.2 /\n")
+        read: list[Path] = []
+        original = core.read_deck_file
+
+        def recording(path: Path, *, encoding: str) -> str:
+            read.append(path)
+            return original(path, encoding=encoding)
+
+        monkeypatch.setattr(core, "read_deck_file", recording)
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\nSPECGRID\n 3 1 1 1 F /\nINCLUDE\n 'poro.inc' /\n")
+        DeckFile(main)
+        assert read[-1] == (tmp_path / "poro.inc").resolve()
+
+
+class TestNonFiniteNumbers:
+    """A deck number is finite, so a check such as `value < 0` cannot be passed by a NaN."""
+
+    @pytest.mark.parametrize(
+        "text", ["nan", "NaN", "inf", "-inf", "1e999", "1 2 nan 4", "-1e999 2"]
+    )
+    def test_parse_floats_refuses_nan_and_infinity(self, text: str) -> None:
+        with pytest.raises(DeckParseError, match="finite"):
+            parse_floats(text, "X")
+
+    @pytest.mark.parametrize("text", ["nan 1", "3*nan", "2*inf", "1 2*1e999 3", "inf"])
+    def test_parse_numeric_runs_refuses_nan_and_infinity(self, text: str) -> None:
+        with pytest.raises(DeckParseError, match="finite"):
+            parse_numeric_runs(text, name="X")
+
+    def test_finite_numbers_are_read_as_before(self) -> None:
+        assert parse_floats("1 -2.5 3e2", "X").tolist() == [1.0, -2.5, 300.0]
+        assert runs_of("2*1.5 7") == [(2, 1.5), (1, [7.0])]
+
+    @pytest.mark.parametrize("step", ["nan", "inf", "-inf"])
+    def test_a_tstep_that_is_not_finite_is_refused(self, step: str) -> None:
+        with pytest.raises(DeckParseError, match="not finite"):
+            DeckFile.from_text(f"METRIC\nTSTEP\n {step} /\n")
+
+
+class TestIntegerArrays:
+    """Integer arrays hold whole numbers in range, and region numbers are not negative."""
+
+    @pytest.mark.parametrize("keyword", ["SATNUM", "ACTNUM", "PVTNUM", "IMBNUM"])
+    @pytest.mark.parametrize("value", ["1.9", "0.5", "1e300", "3e9", "-3e9"])
+    def test_a_fraction_or_a_number_out_of_range_is_refused(
+        self, keyword: str, value: str
+    ) -> None:
+        deck = make_arrays_and_schedule_correctness(f"{keyword}\n 1 {value} 1 /\n")
+        with pytest.raises(DeckParseError, match="whole numbers"):
+            deck.get(keyword)
+
+    @pytest.mark.parametrize("keyword", ["SATNUM", "PVTNUM", "EQLNUM", "FIPNUM", "ACTNUM"])
+    def test_a_negative_number_is_refused(self, keyword: str) -> None:
+        deck = make_arrays_and_schedule_correctness(f"{keyword}\n 1 -1 1 /\n")
+        with pytest.raises(DeckParseError, match="from 0"):
+            deck.get(keyword)
+
+    def test_nan_cannot_be_written_into_an_array(self) -> None:
+        with pytest.raises(DeckParseError, match="finite"):
+            make_arrays_and_schedule_correctness("SATNUM\n 1 nan 1 /\n").get("SATNUM")
+
+    def test_whole_numbers_are_read_as_integers(self) -> None:
+        deck = make_arrays_and_schedule_correctness("SATNUM\n 1 2 3 /\nACTNUM\n 1 0 1 /\n")
+        assert deck.get("SATNUM").tolist() == [1, 2, 3]
+        assert deck.get("ACTNUM").tolist() == [1, 0, 1]
+        assert deck.get("SATNUM").dtype == np.int32
+
+    def test_numbers_written_as_floats_that_are_whole_are_accepted(self) -> None:
+        deck = make_arrays_and_schedule_correctness("SATNUM\n 1.0 2e0 3 /\n")
+        assert deck.get("SATNUM").tolist() == [1, 2, 3]

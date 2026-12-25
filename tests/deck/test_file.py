@@ -8,6 +8,7 @@ import pytest
 
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.deck import DeckFile
+from bores.deck.core import DeckParseError
 from bores.deck.file import DEFAULT_KEYWORDS
 from bores.deck.keywords.grid import PORO
 from bores.simulation.case.deck import load_case
@@ -201,3 +202,43 @@ class TestSourcePath:
         text = (DATA_DIR / "SPE1CASE1.DATA").read_text()
         assert DeckFile(text, unit_system=UnitSystem.FIELD).path is None
         assert DeckFile.from_text(text, unit_system=UnitSystem.FIELD).path is None
+
+
+class TestGridDimensions:
+    """The grid a deck declares is checked before any array is allocated."""
+
+    @pytest.mark.parametrize("keyword", ["SPECGRID", "DIMENS"])
+    @pytest.mark.parametrize(
+        "extents",
+        ["-5 -5 4", "0 5 5", "5 0 5", "5 5 0", "-1 1 1", "5 5 -5", "2147483647 2147483647 2"],
+    )
+    def test_an_extent_below_one_is_refused_whatever_the_product(
+        self, keyword: str, extents: str
+    ) -> None:
+        with pytest.raises(DeckParseError, match=r"at least 1|more than"):
+            DeckFile.from_text(f"METRIC\n{keyword}\n {extents} /\n")
+
+    def test_a_grid_at_the_limit_is_accepted(self) -> None:
+        deck = DeckFile.from_text("METRIC\nSPECGRID\n 10 10 10 1 F /\n", maximum_grid_cells=1000)
+        assert deck.dimensions is not None
+        assert deck.dimensions.n_cells == 1000
+
+    def test_a_grid_over_the_limit_is_refused(self) -> None:
+        with pytest.raises(DeckParseError, match="1,000 cells"):
+            DeckFile.from_text("METRIC\nSPECGRID\n 10 10 11 1 F /\n", maximum_grid_cells=1000)
+
+    def test_a_grid_over_the_default_limit_is_accepted_when_the_limit_is_raised(self) -> None:
+        deck = DeckFile.from_text(
+            "METRIC\nSPECGRID\n 1000 1000 101 1 F /\n", maximum_grid_cells=200_000_000
+        )
+        assert deck.dimensions is not None
+        assert deck.dimensions.n_cells == 101_000_000
+
+    def test_a_grid_over_the_default_limit_is_refused_by_default(self) -> None:
+        with pytest.raises(DeckParseError, match="100,000,000 cells"):
+            DeckFile.from_text("METRIC\nSPECGRID\n 1000 1000 101 1 F /\n")
+
+    @pytest.mark.parametrize("maximum", [0, -1])
+    def test_a_limit_below_one_is_refused(self, maximum: int) -> None:
+        with pytest.raises(ValueError, match="at least 1"):
+            DeckFile.from_text(GRID, maximum_grid_cells=maximum)
