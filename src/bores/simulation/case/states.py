@@ -57,6 +57,7 @@ class ModelStateBuilder:
                 "`source_model.wells` and `model.wells` must either both be set or both be "
                 "`None`. One is set and the other is not."
             )
+
         self.case = case
         self.simulation_workspace = simulation_workspace
         self.non_finite_state_action = non_finite_state_action
