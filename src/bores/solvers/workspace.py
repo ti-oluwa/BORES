@@ -30,6 +30,7 @@ from bores.blackoil.satfunc.scaling.factories import (
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.logs import log_event
+from bores.reservoir.boundary.compile import get_unconstrained_face_mask, restrict_to_faces
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
@@ -706,13 +707,22 @@ def build_solver_workspace(
         connections=connections,
         pattern=pattern,
     )
+    compiled_boundary = case.model.boundary_conditions
     boundary_faces = build_boundary_faces(
         grid=grid,
         transmissibilities=reservoir.transmissibilities,
         active=active,
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
+        needs_no_transmissibility=(
+            None if compiled_boundary is None else get_unconstrained_face_mask(compiled_boundary)
+        ),
     )
+    if compiled_boundary is not None:
+        # The faces without a row hand their share of an influx to the others
+        has_row = np.zeros(compiled_boundary.n_boundary_faces, dtype=np.bool_)
+        has_row[boundary_faces.position] = True
+        compiled_boundary = restrict_to_faces(compiled_boundary, usable=has_row)
     centroids = getattr(grid, "cell_centroids", None)
     topology = Topology(
         active=active,
@@ -958,8 +968,16 @@ def build_solver_workspace(
             raise ValidationError(
                 "The simulation workspace was built without boundary conditions."
             )
+        # A run that has not started yet takes the starting pressures of the faces that remain
+        aquifer_state = simulation_workspace.aquifers
+        fresh = (aquifer_state.previous_time == aquifer_state.origin_time) & (
+            aquifer_state.previous_cumulative_influx == 0.0
+        )
+        starting_pressures = compiled_boundary.aquifers.initial_pressures[fresh]
+        aquifer_state.previous_aquifer_pressure[fresh] = starting_pressures
+        aquifer_state.previous_boundary_pressure[fresh] = starting_pressures
         boundary = build_boundary_terms(
-            compiled=case.model.boundary_conditions,
+            compiled=compiled_boundary,
             aquifer_workspace=simulation_workspace.aquifers,
             cell_pressures=np.asarray(state.pressure, dtype=FLOAT),  # type: ignore[arg-type]
         )

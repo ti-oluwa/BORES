@@ -525,6 +525,26 @@ def assemble_boundary_faces(
 
             rate = flux_values[position]
             rate_slope = flux_derivatives[position]
+
+            # Fluid leaves a cell in proportion to what can move: the phase takes its share of
+            # the mobility of the cell. Fluid entering is not held back by the cell.
+            share = 1.0
+            total_mobility = 0.0
+            if rate <= 0.0:
+                phase_mobility = 0.0
+                for other in range(3):
+                    if other == OIL and not has_oil:
+                        continue
+                    if other == WATER and not has_water:
+                        continue
+                    if other == GAS and not has_gas:
+                        continue
+                    other_mobility = permeabilities[row, other] / viscosities[row, other]
+                    total_mobility += other_mobility
+                    if other == phase:
+                        phase_mobility = other_mobility
+                share = phase_mobility / total_mobility if total_mobility > 0.0 else 0.0
+
             for pair in range(n_pairs):
                 if pairs[pair, 1] != phase:
                     continue
@@ -534,12 +554,34 @@ def assemble_boundary_faces(
                 equation = component_row[pairs[pair, 0]]
                 scale = inverse_reference_densities[equation]
                 xi = partial_densities[row, pair]
-                residual[row, equation] -= scale * rate * xi
-                out_inflow[equation] += rate * xi / surface_densities[row, pairs[pair, 0]]
+                residual[row, equation] -= scale * rate * share * xi
+                out_inflow[equation] += rate * share * xi / surface_densities[row, pairs[pair, 0]]
                 for j in range(n_variables):
+                    d_share = 0.0
+                    if rate <= 0.0 and total_mobility > 0.0:
+                        d_total = 0.0
+                        d_phase = 0.0
+                        for other in range(3):
+                            if other == OIL and not has_oil:
+                                continue
+                            if other == WATER and not has_water:
+                                continue
+                            if other == GAS and not has_gas:
+                                continue
+                            d_other = (
+                                permeability_derivatives[row, other, j] / viscosities[row, other]
+                                - permeabilities[row, other]
+                                * viscosity_derivatives[row, other, j]
+                                / viscosities[row, other] ** 2
+                            )
+                            d_total += d_other
+                            if other == phase:
+                                d_phase = d_other
+                        d_share = (d_phase - share * d_total) / total_mobility
                     d_rate = rate_slope * pressure_derivatives[row, phase, j]
                     blocks[diagonal, equation, j] -= scale * (
-                        d_rate * xi + rate * partial_density_derivatives[row, pair, j]
+                        (d_rate * share + rate * d_share) * xi
+                        + rate * share * partial_density_derivatives[row, pair, j]
                     )
             continue
 

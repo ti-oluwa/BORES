@@ -20,6 +20,7 @@ from bores.solvers.assembly.topology import (
     RowConnections,
     build_active_cell_map,
     build_block_pattern,
+    build_boundary_faces,
     build_connections,
     build_row_blocks,
     build_row_connections,
@@ -421,3 +422,35 @@ class TestRowBlocks:
 
     def test_few_rows_are_one_block(self) -> None:
         assert split_rows(n_rows=100, centers=None).max() == 0
+
+
+class TestBoundaryFaces:
+    """A boundary face is listed when its cell has a row and its flow can act."""
+
+    @staticmethod
+    def build(*, zero_at: int, needs: np.ndarray | None):
+        grid = make_cartesian_grid(nx=2, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
+        boundary = np.ones(len(grid.boundary_face_indices))
+        boundary[zero_at] = 0.0
+        transmissibilities = make_transmissibilities(grid)._replace(boundary=boundary)
+        faces = build_boundary_faces(
+            grid=grid,
+            transmissibilities=transmissibilities,
+            active=build_active_cell_map(active_mask=np.ones(grid.n_cells, dtype=bool)),
+            darcy_constant=DARCY,
+            gravity_constant=GAMMA,
+            needs_no_transmissibility=needs,
+        )
+        return grid, faces
+
+    def test_a_face_without_transmissibility_is_left_out(self) -> None:
+        grid, faces = self.build(zero_at=0, needs=None)
+        assert 0 not in faces.position.tolist()
+        assert len(faces.position) == len(grid.boundary_face_indices) - 1
+
+    def test_a_face_whose_flow_does_not_use_the_transmissibility_is_kept(self) -> None:
+        grid, _ = self.build(zero_at=0, needs=None)
+        needs = np.zeros(len(grid.boundary_face_indices), dtype=bool)
+        needs[0] = True
+        _, faces = self.build(zero_at=0, needs=needs)
+        assert 0 in faces.position.tolist()

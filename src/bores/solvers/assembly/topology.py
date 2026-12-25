@@ -33,6 +33,7 @@ from bores.grids.base import CellStatus, Grid
 from bores.reservoir.model import Reservoir
 from bores.reservoir.transmissibility import ConnectionTransmissibilities
 from bores.types import (
+    BooleanArray,
     BooleanCellArray,
     FloatArray,
     IntArray,
@@ -344,6 +345,7 @@ def build_boundary_faces(
     active: ActiveCells,
     darcy_constant: Number,
     gravity_constant: Number,
+    needs_no_transmissibility: BooleanArray[OneDimension] | None = None,
 ) -> BoundaryFaces:
     """
     Lists the boundary faces whose cell has a row, with their half-transmissibility and depth.
@@ -353,8 +355,11 @@ def build_boundary_faces(
     :param active: Which cells have rows.
     :param darcy_constant: Converts a geometric half-transmissibility to a flow one.
     :param gravity_constant: `gamma`, converting `density * depth` to pressure.
-    :returns: The boundary faces. A face whose cell has no row, or whose half-transmissibility is
-        zero, is left out.
+    :param needs_no_transmissibility: Shape `(n_boundary_faces,)`. The faces whose flow does not
+        use the half-transmissibility (an aquifer, a productivity index, a flux), which are kept
+        when it is zero. `None` keeps none of them.
+    :returns: The boundary faces. A face whose cell has no row is left out, and so is one whose
+        half-transmissibility is zero unless `needs_no_transmissibility` keeps it.
     :raises ValidationError: If a half-transmissibility is negative or not finite.
     """
     face_ids = np.asarray(grid.boundary_face_indices)
@@ -373,7 +378,10 @@ def build_boundary_faces(
         raise ValidationError("Boundary transmissibilities must be finite and not negative.")
 
     rows = active.cell_to_row[cells]
-    keep = (rows != INACTIVE_ROW) & (transmissibility > 0)
+    conducts = transmissibility > 0
+    if needs_no_transmissibility is not None:
+        conducts = conducts | needs_no_transmissibility
+    keep = (rows != INACTIVE_ROW) & conducts
     face_depths = np.asarray(grid.face_centroids)[face_ids, 2].astype(np.float64)
     cell_depths = np.asarray(grid.cell_center_depths)[cells].astype(np.float64)
     return BoundaryFaces(
