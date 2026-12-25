@@ -60,6 +60,7 @@ if typing.TYPE_CHECKING:
     from bores.solvers.workspace import CellProperties, SolverWorkspace
 
 __all__ = [
+    "AquiferFaces",
     "AquiferLowRank",
     "BoundaryTerms",
     "assemble_boundary",
@@ -67,6 +68,7 @@ __all__ = [
     "build_boundary_terms",
     "get_aquifer_coupling",
     "get_aquifer_low_rank",
+    "select_aquifer_faces",
 ]
 
 OIL, WATER, GAS = 0, 1, 2
@@ -83,6 +85,9 @@ class BoundaryTerms(typing.NamedTuple):
 
     cache: BoundaryCache
     """This iteration's per-face values, refreshed in place."""
+
+    flux_surface: BooleanArray[OneDimension]
+    """Shape `(n_boundary_faces,)` - whether a flux face's rate is a surface volume."""
 
     flux_phase: IntArray[OneDimension]
     """
@@ -110,7 +115,10 @@ class BoundaryTerms(typing.NamedTuple):
     """Shape `(3,)` - `inflow` times the step size, summed over the accepted steps."""
 
     matrix_cache: dict[str, typing.Any]
-    """What `linear.merge` keeps between assemblies of a model without wells: its block patterns."""
+    """
+    What is kept between assemblies: `linear.merge`'s block patterns for a model without wells, and
+    under `"owner_rows"` the rows and cells that own a boundary face.
+    """
 
 
 def build_boundary_terms(
@@ -145,6 +153,7 @@ def build_boundary_terms(
         compiled=compiled,
         aquifer_workspace=aquifer_workspace,
         cache=cache,
+        flux_surface=compiled.static_flux_surface.copy(),
         flux_phase=flux_phase,
         inflow_phase=compiled.static_inflow_phases.astype(np.int8, copy=True),
         cell_pressures=pressures,  # type: ignore[arg-type]
@@ -205,9 +214,15 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
 
     system = workspace.phase_system
     properties = workspace.properties
-    row_to_cell = topology.active.row_to_cell
-    boundary.cell_phase_pressures[row_to_cell] = properties.phase_pressures
-    boundary.cell_pressures[row_to_cell] = properties.phase_pressures[:, OIL]
+    # Only the cells that own a boundary face are read, so only they are scattered
+    owner = boundary.matrix_cache.get("owner_rows")
+    if owner is None:
+        rows = np.unique(faces.row)
+        owner = (rows, topology.active.row_to_cell[rows])
+        boundary.matrix_cache["owner_rows"] = owner
+    owner_rows, owner_cells = owner
+    boundary.cell_phase_pressures[owner_cells] = properties.phase_pressures[owner_rows]
+    boundary.cell_pressures[owner_cells] = properties.phase_pressures[owner_rows, OIL]
     compute_boundary_cache(
         compiled=boundary.compiled,
         aquifer_workspace=boundary.aquifer_workspace,
@@ -234,12 +249,75 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         flux_values=boundary.cache.flux_values,  # type: ignore[arg-type]
         flux_derivatives=boundary.cache.flux_derivatives,  # type: ignore[arg-type]
         flux_phase=boundary.flux_phase,
+        flux_surface=boundary.flux_surface,
         inflow_phase=boundary.inflow_phase,
         diagonal_slot=topology.pattern.diagonal_slot,
         properties=properties,
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
         out_inflow=boundary.inflow,
+    )
+
+
+class AquiferFaces(typing.NamedTuple):
+    """The faces of one aquifer that have a solver row, as both forms of the coupling read them."""
+
+    derivative: Number
+    """The derivative of the aquifer's rate with its boundary pressure."""
+
+    phase: Integer
+    """The phase the aquifer's water enters as, an index of `OIL, WATER, GAS`."""
+
+    rows: IntArray[OneDimension]
+    """Solver row of each face's cell."""
+
+    weights: FloatArray[OneDimension]
+    """Each face's weight in the aquifer's boundary pressure."""
+
+    rate: FloatArray[OneDimension]
+    """Each face's flux at the last assembled iterate."""
+
+    phase_slope: FloatArray[TwoDimensions]
+    """Shape `(n_faces, n_variables)`: how the phase pressure of each face's cell moves with each unknown."""
+
+
+def select_aquifer_faces(
+    *, workspace: "SolverWorkspace", aquifer: Integer, row_of_position: IntArray[OneDimension]
+) -> AquiferFaces | None:
+    """
+    The faces of an aquifer that couple its cells, shared by the dense and the low-rank forms.
+
+    :param workspace: The solver workspace, assembled at the current iterate.
+    :param aquifer: The aquifer's index.
+    :param row_of_position: Solver row of each boundary face position, -1 if it has none.
+    :returns: The faces, or `None` if the aquifer's rate does not depend on its pressure, it has
+        fewer than two faces with a row, or its phase is not carried.
+    """
+    boundary = typing.cast("BoundaryTerms", workspace.boundary)
+    aquifers = boundary.compiled.aquifers
+    derivative = boundary.cache.aquifer_rate_derivatives[aquifer]
+    if derivative == 0.0:
+        return None
+
+    start, stop = aquifers.region_offsets[aquifer], aquifers.region_offsets[aquifer + 1]
+    positions = aquifers.face_positions[start:stop]
+    rows = row_of_position[positions]
+    valid = rows >= 0
+    if valid.sum() < 2:
+        return None
+
+    positions, rows = positions[valid], rows[valid]
+    phase = int(boundary.flux_phase[positions[0]])
+    if phase < 0:
+        return None
+
+    return AquiferFaces(
+        derivative=derivative,
+        phase=phase,
+        rows=rows,  # type: ignore[arg-type]
+        weights=aquifers.face_weights[start:stop][valid],  # type: ignore[arg-type]
+        rate=boundary.cache.flux_values[positions],  # type: ignore[arg-type]
+        phase_slope=workspace.properties.phase_pressure_derivatives[rows, phase, :],  # type: ignore[arg-type]
     )
 
 
@@ -276,26 +354,14 @@ def get_aquifer_coupling(
     all_columns: list[IntArray[OneDimension]] = []
     all_values: list[FloatArray[OneDimension]] = []
     for aquifer in range(aquifers.kinds.shape[0]):
-        derivative = boundary.cache.aquifer_rate_derivatives[aquifer]
-        if derivative == 0.0:
+        selected = select_aquifer_faces(
+            workspace=workspace, aquifer=aquifer, row_of_position=row_of_position
+        )
+        if selected is None:
             continue
 
-        start, stop = aquifers.region_offsets[aquifer], aquifers.region_offsets[aquifer + 1]
-        positions = aquifers.face_positions[start:stop]
-        rows = row_of_position[positions]
-        valid = rows >= 0
-        if valid.sum() < 2:
-            continue
-
-        positions, rows = positions[valid], rows[valid]
-        weights = aquifers.face_weights[start:stop][valid]
-        phase = int(boundary.flux_phase[positions[0]])
-        if phase < 0:
-            continue
-
+        derivative, phase, rows, weights, rate, phase_slope = selected
         # How the pressure of each face's phase moves with each unknown of its cell
-        phase_slope = properties.phase_pressure_derivatives[rows, phase, :]
-        rate = boundary.cache.flux_values[positions]
         coupling = derivative * np.outer(weights, weights)
         np.fill_diagonal(coupling, 0.0)
         for pair in range(system.pairs.shape[0]):
@@ -396,25 +462,13 @@ def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | No
     diagonal_values: list[FloatArray[OneDimension]] = []
     rate_derivatives: list[float] = []
     for aquifer in range(aquifers.kinds.shape[0]):
-        derivative = boundary.cache.aquifer_rate_derivatives[aquifer]
-        if derivative == 0.0:
+        selected = select_aquifer_faces(
+            workspace=workspace, aquifer=aquifer, row_of_position=row_of_position
+        )
+        if selected is None:
             continue
 
-        start, stop = aquifers.region_offsets[aquifer], aquifers.region_offsets[aquifer + 1]
-        positions = aquifers.face_positions[start:stop]
-        rows = row_of_position[positions]
-        valid = rows >= 0
-        if valid.sum() < 2:
-            continue
-
-        positions, rows = positions[valid], rows[valid]
-        weights = aquifers.face_weights[start:stop][valid]
-        phase = int(boundary.flux_phase[positions[0]])
-        if phase < 0:
-            continue
-
-        phase_slope = properties.phase_pressure_derivatives[rows, phase, :]
-        rate = boundary.cache.flux_values[positions]
+        derivative, phase, rows, weights, rate, phase_slope = selected
         # The slope of the phase pressure of every cell in every unknown, weighted: one vector
         # for every term of this aquifer
         v_entries = weights[:, None] * phase_slope[:, :n_variables]
@@ -438,16 +492,20 @@ def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | No
             v_rows.append(rows[v_row] * n_variables + v_column)  # type: ignore[arg-type]
             v_columns.append(np.full(v_row.size, term, dtype=np.int64))
             v_values.append(v_entries[v_row, v_column])  # type: ignore[arg-type]
-            # A cell's own entries `u_i v_i,c` are in the block Jacobian
-            for index in used:
-                own = np.flatnonzero(v_row == index)
-                diagonal_rows.append(
-                    np.full(own.size, rows[index] * n_variables + equation, dtype=np.int64)
-                )
-                diagonal_columns.append(rows[index] * n_variables + v_column[own])  # type: ignore[arg-type]
-                diagonal_values.append(
-                    derivative * owner[index] * v_entries[v_row[own], v_column[own]]
-                )
+            # A cell's own entries `u_i v_i,c` are in the block Jacobian. `v_row` is sorted, so the
+            # entries of cell `index` are one run of it
+            run_start = np.searchsorted(v_row, np.arange(rows.size + 1))
+            run_length = (run_start[1:] - run_start[:-1])[used]
+            owner_of = np.repeat(used, run_length)
+            within = np.arange(owner_of.size) - np.repeat(
+                np.cumsum(run_length) - run_length, run_length
+            )
+            own = run_start[owner_of] + within
+            diagonal_rows.append(rows[owner_of] * n_variables + equation)  # type: ignore[arg-type]
+            diagonal_columns.append(rows[owner_of] * n_variables + v_column[own])  # type: ignore[arg-type]
+            diagonal_values.append(
+                derivative * owner[owner_of] * v_entries[v_row[own], v_column[own]]
+            )
 
     if not rate_derivatives:
         return None
@@ -489,6 +547,7 @@ def assemble_boundary_faces(
     flux_values: FloatArray[OneDimension],
     flux_derivatives: FloatArray[OneDimension],
     flux_phase: IntArray[OneDimension],
+    flux_surface: BooleanArray[OneDimension],
     inflow_phase: IntArray[OneDimension],
     diagonal_slot: IntArray[OneDimension],
     properties: "CellProperties",
@@ -516,6 +575,9 @@ def assemble_boundary_faces(
     :param flux_derivatives: Shape `(n_boundary_faces,)` derivative of that rate with respect
         to the pressure of the face's phase in its cell.
     :param flux_phase: Shape `(n_boundary_faces,)` phase of each flux.
+    :param flux_surface: Shape `(n_boundary_faces,)` whether a flux that enters is a surface
+        volume: it then brings in the stock-tank mass of the phase, which does not depend on the
+        cell's state.
     :param inflow_phase: Shape `(n_boundary_faces,)` phase entering a Dirichlet face.
     :param diagonal_slot: `BlockPattern.diagonal_slot`.
     :param properties: The cell properties evaluated at the current iterate.
@@ -583,7 +645,12 @@ def assemble_boundary_faces(
 
                 equation = component_row[pairs[pair, 0]]
                 scale = inverse_reference_densities[equation]
-                xi = partial_densities[row, pair]
+                surface = rate > 0.0 and flux_surface[position]
+                xi = (
+                    surface_densities[row, pairs[pair, 0]]
+                    if surface
+                    else partial_densities[row, pair]
+                )
                 residual[row, equation] -= scale * rate * share * xi
                 out_inflow[equation] += rate * share * xi / surface_densities[row, pairs[pair, 0]]
                 for j in range(n_variables):
@@ -609,9 +676,9 @@ def assemble_boundary_faces(
                                 d_phase = d_other
                         d_share = (d_phase - share * d_total) / total_mobility
                     d_rate = rate_slope * pressure_derivatives[row, phase, j]
+                    d_xi = 0.0 if surface else partial_density_derivatives[row, pair, j]
                     blocks[diagonal, equation, j] -= scale * (
-                        (d_rate * share + rate * d_share) * xi
-                        + rate * share * partial_density_derivatives[row, pair, j]
+                        (d_rate * share + rate * d_share) * xi + rate * share * d_xi
                     )
             continue
 

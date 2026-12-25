@@ -63,9 +63,9 @@ def reference(
                     messages.append(f"{cell_label} has no {face_direction!r} face. Skipping.")
                 elif matched not in position_of_face:
                     messages.append(
-                        f"{cell_label}'s {face_direction!r} face is not a grid-boundary face. "
-                        "It has a real interior neighbour, active or not. Boundary conditions "
-                        "can only attach to genuine grid-edge faces. Skipping."
+                        f"{cell_label}'s {face_direction!r} face is not a boundary face. "
+                        "It has an active neighbour. Boundary conditions can only attach to "
+                        "boundary faces. Skipping."
                     )
                 else:
                     positions.add(position_of_face[matched])
@@ -143,6 +143,37 @@ class TestResolveBoundaryFacesForBox:
                     assert np.array_equal(found, expected), (name, box)
                     assert found.dtype == expected.dtype
                     assert messages == expected_messages, (name, box)
+
+
+class TestFaceNextToAnInactiveCell:
+    """A face between an active and an inactive cell is a boundary face a record can connect."""
+
+    @staticmethod
+    def make_grid() -> Grid:
+        import attrs
+
+        grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
+        statuses = np.array([1, 0, 1], dtype=np.int8)
+        return attrs.evolve(grid, cell_statuses=statuses)
+
+    def test_the_active_cells_face_towards_the_inactive_one_is_connected(self) -> None:
+        grid = self.make_grid()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            positions = resolve_boundary_faces_for_box(
+                grid, i1=1, i2=1, j1=1, j2=1, k1=1, k2=1, face_direction="I+"
+            )
+        assert len(positions) == 1
+        face = grid.boundary_face_indices[positions[0]]
+        assert grid.face_cell_indices[face].max() == 0
+
+    def test_a_face_towards_an_active_neighbour_is_still_refused(self) -> None:
+        grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
+        with pytest.warns(UserWarning, match="active neighbour"):
+            positions = resolve_boundary_faces_for_box(
+                grid, i1=1, i2=1, j1=1, j2=1, k1=1, k2=1, face_direction="I+"
+            )
+        assert len(positions) == 0
 
 
 class TestMakePyvistaGrid:

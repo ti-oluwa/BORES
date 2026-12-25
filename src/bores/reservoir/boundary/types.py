@@ -10,7 +10,7 @@ from bores.reservoir.boundary.base import (
     FluxBasis,
     require_finite,
 )
-from bores.types import FluidPhase, Number, UnitConversionTable, UnitSystem
+from bores.types import Boolean, FluidPhase, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
 from bores.utils import scale
 
@@ -64,6 +64,14 @@ class ConstantFluxBoundary(BoundaryCondition):
     phase: FluidPhase = FluidPhase.WATER
     """The phase the flux carries."""
 
+    surface: Boolean = False
+    """
+    Whether `flux` is a surface (stock-tank) volume of the phase rather than a reservoir volume.
+    A surface flux brings in the phase's stock-tank mass whatever the pressure of the cell, which
+    is what an `AQUFLUX` record gives. Fluid leaving the reservoir is always taken as reservoir
+    volume.
+    """
+
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `flux`."""
 
@@ -87,7 +95,12 @@ class ConstantFluxBoundary(BoundaryCondition):
         if target == self.unit_system:
             return self
         factors = get_conversion_factors(self.unit_system, target, table=table)
-        flux_factor = factors["reservoir_rate"]
+        if not self.surface:
+            flux_factor = factors["reservoir_rate"]
+        elif self.phase is FluidPhase.GAS:
+            flux_factor = factors["gas_surface_rate"]
+        else:
+            flux_factor = factors["liquid_surface_rate"]
         if self.basis is FluxBasis.PER_AREA:
             flux_factor = flux_factor / factors["length"] ** 2
         return attrs.evolve(self, flux=scale(self.flux, flux_factor), unit_system=target)

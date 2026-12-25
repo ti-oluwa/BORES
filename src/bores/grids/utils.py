@@ -179,17 +179,15 @@ def resolve_boundary_faces_for_box(
     For each cell in the 1-based, inclusive box, it finds the face in
     `face_direction` by dominant outward-normal axis/sign (same convention
     `classify_boundary_faces` uses) via `Grid.get_face_normal_for_cell`,
-    and includes it only when that face is a genuine grid-boundary face, i.e,
-    the domain's true edge, not just the edge of an active region within a
-    larger box. A cell is skipped, with a warning naming it, when:
+    and includes it only when that face is a boundary face of the grid. A face between an active
+    and an inactive cell is one: the grid detaches inactive cells, so the active cell's face
+    towards them is a boundary face and is connected like the edge of the grid. A cell is skipped,
+    with a warning naming it, when:
 
     - it is outside `grid`'s bounds,
     - it is inactive,
-    - its face in `face_direction` is an interior face. Even one
-      adjoining an inactive neighbour. `BoundaryRegion` can only carry
-      genuine `Grid.boundary_face_indices` positions, so a boundary
-      condition can't be attached to an interior active/inactive junction
-      through this function; that needs a different mechanism.
+    - its face in `face_direction` is an interior face, which has an active neighbour. A boundary
+      condition can only attach to a boundary face.
 
     When a cell has more than one face sharing `face_direction`'s
     dominant axis/sign (possible on irregular corner-point geometry), the
@@ -288,8 +286,8 @@ def resolve_boundary_faces_for_box(
     for row in candidate_rows[(matched_face >= 0) & (position < 0)]:
         skip_reason[row] = (
             f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]})'s {face_direction!r} "
-            "face is not a grid-boundary face. It has a real interior neighbour, active or "
-            "not. Boundary conditions can only attach to genuine grid-edge faces. Skipping."
+            "face is not a boundary face. It has an active neighbour. Boundary conditions can "
+            "only attach to boundary faces. Skipping."
         )
 
     # Warn in the order the cells are listed, as one cell at a time would.

@@ -174,3 +174,129 @@ class TestParameters:
             AquiferInfluenceTable(
                 times=np.array([0.1, 1.0, 10.0]), pressures=np.array([0.5, 1.2, 0.9])
             )
+
+
+def stehfest_weights(terms: int) -> list[float]:
+    """The weights of the Gaver-Stehfest inversion of a Laplace transform, for an even number of terms."""
+    from math import factorial
+
+    half = terms // 2
+    weights = []
+    for i in range(1, terms + 1):
+        total = 0.0
+        for k in range((i + 1) // 2, min(i, half) + 1):
+            total += (
+                k**half
+                * factorial(2 * k)
+                / (
+                    factorial(half - k)
+                    * factorial(k)
+                    * factorial(k - 1)
+                    * factorial(i - k)
+                    * factorial(2 * k - i)
+                )
+            )
+        weights.append((-1) ** (half + i) * total)
+    return weights
+
+
+def influence_function(time: float) -> float:
+    """
+    `W_D(tD)`, the dimensionless influx of an infinite radial aquifer held at a constant pressure
+    drop, by numerical inversion of its Laplace transform `K1(sqrt(s)) / (s^1.5 K0(sqrt(s)))`
+    (van Everdingen and Hurst, 1949), independent of the recursion under test.
+    """
+    from scipy.special import k0, k1
+
+    weights = stehfest_weights(12)
+    total = 0.0
+    for i, weight in enumerate(weights, start=1):
+        s = i * np.log(2.0) / time
+        total += weight * k1(np.sqrt(s)) / (s**1.5 * k0(np.sqrt(s)))
+    return float(total * np.log(2.0) / time)
+
+
+def recursion_influx(times: np.ndarray, drops: np.ndarray) -> np.ndarray:
+    """The cumulative influx of an infinite aquifer with unit constant, step by step."""
+    influx, previous = 0.0, 0.0
+    result = np.zeros(times.shape[0])
+    for index, (time, drop) in enumerate(zip(times, drops, strict=True)):
+        influx, _ = ct.compute_incremental_influx(
+            previous_cumulative_influx=influx,
+            previous_dimensionless_time=previous,
+            current_dimensionless_time=time,
+            current_pressure_drop=drop,
+            aquifer_constant=1.0,
+            bounded=False,
+            dimensionless_radius_ratio=10.0,
+            betas=NO_TABLE,
+            pd_coefficients=NO_TABLE,
+            pd_prime_coefficients=NO_TABLE,
+            linear_coefficient=0.0,
+            constant_coefficient=0.0,
+            influence_times=NO_TABLE,
+            influence_pressures=NO_TABLE,
+        )
+        previous = time
+        result[index] = influx
+    return result
+
+
+class TestAgainstSuperposition:
+    """The recursion against the exact superposition of the influence function, at six times."""
+
+    def test_the_reference_function_matches_its_small_time_limit(self) -> None:
+        # W_D = 2 sqrt(tD / pi) as tD goes to 0, and the exact value at 0.01 is 0.112. The
+        # Gaver-Stehfest inversion is the weakest at small times, so it is checked loosely there
+        assert influence_function(1e-3) == pytest.approx(2.0 * np.sqrt(1e-3 / np.pi), rel=6e-2)
+        assert influence_function(0.01) == pytest.approx(0.112, rel=6e-2)
+        assert influence_function(0.1) == pytest.approx(0.404, rel=5e-3)
+
+    @pytest.mark.parametrize(
+        "final_time, tolerance",
+        [(0.1, 5e-2), (1.0, 5e-2), (10.0, 5e-2), (100.0, 2e-2), (1000.0, 2e-2), (10000.0, 2e-2)],
+    )
+    def test_a_constant_pressure_drop_is_within_the_fits_error(
+        self, final_time: float, tolerance: float
+    ) -> None:
+        # Carter and Tracy's rational fit of the influence function is a few percent high for
+        # tD of 0.1 to 10 (4.5%, 3.9% and 2.9% measured) and within 2% beyond
+        times = np.geomspace(final_time / 400.0, final_time, 80)
+        influx = recursion_influx(times, np.ones_like(times))
+        assert influx[-1] == pytest.approx(influence_function(final_time), rel=tolerance)
+
+    @pytest.mark.parametrize("final_time", [1.0, 100.0, 10000.0])
+    def test_a_steadily_growing_drop_is_low_by_under_ten_percent(self, final_time: float) -> None:
+        times = np.linspace(final_time / 400.0, final_time, 400)
+        drops = times / final_time
+        influx = recursion_influx(times, drops)[-1]
+        # The exact influx is the sum of the increments of the drop, each acting from its own time
+        steps = np.diff(np.concatenate([[0.0], drops]))
+        starts = np.concatenate([[0.0], times[:-1]])
+        exact = sum(
+            step * influence_function(final_time - start)
+            for step, start in zip(steps, starts, strict=True)
+            if final_time - start > 0.0
+        )
+        assert influx < exact
+        assert influx == pytest.approx(exact, rel=0.10)
+
+
+class TestValidityWarning:
+    """An infinite-acting aquifer is outside the limits of the recursion, and says so once."""
+
+    def test_an_infinite_aquifer_warns_once_with_the_documented_error(self) -> None:
+        with pytest.warns(UserWarning) as caught:
+            CarterTracyAquifer(
+                initial_pressure=4000.0, aquifer_constant=1.0, dimensionless_time_scale=1.0
+            )
+        messages = [str(item.message) for item in caught if "infinite-acting" in str(item.message)]
+        assert len(messages) == 1
+        assert f"{ct.INFINITE_AQUIFER_GROWING_DROP_ERROR:.0%}" in messages[0]
+
+    def test_a_bounded_aquifer_does_not(self) -> None:
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            make_bounded(radius_ratio=5.0)

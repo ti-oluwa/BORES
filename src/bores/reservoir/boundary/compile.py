@@ -224,6 +224,12 @@ class CompiledBoundaryConditions(typing.NamedTuple):
     and an aquifer's phase is `AQUIFER_PHASE`.
     """
 
+    static_flux_surface: BooleanArray[OneDimension]
+    """
+    Shape `(n_boundary_faces,)`. `True` where a `ConstantFluxBoundary` face's flux is a surface
+    volume (`ConstantFluxBoundary.surface`), `False` for a reservoir volume and elsewhere.
+    """
+
     static_inflow_phases: IntArray[OneDimension]
     """
     Shape `(n_boundary_faces,)`, int8. Phase tag of the fluid entering through a
@@ -355,6 +361,7 @@ def compile_boundary_conditions(
     static_flux_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
     static_is_dirichlet = np.zeros(n_boundary_faces, dtype=np.bool_)
     static_flux_phases = np.full(n_boundary_faces, NO_PHASE_TAG, dtype=np.int8)
+    static_flux_surface = np.zeros(n_boundary_faces, dtype=np.bool_)
     static_inflow_phases = np.full(n_boundary_faces, NO_PHASE_TAG, dtype=np.int8)
 
     pi_regions: list[tuple[str, IntArray[OneDimension], Number, Number, FluidPhase]] = []
@@ -389,6 +396,7 @@ def compile_boundary_conditions(
         static_flux_values[face_positions] = 0.0
         static_is_dirichlet[face_positions] = False
         static_flux_phases[face_positions] = NO_PHASE_TAG
+        static_flux_surface[face_positions] = False
         static_inflow_phases[face_positions] = NO_PHASE_TAG
         face_pi_row[face_positions] = -1
         face_aquifer_row[face_positions] = -1
@@ -400,6 +408,7 @@ def compile_boundary_conditions(
             static_inflow_phases[face_positions] = PHASE_TAGS[condition.inflow_phase]
         elif isinstance(condition, ConstantFluxBoundary):
             static_flux_phases[face_positions] = PHASE_TAGS[condition.phase]
+            static_flux_surface[face_positions] = condition.surface
             static_flux_regions[face_positions] = len(flux_region_totals)
             flux_region_totals.append(
                 condition.flux if condition.basis is FluxBasis.TOTAL else math.nan
@@ -656,6 +665,7 @@ def compile_boundary_conditions(
         static_flux_values=typing.cast("NumberArray[OneDimension]", static_flux_values),
         static_is_dirichlet=static_is_dirichlet,
         static_flux_phases=typing.cast("IntArray[OneDimension]", static_flux_phases),
+        static_flux_surface=static_flux_surface,
         static_inflow_phases=typing.cast("IntArray[OneDimension]", static_inflow_phases),
         productivity_indices=productivity_indices,
         productivity_index_names=tuple(pi_names),
@@ -748,7 +758,7 @@ def restrict_to_faces(
         keep = np.flatnonzero(usable[positions]) + start
         if keep.shape[0] == positions.shape[0]:
             kept_slices.append(np.arange(start, stop))
-            new_weights.append(aquifers.face_weights[start:stop])
+            new_weights.append(aquifers.face_weights[start:stop])  # type: ignore[arg-type]
             offsets.append(offsets[-1] + positions.shape[0])
             continue
 
@@ -761,7 +771,7 @@ def restrict_to_faces(
                 UserWarning,
                 stacklevel=2,
             )
-            new_weights.append(np.empty(0, dtype=aquifers.face_weights.dtype))
+            new_weights.append(np.empty(0, dtype=aquifers.face_weights.dtype))  # type: ignore[arg-type]
             constants[row] = 0.0 if aquifers.kinds[row] == CARTER_TRACY_AQUIFER_KIND else np.nan
             indices[row] = 0.0 if aquifers.kinds[row] == FETKOVICH_AQUIFER_KIND else np.nan
             continue

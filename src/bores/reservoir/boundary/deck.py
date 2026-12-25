@@ -47,13 +47,15 @@ def load_flux_aquifer_from_record(
 
     :param record: One parsed `AQUFLUX` record.
     :param unit_system: The deck's unit system.
-    :returns: `ConstantFluxBoundary` with a `PER_AREA` basis whose `flux` is the record's
+    :returns: `ConstantFluxBoundary` with a `PER_AREA` basis and a surface volume whose `flux` is the record's
         flux, with stock-tank barrels turned into cubic feet in the field unit system.
     """
     flux = record["flux"]
     if unit_system is UnitSystem.FIELD:
         flux = flux * c.STB_TO_CUBIC_FEET
-    return ConstantFluxBoundary(flux=flux, basis=FluxBasis.PER_AREA, unit_system=unit_system)
+    return ConstantFluxBoundary(
+        flux=flux, basis=FluxBasis.PER_AREA, surface=True, unit_system=unit_system
+    )
 
 
 @typing.overload
@@ -152,21 +154,21 @@ def resolve_aquancon_connections(
 
     Every `AQUANCON` record with a matching `aquifer_id` is resolved via
     `resolve_boundary_faces_for_box`. See that function for what gets skipped
-    (out-of-bounds or inactive cells, and cells whose face in the given direction isn't
-    a genuine grid-boundary face).
+    (out-of-bounds or inactive cells, and cells whose face in the given direction has an
+    active neighbour).
 
     A face's influx coefficient is the record's `influx_coefficient` when given, or the
     face's own area when it is defaulted, multiplied by the record's
     `connection_multiplier`. A face attached by more than one record of the same aquifer
     adds the coefficients up.
 
-    Only faces on the edge of the grid itself can be connected, which is what
-    `connect_adjoining_active_cell = NO` (the default) asks for. A face between an active and
-    an inactive cell is not on the edge of the grid, so it is left out with a warning and the
-    aquifer's influx goes to the faces that are. A record that sets it to
-    `YES` and has cells in its box whose face adjoins another active cell is an error,
-    since connecting those faces is not supported. A cell that `claimed_cells` says another
-    aquifer already holds is also an error, whichever of its faces is connected.
+    A face between an active and an inactive cell is a boundary face of the grid (inactive cells
+    are detached from it), so it is connected like a face on the edge of the grid, with the
+    active cell as its owner. A face towards another active cell is not a boundary face. A record
+    that sets `connect_adjoining_active_cell` to `YES` and has cells in its box whose face
+    adjoins another active cell is an error, since connecting those faces is not supported. A
+    cell that `claimed_cells` says another aquifer already holds is also an error, whichever of
+    its faces is connected.
 
     :param deck_file: Parsed deck, read for its `AQUANCON` records.
     :param grid: Grid to resolve face positions against.

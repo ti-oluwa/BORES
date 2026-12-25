@@ -181,3 +181,26 @@ class TestAquctDefaultPressure:
         initial_pressures = aquifers.initial_pressures
         assert initial_pressures[0] == pytest.approx(expected, rel=1e-5)
         assert 4000.0 < initial_pressures[0] < 5500.0
+
+
+class TestAquanconNextToAnInactiveCell:
+    """An aquifer connected to the face between an active and an inactive cell takes that face."""
+
+    def test_the_face_towards_an_inactive_cell_carries_the_aquifers_influx(self) -> None:
+        import attrs
+
+        from bores.grids.factories.cartesian import make_cartesian_grid
+        from bores.reservoir.boundary.deck import resolve_aquancon_connections
+
+        grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=100.0, dy=100.0, dz=50.0)
+        grid = attrs.evolve(grid, cell_statuses=np.array([1, 0, 1], dtype=np.int8))
+        deck = DeckFile(
+            "AQUANCON\n 1 1 1 1 1 1 1 I+ 1* 1.0 NO /\n 1 3 3 1 1 1 1 I+ 1* 1.0 NO /\n/\n",
+            unit_system=UnitSystem.FIELD,
+        )
+        connections = resolve_aquancon_connections(deck, grid, 1)
+        assert connections is not None
+        faces = grid.boundary_face_indices[connections.face_positions]
+        owners = grid.face_cell_indices[faces].max(axis=1)
+        assert sorted(owners.tolist()) == [0, 2]
+        assert (connections.influx_coefficients > 0.0).all()

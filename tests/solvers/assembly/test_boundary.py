@@ -123,6 +123,7 @@ class Faces(typing.NamedTuple):
     flux_derivatives: np.ndarray
     flux_phase: np.ndarray
     inflow_phase: np.ndarray
+    flux_surface: np.ndarray | None = None
 
 
 def dirichlet_face(*, pressure: float, inflow_phase: int = WATER_PHASE_TAG) -> Faces:
@@ -183,6 +184,9 @@ def run_kernel(
         flux_values=faces.flux_values,
         flux_derivatives=faces.flux_derivatives,
         flux_phase=faces.flux_phase,
+        flux_surface=np.zeros(len(faces.flux_phase), dtype=np.bool_)
+        if faces.flux_surface is None
+        else faces.flux_surface,
         inflow_phase=faces.inflow_phase,
         diagonal_slot=np.zeros(1, dtype=np.int32),
         properties=properties,
@@ -369,6 +373,7 @@ class TestSteadyState:
                 flux_values=np.zeros(2),
                 flux_derivatives=np.zeros(2),
                 flux_phase=np.full(2, NO_PHASE_TAG, dtype=np.int8),
+                flux_surface=np.zeros(2, dtype=np.bool_),
                 inflow_phase=np.full(2, WATER_PHASE_TAG, dtype=np.int8),
                 diagonal_slot=pattern.diagonal_slot,
                 properties=properties,

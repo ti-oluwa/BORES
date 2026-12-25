@@ -40,7 +40,17 @@ BUILT_IN_INFLUENCE_TABLE_NUMBER = 1
 FIRST_INFLUENCE_TABLE_NUMBER = 2
 """The number of the first `AQUTAB` table, since table 1 is the built-in one."""
 
+INFINITE_AQUIFER_GROWING_DROP_ERROR: Number = 0.07
+"""
+How far low, as a fraction, the recursion of an infinite-acting aquifer is for a pressure drop that
+keeps growing, however small the steps (measured against the exact superposition of the influence
+function, see `tests/reservoir/boundary/aquifers/test_carter_tracy.py::TestAgainstSuperposition`).
+An aquifer built as infinite-acting without an influence table is outside the limits where the
+recursion is good for any drop but a steady one, and says so once, at construction.
+"""
+
 __all__ = [
+    "INFINITE_AQUIFER_GROWING_DROP_ERROR",
     "AquiferInfluenceTable",
     "CarterTracyAquifer",
     "compute_incremental_influx",
@@ -528,8 +538,9 @@ class CarterTracyAquifer(BoundaryCondition):
     is only good for a boundary pressure that changes slowly. Measured against the exact
     superposition with dimensionless influence functions:
 
-    - A constant pressure drop is within 2% for an infinite aquifer and 0.2% for a bounded one,
-      with 30 steps or more over the run.
+    - A constant pressure drop is within 5% for an infinite aquifer (3% to 5% high for a
+      dimensionless time of 0.1 to 10, within 2% beyond) and 0.2% for a bounded one, with 30
+      steps or more over the run.
     - A steadily growing drop in an infinite aquifer is about 7% low however small the steps.
     - A drop followed by full recovery is about 17% high (infinite) or 7% low (bounded).
     - One step for the whole time is 14% to 100% off, so the first step after the start
@@ -537,7 +548,8 @@ class CarterTracyAquifer(BoundaryCondition):
 
     This is a property of the method and not of the code. Whether a run is inside these limits
     depends on its step sizes and pressure history, which are not known when the aquifer is
-    built, so no warning is raised here.
+    built. The one case known from its construction, an infinite-acting aquifer without an
+    influence table, warns once, quoting `INFINITE_AQUIFER_GROWING_DROP_ERROR`.
 
     **Dimensionless time** (FIELD units, Carter & Tracy 1960, Eq. 1):
 
@@ -913,6 +925,16 @@ class CarterTracyAquifer(BoundaryCondition):
                     "aquifer is treated as infinite-acting regardless.",
                     stacklevel=2,
                 )
+
+        if not self.bounded_aquifer and self.influence_table is None:
+            warnings.warn(
+                f"{type(self).__name__!r} is infinite-acting, and the Carter-Tracy recursion is "
+                f"within 5% of the exact influx only for a steady pressure drop: for one that keeps "
+                f"growing it is about {INFINITE_AQUIFER_GROWING_DROP_ERROR:.0%} low, and for a drop "
+                "that recovers it is off by more. Keep the first steps small, or give the aquifer "
+                "an outer radius with `bounded_aquifer=True`.",
+                stacklevel=2,
+            )
 
         if self.bounded_aquifer:
             r_d = self.resolved_dimensionless_radius_ratio

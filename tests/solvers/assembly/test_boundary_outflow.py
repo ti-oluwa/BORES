@@ -110,3 +110,48 @@ class TestBoundaryPhases:
         check_boundary_phases(
             compiled=self.compile_flux(FluidPhase.WATER), component_row=COMPONENT_ROW
         )
+
+
+class TestSurfaceFlux:
+    """A flux given as a surface volume brings in the phase's stock-tank mass."""
+
+    RATE = 12.0
+
+    def face(self):
+        return productivity_face(index=0.0, boundary_pressure=0.0, x=STATE)._replace(
+            flux_values=np.array([self.RATE]),
+            flux_derivatives=np.zeros(1),
+            flux_surface=np.array([True]),
+        )
+
+    @pytest.mark.parametrize("surface_density", [1.0, 62.0])
+    def test_the_mass_in_is_the_rate_times_the_stock_tank_density(
+        self, surface_density: float
+    ) -> None:
+        residual, _ = run_kernel(
+            STATE, self.face(), surface_densities=np.full((1, 3), surface_density)
+        )
+        assert residual[1] == pytest.approx(
+            -self.RATE * surface_density * INVERSE_REFERENCE_DENSITIES[1], rel=1e-14
+        )
+
+    def test_the_inflow_the_ledger_counts_is_the_rate_itself(self) -> None:
+        inflow = np.zeros(3)
+        run_kernel(STATE, self.face(), surface_densities=np.full((1, 3), 62.0), inflow=inflow)
+        assert inflow[1] == pytest.approx(self.RATE, rel=1e-14)
+
+    def test_it_does_not_depend_on_the_pressure_of_the_cell(self) -> None:
+        _, blocks = run_kernel(STATE, self.face(), surface_densities=np.full((1, 3), 62.0))
+        assert not blocks.any()
+
+    def test_a_reservoir_volume_is_not_affected(self) -> None:
+        reservoir = self.face()._replace(flux_surface=np.array([False]))
+        surface, _ = run_kernel(STATE, self.face(), surface_densities=np.full((1, 3), 62.0))
+        volume, _ = run_kernel(STATE, reservoir, surface_densities=np.full((1, 3), 62.0))
+        assert not np.isclose(surface[1], volume[1], rtol=1e-6)
+
+    def test_an_aquflux_record_is_a_surface_volume(self) -> None:
+        from bores.reservoir.boundary.deck import load_flux_aquifer_from_record
+
+        boundary = load_flux_aquifer_from_record({"flux": 1e-4}, UnitSystem.FIELD)
+        assert boundary.surface
