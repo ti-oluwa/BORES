@@ -1,4 +1,6 @@
-"""SPE1 against OPM Flow, whose summary is in `data/reference/spe1_opm_flow.csv`."""
+"""SPE1 against OPM Flow, whose summary is in `data/spe1_opm_flow.csv` next to this file."""
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -6,17 +8,19 @@ import pytest
 
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.timestep.targets import TimeTargets
-from tests.factories import DATA_DIR
 from tests.solvers.factories import make_tiny_case
 
 pytestmark = pytest.mark.integration
 
 DAYS = (1.0, 2.0, 5.0, 10.0)
 
+REFERENCE_FILE = Path(__file__).parent / "data" / "spe1_opm_flow.csv"
+"""The summary vectors OPM Flow wrote for SPE1, by day."""
+
 
 @pytest.fixture(scope="module")
 def reference() -> pd.DataFrame:
-    return pd.read_csv(DATA_DIR / "reference" / "spe1_opm_flow.csv").set_index("TIME")
+    return pd.read_csv(REFERENCE_FILE).set_index("TIME")
 
 
 @pytest.fixture(scope="module")
