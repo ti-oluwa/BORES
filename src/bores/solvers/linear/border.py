@@ -17,6 +17,7 @@ from scipy import sparse
 from bores.types import Integer
 
 __all__ = [
+    "BORDER_SIZE_LIMIT",
     "Border",
     "LowRankTerm",
     "add_low_rank_product",
@@ -24,6 +25,14 @@ __all__ = [
     "build_empty_border",
     "correct_preconditioned",
 ]
+
+
+BORDER_SIZE_LIMIT = 50_000_000
+"""
+The most entries `n * m` of the dense matrix `Y = M^-1 U` (`n` unknowns, `m` terms) that the
+Woodbury correction of a preconditioner holds, 400 MB. A term above it is applied in the product
+only, and the preconditioner is left without the correction.
+"""
 
 
 class LowRankTerm(typing.NamedTuple):
@@ -64,7 +73,8 @@ class Border(typing.NamedTuple):
     """Shape `(m,)`. The `Λ` of each term."""
 
     y_rows: npt.NDArray[np.float64]
-    """Shape `(m, n)`. `Y = M^-1 U`, a row for each term."""
+    """Shape `(m, n)`. `Y = M^-1 U`, a row for each term, or `(0, n)` when the preconditioner is
+    left without the correction."""
 
     schur_inverse: npt.NDArray[np.float64]
     """Shape `(m, m)`. The inverse of `S = Λ^-1 + V^T Y`."""
@@ -96,7 +106,8 @@ def build_border(
     apply_preconditioner: typing.Callable[
         [npt.NDArray[np.float64], npt.NDArray[np.float64]], None
     ],
-) -> Border | None:
+    maximum_entries: Integer = BORDER_SIZE_LIMIT,
+) -> Border:
     """
     Builds the arrays the kernels read for a low-rank term: `U` and `V^T` as sparse rows, `Λ`,
     `Y = M^-1 U` (one application of the preconditioner for each term) and the inverse of
@@ -105,8 +116,10 @@ def build_border(
     :param term: The low-rank term.
     :param size: The number of unknowns.
     :param apply_preconditioner: Writes `M^-1` of its first argument into its second.
-    :returns: The border, or `None` if `S` is singular or not finite, which the caller solves
-        without the correction.
+    :param maximum_entries: The most entries of `Y` to hold.
+    :returns: The border. When `Y` would be larger than `maximum_entries`, or `S` is singular or not
+        finite, it has no correction (`Y` of no rows) and holds the product alone: the
+        preconditioner is then that of the matrix without the term.
     """
     u = sparse.csr_array(term.u)
     v_transpose = sparse.csr_array(term.v.T)
@@ -115,17 +128,20 @@ def build_border(
     rates = np.ascontiguousarray(term.rate_derivatives, dtype=np.float64)
     terms = int(rates.shape[0])
 
-    y_rows = np.zeros((terms, int(size)))
-    dense_u = u.toarray()
-    for k in range(terms):
-        apply_preconditioner(np.ascontiguousarray(dense_u[:, k]), y_rows[k])
-    schur = np.diag(1.0 / rates) + v_transpose @ y_rows.T
-    if not np.all(np.isfinite(schur)) or np.linalg.cond(schur) > 1.0 / np.finfo(float).eps:
-        return None
+    y_rows = np.zeros((0, int(size)))
+    schur_inverse = np.zeros((0, 0))
+    if terms * int(size) <= maximum_entries:
+        corrected_rows = np.zeros((terms, int(size)))
+        dense_u = u.toarray()
+        for k in range(terms):
+            apply_preconditioner(np.ascontiguousarray(dense_u[:, k]), corrected_rows[k])
 
-    schur_inverse = np.linalg.inv(schur)
-    if not np.all(np.isfinite(schur_inverse)):
-        return None
+        schur = np.diag(1.0 / rates) + v_transpose @ corrected_rows.T
+        if np.all(np.isfinite(schur)) and np.linalg.cond(schur) <= 1.0 / np.finfo(float).eps:
+            inverse = np.linalg.inv(schur)
+            if np.all(np.isfinite(inverse)):
+                y_rows = corrected_rows
+                schur_inverse = np.ascontiguousarray(inverse)
     return Border(
         u_indptr=u.indptr.astype(np.int32),
         u_indices=u.indices.astype(np.int32),
@@ -135,7 +151,7 @@ def build_border(
         v_values=np.ascontiguousarray(v_transpose.data, dtype=np.float64),
         rate_derivatives=rates,
         y_rows=y_rows,
-        schur_inverse=np.ascontiguousarray(schur_inverse),
+        schur_inverse=schur_inverse,  # type: ignore[arg-type]
     )
 
 
@@ -170,13 +186,13 @@ def add_low_rank_product(border: Border, x: npt.NDArray, out: npt.NDArray) -> No
 def correct_preconditioned(border: Border, out: npt.NDArray) -> None:
     """
     Turns `M^-1 r`, held in `out`, into `M^-1 r - Y S^-1 V^T M^-1 r`. Nothing happens without
-    terms.
+    terms or without the correction.
 
     :param border: The arrays of the term.
     :param out: `M^-1 r` on entry, the corrected vector on exit.
     """
     terms = border.rate_derivatives.shape[0]
-    if terms == 0:
+    if terms == 0 or border.y_rows.shape[0] == 0:
         return
 
     projected = np.empty(terms)

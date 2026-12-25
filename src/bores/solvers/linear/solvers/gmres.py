@@ -1,5 +1,7 @@
 """Right-preconditioned restarted GMRES."""
 
+import typing
+
 import numba
 import numpy as np
 import numpy.typing as npt
@@ -18,7 +20,13 @@ from bores.solvers.linear.solvers.matvec import (
 from bores.solvers.linear.workspace import MatrixData
 from bores.types import Integer, Number
 
-__all__ = ["GMRES_RESTART", "REORTHOGONALIZATION_FACTOR", "solve_gmres"]
+__all__ = [
+    "GMRES_RESTART",
+    "REORTHOGONALIZATION_FACTOR",
+    "GMRESParameters",
+    "get_gmres_parameters",
+    "solve_gmres",
+]
 
 GMRES_RESTART = 30
 """The Krylov steps of one GMRES cycle."""
@@ -27,6 +35,48 @@ GMRES_RESTART = 30
 REORTHOGONALIZATION_FACTOR = 1e-3
 """A GMRES vector that keeps less of its norm than this fraction through orthogonalization is
 orthogonalized a second time."""
+
+
+class GMRESParameters(typing.NamedTuple):
+    """The tunables of `solve_gmres`, as the kernel reads them."""
+
+    restart: int
+    """The Krylov steps of one cycle."""
+
+    reorthogonalization_factor: float
+    """A vector that keeps less of its norm than this fraction through orthogonalization is
+    orthogonalized a second time."""
+
+    maximum_replacements: int
+    """The most times the tracked residual is replaced by the true one after it met the target and
+    the true one did not."""
+
+    stagnation_window: int
+    """The iterations over which the residual must at least halve."""
+
+
+def get_gmres_parameters(
+    *,
+    restart: Integer = GMRES_RESTART,
+    reorthogonalization_factor: Number = REORTHOGONALIZATION_FACTOR,
+    maximum_replacements: Integer = MAXIMUM_REPLACEMENTS,
+    stagnation_window: Integer = STAGNATION_WINDOW,
+) -> GMRESParameters:
+    """
+    Makes the parameters of `solve_gmres`, each of the type the kernel is compiled for.
+
+    :param restart: See `GMRESParameters.restart`.
+    :param reorthogonalization_factor: See `GMRESParameters.reorthogonalization_factor`.
+    :param maximum_replacements: See `GMRESParameters.maximum_replacements`.
+    :param stagnation_window: See `GMRESParameters.stagnation_window`.
+    :returns: The parameters.
+    """
+    return GMRESParameters(
+        restart=int(restart),
+        reorthogonalization_factor=float(reorthogonalization_factor),
+        maximum_replacements=int(maximum_replacements),
+        stagnation_window=int(stagnation_window),
+    )
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -43,6 +93,7 @@ def solve_gmres(
     rotations: npt.NDArray,
     tolerance: Number,
     maximum_iterations: Integer,
+    parameters: GMRESParameters,
 ) -> tuple[Integer, Integer, Number, Integer]:
     """
     Solves `A x = rhs` by right-preconditioned GMRES with restarts, from a zero start.
@@ -65,16 +116,18 @@ def solve_gmres(
         right-hand side and the coefficients of the solution.
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most Krylov steps to make over all the cycles.
+    :param parameters: The tunables. `basis`, `hessenberg` and `rotations` are sized by `restart`.
     :returns: The status code, the steps made, the relative residual reached and the notice bits.
     """
     n = rhs.shape[0]
-    restart = hessenberg.shape[1]
+    restart = parameters.restart
     r = work[0]
     z = work[1]
     u = work[2]
     notices = 0
     for i in range(n):
         x[i] = 0.0
+
     norm_rhs = np.sqrt(dot(a=rhs, b=rhs))
     if not np.isfinite(norm_rhs):
         return status.NON_FINITE_RHS, 0, np.nan, notices
@@ -101,13 +154,15 @@ def solve_gmres(
         if beta <= target:
             return status.CONVERGED, total, beta / norm_rhs, notices
         if estimated:
-            if misses >= MAXIMUM_REPLACEMENTS:
+            if misses >= parameters.maximum_replacements:
                 return status.RESIDUAL_MISMATCH, total, beta / norm_rhs, notices
             misses += 1
-            notices |= status.NOTICE_RESIDUAL_REPLACED
+            notices |= status.RESIDUAL_REPLACED_NOTICE
+
         if total >= maximum_iterations:
             return status.ITERATION_LIMIT, total, beta / norm_rhs, notices
-        if total - window_start >= STAGNATION_WINDOW:
+
+        if total - window_start >= parameters.stagnation_window:
             if beta > 0.5 * window_norm:
                 return status.STAGNATED, total, beta / norm_rhs, notices
             window_norm = beta
@@ -119,15 +174,16 @@ def solve_gmres(
             basis[0, i] = r[i] / beta
         for j in range(restart + 1):
             reduced[j] = 0.0
+
         reduced[0] = beta
         steps = 0
         estimated = False
-
         for j in range(restart):
             if total >= maximum_iterations:
                 break
             for i in range(n):
                 u[i] = basis[j, i]
+
             apply_preconditioner(
                 block=block, matrix=matrix, data=data, border=border, rhs=u, out=z
             )
@@ -138,16 +194,19 @@ def solve_gmres(
                 hessenberg[i, j] = coefficient
                 for k in range(n):
                     basis[j + 1, k] -= coefficient * basis[i, k]
+
             after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
-            if after <= REORTHOGONALIZATION_FACTOR * before:
+            if after <= parameters.reorthogonalization_factor * before:
                 for i in range(j + 1):
                     coefficient = dot(a=basis[j + 1], b=basis[i])
                     hessenberg[i, j] += coefficient
                     for k in range(n):
                         basis[j + 1, k] -= coefficient * basis[i, k]
                 after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+
             if not np.isfinite(after):
                 return status.NON_FINITE_VECTOR, total, np.nan, notices
+
             hessenberg[j + 1, j] = after
             if after > 0.0:
                 for k in range(n):
@@ -158,6 +217,7 @@ def solve_gmres(
                 second = hessenberg[i + 1, j]
                 hessenberg[i, j] = cosines[i] * first + sines[i] * second
                 hessenberg[i + 1, j] = -sines[i] * first + cosines[i] * second
+
             length = np.sqrt(hessenberg[j, j] ** 2 + hessenberg[j + 1, j] ** 2)
             if length == 0.0:
                 cosines[j] = 1.0
@@ -165,6 +225,7 @@ def solve_gmres(
             else:
                 cosines[j] = hessenberg[j, j] / length
                 sines[j] = hessenberg[j + 1, j] / length
+
             hessenberg[j, j] = length
             hessenberg[j + 1, j] = 0.0
             reduced[j + 1] = -sines[j] * reduced[j]
@@ -186,16 +247,19 @@ def solve_gmres(
             value = reduced[i]
             for k in range(i + 1, steps):
                 value -= hessenberg[i, k] * coefficients[k]
+
             if hessenberg[i, i] == 0.0:
                 return status.BREAKDOWN, total, beta / norm_rhs, notices
             coefficients[i] = value / hessenberg[i, i]
 
         for k in range(n):
             u[k] = 0.0
+
         for i in range(steps):
             coefficient = coefficients[i]
             for k in range(n):
                 u[k] += coefficient * basis[i, k]
+
         apply_preconditioner(block=block, matrix=matrix, data=data, border=border, rhs=u, out=z)
         for k in range(n):
             x[k] += z[k]

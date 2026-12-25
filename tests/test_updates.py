@@ -51,7 +51,10 @@ class TestUpdateReturnsACopy:
 
     @pytest.mark.parametrize(
         "changes",
-        [{"newton_tolerance": 1e-3}, {"linear_solver": "direct", "eisenstat_walker": False}],
+        [
+            {"newton_tolerance": 1e-3},
+            {"linear_solver": "direct", "use_eisenstat_walker_forcing": False},
+        ],
     )
     def test_it_gives_what_attrs_evolve_gives(self, changes: dict[str, typing.Any]) -> None:
         options = NewtonOptions()

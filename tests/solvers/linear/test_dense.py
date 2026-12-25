@@ -8,7 +8,7 @@ from bores.errors import ValidationError
 from bores.solvers.linear import dense
 from tests.solvers.linear.factories import make_grid_matrix, make_right_hand_side, random_blocks
 
-SIZES = pytest.mark.parametrize("size", dense.BLOCK_SIZES)
+SIZES = pytest.mark.parametrize("size", (1, 2, 3, 4, 5))
 
 
 class TestBlockTag:
@@ -18,8 +18,8 @@ class TestBlockTag:
     def test_the_tag_has_the_length_of_the_size(self, size: int) -> None:
         assert len(dense.get_block_tag(size=size)) == size
 
-    @pytest.mark.parametrize("size", [0, 4, 9])
-    def test_an_unsupported_size_is_refused(self, size: int) -> None:
+    @pytest.mark.parametrize("size", [0, -1])
+    def test_a_size_below_one_is_refused(self, size: int) -> None:
         with pytest.raises(ValidationError, match="unknowns per cell"):
             dense.get_block_tag(size=size)
 
@@ -39,6 +39,7 @@ class TestInvertBlock:
                 source_index=k,
                 out=out,
                 out_index=k,
+                pivots=np.zeros(size),
             )
             for k in range(20)
         ]
@@ -57,6 +58,7 @@ class TestInvertBlock:
             source_index=0,
             out=out,
             out_index=0,
+            pivots=np.zeros(size),
         )
 
         assert code == 1
@@ -74,6 +76,7 @@ class TestInvertBlock:
             source_index=0,
             out=out,
             out_index=0,
+            pivots=np.zeros(size),
         )
 
         assert code == 1

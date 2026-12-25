@@ -10,7 +10,7 @@ import numpy as np
 
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.linear import solve_linear_system
+from bores.solvers.linear.system import solve_linear_system
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import build_solver_workspace
 from tests.solvers.factories import DECKS, make_tiny_case

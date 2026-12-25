@@ -14,12 +14,26 @@ import numpy.typing as npt
 
 from bores.solvers.linear.border import Border
 from bores.solvers.linear.preconditioners.data import PreconditionerData
-from bores.solvers.linear.solvers.bicgstab import solve_bicgstab
-from bores.solvers.linear.solvers.gmres import GMRES_RESTART, solve_gmres
+from bores.solvers.linear.solvers.bicgstab import (
+    BiCGSTABParameters,
+    get_bicgstab_parameters,
+    solve_bicgstab,
+)
+from bores.solvers.linear.solvers.gmres import (
+    GMRESParameters,
+    get_gmres_parameters,
+    solve_gmres,
+)
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from bores.types import Integer, Number
 
-__all__ = ["KrylovResult", "solve_with_krylov"]
+__all__ = ["DEFAULT_PARAMETERS", "KrylovResult", "krylov_solve"]
+
+DEFAULT_PARAMETERS: typing.Mapping[str, BiCGSTABParameters | GMRESParameters] = {
+    "bicgstab": get_bicgstab_parameters(),
+    "gmres": get_gmres_parameters(),
+}
+"""The parameters of each solver made with the constants of its module."""
 
 
 class KrylovResult(typing.NamedTuple):
@@ -41,7 +55,7 @@ class KrylovResult(typing.NamedTuple):
     """The notice bits of `status` the solve set."""
 
 
-def solve_with_krylov(
+def krylov_solve(
     *,
     workspace: LinearWorkspace,
     matrix: MatrixData,
@@ -51,6 +65,7 @@ def solve_with_krylov(
     solver: str,
     tolerance: Number,
     maximum_iterations: Integer,
+    parameters: BiCGSTABParameters | GMRESParameters,
 ) -> KrylovResult:
     """
     Solves a system with a Krylov solver and a set-up preconditioner, in the workspace's arrays.
@@ -63,6 +78,8 @@ def solve_with_krylov(
     :param solver: `"bicgstab"` or `"gmres"`.
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most iterations (BiCGSTAB) or steps (GMRES) to make.
+    :param parameters: The tunables of the solver, `BiCGSTABParameters` or `GMRESParameters`
+        to match `solver`.
     :returns: The solution, in a vector of the workspace, and how the solve ended.
     """
     n = workspace.n_unknowns
@@ -75,11 +92,14 @@ def solve_with_krylov(
             border=border,
             rhs=rhs,
             x=solution,
-            work=workspace.get_array(name="bicgstab_vectors", shape=(9, n)),
+            work=workspace.get_array(name="bicgstab_vectors", shape=(9, n)),  # type: ignore[arg-type]
             tolerance=float(tolerance),
             maximum_iterations=int(maximum_iterations),
+            parameters=parameters,  # type: ignore[arg-type]
         )
     else:
+        gmres_parameters = parameters
+        restart = gmres_parameters.restart  # type: ignore[attr-defined]
         code, iterations, residual, notices = solve_gmres(
             block=workspace.block,
             matrix=matrix,
@@ -87,14 +107,13 @@ def solve_with_krylov(
             border=border,
             rhs=rhs,
             x=solution,
-            work=workspace.get_array(name="gmres_vectors", shape=(3, n)),
-            basis=workspace.get_array(name="gmres_basis", shape=(GMRES_RESTART + 1, n)),
-            hessenberg=workspace.get_array(
-                name="gmres_hessenberg", shape=(GMRES_RESTART + 1, GMRES_RESTART)
-            ),
-            rotations=workspace.get_array(name="gmres_rotations", shape=(4, GMRES_RESTART + 1)),
+            work=workspace.get_array(name="gmres_vectors", shape=(3, n)),  # type: ignore[arg-type]
+            basis=workspace.get_array(name="gmres_basis", shape=(restart + 1, n)),  # type: ignore[arg-type]
+            hessenberg=workspace.get_array(name="gmres_hessenberg", shape=(restart + 1, restart)),
+            rotations=workspace.get_array(name="gmres_rotations", shape=(4, restart + 1)),
             tolerance=float(tolerance),
             maximum_iterations=int(maximum_iterations),
+            parameters=gmres_parameters,  # type: ignore[arg-type]
         )
     return KrylovResult(
         solution=solution,

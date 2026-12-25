@@ -1,51 +1,10 @@
 """Tests for `bores.simulation.runspec.options.newton`."""
 
-import pickle
-
 import attrs
 import pytest
 
-from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.types import PreconditionerStr
-
-
-class TestCompiledSolverEnabled:
-    """The compiled solver is on for the block ILU with `use_compiled_solver`, and only then."""
-
-    @pytest.mark.parametrize(
-        ("use_compiled_solver", "preconditioner", "expected"),
-        [
-            (True, "block_ilu", True),
-            (False, "block_ilu", False),
-            (True, "block_jacobi", False),
-            (True, None, False),
-        ],
-    )
-    def test_it_follows_the_setting_and_the_preconditioner(
-        self, use_compiled_solver: bool, preconditioner: PreconditionerStr | None, expected: bool
-    ) -> None:
-        options = NewtonOptions(
-            use_compiled_solver=use_compiled_solver, linear_preconditioner=preconditioner
-        )
-        assert options.compiled_solver_enabled is expected
-
-    @pytest.mark.parametrize(
-        "changes",
-        [{"linear_preconditioner": "cpr"}, {"use_compiled_solver": False}],
-    )
-    def test_it_is_derived_again_by_evolve_and_update(self, changes: dict) -> None:
-        options = NewtonOptions()
-        assert options.compiled_solver_enabled
-        assert not attrs.evolve(options, **changes).compiled_solver_enabled
-        assert not options.update(**changes).compiled_solver_enabled
-
-    def test_it_survives_a_pickle(self) -> None:
-        options = NewtonOptions(linear_preconditioner="block_jacobi")
-        assert not pickle.loads(pickle.dumps(options)).compiled_solver_enabled
-
-    def test_it_is_not_an_argument(self) -> None:
-        with pytest.raises(TypeError):
-            NewtonOptions(compiled_solver_enabled=False)  # type: ignore[call-arg]
+from bores.errors import ValidationError
+from bores.simulation.runspec.options.newton import NewtonOptions, upgrade_newton_options
 
 
 class TestLinearSolverNames:
@@ -65,13 +24,13 @@ class TestLinearSolverNames:
         assert options.linear_solver == ("bicgstab", "gmres")
 
     def test_a_single_name_stays_a_name(self) -> None:
-        assert NewtonOptions(linear_solver="gcrotmk").linear_solver == "gcrotmk"
+        assert NewtonOptions(linear_solver="gmres").linear_solver == "gmres"
 
     def test_evolve_and_update_keep_the_names(self) -> None:
         options = NewtonOptions(linear_solver=["bicgstab", "gmres"])
         assert attrs.evolve(options, newton_tolerance=1e-4).linear_solver == ("bicgstab", "gmres")
         assert options.update(newton_tolerance=1e-4).linear_solver == ("bicgstab", "gmres")
-        assert options.update(linear_solver=["lgmres"]).linear_solver == ("lgmres",)
+        assert options.update(linear_solver=["gmres"]).linear_solver == ("gmres",)
 
 
 class TestStrictWellNewtonIterations:
@@ -87,3 +46,76 @@ class TestStrictWellNewtonIterations:
     def test_a_negative_number_is_refused(self) -> None:
         with pytest.raises(ValueError, match="strict_well_newton_iterations"):
             NewtonOptions(strict_well_newton_iterations=-1)
+
+
+class TestLinearSolverChains:
+    """The solver and preconditioner settings are names, or ordered chains of them."""
+
+    def test_the_default_is_the_compiled_solvers_on_the_block_ilu(self) -> None:
+        options = NewtonOptions()
+        assert options.get_solver_chain() == ("bicgstab", "gmres")
+        assert options.get_preconditioner_chain() == ("block_ilu0",)
+
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [
+            ("linear_solver", "lgmres"),
+            ("linear_solver", ["bicgstab", "bicgstab"]),
+            ("linear_solver", ["auto", "gmres"]),
+            ("linear_solver", []),
+            ("linear_preconditioner", "block_ilu"),
+            ("linear_preconditioner", ["cpr", "cpr"]),
+            ("linear_preconditioner", None),
+            ("linear_scaling", "rows"),
+            ("linear_scaling", ("row", "rows")),
+        ],
+    )
+    def test_a_name_that_is_not_one_is_refused_with_the_names(
+        self, setting: str, value: object
+    ) -> None:
+        with pytest.raises(ValidationError):
+            NewtonOptions(**{setting: value})  # type: ignore[arg-type]
+
+    def test_direct_must_come_last_in_a_chain(self) -> None:
+        with pytest.raises(ValidationError, match="direct"):
+            NewtonOptions(linear_solver=["direct", "gmres"])
+        assert NewtonOptions(linear_solver=["gmres", "direct"]).linear_solver == (
+            "gmres",
+            "direct",
+        )
+
+    def test_a_set_has_no_order_and_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="order"):
+            NewtonOptions(linear_solver={"bicgstab", "gmres"})  # type: ignore[arg-type]
+
+
+class TestUpgradeNewtonOptions:
+    """Saved options of an earlier version are read as this version's."""
+
+    def test_the_old_names_become_the_current_ones(self) -> None:
+        upgraded = upgrade_newton_options({
+            "linear_solver": ["lgmres", "direct", "gmres"],
+            "linear_preconditioner": "block_ilu",
+            "linear_scaling": None,
+            "use_compiled_solver": True,
+            "reuse_factorization": True,
+            "fallback_to_direct": False,
+        })
+        options = NewtonOptions(**upgraded)
+        assert options.linear_solver == ("gmres", "direct")
+        assert options.linear_preconditioner == "block_ilu0"
+        assert options.linear_scaling is False
+        assert options.reuse_preconditioner
+        assert options.linear_options.direct.maximum_rows == 0
+
+    def test_current_data_passes_through_unchanged(self) -> None:
+        data = {"linear_solver": "gmres", "linear_preconditioner": ("cpr",)}
+        assert upgrade_newton_options(data) == data
+
+
+class TestUpgradeOfRenamedForcingTerm:
+    """The switch of the Eisenstat-Walker rule was renamed."""
+
+    def test_a_saved_file_with_the_old_name_still_loads(self) -> None:
+        upgraded = upgrade_newton_options({"eisenstat_walker": True})
+        assert NewtonOptions(**upgraded).use_eisenstat_walker_forcing is True

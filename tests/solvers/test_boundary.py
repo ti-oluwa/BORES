@@ -489,7 +489,7 @@ class TestAquiferCoupling:
 
     @staticmethod
     def assemble_dense(workspace: SolverWorkspace) -> tuple[np.ndarray, np.ndarray]:
-        from bores.solvers.linear import build_coupling_matrix, build_jacobian_matrix
+        from bores.solvers.linear.system import build_coupling_matrix, build_jacobian_matrix
 
         begin_step(workspace=workspace)
         assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
@@ -551,7 +551,7 @@ class TestAquiferBorder:
         begin_step(workspace=workspace)
         assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
         options = NewtonOptions(
-            linear_solver=solver, linear_preconditioner="block_ilu", linear_tolerance=1e-12
+            linear_solver=solver, linear_preconditioner="block_ilu0", linear_tolerance=1e-12
         )
         assert linear_system.get_aquifer_low_rank(workspace=workspace) is not None
 

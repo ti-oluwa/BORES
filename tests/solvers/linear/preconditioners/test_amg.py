@@ -17,19 +17,21 @@ def build_hierarchy(
     *, matrix: BlockMatrix, smoother: str = "gauss_seidel", maximum_coarse_rows: int = 20
 ) -> tuple[amg.AmgLevels, amg.AmgData]:
     """A refreshed hierarchy of a matrix of one unknown per cell."""
+    parameters = amg.get_amg_parameters(smoother=smoother, maximum_coarse_rows=maximum_coarse_rows)
     levels = amg.build_levels(
         indptr=matrix.indptr,
         indices=matrix.indices,
         strengths=matrix.values[:, 0, 0],
-        maximum_coarse_rows=maximum_coarse_rows,
+        parameters=parameters,
     )
-    data = amg.build_amg_data(levels=levels, size=1, smoother=amg.AMG_SMOOTHERS[smoother])
+    data = amg.build_amg_data(levels=levels, size=1, parameters=parameters)
     data.values[: matrix.values.shape[0]] = matrix.values
     unknowns = data.coarse_inverse.shape[0]
     amg.refresh_hierarchy(
         block=dense.get_block_tag(size=1),
         data=data,
         work=np.zeros((unknowns, 2 * unknowns)),
+        pivots=np.zeros(1),
     )
     return levels, data
 
@@ -100,6 +102,7 @@ class TestAggregation:
             block=dense.get_block_tag(size=1),
             data=data,
             work=np.zeros((unknowns, 2 * unknowns)),
+            pivots=np.zeros(1),
         )
 
         prolongation = get_prolongation(levels=levels, level=0)
@@ -121,21 +124,25 @@ class TestAggregation:
         csr.sort_indices()
 
         levels = amg.build_levels(
-            indptr=csr.indptr, indices=csr.indices, strengths=csr.data, maximum_coarse_rows=20
+            indptr=csr.indptr,
+            indices=csr.indices,
+            strengths=csr.data,
+            parameters=amg.get_amg_parameters(maximum_coarse_rows=20),
         )
 
         assert len(levels.indptrs) <= amg.MAXIMUM_LEVELS
 
     def test_a_coarsest_level_above_the_limit_is_swept_not_factored(self) -> None:
         matrix = make_grid_matrix(shape=(30, 30, 1), size=1, seed=5)
+        parameters = amg.get_amg_parameters(maximum_coarse_rows=amg.DENSE_COARSE_LIMIT + 100)
         levels = amg.build_levels(
             indptr=matrix.indptr,
             indices=matrix.indices,
             strengths=matrix.values[:, 0, 0],
-            maximum_coarse_rows=amg.DENSE_COARSE_LIMIT + 100,
+            parameters=parameters,
         )
 
-        data = amg.build_amg_data(levels=levels, size=1)
+        data = amg.build_amg_data(levels=levels, size=1, parameters=parameters)
 
         assert data.coarse_inverse.shape[0] == 0 or data.coarse_inverse.shape[0] <= (
             amg.DENSE_COARSE_LIMIT

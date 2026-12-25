@@ -31,29 +31,31 @@ __all__ = [
     "AMG_SMOOTHERS",
     "COARSE_SWEEPS",
     "DENSE_COARSE_LIMIT",
+    "GAUSS_SEIDEL_SMOOTHER",
     "JACOBI_DAMPING",
+    "JACOBI_SMOOTHER",
     "MAXIMUM_LEVELS",
-    "SMOOTHER_GAUSS_SEIDEL",
-    "SMOOTHER_JACOBI",
     "STALL_RATIO",
     "AmgData",
     "AmgLevels",
+    "AmgParameters",
     "apply_vcycle",
     "build_amg_data",
     "build_empty_amg_data",
     "build_levels",
+    "get_amg_parameters",
     "refresh_hierarchy",
 ]
 
-SMOOTHER_GAUSS_SEIDEL = 0
+GAUSS_SEIDEL_SMOOTHER = 0
 """The smoother kind of forward Gauss-Seidel down and backward Gauss-Seidel up."""
 
-SMOOTHER_JACOBI = 1
+JACOBI_SMOOTHER = 1
 """The smoother kind of damped Jacobi, which runs on all threads."""
 
 AMG_SMOOTHERS: typing.Mapping[str, int] = {
-    "gauss_seidel": SMOOTHER_GAUSS_SEIDEL,
-    "jacobi": SMOOTHER_JACOBI,
+    "gauss_seidel": GAUSS_SEIDEL_SMOOTHER,
+    "jacobi": JACOBI_SMOOTHER,
 }
 """The smoother kind of each smoother name this module supports."""
 
@@ -83,6 +85,99 @@ DEFAULT_STRENGTH_THRESHOLD = 0.25
 PAIRING_PASSES = 2
 """The pairing passes of one level."""
 
+POST_SWEEPS = 1
+"""The smoothing sweeps of a level on the way up of a cycle."""
+
+DEFAULT_MAXIMUM_COARSE_ROWS = 100
+"""The rows at or below which a level is the coarsest."""
+
+
+class AmgParameters(typing.NamedTuple):
+    """The tunables of a hierarchy and its cycle, as the kernels read them."""
+
+    smoother: int
+    """The smoother kind, a value of `AMG_SMOOTHERS`."""
+
+    damping: float
+    """The factor a damped Jacobi sweep multiplies the inverted diagonal by."""
+
+    chunk_rows: int
+    """The rows of one chunk of a Jacobi sweep."""
+
+    post_sweeps: int
+    """The smoothing sweeps of a level on the way up of a cycle."""
+
+    coarse_sweeps: int
+    """The symmetric Gauss-Seidel sweeps that solve a coarsest level that is not factored."""
+
+    dense_coarse_limit: int
+    """The most unknowns of the coarsest level that are factored."""
+
+    strength_threshold: float
+    """The fraction of a row's strongest negative coupling that a coupling must reach to pair rows."""
+
+    maximum_coarse_rows: int
+    """The rows at or below which a level is the coarsest."""
+
+    maximum_levels: int
+    """The most levels."""
+
+    stall_ratio: float
+    """The fraction of its rows above which a pair of passes does not coarsen a level."""
+
+    pairing_passes: int
+    """The pairing passes of one level."""
+
+
+def get_amg_parameters(
+    *,
+    smoother: str = "gauss_seidel",
+    damping: Number = JACOBI_DAMPING,
+    chunk_rows: Integer = JACOBI_CHUNK_ROWS,
+    post_sweeps: Integer = POST_SWEEPS,
+    coarse_sweeps: Integer = COARSE_SWEEPS,
+    dense_coarse_limit: Integer = DENSE_COARSE_LIMIT,
+    strength_threshold: Number = DEFAULT_STRENGTH_THRESHOLD,
+    maximum_coarse_rows: Integer = DEFAULT_MAXIMUM_COARSE_ROWS,
+    maximum_levels: Integer = MAXIMUM_LEVELS,
+    stall_ratio: Number = STALL_RATIO,
+    pairing_passes: Integer = PAIRING_PASSES,
+) -> AmgParameters:
+    """
+    Makes the parameters of a hierarchy, each of the type the kernels are compiled for.
+
+    :param smoother: A key of `AMG_SMOOTHERS`.
+    :param damping: See `AmgParameters.damping`.
+    :param chunk_rows: See `AmgParameters.chunk_rows`.
+    :param post_sweeps: See `AmgParameters.post_sweeps`.
+    :param coarse_sweeps: See `AmgParameters.coarse_sweeps`.
+    :param dense_coarse_limit: See `AmgParameters.dense_coarse_limit`.
+    :param strength_threshold: See `AmgParameters.strength_threshold`.
+    :param maximum_coarse_rows: See `AmgParameters.maximum_coarse_rows`.
+    :param maximum_levels: See `AmgParameters.maximum_levels`.
+    :param stall_ratio: See `AmgParameters.stall_ratio`.
+    :param pairing_passes: See `AmgParameters.pairing_passes`.
+    :returns: The parameters.
+    :raises ValidationError: If the smoother is not a key of `AMG_SMOOTHERS`.
+    """
+    if smoother not in AMG_SMOOTHERS:
+        raise ValidationError(
+            f"The smoother {smoother!r} is unknown: the smoothers are {list(AMG_SMOOTHERS)}."
+        )
+    return AmgParameters(
+        smoother=int(AMG_SMOOTHERS[smoother]),
+        damping=float(damping),
+        chunk_rows=int(chunk_rows),
+        post_sweeps=int(post_sweeps),
+        coarse_sweeps=int(coarse_sweeps),
+        dense_coarse_limit=int(dense_coarse_limit),
+        strength_threshold=float(strength_threshold),
+        maximum_coarse_rows=int(maximum_coarse_rows),
+        maximum_levels=int(maximum_levels),
+        stall_ratio=float(stall_ratio),
+        pairing_passes=int(pairing_passes),
+    )
+
 
 class AmgLevels(typing.NamedTuple):
     """The structure of a hierarchy, before its arrays are allocated."""
@@ -98,6 +193,10 @@ class AmgLevels(typing.NamedTuple):
 
     aggregates: list[npt.NDArray[np.int32]]
     """For each level but the last, the row of the next level each row belongs to."""
+
+
+DEFAULT_PARAMETERS = get_amg_parameters()
+"""The parameters of a hierarchy made with the constants of this module."""
 
 
 class AmgData(typing.NamedTuple):
@@ -143,8 +242,8 @@ class AmgData(typing.NamedTuple):
     scratch: npt.NDArray[np.float64]
     """Shape `(rows * b,)`. Work space of the Jacobi smoother."""
 
-    smoother: Integer
-    """The smoother kind."""
+    parameters: AmgParameters
+    """The tunables the hierarchy was built with."""
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -286,8 +385,7 @@ def build_levels(
     indptr: npt.NDArray,
     indices: npt.NDArray,
     strengths: npt.NDArray,
-    threshold: Number = DEFAULT_STRENGTH_THRESHOLD,
-    maximum_coarse_rows: Integer = 100,
+    parameters: AmgParameters,
 ) -> AmgLevels:
     """
     Builds the levels of a hierarchy by pairwise aggregation, on one thread.
@@ -295,8 +393,8 @@ def build_levels(
     :param indptr: The row pointers of the finest level.
     :param indices: Its columns, sorted within a row.
     :param strengths: The coupling of each entry, negative for one that attracts.
-    :param threshold: The fraction of a row's strongest coupling a partner must reach.
-    :param maximum_coarse_rows: The rows at or below which a level is the coarsest.
+    :param parameters: The tunables: the strength threshold, the coarse rows, the levels, the
+        stall ratio and the pairing passes.
     :returns: The structure of every level.
     """
     levels = AmgLevels(indptrs=[], indices=[], slots=[], aggregates=[])
@@ -306,7 +404,10 @@ def build_levels(
 
     while True:
         rows = int(current_indptr.shape[0]) - 1
-        if rows <= maximum_coarse_rows or len(levels.slots) >= MAXIMUM_LEVELS - 1:
+        if (
+            rows <= parameters.maximum_coarse_rows
+            or len(levels.slots) >= parameters.maximum_levels - 1
+        ):
             break
 
         aggregate = np.arange(rows, dtype=np.int32)
@@ -317,13 +418,13 @@ def build_levels(
             current_strengths,
         )
         count = rows
-        for _ in range(PAIRING_PASSES):
+        for _ in range(parameters.pairing_passes):
             step_aggregate = np.empty(coarse_indptr.shape[0] - 1, dtype=np.int32)
             new_count = pair_rows(
                 indptr=coarse_indptr,
                 indices=coarse_indices,
                 strengths=coarse_strengths,
-                threshold=float(threshold),
+                threshold=parameters.strength_threshold,
                 aggregates=step_aggregate,
             )
             step_slot = np.empty(int(coarse_indptr[-1]), dtype=np.int32)
@@ -345,7 +446,7 @@ def build_levels(
             )
             count = new_count
 
-        if count > STALL_RATIO * rows or count < 2:
+        if count > parameters.stall_ratio * rows or count < 2:
             break
         levels.indptrs.append(current_indptr)
         levels.indices.append(current_indices)
@@ -362,15 +463,13 @@ def build_levels(
     return levels
 
 
-def build_amg_data(
-    *, levels: AmgLevels, size: Integer, smoother: Integer = SMOOTHER_GAUSS_SEIDEL
-) -> AmgData:
+def build_amg_data(*, levels: AmgLevels, size: Integer, parameters: AmgParameters) -> AmgData:
     """
     Allocates the flat arrays of a hierarchy for its levels.
 
     :param levels: The structure of the levels.
     :param size: The block size of its values.
-    :param smoother: The smoother kind.
+    :param parameters: The tunables, kept in the hierarchy.
     :returns: The hierarchy, with its values zero.
     """
     count = len(levels.indptrs)
@@ -409,7 +508,7 @@ def build_amg_data(
         else np.zeros(0, dtype=np.int32)
     )
     coarse_rows = int(row_offsets[-1] - row_offsets[-2])
-    dense = coarse_rows * int(size) <= DENSE_COARSE_LIMIT
+    dense = coarse_rows * int(size) <= parameters.dense_coarse_limit
     unknowns = coarse_rows * int(size) if dense else 0
     return AmgData(
         row_offsets=row_offsets,
@@ -425,7 +524,7 @@ def build_amg_data(
         solution=np.zeros(rows * int(size)),
         rhs=np.zeros(rows * int(size)),
         scratch=np.zeros(rows * int(size)),
-        smoother=int(smoother),
+        parameters=parameters,
     )
 
 
@@ -450,7 +549,7 @@ def build_empty_amg_data() -> AmgData:
         solution=np.zeros(0),
         rhs=np.zeros(0),
         scratch=np.zeros(0),
-        smoother=SMOOTHER_GAUSS_SEIDEL,
+        parameters=DEFAULT_PARAMETERS,
     )
 
 
@@ -473,6 +572,7 @@ def invert_coarsest(block: tuple, data: AmgData, work: npt.NDArray) -> Integer:
         for c in range(2 * n):
             work[r, c] = 0.0
         work[r, n + r] = 1.0
+
     for row in range(rows):
         for entry in range(data.indptr[first + row], data.indptr[first + row + 1]):
             column = data.indices[entry] - first
@@ -487,19 +587,23 @@ def invert_coarsest(block: tuple, data: AmgData, work: npt.NDArray) -> Integer:
                 pivot = r
         if work[pivot, c] == 0.0 or not np.isfinite(work[pivot, c]):
             return 1
+
         if pivot != c:
             for j in range(2 * n):
                 swap = work[c, j]
                 work[c, j] = work[pivot, j]
                 work[pivot, j] = swap
+
         factor = 1.0 / work[c, c]
         for j in range(c, 2 * n):
             work[c, j] *= factor
+
         for r in range(n):
             if r != c and work[r, c] != 0.0:
                 factor = work[r, c]
                 for j in range(c, 2 * n):
                     work[r, j] -= factor * work[c, j]
+
     for r in range(n):
         for c in range(n):
             data.coarse_inverse[r, c] = work[r, n + c]
@@ -507,7 +611,9 @@ def invert_coarsest(block: tuple, data: AmgData, work: npt.NDArray) -> Integer:
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def refresh_hierarchy(block: tuple, data: AmgData, work: npt.NDArray) -> tuple[Integer, Integer]:
+def refresh_hierarchy(
+    block: tuple, data: AmgData, work: npt.NDArray, pivots: npt.NDArray
+) -> tuple[Integer, Integer]:
     """
     Refreshes a hierarchy after the values of its finest level are written: sums every level into
     the next, inverts the diagonals and, if the coarsest level is small, inverts it.
@@ -515,6 +621,7 @@ def refresh_hierarchy(block: tuple, data: AmgData, work: npt.NDArray) -> tuple[I
     :param block: The block size tag.
     :param data: The hierarchy, with its finest values written.
     :param work: Shape `(c, 2 c)`, work space of the coarsest inversion, `(0, 0)` if it is swept.
+    :param pivots: Shape `(b,)`, work space.
     :returns: The first global row whose diagonal block cannot be inverted, `-1` if none, and
         `0` or `1` if the coarsest level cannot be inverted.
     """
@@ -525,6 +632,7 @@ def refresh_hierarchy(block: tuple, data: AmgData, work: npt.NDArray) -> tuple[I
         for a in range(size):
             for c in range(size):
                 data.values[e, a, c] = 0.0
+
     for e in range(data.slots.shape[0]):
         target = data.slots[e]
         for a in range(size):
@@ -539,6 +647,7 @@ def refresh_hierarchy(block: tuple, data: AmgData, work: npt.NDArray) -> tuple[I
             source_index=data.diagonal[row],
             out=data.inverses,
             out_index=row,
+            pivots=pivots,
         )
         if failed != 0 and first_failure < 0:
             first_failure = row
@@ -568,18 +677,21 @@ def solve_row(
     x = data.solution
     for a in range(size):
         data.scratch[base + a] = data.rhs[base + a]
+
     for entry in range(data.indptr[row], data.indptr[row + 1]):
         column = data.indices[entry]
         if column == row:
             continue
         if column > row and not include_upper:
             break
+
         column_base = column * size
         for a in range(size):
             total = data.scratch[base + a]
             for c in range(size):
                 total -= data.values[entry, a, c] * x[column_base + c]
             data.scratch[base + a] = total
+
     for a in range(size):
         total = 0.0
         for c in range(size):
@@ -603,6 +715,7 @@ def restrict_upper_residual(block: tuple, data: AmgData, row: Integer) -> None:
         column = data.indices[entry]
         if column <= row:
             break
+
         column_base = column * size
         for a in range(size):
             total = 0.0
@@ -645,7 +758,8 @@ def sweep_coarsest(block: tuple, data: AmgData) -> None:
     last = data.row_offsets[levels]
     for k in range(first * size, last * size):
         data.solution[k] = 0.0
-    for _ in range(COARSE_SWEEPS):
+
+    for _ in range(data.parameters.coarse_sweeps):
         for row in range(first, last):
             solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)
         for row in range(last - 1, first - 1, -1):
@@ -654,14 +768,28 @@ def sweep_coarsest(block: tuple, data: AmgData) -> None:
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def jacobi_chunk(
-    block: tuple, data: AmgData, start: Integer, stop: Integer, from_zero: bool
+    block: tuple,
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    values: npt.NDArray,
+    rhs: npt.NDArray,
+    solution: npt.NDArray,
+    scratch: npt.NDArray,
+    start: Integer,
+    stop: Integer,
+    from_zero: bool,
 ) -> None:
     """
     Writes into the scratch vector the update of a damped Jacobi sweep for the rows `start` to
     `stop`: `D^-1 (b - A x)`, with `x` taken as zero when it is the first sweep of a level.
 
     :param block: The block size tag.
-    :param data: The hierarchy.
+    :param indptr: The hierarchy's row pointers.
+    :param indices: The hierarchy's columns.
+    :param values: The hierarchy's blocks.
+    :param rhs: The right-hand side of every level.
+    :param solution: The solution of every level, zeroed here for a sweep from zero.
+    :param scratch: The vector the update is written into.
     :param start: The first global row.
     :param stop: One past the last global row.
     :param from_zero: Whether the solution of the level is zero.
@@ -670,29 +798,41 @@ def jacobi_chunk(
     for row in range(start, stop):
         base = row * size
         for a in range(size):
-            data.scratch[base + a] = data.rhs[base + a]
+            scratch[base + a] = rhs[base + a]
             if from_zero:
-                data.solution[base + a] = 0.0
+                solution[base + a] = 0.0
+
         if not from_zero:
-            for entry in range(data.indptr[row], data.indptr[row + 1]):
-                column_base = data.indices[entry] * size
+            for entry in range(indptr[row], indptr[row + 1]):
+                column_base = indices[entry] * size
                 for a in range(size):
-                    total = data.scratch[base + a]
+                    total = scratch[base + a]
                     for c in range(size):
-                        total -= data.values[entry, a, c] * data.solution[column_base + c]
-                    data.scratch[base + a] = total
+                        total -= values[entry, a, c] * solution[column_base + c]
+                    scratch[base + a] = total
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def apply_jacobi_chunk(block: tuple, data: AmgData, start: Integer, stop: Integer) -> None:
+def apply_jacobi_chunk(
+    block: tuple,
+    inverses: npt.NDArray,
+    scratch: npt.NDArray,
+    solution: npt.NDArray,
+    start: Integer,
+    stop: Integer,
+    damping: Number,
+) -> None:
     """
     Adds the damped Jacobi update held in the scratch vector to the solution, for the rows `start`
     to `stop`.
 
     :param block: The block size tag.
-    :param data: The hierarchy.
+    :param inverses: The inverted diagonal blocks of every level.
+    :param scratch: The update.
+    :param solution: The solution, added to.
     :param start: The first global row.
     :param stop: One past the last global row.
+    :param damping: The factor the update is multiplied by.
     """
     size = len(block)
     for row in range(start, stop):
@@ -700,18 +840,102 @@ def apply_jacobi_chunk(block: tuple, data: AmgData, start: Integer, stop: Intege
         for a in range(size):
             total = 0.0
             for c in range(size):
-                total += data.inverses[row, a, c] * data.scratch[base + c]
-            data.solution[base + a] += JACOBI_DAMPING * total
+                total += inverses[row, a, c] * scratch[base + c]
+            solution[base + a] += damping * total
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
-def compute_jacobi_updates(
-    block: tuple, data: AmgData, first: Integer, last: Integer, from_zero: bool
+def compute_jacobi_updates_on_arrays(
+    block: tuple,
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    values: npt.NDArray,
+    rhs: npt.NDArray,
+    solution: npt.NDArray,
+    scratch: npt.NDArray,
+    first: Integer,
+    last: Integer,
+    from_zero: bool,
+    chunk_rows: Integer,
 ) -> None:
     """
     Fills the scratch vector with the update of a damped Jacobi sweep of the rows `first` to `last`,
     on all threads in fixed chunks. It is a function of its own so that the loop that applies the
-    update cannot be fused with it.
+    update cannot be fused with it, and takes arrays and numbers only, as a parallel loop cannot
+    carry the nested tuples of a hierarchy.
+
+    :param block: The block size tag.
+    :param indptr: The hierarchy's row pointers.
+    :param indices: The hierarchy's columns.
+    :param values: The hierarchy's blocks.
+    :param rhs: The right-hand side of every level.
+    :param solution: The solution of every level.
+    :param scratch: The vector the update is written into.
+    :param first: The first global row of the level.
+    :param last: One past its last global row.
+    :param from_zero: Whether the solution of the level is zero.
+    :param chunk_rows: The rows of a chunk.
+    """
+    chunks = (last - first + chunk_rows - 1) // chunk_rows
+    for q in numba.prange(chunks):
+        start = first + q * chunk_rows
+        jacobi_chunk(
+            block=block,
+            indptr=indptr,
+            indices=indices,
+            values=values,
+            rhs=rhs,
+            solution=solution,
+            scratch=scratch,
+            start=start,
+            stop=min(last, start + chunk_rows),
+            from_zero=from_zero,
+        )
+
+
+@numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
+def add_jacobi_updates_on_arrays(
+    block: tuple,
+    inverses: npt.NDArray,
+    scratch: npt.NDArray,
+    solution: npt.NDArray,
+    first: Integer,
+    last: Integer,
+    chunk_rows: Integer,
+    damping: Number,
+) -> None:
+    """
+    Adds the damped updates in the scratch vector to the solution of the rows `first` to `last`.
+
+    :param block: The block size tag.
+    :param inverses: The inverted diagonal blocks of every level.
+    :param scratch: The update.
+    :param solution: The solution, added to.
+    :param first: The first global row of the level.
+    :param last: One past its last global row.
+    :param chunk_rows: The rows of a chunk.
+    :param damping: The factor the update is multiplied by.
+    """
+    chunks = (last - first + chunk_rows - 1) // chunk_rows
+    for q in numba.prange(chunks):
+        start = first + q * chunk_rows
+        apply_jacobi_chunk(
+            block=block,
+            inverses=inverses,
+            scratch=scratch,
+            solution=solution,
+            start=start,
+            stop=min(last, start + chunk_rows),
+            damping=damping,
+        )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def compute_jacobi_updates(
+    block: tuple, data: AmgData, first: Integer, last: Integer, from_zero: bool
+) -> None:
+    """
+    Fills the scratch vector of a hierarchy with the update of a damped Jacobi sweep.
 
     :param block: The block size tag.
     :param data: The hierarchy.
@@ -719,34 +943,41 @@ def compute_jacobi_updates(
     :param last: One past its last global row.
     :param from_zero: Whether the solution of the level is zero.
     """
-    chunks = (last - first + JACOBI_CHUNK_ROWS - 1) // JACOBI_CHUNK_ROWS
-    for q in numba.prange(chunks):
-        start = first + q * JACOBI_CHUNK_ROWS
-        jacobi_chunk(
-            block=block,
-            data=data,
-            start=start,
-            stop=min(last, start + JACOBI_CHUNK_ROWS),
-            from_zero=from_zero,
-        )
+    compute_jacobi_updates_on_arrays(
+        block=block,
+        indptr=data.indptr,
+        indices=data.indices,
+        values=data.values,
+        rhs=data.rhs,
+        solution=data.solution,
+        scratch=data.scratch,
+        first=first,
+        last=last,
+        from_zero=from_zero,
+        chunk_rows=data.parameters.chunk_rows,
+    )
 
 
-@numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def add_jacobi_updates(block: tuple, data: AmgData, first: Integer, last: Integer) -> None:
     """
-    Adds the damped updates in the scratch vector to the solution of the rows `first` to `last`.
+    Adds the damped updates in the scratch vector of a hierarchy to its solution.
 
     :param block: The block size tag.
     :param data: The hierarchy.
     :param first: The first global row of the level.
     :param last: One past its last global row.
     """
-    chunks = (last - first + JACOBI_CHUNK_ROWS - 1) // JACOBI_CHUNK_ROWS
-    for q in numba.prange(chunks):
-        start = first + q * JACOBI_CHUNK_ROWS
-        apply_jacobi_chunk(
-            block=block, data=data, start=start, stop=min(last, start + JACOBI_CHUNK_ROWS)
-        )
+    add_jacobi_updates_on_arrays(
+        block=block,
+        inverses=data.inverses,
+        scratch=data.scratch,
+        solution=data.solution,
+        first=first,
+        last=last,
+        chunk_rows=data.parameters.chunk_rows,
+        damping=data.parameters.damping,
+    )
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -808,7 +1039,8 @@ def apply_vcycle(block: tuple, data: AmgData) -> None:
         next_last = data.row_offsets[level + 2]
         for k in range(last * size, next_last * size):
             data.rhs[k] = 0.0
-        if data.smoother == SMOOTHER_JACOBI:
+
+        if data.parameters.smoother == JACOBI_SMOOTHER:
             jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=True)
             restrict_full_residual(block=block, data=data, first=first, last=last)
         else:
@@ -829,8 +1061,10 @@ def apply_vcycle(block: tuple, data: AmgData) -> None:
             target = data.aggregates[row] * size
             for a in range(size):
                 data.solution[row * size + a] += data.solution[target + a]
-        if data.smoother == SMOOTHER_JACOBI:
-            jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=False)
-        else:
-            for row in range(last - 1, first - 1, -1):
-                solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)
+
+        for _ in range(data.parameters.post_sweeps):
+            if data.parameters.smoother == JACOBI_SMOOTHER:
+                jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=False)
+            else:
+                for row in range(last - 1, first - 1, -1):
+                    solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)

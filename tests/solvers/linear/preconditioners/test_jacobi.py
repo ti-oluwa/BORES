@@ -7,7 +7,7 @@ from bores.solvers.linear import dense
 from bores.solvers.linear.preconditioners import jacobi
 from tests.solvers.linear.factories import make_grid_matrix, random_blocks
 
-SIZES = pytest.mark.parametrize("size", dense.BLOCK_SIZES)
+SIZES = pytest.mark.parametrize("size", (1, 2, 3, 4, 5))
 
 
 class TestDiagonalInverses:
@@ -25,6 +25,7 @@ class TestDiagonalInverses:
             inverses=workspace.inverses,
             ranges=workspace.ranges,
             failures=workspace.failures,
+            pivots=np.zeros((workspace.ranges.shape[0] - 1, size)),
         )
 
         product = workspace.inverses @ matrix.values[workspace.diagonal_slots]
@@ -46,6 +47,7 @@ class TestDiagonalInverses:
             inverses=workspace.inverses,
             ranges=workspace.ranges,
             failures=workspace.failures,
+            pivots=np.zeros((workspace.ranges.shape[0] - 1, 3)),
         )
 
         assert workspace.failures[0] == 5

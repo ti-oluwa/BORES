@@ -2,7 +2,7 @@
 Compiled kernels on matrices of small dense blocks: the product of a block matrix with a vector, the
 inverse of a block, the inverted diagonal and the block Jacobi preconditioner.
 
-A model has one, two or three unknowns per cell (`BLOCK_SIZES`). Each kernel takes a `block` tag as
+A model has one or more unknowns per cell, any number. Each kernel takes a `block` tag as
 its first argument: a tuple whose length is the block size (`get_block_tag`). The length is part of
 the argument's type, so each size is compiled apart from one source, and the loops over a block's
 rows and columns have a known trip count.
@@ -14,6 +14,8 @@ written by one range, from inputs that do not change, so a result does not depen
 threads.
 """
 
+import functools
+
 import numba
 import numpy as np
 import numpy.typing as npt
@@ -22,25 +24,20 @@ from bores.errors import ValidationError
 from bores.types import Integer
 
 __all__ = [
-    "BLOCK_SIZES",
     "MAXIMUM_RANGES",
     "MINIMUM_ROWS_PER_RANGE",
+    "WRITTEN_OUT_SIZES",
     "build_row_ranges",
     "compute_residual",
     "get_block_tag",
     "invert_block",
+    "invert_block_gauss_jordan",
     "multiply_blocks",
 ]
 
-BLOCK_SIZES: tuple[int, ...] = (1, 2, 3)
-"""The unknowns per cell the kernels are made for."""
-
-BLOCK_TAGS: dict[int, tuple[float, ...]] = {
-    1: (0.0,),
-    2: (0.0, 0.0),
-    3: (0.0, 0.0, 0.0),
-}
-"""The tag of each block size: a tuple of that length, which gives a kernel its block size."""
+WRITTEN_OUT_SIZES: tuple[int, ...] = (1, 2, 3)
+"""The unknowns per cell whose block inverse is written out as a formula. Any other size is
+inverted by Gauss-Jordan elimination with partial pivoting (`invert_block_gauss_jordan`)."""
 
 MAXIMUM_RANGES = 16
 """The most row ranges a loop is cut into."""
@@ -49,20 +46,18 @@ MINIMUM_ROWS_PER_RANGE = 512
 """The fewest block rows a range holds, so a small system is one range and no loop is split."""
 
 
+@functools.cache
 def get_block_tag(*, size: Integer) -> tuple[float, ...]:
     """
     The tag that makes a kernel for a block size.
 
-    :param size: The unknowns per cell.
+    :param size: The unknowns per cell, one or more.
     :returns: A tuple of `size` floats.
-    :raises ValidationError: If the size is not one of `BLOCK_SIZES`.
+    :raises ValidationError: If the size is not a whole number of at least one.
     """
-    tag = BLOCK_TAGS.get(int(size))
-    if tag is None:
-        raise ValidationError(
-            f"A system of {size} unknowns per cell is not supported: the sizes are {BLOCK_SIZES}."
-        )
-    return tag
+    if int(size) != size or size < 1:
+        raise ValidationError(f"A block has one or more unknowns per cell, not {size}.")
+    return (0.0,) * int(size)
 
 
 def build_row_ranges(
@@ -89,12 +84,92 @@ def build_row_ranges(
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def invert_block_gauss_jordan(
+    source: npt.NDArray,
+    source_index: Integer,
+    out: npt.NDArray,
+    out_index: Integer,
+    pivots: npt.NDArray,
+) -> Integer:
+    """
+    Inverts one block of any size by Gauss-Jordan elimination with partial pivoting, in place in
+    `out`, with the pivots kept in a buffer the caller supplies. It is for the sizes that have no
+    written out formula.
+
+    :param source: Shape `(n, b, b)`, the blocks.
+    :param source_index: The block to invert.
+    :param out: Shape `(m, b, b)`, where the inverse is written.
+    :param out_index: Where.
+    :param pivots: At least `b` numbers of work space, whose values are left undefined.
+    :returns: `0`, or `1` if the block is singular or its inverse is not finite, in which case
+        `out[out_index]` holds the identity.
+    """
+    n = source.shape[1]
+    for i in range(n):
+        for j in range(n):
+            out[out_index, i, j] = source[source_index, i, j]
+
+    failed = False
+    for k in range(n):
+        pivot = k
+        largest = abs(out[out_index, k, k])
+        for r in range(k + 1, n):
+            if abs(out[out_index, r, k]) > largest:
+                largest = abs(out[out_index, r, k])
+                pivot = r
+
+        if largest == 0.0 or not np.isfinite(largest):
+            failed = True
+            break
+
+        pivots[k] = pivot
+        if pivot != k:
+            for j in range(n):
+                swap = out[out_index, k, j]
+                out[out_index, k, j] = out[out_index, pivot, j]
+                out[out_index, pivot, j] = swap
+
+        scale = 1.0 / out[out_index, k, k]
+        out[out_index, k, k] = 1.0
+        for j in range(n):
+            out[out_index, k, j] *= scale
+
+        for r in range(n):
+            if r != k:
+                factor = out[out_index, r, k]
+                out[out_index, r, k] = 0.0
+                for j in range(n):
+                    out[out_index, r, j] -= factor * out[out_index, k, j]
+
+    if not failed:
+        for k in range(n - 1, -1, -1):
+            chosen = int(pivots[k])
+            if chosen != k:
+                for i in range(n):
+                    swap = out[out_index, i, k]
+                    out[out_index, i, k] = out[out_index, i, chosen]
+                    out[out_index, i, chosen] = swap
+        total = 0.0
+        for i in range(n):
+            total += out[out_index, i, i]
+        failed = not np.isfinite(total)
+
+    if failed:
+        for i in range(n):
+            for j in range(n):
+                out[out_index, i, j] = 1.0 if i == j else 0.0
+        return 1
+    return 0
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def invert_block(
     block: tuple,
     source: npt.NDArray,
     source_index: Integer,
     out: npt.NDArray,
     out_index: Integer,
+    pivots: npt.NDArray,
 ) -> Integer:
     """
     Inverts one block, `out[out_index] = source[source_index]^-1`.
@@ -104,6 +179,8 @@ def invert_block(
     :param source_index: The block to invert.
     :param out: Shape `(m, b, b)`, where the inverse is written.
     :param out_index: Where.
+    :param pivots: At least `b` numbers of work space for the sizes above three, which are inverted
+        by elimination; unused for the others.
     :returns: `0`, or `1` if the block is singular or its inverse is not finite, in which case
         `out[out_index]` holds the identity.
     """
@@ -141,6 +218,15 @@ def invert_block(
             return 1
         return 0
 
+    if size > 3:
+        return invert_block_gauss_jordan(
+            source=source,
+            source_index=source_index,
+            out=out,
+            out_index=out_index,
+            pivots=pivots,
+        )
+
     a = source[source_index, 0, 0]
     b = source[source_index, 0, 1]
     c = source[source_index, 0, 2]
@@ -159,6 +245,7 @@ def invert_block(
             for column in range(3):
                 out[out_index, row, column] = 1.0 if row == column else 0.0
         return 1
+
     scale = 1.0 / det
     out[out_index, 0, 0] = cofactor_a * scale
     out[out_index, 0, 1] = (c * h - b * i) * scale

@@ -20,6 +20,7 @@ def invert_diagonals(
     inverses: npt.NDArray,
     ranges: npt.NDArray,
     failures: npt.NDArray,
+    pivots: npt.NDArray,
 ) -> None:
     """
     Inverts the diagonal block of every row. A block that cannot be inverted gets the identity.
@@ -31,6 +32,7 @@ def invert_diagonals(
     :param ranges: The row ranges.
     :param failures: Shape `(n_ranges,)`, written with the first row of the range whose block was
         singular, `-1` if none.
+    :param pivots: Shape `(n_ranges, b)`, work space.
     """
     for q in numba.prange(ranges.shape[0] - 1):
         failures[q] = invert_range(
@@ -40,6 +42,7 @@ def invert_diagonals(
             inverses=inverses,
             start=ranges[q],
             stop=ranges[q + 1],
+            pivots=pivots[q],
         )
 
 
@@ -51,6 +54,7 @@ def invert_range(
     inverses: npt.NDArray,
     start: Integer,
     stop: Integer,
+    pivots: npt.NDArray,
 ) -> Integer:
     """
     Inverts the diagonal blocks of the rows `start` to `stop`.
@@ -61,6 +65,7 @@ def invert_range(
     :param inverses: Shape `(n_rows, b, b)`, the inverses, written.
     :param start: The first row.
     :param stop: One past the last row.
+    :param pivots: Shape `(b,)`, work space.
     :returns: The first row whose block was singular, `-1` if none.
     """
     first = -1
@@ -71,6 +76,7 @@ def invert_range(
             source_index=diagonal_slots[row],
             out=inverses,
             out_index=row,
+            pivots=pivots,
         )
         if failed != 0 and first < 0:
             first = row

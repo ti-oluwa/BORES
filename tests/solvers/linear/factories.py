@@ -8,6 +8,8 @@ from scipy import sparse
 
 from bores.solvers.linear import status
 from bores.solvers.linear.border import build_empty_border
+from bores.solvers.linear.preconditioners.amg import get_amg_parameters
+from bores.solvers.linear.preconditioners.data import get_preconditioner_parameters
 from bores.solvers.linear.preconditioners.dispatch import (
     apply_preconditioner_to,
     setup_preconditioner,
@@ -182,8 +184,17 @@ def reference_block_ilu0(
     return apply
 
 
-def make_operator(*, matrix: BlockMatrix, name: str, **options: typing.Any) -> typing.Any:
-    """The workspace, matrix and setup of a preconditioner, and a function that applies it."""
+def make_operator(
+    *, matrix: BlockMatrix, name: str, smoother: str | None = None, **options: typing.Any
+) -> typing.Any:
+    """
+    The workspace, matrix and setup of a preconditioner, and a function that applies it. A
+    `smoother` is the multigrid smoother of its parameters.
+    """
+    if smoother is not None:
+        options["parameters"] = get_preconditioner_parameters(
+            amg=get_amg_parameters(smoother=smoother)
+        )
     workspace = matrix.make_workspace()
     data_matrix = workspace.get_matrix(values=matrix.values)
     result = setup_preconditioner(

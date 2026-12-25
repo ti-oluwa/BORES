@@ -3,12 +3,11 @@
 import numpy as np
 import pytest
 
-from bores.solvers.linear import dense
 from bores.solvers.linear.preconditioners.data import KINDS
 from tests.solvers.linear.factories import make_grid_matrix, make_operator
 
 NAMES = pytest.mark.parametrize("name", sorted(KINDS))
-SIZES = pytest.mark.parametrize("size", dense.BLOCK_SIZES)
+SIZES = pytest.mark.parametrize("size", (1, 2, 3, 4, 5))
 
 
 class TestLinearity:

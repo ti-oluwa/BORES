@@ -7,38 +7,119 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
-from bores.solvers.linear.preconditioners.amg import AmgData
-from bores.types import Integer
+from bores.errors import ValidationError
+from bores.solvers.linear.preconditioners.amg import (
+    DEFAULT_PARAMETERS as DEFAULT_AMG_PARAMETERS,
+)
+from bores.solvers.linear.preconditioners.amg import AmgData, AmgParameters
+from bores.types import Integer, Number
 
 __all__ = [
+    "AMG_KIND",
+    "BLOCK_ILU0_KIND",
+    "BLOCK_JACOBI_KIND",
+    "CPR_KIND",
+    "DEFAULT_PARAMETERS",
     "KINDS",
-    "KIND_AMG",
-    "KIND_BLOCK_ILU0",
-    "KIND_BLOCK_JACOBI",
-    "KIND_CPR",
+    "SECOND_STAGES",
     "PreconditionerData",
+    "PreconditionerParameters",
     "SetupResult",
+    "get_preconditioner_parameters",
 ]
 
-KIND_BLOCK_JACOBI = 0
+BLOCK_JACOBI_KIND = 0
 """The kind of the block Jacobi preconditioner."""
 
-KIND_BLOCK_ILU0 = 1
+BLOCK_ILU0_KIND = 1
 """The kind of the block ILU(0) preconditioner."""
 
-KIND_CPR = 2
+CPR_KIND = 2
 """The kind of the constrained pressure residual preconditioner."""
 
-KIND_AMG = 3
+AMG_KIND = 3
 """The kind of the multigrid preconditioner of the coupled system."""
 
 KINDS: typing.Mapping[str, int] = {
-    "block_jacobi": KIND_BLOCK_JACOBI,
-    "block_ilu0": KIND_BLOCK_ILU0,
-    "cpr": KIND_CPR,
-    "amg": KIND_AMG,
+    "block_jacobi": BLOCK_JACOBI_KIND,
+    "block_ilu0": BLOCK_ILU0_KIND,
+    "cpr": CPR_KIND,
+    "amg": AMG_KIND,
 }
 """The integer kind of each preconditioner name."""
+
+
+NO_SECOND_STAGE = 0
+"""The second stage of CPR that does nothing: the pressure correction alone."""
+
+ILU0_SECOND_STAGE = 1
+"""The second stage of CPR that is a block ILU(0) sweep."""
+
+JACOBI_SECOND_STAGE = 2
+"""The second stage of CPR that is the block diagonal."""
+
+SECOND_STAGES: typing.Mapping[str, int] = {
+    "none": NO_SECOND_STAGE,
+    "block_ilu0": ILU0_SECOND_STAGE,
+    "block_jacobi": JACOBI_SECOND_STAGE,
+}
+"""The integer code of each second stage of CPR."""
+
+DEFAULT_DAMPING = 1.0
+"""The factor the block Jacobi and block ILU(0) preconditioners multiply their result by."""
+
+DEFAULT_PRESSURE_INDEX = 0
+"""The position of the pressure among a cell's unknowns."""
+
+
+class PreconditionerParameters(typing.NamedTuple):
+    """The tunables of a preconditioner, as the kernels read them."""
+
+    damping: float
+    """The factor the result of the block Jacobi and block ILU(0) preconditioners is multiplied
+    by, `1.0` for none."""
+
+    second_stage: int
+    """The second stage of CPR, a value of `SECOND_STAGES`."""
+
+    pressure_index: int
+    """The position of the pressure among a cell's unknowns, for CPR."""
+
+    amg: AmgParameters
+    """The tunables of the multigrid hierarchy of CPR and of the multigrid preconditioner."""
+
+
+def get_preconditioner_parameters(
+    *,
+    damping: Number = DEFAULT_DAMPING,
+    second_stage: str = "block_ilu0",
+    pressure_index: Integer = DEFAULT_PRESSURE_INDEX,
+    amg: AmgParameters = DEFAULT_AMG_PARAMETERS,
+) -> PreconditionerParameters:
+    """
+    Makes the parameters of a preconditioner, each of the type the kernels are compiled for.
+
+    :param damping: See `PreconditionerParameters.damping`.
+    :param second_stage: A key of `SECOND_STAGES`.
+    :param pressure_index: See `PreconditionerParameters.pressure_index`.
+    :param amg: The multigrid parameters.
+    :returns: The parameters.
+    :raises ValidationError: If the second stage is not a key of `SECOND_STAGES`.
+    """
+    if second_stage not in SECOND_STAGES:
+        raise ValidationError(
+            f"The second stage {second_stage!r} is unknown: the stages are {list(SECOND_STAGES)}."
+        )
+    return PreconditionerParameters(
+        damping=float(damping),
+        second_stage=int(SECOND_STAGES[second_stage]),
+        pressure_index=int(pressure_index),
+        amg=amg,
+    )
+
+
+DEFAULT_PARAMETERS = get_preconditioner_parameters()
+"""The parameters of a preconditioner made with the defaults."""
 
 
 class PreconditionerData(typing.NamedTuple):
@@ -75,6 +156,9 @@ class PreconditionerData(typing.NamedTuple):
 
     amg: AmgData
     """The multigrid hierarchy of CPR and of the multigrid preconditioner."""
+
+    parameters: PreconditionerParameters
+    """The tunables."""
 
 
 class SetupResult(typing.NamedTuple):

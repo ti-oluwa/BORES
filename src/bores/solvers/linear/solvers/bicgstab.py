@@ -1,5 +1,7 @@
 """Right-preconditioned BiCGSTAB."""
 
+import typing
+
 import numba
 import numpy as np
 import numpy.typing as npt
@@ -18,7 +20,13 @@ from bores.solvers.linear.solvers.matvec import (
 from bores.solvers.linear.workspace import MatrixData
 from bores.types import Integer, Number
 
-__all__ = ["BREAKDOWN_FACTOR", "MAXIMUM_RESTARTS", "solve_bicgstab"]
+__all__ = [
+    "BREAKDOWN_FACTOR",
+    "MAXIMUM_RESTARTS",
+    "BiCGSTABParameters",
+    "get_bicgstab_parameters",
+    "solve_bicgstab",
+]
 
 BREAKDOWN_FACTOR = 1e-14
 """A BiCGSTAB scalar smaller than this times the norms it is a product of counts as zero: the
@@ -26,6 +34,48 @@ method restarts from the current residual."""
 
 MAXIMUM_RESTARTS = 3
 """The most restarts after a breakdown that BiCGSTAB makes."""
+
+
+class BiCGSTABParameters(typing.NamedTuple):
+    """The tunables of `solve_bicgstab`, as the kernel reads them."""
+
+    breakdown_factor: float
+    """A scalar of the method below this fraction of the product of the norms it is made from has
+    vanished, and the method restarts."""
+
+    maximum_restarts: int
+    """The most restarts after a breakdown."""
+
+    maximum_replacements: int
+    """The most times the tracked residual is replaced by the true one after it met the target and
+    the true one did not."""
+
+    stagnation_window: int
+    """The iterations over which the residual must at least halve."""
+
+
+def get_bicgstab_parameters(
+    *,
+    breakdown_factor: Number = BREAKDOWN_FACTOR,
+    maximum_restarts: Integer = MAXIMUM_RESTARTS,
+    maximum_replacements: Integer = MAXIMUM_REPLACEMENTS,
+    stagnation_window: Integer = STAGNATION_WINDOW,
+) -> BiCGSTABParameters:
+    """
+    Makes the parameters of `solve_bicgstab`, each of the type the kernel is compiled for.
+
+    :param breakdown_factor: See `BiCGSTABParameters.breakdown_factor`.
+    :param maximum_restarts: See `BiCGSTABParameters.maximum_restarts`.
+    :param maximum_replacements: See `BiCGSTABParameters.maximum_replacements`.
+    :param stagnation_window: See `BiCGSTABParameters.stagnation_window`.
+    :returns: The parameters.
+    """
+    return BiCGSTABParameters(
+        breakdown_factor=float(breakdown_factor),
+        maximum_restarts=int(maximum_restarts),
+        maximum_replacements=int(maximum_replacements),
+        stagnation_window=int(stagnation_window),
+    )
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -39,6 +89,7 @@ def solve_bicgstab(
     work: npt.NDArray,
     tolerance: Number,
     maximum_iterations: Integer,
+    parameters: BiCGSTABParameters,
 ) -> tuple[Integer, Integer, Number, Integer]:
     """
     Solves `A x = rhs` by right-preconditioned BiCGSTAB from a zero start.
@@ -56,6 +107,7 @@ def solve_bicgstab(
     :param work: Shape `(9, n)`, work vectors.
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most iterations to make.
+    :param parameters: The tunables.
     :returns: The status code, the iterations made, the relative residual reached and the notice
         bits.
     """
@@ -71,9 +123,11 @@ def solve_bicgstab(
     notices = 0
     for i in range(n):
         x[i] = 0.0
+
     norm_rhs = np.sqrt(dot(a=rhs, b=rhs))
     if not np.isfinite(norm_rhs):
         return status.NON_FINITE_RHS, 0, np.nan, notices
+
     if norm_rhs == 0.0:
         return status.CONVERGED, 0, 0.0, notices
 
@@ -84,6 +138,7 @@ def solve_bicgstab(
         shadow[i] = rhs[i]
         p[i] = 0.0
         v[i] = 0.0
+
     norm_shadow = norm_rhs
     rho = 1.0
     alpha = 1.0
@@ -103,7 +158,7 @@ def solve_bicgstab(
             new_rho = dot(a=shadow, b=r)
             if (
                 not np.isfinite(new_rho)
-                or abs(new_rho) <= BREAKDOWN_FACTOR * norm_shadow * norm_r
+                or abs(new_rho) <= parameters.breakdown_factor * norm_shadow * norm_r
                 or omega == 0.0
                 or not np.isfinite(omega)
             ):
@@ -114,6 +169,7 @@ def solve_bicgstab(
             rho = new_rho
             for i in range(n):
                 p[i] = r[i] + beta * (p[i] - omega * v[i])
+
             apply_preconditioner(
                 block=block, matrix=matrix, data=data, border=border, rhs=p, out=y
             )
@@ -128,6 +184,7 @@ def solve_bicgstab(
             for i in range(n):
                 r[i] -= alpha * v[i]
                 norm_s += r[i] * r[i]
+
             norm_s = np.sqrt(norm_s)
             if not np.isfinite(norm_s):
                 return status.NON_FINITE_VECTOR, iteration, np.nan, notices
@@ -154,6 +211,7 @@ def solve_bicgstab(
                         x[i] += alpha * y[i] + omega * z[i]
                         r[i] -= omega * t[i]
                         norm_r += r[i] * r[i]
+
                     norm_r = np.sqrt(norm_r)
                     if not np.isfinite(norm_r):
                         return status.NON_FINITE_VECTOR, iteration, np.nan, notices
@@ -167,17 +225,18 @@ def solve_bicgstab(
                     return status.NON_FINITE_VECTOR, iteration, np.nan, notices
                 if true_norm <= target:
                     return status.CONVERGED, iteration, true_norm / norm_rhs, notices
-                if replacements >= MAXIMUM_REPLACEMENTS:
+                if replacements >= parameters.maximum_replacements:
                     return status.RESIDUAL_MISMATCH, iteration, true_norm / norm_rhs, notices
                 replacements += 1
-                notices |= status.NOTICE_RESIDUAL_REPLACED
+                notices |= status.RESIDUAL_REPLACED_NOTICE
                 needs_restart = True
 
         if needs_restart:
-            if restarts >= MAXIMUM_RESTARTS:
+            if restarts >= parameters.maximum_restarts:
                 return status.BREAKDOWN, iteration, norm_r / norm_rhs, notices
+
             restarts += 1
-            notices |= status.NOTICE_RESTARTED
+            notices |= status.RESTARTED_NOTICE
             norm_r = compute_true_residual(
                 block=block, matrix=matrix, border=border, rhs=rhs, x=x, out=r
             )
@@ -185,6 +244,7 @@ def solve_bicgstab(
                 return status.NON_FINITE_VECTOR, iteration, np.nan, notices
             if norm_r <= target:
                 return status.CONVERGED, iteration, norm_r / norm_rhs, notices
+
             for i in range(n):
                 shadow[i] = r[i]
                 p[i] = 0.0
@@ -196,7 +256,7 @@ def solve_bicgstab(
             needs_restart = False
             continue
 
-        if iteration - window_start >= STAGNATION_WINDOW:
+        if iteration - window_start >= parameters.stagnation_window:
             if norm_r > 0.5 * window_norm:
                 return status.STAGNATED, iteration, norm_r / norm_rhs, notices
             window_norm = norm_r

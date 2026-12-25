@@ -5,14 +5,23 @@ import pytest
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
-from bores.solvers.linear import dense, status
+from bores.solvers.linear import status
 from bores.solvers.linear.border import LowRankTerm, build_border, build_empty_border
 from bores.solvers.linear.preconditioners.data import PreconditionerData
 from bores.solvers.linear.preconditioners.dispatch import (
     apply_preconditioner_to,
     setup_preconditioner,
 )
-from bores.solvers.linear.solvers.krylov import KrylovResult, solve_with_krylov
+from bores.solvers.linear.solvers.bicgstab import (
+    get_bicgstab_parameters,
+    solve_bicgstab,
+)
+from bores.solvers.linear.solvers.gmres import get_gmres_parameters, solve_gmres
+from bores.solvers.linear.solvers.krylov import (
+    DEFAULT_PARAMETERS,
+    KrylovResult,
+    krylov_solve,
+)
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from tests.solvers.linear.factories import (
     BlockMatrix,
@@ -20,9 +29,9 @@ from tests.solvers.linear.factories import (
     make_right_hand_side,
 )
 
-SIZES = pytest.mark.parametrize("size", dense.BLOCK_SIZES)
+SIZES = pytest.mark.parametrize("size", (1, 2, 3, 4, 5))
 SOLVERS = pytest.mark.parametrize("solver", ["bicgstab", "gmres"])
-PRECONDITIONERS = pytest.mark.parametrize("name", ["block_jacobi", "block_ilu0"])
+PRECONDITIONERS = pytest.mark.parametrize("name", ["block_jacobi", "block_ilu0", "cpr", "amg"])
 
 
 def prepare(
@@ -40,7 +49,7 @@ def solve(
 ) -> KrylovResult:
     """Solves with the kernels, and copies the solution out of the workspace."""
     workspace, data_matrix, data = prepare(matrix=matrix, name=name)
-    result = solve_with_krylov(
+    result = krylov_solve(
         workspace=workspace,
         matrix=data_matrix,
         data=data,
@@ -49,6 +58,7 @@ def solve(
         solver=solver,
         tolerance=tolerance,
         maximum_iterations=200,
+        parameters=DEFAULT_PARAMETERS[solver],
     )
     return result._replace(solution=result.solution.copy())
 
@@ -108,7 +118,7 @@ class TestKrylovSolve:
         rhs = make_right_hand_side(matrix=matrix)
         workspace, data_matrix, data = prepare(matrix=matrix, name="block_jacobi")
 
-        result = solve_with_krylov(
+        result = krylov_solve(
             workspace=workspace,
             matrix=data_matrix,
             data=data,
@@ -117,6 +127,7 @@ class TestKrylovSolve:
             solver=solver,
             tolerance=1e-12,
             maximum_iterations=2,
+            parameters=DEFAULT_PARAMETERS[solver],
         )
 
         assert result.code == status.ITERATION_LIMIT
@@ -196,7 +207,7 @@ class TestFailureCodes:
         )
 
         assert result.code == status.BREAKDOWN
-        assert result.notices & status.NOTICE_RESTARTED
+        assert result.notices & status.RESTARTED_NOTICE
 
     def test_gmres_solves_the_system_bicgstab_breaks_down_on(self) -> None:
         matrix = BlockMatrix(
@@ -241,10 +252,10 @@ class TestLowRankTerm:
                 out=out,
             ),
         )
-        assert border is not None
+        assert border.y_rows.shape[0] == 2
         rhs = make_right_hand_side(matrix=matrix)
 
-        result = solve_with_krylov(
+        result = krylov_solve(
             workspace=workspace,
             matrix=data_matrix,
             data=data,
@@ -253,7 +264,165 @@ class TestLowRankTerm:
             solver=solver,
             tolerance=1e-10,
             maximum_iterations=200,
+            parameters=DEFAULT_PARAMETERS[solver],
         )
 
         full = matrix.to_scipy().toarray() + u.toarray() @ np.diag(rates) @ v.toarray().T
         np.testing.assert_allclose(result.solution, np.linalg.solve(full, rhs), rtol=1e-6)
+
+
+def make_low_rank_term(*, n: int, seed: int = 10) -> LowRankTerm:
+    """A term of two columns holding a fifth of the unknowns each."""
+    generator = np.random.default_rng(seed)
+    u = sparse.csr_array(generator.standard_normal((n, 2)) * (generator.random((n, 2)) < 0.3))
+    v = sparse.csr_array(generator.standard_normal((n, 2)) * (generator.random((n, 2)) < 0.3))
+    return LowRankTerm(u=u, v=v, rate_derivatives=np.array([0.7, 1.3]))
+
+
+def solve_with_term(
+    *, matrix: BlockMatrix, name: str, solver: str, term: LowRankTerm, **border_options: float
+) -> tuple[KrylovResult, np.ndarray, np.ndarray]:
+    """Solves the matrix with the term, and gives the dense solution of the same system."""
+    workspace, data_matrix, data = prepare(matrix=matrix, name=name)
+    border = build_border(
+        term=term,
+        size=workspace.n_unknowns,
+        apply_preconditioner=lambda rhs, out: apply_preconditioner_to(
+            workspace=workspace,
+            matrix=data_matrix,
+            data=data,
+            border=build_empty_border(),
+            rhs=rhs,
+            out=out,
+        ),
+        **border_options,
+    )
+    rhs = make_right_hand_side(matrix=matrix)
+    result = krylov_solve(
+        workspace=workspace,
+        matrix=data_matrix,
+        data=data,
+        border=border,
+        rhs=rhs,
+        solver=solver,
+        tolerance=1e-10,
+        maximum_iterations=300,
+        parameters=DEFAULT_PARAMETERS[solver],
+    )
+    full = (
+        matrix.to_scipy().toarray()
+        + term.u.toarray() @ np.diag(term.rate_derivatives) @ term.v.toarray().T
+    )
+    return result, np.linalg.solve(full, rhs), rhs
+
+
+class TestLowRankTermOfEachSize:
+    """The term with every preconditioner and solver, and what happens when it cannot be corrected."""
+
+    @pytest.mark.parametrize("size", [1, 3])
+    @SOLVERS
+    @PRECONDITIONERS
+    def test_the_solution_is_that_of_the_dense_system(
+        self, size: int, solver: str, name: str
+    ) -> None:
+        matrix = make_grid_matrix(shape=(5, 4, 3), size=size, seed=size)
+        term = make_low_rank_term(n=60 * size)
+
+        result, expected, _ = solve_with_term(matrix=matrix, name=name, solver=solver, term=term)
+
+        assert result.code == status.CONVERGED
+        np.testing.assert_allclose(result.solution, expected, rtol=1e-6, atol=1e-8)
+
+    @SOLVERS
+    def test_a_term_too_large_to_correct_is_applied_in_the_product_alone(
+        self, solver: str
+    ) -> None:
+        matrix = make_grid_matrix(shape=(5, 4, 3), size=3, seed=3)
+        term = make_low_rank_term(n=180)
+
+        result, expected, _ = solve_with_term(
+            matrix=matrix, name="block_ilu0", solver=solver, term=term, maximum_entries=1
+        )
+
+        assert result.code == status.CONVERGED
+        np.testing.assert_allclose(result.solution, expected, rtol=1e-6, atol=1e-8)
+
+    def test_a_term_with_no_correction_has_no_rows_of_y(self) -> None:
+        term = make_low_rank_term(n=180)
+        border = build_border(
+            term=term,
+            size=180,
+            apply_preconditioner=lambda rhs, out: out.__setitem__(slice(None), rhs),
+            maximum_entries=1,
+        )
+        assert border.y_rows.shape == (0, 180)
+        assert border.rate_derivatives.shape[0] == 2
+
+    def test_a_singular_schur_complement_is_left_uncorrected(self) -> None:
+        n = 40
+        u = sparse.csr_array(np.eye(n)[:, :1])
+        v = sparse.csr_array(np.eye(n)[:, :1])
+        term = LowRankTerm(u=u, v=v, rate_derivatives=np.array([1.0]))
+
+        # With M^-1 = -I, S = 1/lambda + V^T Y = 1 - 1 = 0
+        border = build_border(
+            term=term,
+            size=n,
+            apply_preconditioner=lambda rhs, out: out.__setitem__(slice(None), -rhs),
+        )
+
+        assert border.y_rows.shape[0] == 0
+        assert border.schur_inverse.shape == (0, 0)
+        assert border.rate_derivatives.shape[0] == 1
+
+
+class TestCompiledSpecializations:
+    """The tunables are values, so a solve with other ones is the same compiled kernel."""
+
+    def test_custom_parameters_do_not_compile_another_signature(self) -> None:
+        matrix = make_grid_matrix(shape=(5, 4, 3), size=3, seed=3)
+        rhs = make_right_hand_side(matrix=matrix)
+        solve(matrix=matrix, rhs=rhs, solver="bicgstab", name="block_ilu0")
+        solve(matrix=matrix, rhs=rhs, solver="gmres", name="block_ilu0")
+        bicgstab_signatures = len(solve_bicgstab.signatures)
+        gmres_signatures = len(solve_gmres.signatures)
+        workspace, data_matrix, data = prepare(matrix=matrix, name="block_ilu0")
+
+        for solver, parameters in (
+            ("bicgstab", get_bicgstab_parameters(maximum_restarts=1, stagnation_window=10)),
+            ("gmres", get_gmres_parameters(restart=7, reorthogonalization_factor=0.5)),
+        ):
+            krylov_solve(
+                workspace=workspace,
+                matrix=data_matrix,
+                data=data,
+                border=build_empty_border(),
+                rhs=rhs,
+                solver=solver,
+                tolerance=1e-8,
+                maximum_iterations=200,
+                parameters=parameters,
+            )
+
+        assert len(solve_bicgstab.signatures) == bicgstab_signatures
+        assert len(solve_gmres.signatures) == gmres_signatures
+
+    def test_a_smaller_restart_changes_the_iteration_pattern(self) -> None:
+        matrix = make_grid_matrix(shape=(8, 8, 4), size=3, seed=3, heterogeneity=1.0)
+        rhs = make_right_hand_side(matrix=matrix)
+        workspace, data_matrix, data = prepare(matrix=matrix, name="block_jacobi")
+
+        def run(restart: int) -> int:
+            return krylov_solve(
+                workspace=workspace,
+                matrix=data_matrix,
+                data=data,
+                border=build_empty_border(),
+                rhs=rhs,
+                solver="gmres",
+                tolerance=1e-8,
+                maximum_iterations=2000,
+                parameters=get_gmres_parameters(restart=restart),
+            ).iterations
+
+        assert run(5) != run(30)

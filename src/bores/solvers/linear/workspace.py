@@ -54,7 +54,13 @@ class MatrixData(typing.NamedTuple):
 
 @attrs.define(slots=True, eq=False)
 class LinearWorkspace:
-    """The arrays of the linear solves of one block pattern."""
+    """
+    The arrays of the linear solves of one block pattern, kept for as long as the pattern is.
+
+    It is the Python-side holder of arrays that are made when first asked for and made again when
+    their shape changes, so it is a class and not a tuple. No kernel receives it: they receive the
+    tuples made from it (`MatrixData`, `PreconditionerData`, the hierarchies) and its arrays.
+    """
 
     size: Integer
     """The unknowns per cell, which is the size of a block."""
@@ -111,6 +117,8 @@ class LinearWorkspace:
         :param indices: The block columns of the matrix.
         :returns: `True` if the pattern is the same.
         """
+        if indptr is self.indptr and indices is self.indices:
+            return True
         return (
             indptr.shape == self.indptr.shape
             and indices.shape == self.indices.shape

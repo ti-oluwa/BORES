@@ -564,6 +564,11 @@ class SolverWorkspace(typing.NamedTuple):
     wells' and the boundary's. Refilled by `evaluate_properties`. `None` stores them for every row.
     """
 
+    linear_cache: dict[str, typing.Any] | None = None
+    """What the linear solves keep for the run (`bores.solvers.linear.system`): the linear
+    workspace of the matrix pattern, which holds the preconditioners' arrays. `None` keeps
+    nothing, and every solve then makes its own."""
+
 
 @numba.njit(cache=True)
 def assign_initial_tags(
@@ -1021,6 +1026,7 @@ def build_solver_workspace(
         ),
         packed_rows=build_packed_rows(phase_system=phase_system, n_rows=n_rows),
         detailed_rows=np.ones(n_rows, dtype=np.bool_),  # type: ignore[arg-type]
+        linear_cache={},
     )
 
 

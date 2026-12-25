@@ -33,7 +33,11 @@ from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import assemble_interior, release_misaligned_upwind
 from bores.solvers.boundary import assemble_boundary
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
-from bores.solvers.linear import LinearSolveMemory, compute_forcing_term, solve_linear_system
+from bores.solvers.linear.system import (
+    LinearSolveMemory,
+    compute_forcing_term,
+    solve_linear_system,
+)
 from bores.solvers.update import update_variables
 from bores.solvers.wells import couple_wells
 from bores.solvers.workspace import SolverWorkspace
@@ -290,6 +294,7 @@ def run_newton(
             solving = clock.perf_counter_ns()
             profile[CONVERGENCE] += solving - mark
             mark = solving
+
         try:
             forcing = compute_forcing_term(
                 newton_options=newton_options,
@@ -334,6 +339,7 @@ def run_newton(
         iterations += 1
         if profile is not None:
             profile[NEWTON_ITERATIONS] += 1
+
         update = update_variables(
             workspace=workspace,
             relaxation=relaxation,

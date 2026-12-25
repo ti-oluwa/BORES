@@ -334,17 +334,26 @@ Interpolator = typing.Callable[[Number], Number]
 """A one-dimensional interpolation function that maps a `Number` to a `Number`."""
 
 
-PreconditionerStr = typing.Literal["cpr", "ilu", "block_ilu", "amg", "block_jacobi"]
+PreconditionerStr = typing.Literal["cpr", "amg", "block_ilu0", "block_jacobi"]
 """
-Name of a preconditioner of the linear solver: `"cpr"`, `"ilu"`, `"block_ilu"`, `"amg"` or
-`"block_jacobi"`.
+Name of a preconditioner of the linear solver: `"cpr"` (the constrained pressure residual
+preconditioner), `"amg"` (multigrid on the coupled system), `"block_ilu0"` or `"block_jacobi"`.
 """
 
-SolverStr = typing.Literal["auto", "gmres", "lgmres", "bicgstab", "gcrotmk", "direct"]
+SolverStr = typing.Literal["auto", "bicgstab", "gmres", "direct"]
 """
-Name of a linear solver: `"gmres"`, `"lgmres"`, `"bicgstab"`, `"gcrotmk"` or `"direct"`, or
-`"auto"`, which `NewtonOptions.linear_solver` takes to choose by the size of the system.
+Name of a linear solver: `"bicgstab"`, `"gmres"` or `"direct"`, or `"auto"`, which
+`NewtonOptions.linear_solver` takes to mean BiCGSTAB then GMRES.
 """
+
+ScalingStr = typing.Literal["row", "column", "diagonal"]
+"""Name of a scaling of the linear system: `"row"`, `"column"` or `"diagonal"`."""
+
+LinearScaling = typing.Literal[False] | ScalingStr | tuple[ScalingStr, ...]
+"""The scaling of the linear system: `False` for none, a name, or names applied in order."""
+
+AMGSmootherStr = typing.Literal["gauss_seidel", "jacobi"]
+"""Name of the smoother of a multigrid cycle."""
 
 
 class MixingRuleFunc(typing.Protocol):

@@ -6,9 +6,9 @@ on those of its partners' cells. The block pattern of the cell connections has n
 entries, so the matrix has a wider *merged* pattern: the cell pattern plus every block pair a well
 or group can couple. It is built once and kept (`get_merged_pattern`). Which of those pairs are
 non-zero changes from one solve to the next, so the pattern holds all that can be, and the blocks
-that stay all zero are dropped in the fill (`fill_merged_blocks`), as the sum of two SciPy sparse
-matrices drops them. A cross entry that has no place in the pattern is never skipped: the pattern
-is rebuilt with it.
+that stay all zero are kept as zeros in the fill (`fill_merged_blocks`), so the pattern of a solve
+does not change and what is built for it (the preconditioners' hierarchies) is kept. A cross entry
+that has no place in the pattern is never skipped: the pattern is rebuilt with it.
 
 An aquifer's coupling, a dense block among its face cells, goes through the same path when the
 matrix is to hold it: its block pairs are part of a second kept pattern, so a model without
@@ -19,7 +19,6 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 import scipy.sparse as sparse
 
 from bores.solvers.boundary import get_aquifer_coupling
@@ -101,6 +100,7 @@ def get_aquifer_rows(*, workspace: SolverWorkspace) -> list[IntArray[OneDimensio
     boundary = workspace.boundary
     if boundary is None:
         return []
+
     aquifers = boundary.compiled.aquifers
     faces = workspace.topology.boundary_faces
     row_of_position = np.full(boundary.cache.flux_values.shape[0], -1, dtype=np.int64)
@@ -196,6 +196,7 @@ def collect_coupled_pairs(
             cells = compiled.perforations.cell_indices[offsets[well] : offsets[well + 1]]
             rows = cell_to_row[cells]
             rows_of.append(np.unique(rows[rows >= 0]).astype(np.int64))  # type: ignore[arg-type]
+
     if aquifers:
         groups_of.extend(get_aquifer_rows(workspace=workspace))
 
@@ -242,6 +243,7 @@ def build_merged_pattern(
     pairs = collect_coupled_pairs(workspace=workspace, terms=terms, aquifers=aquifers)
     if pairs is None:
         return None
+
     pattern = workspace.topology.pattern
     n = pattern.indptr.shape[0] - 1
     base_rows = np.repeat(np.arange(n, dtype=np.int64), np.diff(pattern.indptr))
@@ -249,6 +251,7 @@ def build_merged_pattern(
     keys = [base_keys, pairs[0] * n + pairs[1]]
     if extra_rows is not None and extra_columns is not None:
         keys.append(extra_rows.astype(np.int64) * n + extra_columns)
+
     merged = np.unique(np.concatenate(keys))
     counts = np.bincount(merged // n, minlength=n)
     indptr = np.zeros(n + 1, dtype=np.int32)
@@ -277,6 +280,7 @@ def get_merged_pattern(
     fingerprint = get_fingerprint(workspace=workspace, terms=terms, aquifers=aquifers)
     if kept is not None and is_current(pattern=kept, fingerprint=fingerprint):
         return kept
+
     pattern = build_merged_pattern(workspace=workspace, terms=terms, aquifers=aquifers)
     cache[key] = pattern
     return pattern
@@ -318,6 +322,7 @@ def find_cross_slots(
                 low = middle + 1
             else:
                 high = middle - 1
+
         if slot < 0:
             return entry
         out_slots[entry] = slot
@@ -353,73 +358,9 @@ def map_cell_blocks(
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
-def mark_kept_blocks(
+def fill_pattern_blocks(
     base_values: FloatArray[ThreeDimensions],
     source: IntArray[OneDimension],
-    cross_slots: IntArray[OneDimension],
-    out_keep: npt.NDArray[np.bool_],
-) -> None:
-    """
-    Marks the blocks of the merged pattern that are not all zero: the cell blocks that hold
-    something, and every block a cross entry reaches.
-
-    :param base_values: Shape `(n_base_blocks, size, size)` the cell blocks.
-    :param source: The cell block of each merged block, `map_cell_blocks`.
-    :param cross_slots: The merged block of each cross entry, `find_cross_slots`.
-    :param out_keep: Shape `(n_blocks,)`, written.
-    """
-    size = base_values.shape[1]
-    for block in numba.prange(source.shape[0]):
-        found = False
-        cursor = source[block]
-        if cursor >= 0:
-            for i in range(size):
-                for j in range(size):
-                    if base_values[cursor, i, j] != 0.0:
-                        found = True
-        out_keep[block] = found
-    for entry in range(cross_slots.shape[0]):
-        out_keep[cross_slots[entry]] = True
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def compact_pattern(
-    keep: npt.NDArray[np.bool_],
-    indptr: IntArray[OneDimension],
-    indices: IntArray[OneDimension],
-) -> tuple[IntArray[OneDimension], IntArray[OneDimension], IntArray[OneDimension]]:
-    """
-    Lays out the blocks that are kept: their pattern and where each lands.
-
-    :param keep: Shape `(n_blocks,)`, the blocks to keep.
-    :param indptr: The merged pattern's `indptr`.
-    :param indices: The merged pattern's `indices`.
-    :returns: The `indptr` and `indices` of the blocks that remain, and the place of each merged
-        block among them (meaningless for a block that is dropped).
-    """
-    n_rows = indptr.shape[0] - 1
-    out_indptr = np.zeros(n_rows + 1, dtype=np.int32)
-    position = np.zeros(indices.shape[0], dtype=np.int64)
-    place = 0
-    for row in range(n_rows):
-        for block in range(indptr[row], indptr[row + 1]):
-            if keep[block]:
-                position[block] = place
-                place += 1
-        out_indptr[row + 1] = place
-    out_indices = np.empty(place, dtype=np.int32)
-    for block in range(indices.shape[0]):
-        if keep[block]:
-            out_indices[position[block]] = indices[block]
-    return out_indptr, out_indices, position
-
-
-@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
-def fill_kept_blocks(
-    base_values: FloatArray[ThreeDimensions],
-    source: IntArray[OneDimension],
-    keep: npt.NDArray[np.bool_],
-    position: IntArray[OneDimension],
     cross_slots: IntArray[OneDimension],
     cross_rows: IntArray[OneDimension],
     cross_columns: IntArray[OneDimension],
@@ -427,51 +368,43 @@ def fill_kept_blocks(
     out_values: FloatArray[ThreeDimensions],
 ) -> None:
     """
-    Writes the values of the blocks that are kept: the cell blocks, zero where the cell pattern
-    has none, and the cross entries added on top in their order.
+    Writes the values of every block of the merged pattern: the cell blocks, zero where the cell
+    pattern has none, and the cross entries added on top in their order.
 
     :param base_values: Shape `(n_base_blocks, size, size)` the cell blocks.
     :param source: The cell block of each merged block, `map_cell_blocks`.
-    :param keep: The merged blocks that are kept.
-    :param position: The place of each kept merged block, `compact_pattern`.
     :param cross_slots: The merged block of each cross entry, `find_cross_slots`.
     :param cross_rows: Row of the whole matrix of each cross entry.
     :param cross_columns: Column of the whole matrix of each cross entry.
     :param cross_values: Value of each cross entry.
-    :param out_values: Shape `(n_kept, size, size)`, written.
+    :param out_values: Shape `(n_blocks, size, size)`, written.
     """
     size = base_values.shape[1]
     for block in numba.prange(source.shape[0]):
-        if keep[block]:
-            place = position[block]
-            cursor = source[block]
-            for i in range(size):
-                for j in range(size):
-                    if cursor >= 0:
-                        out_values[place, i, j] = base_values[cursor, i, j]
-                    else:
-                        out_values[place, i, j] = 0.0
+        cursor = source[block]
+        for i in range(size):
+            for j in range(size):
+                if cursor >= 0:
+                    out_values[block, i, j] = base_values[cursor, i, j]
+                else:
+                    out_values[block, i, j] = 0.0
     for entry in range(cross_slots.shape[0]):
-        out_values[
-            position[cross_slots[entry]], cross_rows[entry] % size, cross_columns[entry] % size
-        ] += cross_values[entry]
+        out_values[cross_slots[entry], cross_rows[entry] % size, cross_columns[entry] % size] += (
+            cross_values[entry]
+        )
 
 
 class MergedBuffers:
     """
-    What a merged pattern keeps between solves, so a solve allocates nothing: the cell block
-    each merged block is, and the layout of the blocks that were kept last time with the array of
-    their values. The layout is reused for as long as the same blocks are kept.
+    What a merged pattern keeps between solves, so a solve allocates nothing: the cell block each
+    merged block is, and the array of the blocks' values. Every block of the pattern is kept, those
+    that hold nothing as zeros, so the pattern the solve sees does not change from one solve to the
+    next.
     """
 
     def __init__(self, *, pattern: MergedPattern, source: IntArray[OneDimension]) -> None:
         self.pattern = pattern
         self.source = source
-        self.keep = np.zeros(pattern.indices.shape[0], dtype=np.bool_)
-        self.kept: npt.NDArray[np.bool_] | None = None
-        self.indptr: IntArray[OneDimension] | None = None
-        self.indices: IntArray[OneDimension] | None = None
-        self.position: IntArray[OneDimension] | None = None
         self.values: FloatArray[ThreeDimensions] | None = None
 
 
@@ -496,6 +429,7 @@ def get_merged_buffers(
     buffers = cache.get(key)
     if buffers is not None and buffers.pattern is pattern:
         return buffers
+
     base_pattern = workspace.topology.pattern
     source = np.empty(pattern.indices.shape[0], dtype=np.int64)
     map_cell_blocks(
@@ -521,8 +455,8 @@ def fill_merged_blocks(
 ) -> tuple[IntArray[OneDimension], IntArray[OneDimension], FloatArray[ThreeDimensions]]:
     """
     Builds the blocks of the matrix on the merged pattern: the cell blocks and the cross entries
-    added on top, keeping only the blocks that are not all zero (a block a cross entry reaches is
-    kept). The arrays returned belong to the buffers and are written again by the next call.
+    added on top. Every block of the pattern is kept. The arrays returned belong to the buffers
+    and are written again by the next call.
 
     :param buffers: The buffers of the merged pattern.
     :param base_values: Shape `(n_base_blocks, size, size)` the cell blocks.
@@ -530,44 +464,27 @@ def fill_merged_blocks(
     :param cross_rows: Row of the whole matrix of each cross entry.
     :param cross_columns: Column of the whole matrix of each cross entry.
     :param cross_values: Value of each cross entry.
-    :returns: The `indptr`, `indices` and values of the blocks that remain.
+    :returns: The `indptr`, `indices` and values of the blocks.
     """
-    mark_kept_blocks(
-        base_values=base_values,
-        source=buffers.source,
-        cross_slots=cross_slots,
-        out_keep=buffers.keep,
-    )
+    pattern = buffers.pattern
     if (
-        buffers.kept is None
-        or buffers.values is None
+        buffers.values is None
         or buffers.values.shape[1:] != base_values.shape[1:]
         or buffers.values.dtype != base_values.dtype
-        or not np.array_equal(buffers.kept, buffers.keep)
     ):
-        pattern = buffers.pattern
-        indptr, indices, position = compact_pattern(
-            keep=buffers.keep, indptr=pattern.indptr, indices=pattern.indices
-        )
-        buffers.kept = buffers.keep.copy()
-        buffers.indptr, buffers.indices, buffers.position = indptr, indices, position
         buffers.values = np.empty(
-            (indices.shape[0], *base_values.shape[1:]), dtype=base_values.dtype
+            (pattern.indices.shape[0], *base_values.shape[1:]), dtype=base_values.dtype
         )
-    assert buffers.indptr is not None and buffers.indices is not None
-    assert buffers.position is not None
-    fill_kept_blocks(
+    fill_pattern_blocks(
         base_values=base_values,
         source=buffers.source,
-        keep=buffers.keep,
-        position=buffers.position,
         cross_slots=cross_slots,
         cross_rows=cross_rows,
         cross_columns=cross_columns,
         cross_values=cross_values,
         out_values=buffers.values,
     )
-    return buffers.indptr, buffers.indices, buffers.values
+    return pattern.indptr, pattern.indices, buffers.values
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
@@ -657,6 +574,7 @@ def build_merged_blocks(
     for attempt in range(2):
         if pattern is None:
             return None
+
         missing = find_cross_slots(
             indptr=pattern.indptr,
             indices=pattern.indices,
@@ -669,6 +587,7 @@ def build_merged_blocks(
             break
         if attempt == 1:
             return None
+
         # An entry with no block: the pattern grows to hold every entry of this solve
         pattern = build_merged_pattern(
             workspace=workspace,

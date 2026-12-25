@@ -1,170 +1,208 @@
-"""Row and column scaling of a linear system."""
+"""
+Row and column scaling of the blocks of a linear system, on a copy kept in the workspace.
+
+`A x = b` is solved as `(R A C) y = R b` with `x = C y`. The methods are applied in the order given
+and each sees the matrix as the one before it left it: `"row"` divides each row by the sum of its
+absolute values, `"column"` each column by its largest absolute value and `"diagonal"` each column
+by the absolute value of its diagonal entry. A row, column or diagonal entry below `epsilon` is left
+unscaled. Nothing here runs, and nothing is allocated, when no method is given.
+"""
 
 import typing
 
-import numba  # type: ignore[import-untyped]
+import numba
 import numpy as np
 import numpy.typing as npt
-from scipy.sparse import csr_array, csr_matrix  # type: ignore[import-untyped]
 
 from bores.constants import c
 from bores.errors import ValidationError
+from bores.types import Number
+
+__all__ = [
+    "METHOD_CODES",
+    "ScaledSystem",
+    "apply_scaling",
+    "get_method_codes",
+    "scale_blocks",
+    "unscale_solution",
+]
+
+ROW_METHOD = 0
+"""The code of row scaling."""
+
+COLUMN_METHOD = 1
+"""The code of column scaling."""
+
+DIAGONAL_METHOD = 2
+"""The code of diagonal scaling."""
+
+METHOD_CODES: typing.Mapping[str, int] = {
+    "row": ROW_METHOD,
+    "column": COLUMN_METHOD,
+    "diagonal": DIAGONAL_METHOD,
+}
+"""The code of each scaling method."""
 
 
-@numba.njit(cache=True, error_model="numpy")
-def _scale_rows(
-    indptr: npt.NDArray,
-    data: npt.NDArray,
-    epsilon: float,
-    inverse_row_scale: npt.NDArray,
-) -> None:
-    """Divides each row of a CSR matrix by its sum of absolute values, in place."""
-    for row in range(indptr.shape[0] - 1):
-        total = 0.0
-        for position in range(indptr[row], indptr[row + 1]):
-            total += abs(data[position])
-        scale = 1.0 / total if total >= epsilon else 1.0
-        inverse_row_scale[row] = scale
-        for position in range(indptr[row], indptr[row + 1]):
-            data[position] *= scale
+class ScaledSystem(typing.NamedTuple):
+    """The scale factors of a scaled system."""
+
+    row_scale: npt.NDArray[np.float64]
+    """Shape `(n_unknowns,)`. `R`: what each equation was multiplied by."""
+
+    column_scale: npt.NDArray[np.float64]
+    """Shape `(n_unknowns,)`. `C`: what each unknown of the scaled system is multiplied by to give
+    the unknown of the system as assembled."""
 
 
-@numba.njit(cache=True, error_model="numpy")
-def _largest_column_entries(
-    indices: npt.NDArray,
-    data: npt.NDArray,
-    largest: npt.NDArray,
-) -> None:
-    """Records the largest absolute entry of each column of a CSR matrix in `largest`."""
-    for position in range(data.shape[0]):
-        magnitude = abs(data[position])
-        if magnitude > largest[indices[position]]:
-            largest[indices[position]] = magnitude
-
-
-@numba.njit(cache=True, error_model="numpy")
-def _scale_columns(
-    indices: npt.NDArray,
-    data: npt.NDArray,
-    inverse_column_scale: npt.NDArray,
-) -> None:
-    """Multiplies each entry of a CSR matrix by the scale of its column, in place."""
-    for position in range(data.shape[0]):
-        data[position] *= inverse_column_scale[indices[position]]
-
-
-SystemScalingMethod = typing.Literal["row", "column", "diagonal"]
-
-
-def scale_system(
-    jacobian_csr: csr_array | csr_matrix,
-    residual_vector: npt.NDArray[np.floating],
-    methods: SystemScalingMethod | typing.Iterable[SystemScalingMethod] | None = None,
-    epsilon: float | None = None,
-) -> tuple[
-    csr_array | csr_matrix,
-    npt.NDArray[np.floating],
-    npt.NDArray[np.floating] | None,
-]:
+def get_method_codes(methods: str | typing.Sequence[str]) -> npt.NDArray[np.int64]:
     """
-    Scales a linear system to improve numerical conditioning.
+    Turns the scaling setting into method codes.
 
-    This function applies row scaling and/or column scaling to the
-    Jacobian matrix and residual vector. It is designed for use in Newton-based
-    solvers for nonlinear systems (e.g., multiphase flow transport equations).
-    The inputs are not modified.
-
-    Scaling improves solver stability by normalizing equation magnitudes
-    (row scaling) and/or variable sensitivities (column scaling).
-
-    Supported scaling methods:
-    - "row": Row scaling by the sum of absolute values in each row (row 1-norm)
-    - "column": Column scaling by the largest absolute value in each column
-    - "diagonal": Column scaling by the Jacobian diagonal entries, which gives the
-      scaled matrix a unit diagonal. This is only sound when every diagonal entry is a
-      good measure of the size of its column. A small diagonal entry makes its whole
-      column large, which can worsen conditioning by many orders of magnitude and make
-      preconditioned solvers fail, so "column" is the safer choice.
-
-    If no methods are provided, ("row", "column") is used.
-
-    Notes:
-    - Row scaling modifies both J and R
-    - Column scaling modifies only J
-    - Column scaling requires post-solve unscaling of the solution vector
-    - Methods are applied in the order given, and each method sees the matrix as left
-      by the previous one.
-
-    :param jacobian_csr: Sparse Jacobian matrix in CSR format of shape (n, n)
-    :param residual_vector: Residual vector of shape (n,)
-    :param methods: Scaling methods to apply. Can be:
-        - None (auto-select)
-        - "row"
-        - "column"
-        - "diagonal"
-        - Iterable like ("row", "column")
-        Order matters (applied sequentially)
-
-    :param epsilon: Rows, columns and diagonal entries with a magnitude below this are
-        left unscaled to avoid dividing by near-zero values. Defaults to the `LINEAR_SYSTEM_SCALING_EPSILON` constant.
-    :return: Tuple of:
-        - scaled jacobian (CSR matrix)
-        - scaled residual (ndarray)
-        - column scaling vector (ndarray or None)
-
-        The `column_scaling_vector` must be used to unscale the solution:
-            dx = dx_scaled * column_scaling_vector
-    :raises ValidationError: If a scaling method is unknown.
+    :param methods: A method or methods, in the order to apply them.
+    :returns: The codes.
+    :raises ValidationError: If a method is unknown.
     """
-    if epsilon is None:
-        epsilon = c.LINEAR_SYSTEM_SCALING_EPSILON
-
-    J = jacobian_csr.tocsr(copy=True)
-    if not np.issubdtype(J.dtype, np.floating):
-        J = J.astype(np.float64)
-
-    R = residual_vector
-    n = J.shape[0]
-
-    if methods is None:
-        selected: tuple[str, ...] = ("row", "column")
-    elif isinstance(methods, str):
-        selected = (methods,)
-    else:
-        selected = tuple(methods)
-
-    unknown = [method for method in selected if method not in ("row", "column", "diagonal")]
+    names = (methods,) if isinstance(methods, str) else tuple(methods)
+    unknown = [name for name in names if name not in METHOD_CODES]
     if unknown:
         raise ValidationError(
-            f"Unknown scaling method(s): {unknown}. Use 'row', 'column' and/or 'diagonal'."
+            f"Unknown scaling method(s) {unknown}: the methods are {list(METHOD_CODES)}."
         )
+    return np.array([METHOD_CODES[name] for name in names], dtype=np.int64)
 
-    column_scaling_vector = None
-    for method in selected:
-        if method == "row":
-            inverse_row_scale = np.empty(n, dtype=J.dtype)
-            _scale_rows(
-                indptr=J.indptr,
-                data=J.data,
-                epsilon=epsilon,  # type: ignore[arg-type]
-                inverse_row_scale=inverse_row_scale,
-            )
-            R = R * inverse_row_scale
-            continue
 
-        if method == "column":
-            column_size = np.zeros(J.shape[1], dtype=J.dtype)  # type: ignore
-            _largest_column_entries(indices=J.indices, data=J.data, largest=column_size)
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def scale_blocks(
+    block: tuple,
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    values: npt.NDArray,
+    diagonal_slots: npt.NDArray,
+    rhs: npt.NDArray,
+    methods: npt.NDArray,
+    epsilon: Number,
+    row_scale: npt.NDArray,
+    column_scale: npt.NDArray,
+    column_work: npt.NDArray,
+) -> None:
+    """
+    Scales a block matrix and its right-hand side in place by the methods, in order.
+
+    :param block: The block size tag.
+    :param indptr: Row pointers of the blocks.
+    :param indices: Block columns.
+    :param values: Shape `(n_blocks, b, b)`, the blocks, scaled in place.
+    :param diagonal_slots: The position of each row's diagonal block.
+    :param rhs: The right-hand side, scaled in place.
+    :param methods: The method codes in the order to apply them.
+    :param epsilon: What a row, column or diagonal entry must reach to be scaled.
+    :param row_scale: Shape `(n_unknowns,)`, written: the product of the row factors.
+    :param column_scale: Shape `(n_unknowns,)`, written: the product of the column factors.
+    :param column_work: Shape `(n_unknowns,)`, work space.
+    """
+    size = len(block)
+    n_rows = indptr.shape[0] - 1
+    for k in range(row_scale.shape[0]):
+        row_scale[k] = 1.0
+        column_scale[k] = 1.0
+
+    for method in methods:
+        if method == ROW_METHOD:
+            for row in range(n_rows):
+                for a in range(size):
+                    total = 0.0
+                    for entry in range(indptr[row], indptr[row + 1]):
+                        for j in range(size):
+                            total += abs(values[entry, a, j])
+
+                    factor = 1.0 / total if total >= epsilon else 1.0
+                    for entry in range(indptr[row], indptr[row + 1]):
+                        for j in range(size):
+                            values[entry, a, j] *= factor
+
+                    rhs[row * size + a] *= factor
+                    row_scale[row * size + a] *= factor
         else:
-            column_size = np.abs(J.diagonal())
+            if method == COLUMN_METHOD:
+                for k in range(column_work.shape[0]):
+                    column_work[k] = 0.0
+                for row in range(n_rows):
+                    for entry in range(indptr[row], indptr[row + 1]):
+                        base = indices[entry] * size
+                        for a in range(size):
+                            for j in range(size):
+                                magnitude = abs(values[entry, a, j])
+                                if magnitude > column_work[base + j]:
+                                    column_work[base + j] = magnitude
+            else:
+                for row in range(n_rows):
+                    for a in range(size):
+                        column_work[row * size + a] = abs(values[diagonal_slots[row], a, a])
 
-        column_size[column_size < epsilon] = 1.0
-        inverse_column_scale = (1.0 / column_size).astype(J.dtype, copy=False)
-        _scale_columns(indices=J.indices, data=J.data, inverse_column_scale=inverse_column_scale)
-        column_scaling_vector = (
-            inverse_column_scale
-            if column_scaling_vector is None
-            else column_scaling_vector * inverse_column_scale
-        )
+            for k in range(column_work.shape[0]):
+                column_work[k] = 1.0 / column_work[k] if column_work[k] >= epsilon else 1.0
+                column_scale[k] *= column_work[k]
 
-    return J, R, column_scaling_vector  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+            for row in range(n_rows):
+                for entry in range(indptr[row], indptr[row + 1]):
+                    base = indices[entry] * size
+                    for a in range(size):
+                        for j in range(size):
+                            values[entry, a, j] *= column_work[base + j]
+
+
+def apply_scaling(
+    *,
+    block: tuple,
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    values: npt.NDArray,
+    diagonal_slots: npt.NDArray,
+    rhs: npt.NDArray,
+    methods: npt.NDArray,
+    row_scale: npt.NDArray,
+    column_scale: npt.NDArray,
+    column_work: npt.NDArray,
+    epsilon: Number = c.LINEAR_SYSTEM_SCALING_EPSILON,
+) -> ScaledSystem:
+    """
+    Scales a copy of a system: `scale_blocks` with the default epsilon.
+
+    :param block: The block size tag.
+    :param indptr: Row pointers of the blocks.
+    :param indices: Block columns.
+    :param values: The copy of the blocks, scaled in place.
+    :param diagonal_slots: The position of each row's diagonal block.
+    :param rhs: The copy of the right-hand side, scaled in place.
+    :param methods: The method codes, `get_method_codes`.
+    :param row_scale: Shape `(n_unknowns,)`, written.
+    :param column_scale: Shape `(n_unknowns,)`, written.
+    :param column_work: Shape `(n_unknowns,)`, work space.
+    :param epsilon: What a row, column or diagonal entry must reach to be scaled.
+    :returns: The factors.
+    """
+    scale_blocks(
+        block=block,
+        indptr=indptr,
+        indices=indices,
+        values=values,
+        diagonal_slots=diagonal_slots,
+        rhs=rhs,
+        methods=methods,
+        epsilon=epsilon,
+        row_scale=row_scale,
+        column_scale=column_scale,
+        column_work=column_work,
+    )
+    return ScaledSystem(row_scale=row_scale, column_scale=column_scale)
+
+
+def unscale_solution(*, solution: npt.NDArray, column_scale: npt.NDArray) -> None:
+    """
+    Gives the solution of the scaled system as the solution of the system as assembled.
+
+    :param solution: The solution, multiplied by `C` in place.
+    :param column_scale: The column factors.
+    """
+    np.multiply(solution, column_scale, out=solution)

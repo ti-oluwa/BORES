@@ -5,8 +5,8 @@ wall time and the peak memory. Run it from the repository root with
 
     uv run python scripts/benchmarks/linear_solve.py --preconditioner block_ilu0
 
-`--large` adds the 100,800-cell case, `--cases` picks cases by name, `--smoothed` runs the
-smoothed-aggregation form of the multigrid preconditioners. Each case runs in its own process so
+`--large` adds the 100,800-cell case, `--cases` picks cases by name, `--options` is a JSON object
+of further `NewtonOptions` fields (`'{"linear_options": {"gmres": {"restart": 40}}}'`). Each case runs in its own process so
 that its peak memory is its own, and stops at its time limit.
 """
 
@@ -229,7 +229,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preconditioner", default=None)
     parser.add_argument("--solver", default=None)
-    parser.add_argument("--smoothed", action="store_true")
+    parser.add_argument("--options", default=None)
     parser.add_argument("--large", action="store_true")
     parser.add_argument("--cases", nargs="*", default=None)
     parser.add_argument("--worker", default=None, help=argparse.SUPPRESS)
@@ -240,10 +240,8 @@ def main() -> None:
         options["linear_preconditioner"] = arguments.preconditioner
     if arguments.solver is not None:
         options["linear_solver"] = arguments.solver
-    if arguments.smoothed:
-        from bores.simulation.runspec.options.newton import AMGOptions
-
-        options["amg_options"] = AMGOptions(smoothed=True)
+    if arguments.options is not None:
+        options.update(json.loads(arguments.options))
 
     if arguments.worker is not None:
         print(
@@ -265,8 +263,8 @@ def main() -> None:
             command += ["--preconditioner", arguments.preconditioner]
         if arguments.solver is not None:
             command += ["--solver", arguments.solver]
-        if arguments.smoothed:
-            command.append("--smoothed")
+        if arguments.options is not None:
+            command += ["--options", arguments.options]
         done = subprocess.run(command, capture_output=True, text=True, cwd=ROOT, check=False)
         line = next((x for x in done.stdout.splitlines() if x.startswith("RESULT ")), None)
         if line is None:

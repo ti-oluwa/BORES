@@ -8,7 +8,7 @@ from bores.solvers.linear import status
 from bores.solvers.linear.border import build_empty_border
 from bores.solvers.linear.preconditioners.data import KINDS
 from bores.solvers.linear.preconditioners.dispatch import setup_preconditioner
-from bores.solvers.linear.solvers.krylov import solve_with_krylov
+from bores.solvers.linear.solvers.krylov import DEFAULT_PARAMETERS, krylov_solve
 from tests.solvers.linear.factories import make_grid_matrix, make_operator, make_right_hand_side
 
 NAMES = pytest.mark.parametrize("name", sorted(KINDS))
@@ -25,7 +25,7 @@ class TestCpr:
         counts = {}
         for name in ("block_ilu0", "cpr"):
             workspace, data_matrix, result, _ = make_operator(matrix=matrix, name=name)
-            solved = solve_with_krylov(
+            solved = krylov_solve(
                 workspace=workspace,
                 matrix=data_matrix,
                 data=result.data,
@@ -34,6 +34,7 @@ class TestCpr:
                 solver="bicgstab",
                 tolerance=1e-8,
                 maximum_iterations=300,
+                parameters=DEFAULT_PARAMETERS["bicgstab"],
             )
             assert solved.code == status.CONVERGED
             counts[name] = solved.iterations
@@ -65,7 +66,7 @@ class TestCpr:
             matrix=matrix, name=name, smoother=smoother
         )
 
-        solved = solve_with_krylov(
+        solved = krylov_solve(
             workspace=workspace,
             matrix=data_matrix,
             data=result.data,
@@ -74,6 +75,7 @@ class TestCpr:
             solver="gmres",
             tolerance=1e-8,
             maximum_iterations=400,
+            parameters=DEFAULT_PARAMETERS["gmres"],
         )
 
         assert solved.code == status.CONVERGED
@@ -89,7 +91,7 @@ class TestCpr:
 
         result = setup_preconditioner(workspace=workspace, matrix=data_matrix, name="cpr")
 
-        assert result.notices & status.NOTICE_PRESSURE_WEIGHT_REPLACED
+        assert result.notices & status.PRESSURE_WEIGHT_NOTICE
         np.testing.assert_array_equal(result.data.weights[10], np.ones(3))
 
     def test_the_solve_is_the_same_bits_on_any_number_of_threads(self) -> None:
@@ -103,7 +105,7 @@ class TestCpr:
                 workspace, data_matrix, result, _ = make_operator(
                     matrix=matrix, name="cpr", smoother="jacobi"
                 )
-                solved = solve_with_krylov(
+                solved = krylov_solve(
                     workspace=workspace,
                     matrix=data_matrix,
                     data=result.data,
@@ -112,6 +114,7 @@ class TestCpr:
                     solver="bicgstab",
                     tolerance=1e-8,
                     maximum_iterations=100,
+                    parameters=DEFAULT_PARAMETERS["bicgstab"],
                 )
                 solutions.append(solved.solution.copy())
         finally:

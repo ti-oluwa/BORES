@@ -3,7 +3,6 @@
 import numpy as np
 import pytest
 
-from bores.solvers.linear import dense
 from bores.solvers.linear.preconditioners import ilu
 from bores.solvers.linear.workspace import LinearWorkspace
 from tests.solvers.linear.factories import (
@@ -14,7 +13,7 @@ from tests.solvers.linear.factories import (
     reference_block_ilu0,
 )
 
-SIZES = pytest.mark.parametrize("size", dense.BLOCK_SIZES)
+SIZES = pytest.mark.parametrize("size", (1, 2, 3, 4, 5))
 
 
 def factor_and_apply(

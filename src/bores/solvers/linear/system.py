@@ -1,12 +1,16 @@
 """
 The linear system of a Newton iteration, `J dx = -R`, and its solve.
 
-`J` is the block Jacobian in `LinearSystem.block_values` on the pattern of `Topology.pattern`. This
-module builds it as a scipy sparse matrix, with the entries the block pattern has no place for
-(how a well's cells depend on each other through its bottom-hole pressure and its rates), and
-solves it with a solver of `bores.solvers.linear.legacy_solvers`. `"direct"` is a sparse
-LU: exact, and what every iterative solver is compared with. It fills in badly on large
-three-dimensional models. An aquifer's coupling between its cells is still left out.
+`J` is the block Jacobian in `LinearSystem.block_values` on the pattern of `Topology.pattern`, with
+the entries the block pattern has no place for (how a well's cells depend on each other through its
+bottom-hole pressure and its rates, `merge`). It is solved by the compiled Krylov solvers on its
+blocks, each with each preconditioner, in the order `NewtonOptions` gives; a solve that every
+attempt fails is solved directly if the system is small enough (`DirectOptions.maximum_rows`), and
+fails the Newton iteration if not.
+
+An aquifer's coupling between its cells is a low-rank term `U Λ V^T`, held apart from the blocks
+and applied in the product, with a correction in the preconditioner (`border`). A solve that is
+scaled scales that term with the blocks.
 """
 
 import time as clock
@@ -15,31 +19,41 @@ import typing
 import attrs
 import numpy as np
 import scipy.sparse as sparse
-from scipy.sparse.linalg import LinearOperator
 
-from bores.errors import PreconditionerError, SimulationError, SolverError
+from bores.errors import SimulationError, SolverError
 from bores.profile import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
+from bores.simulation.runspec.options.linear import KernelParameters, make_kernel_parameters
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
-from bores.solvers.linear.krylov import (
-    KRYLOV_METHODS,
-    BlockFactorization,
-    KrylovSolution,
-    LowRankUpdate,
+from bores.solvers.linear import status
+from bores.solvers.linear.border import (
+    LowRankTerm,
+    build_border,
+    build_empty_border,
 )
-from bores.solvers.linear.krylov import (
-    solve_system as krylov_solver,
-)
-from bores.solvers.linear.legacy_preconditioners import build_preconditioner
-from bores.solvers.linear.legacy_solvers import solve_system
+from bores.solvers.linear.checks import check_solve_arguments
 from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_matrix
-from bores.solvers.linear.scaling import scale_system
+from bores.solvers.linear.preconditioners.data import (
+    SetupResult,
+)
+from bores.solvers.linear.preconditioners.dispatch import (
+    apply_preconditioner_to,
+    setup_preconditioner,
+)
+from bores.solvers.linear.scaling import (
+    apply_scaling,
+    get_method_codes,
+    unscale_solution,
+)
+from bores.solvers.linear.solvers.direct import sparse_solve
+from bores.solvers.linear.solvers.krylov import krylov_solve
+from bores.solvers.linear.workspace import LinearWorkspace, build_linear_workspace
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
-    "DIRECT_FALLBACK_ROW_LIMIT",
+    "PRESSURE_INDEX",
     "LinearSolveMemory",
     "LinearSolveResult",
     "build_aquifer_border",
@@ -48,19 +62,33 @@ __all__ = [
     "build_coupling_matrix",
     "build_jacobian_matrix",
     "build_system_matrices",
+    "compute_forcing_term",
     "solve_linear_system",
 ]
+
+PRESSURE_INDEX = 0
+"""The position of the pressure among a cell's unknowns, in the order the assembly writes them."""
+
+ACCEPTANCE_FACTOR = 1.0
+"""How many times the tolerance the true residual of a converged attempt may be. One: a solver
+reports convergence only when its true residual met the tolerance."""
+
+DIRECT = "direct"
+"""The name of the direct solver."""
 
 
 @attrs.define
 class LinearSolveMemory:
-    """What the linear solves of one Newton loop keep, so a later solve can reuse the preconditioner."""
+    """What the linear solves of one Newton loop keep, so a later solve can reuse a preconditioner."""
 
-    factorization: BlockFactorization | None = None
-    """The block ILU(0) of the last compiled solve, `None` before the first."""
+    setups: dict[str, SetupResult] = attrs.field(factory=dict)
+    """The last successful setup of each preconditioner, by name."""
 
     iterations: Integer = 0
-    """Iterations the last compiled solve took."""
+    """Iterations the last solve took."""
+
+    pattern: typing.Any = None
+    """The workspace those setups belong to."""
 
 
 class LinearSolveResult(typing.NamedTuple):
@@ -70,19 +98,11 @@ class LinearSolveResult(typing.NamedTuple):
     """`|J dx + R|` relative to `|R|`, zero for a zero right-hand side."""
 
     iterations: Integer
-    """Krylov iterations, 0 for a direct solve and for a solver that does not report them."""
+    """Krylov iterations, 0 for a direct solve."""
 
     finished: Integer = 0
     """The `time.perf_counter_ns()` reading taken when the solve ended, for the caller to start
     its next phase from."""
-
-
-DIRECT_FALLBACK_ROW_LIMIT = 50_000
-"""
-The most unknowns of a system that an iterative solve that failed may fall back to the sparse LU
-for (`NewtonOptions.fallback_to_direct`). The cost of the factorization grows much faster than the
-unknowns, so above this a failed solve fails the Newton iteration, and the step is cut.
-"""
 
 
 def build_jacobian_matrix(*, workspace: SolverWorkspace) -> sparse.bsr_array:
@@ -267,39 +287,6 @@ def build_bordered_matrix(*, matrix: sparse.csr_array, border: AquiferBorder) ->
     )
 
 
-def make_bordered_preconditioner(
-    *, inner: LinearOperator | None, border: AquiferBorder
-) -> LinearOperator:
-    """
-    Preconditions the bordered system with the preconditioner of the matrix it is built on: the
-    exact block elimination of the border, whose Schur complement is a matrix of one row for
-    each aquifer term, with the inner preconditioner standing in for the inverse of the matrix.
-
-    :param inner: A preconditioner of the matrix without the border, `None` for none.
-    :param border: The aquifers' coupling.
-    :returns: A preconditioner of the bordered matrix.
-    """
-    n, m = border.u.shape  # type: ignore[assignment]
-
-    def apply_inner(vector: typing.Any) -> typing.Any:
-        return vector if inner is None else inner @ vector
-
-    u_columns = border.u.toarray()
-    schur = np.diag(1.0 / border.rate_derivatives) + border.v.T @ np.column_stack([
-        apply_inner(u_columns[:, k]) for k in range(m)
-    ])
-    schur_inverse = np.linalg.inv(schur)
-
-    def matvec(vector: typing.Any) -> typing.Any:
-        vector = np.asarray(vector).ravel()
-        rhs_x, rhs_y = vector[:n], vector[n:]
-        y = schur_inverse @ (rhs_y + border.v.T @ apply_inner(rhs_x))
-        x = apply_inner(rhs_x - border.u @ y)
-        return np.concatenate([x, y])
-
-    return LinearOperator(shape=(n + m, n + m), matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]
-
-
 def compute_forcing_term(
     *, newton_options: NewtonOptions, current: Number, previous: Number | None, last_term: Number
 ) -> Number:
@@ -318,8 +305,8 @@ def compute_forcing_term(
     """
     tightest = float(newton_options.linear_tolerance)
     loosest = max(float(newton_options.maximum_forcing_term), tightest)
-    if not newton_options.eisenstat_walker or previous is None or previous <= 0.0:
-        return loosest if newton_options.eisenstat_walker else tightest
+    if not newton_options.use_eisenstat_walker_forcing or previous is None or previous <= 0.0:
+        return loosest if newton_options.use_eisenstat_walker_forcing else tightest
 
     term = 0.9 * (current / previous) ** 2
     guard = 0.9 * last_term**2
@@ -328,78 +315,154 @@ def compute_forcing_term(
     return min(max(term, tightest), loosest)
 
 
-COMPILED_SOLVERS = frozenset(("bicgstab", *KRYLOV_METHODS))
-"""The solvers that have a compiled form."""
+def get_kernel_parameters(
+    *, workspace: SolverWorkspace, newton_options: NewtonOptions
+) -> KernelParameters:
+    """
+    The parameters of every solver and preconditioner, made at the first solve of a set of options
+    and kept in the solver workspace for as long as the options are the same object.
+
+    :param workspace: The solver workspace.
+    :param newton_options: The Newton settings.
+    :returns: The parameters.
+    """
+    options = newton_options.linear_options
+    cache = workspace.linear_cache if workspace.linear_cache is not None else {}
+    kept = cache.get("parameters")
+    if kept is not None and kept[0] is options:
+        return kept[1]
+    made = make_kernel_parameters(options, pressure_index=PRESSURE_INDEX)
+    cache["parameters"] = (options, made)
+    return made
 
 
-def compiled_solve(
+def get_linear_workspace(
+    *, workspace: SolverWorkspace, blocked: sparse.bsr_array, size: Integer
+) -> LinearWorkspace:
+    """
+    The linear workspace of the matrix pattern, made when the run first solves and kept in the
+    solver workspace until the pattern changes.
+
+    :param workspace: The solver workspace.
+    :param blocked: The matrix as blocks.
+    :param size: The unknowns per cell.
+    :returns: The workspace, which holds the preconditioners' arrays.
+    """
+    cache = workspace.linear_cache if workspace.linear_cache is not None else {}
+    kept: LinearWorkspace | None = cache.get("workspace")
+    sources = cache.get("sources")
+    if (
+        kept is not None
+        and kept.size == size
+        and (
+            (
+                sources is not None
+                and sources[0] is blocked.indptr
+                and sources[1] is blocked.indices
+            )
+            or kept.matches(indptr=blocked.indptr, indices=blocked.indices)
+        )
+    ):
+        cache["sources"] = (blocked.indptr, blocked.indices)
+        return kept
+
+    made = build_linear_workspace(indptr=blocked.indptr, indices=blocked.indices, size=size)
+    cache["workspace"] = made
+    cache["sources"] = (blocked.indptr, blocked.indices)
+    return made
+
+
+def subtract_cell_entries(
+    *, values: typing.Any, linear: LinearWorkspace, border: AquiferBorder
+) -> None:
+    """
+    Takes the cells' own entries of an aquifer's coupling off the diagonal blocks, which the
+    low-rank term holds.
+
+    :param values: The copy of the blocks, changed in place.
+    :param linear: The linear workspace of the pattern.
+    :param border: The aquifers' coupling.
+    """
+    coupling = border.diagonal.tocoo()
+    size = linear.size
+    rows = coupling.row
+    np.subtract.at(
+        values,
+        (linear.diagonal_slots[rows // size], rows % size, coupling.col % size),
+        coupling.data,
+    )
+
+
+def scale_low_rank_term(
+    *, border: AquiferBorder, row_scale: typing.Any, column_scale: typing.Any
+) -> LowRankTerm:
+    """
+    Scales the aquifers' term with the system: `R U Λ (C V)^T`.
+
+    :param border: The aquifers' coupling.
+    :param row_scale: The factor of each equation.
+    :param column_scale: The factor of each unknown.
+    :returns: The scaled term.
+    """
+    return LowRankTerm(
+        u=sparse.csr_array(sparse.diags_array(row_scale) @ border.u),
+        v=sparse.csr_array(sparse.diags_array(column_scale) @ border.v),
+        rate_derivatives=border.rate_derivatives,
+    )
+
+
+def solve_directly(
     *,
     blocked: sparse.bsr_array,
+    get_matrix: typing.Callable[[], sparse.csr_array],
+    border: AquiferBorder | None,
     rhs: typing.Any,
-    name: str,
-    tolerance: Number,
-    newton_options: NewtonOptions,
-    memory: LinearSolveMemory | None,
-    border: AquiferBorder | None = None,
-) -> KrylovSolution | None:
+) -> typing.Any:
     """
-    Solves with a compiled Krylov solver, on the preconditioner of the last solve when
-    `newton_options.reuse_factorization` allows it, and on a fresh one when that fails.
+    Solves the system as assembled by sparse LU.
 
-    With an aquifer `border` the system is `K x = rhs` with `K = blocked + U Λ V^T`: the
-    unknowns of the border are eliminated, so the solve is of `n` unknowns, the block ILU(0) is of
-    `blocked` and the preconditioner has the Woodbury correction of the border, which is rebuilt
-    for every solve and every factorization, a reused one included. A border larger than
-    `newton_options.compiled_border_size_limit` (`n * m` entries of the dense `Y = M^-1 U`) is
-    left to the caller.
-
-    :param blocked: The matrix as blocks of three. With a border it is without the cells' own
-        entries of the coupling (`border.diagonal`), which `U Λ V^T` holds.
-    :param rhs: The right-hand side.
-    :param name: The solver, `"bicgstab"`, `"gmres"`, `"lgmres"` or `"gcrotmk"`.
-    :param tolerance: The relative residual to reach.
-    :param newton_options: The Newton settings.
-    :param memory: What the earlier solves of this Newton loop left, updated with this solve.
+    :param blocked: The matrix as blocks, without an aquifer's coupling when there is a border.
+    :param get_matrix: Makes the matrix as CSR.
     :param border: The aquifers' coupling, `None` for none.
-    :returns: The solution, or `None` if it did not reach ten times the tolerance or the border is
-        too large, which the caller solves another way.
+    :param rhs: The right-hand side.
+    :returns: The solution.
+    :raises SolverError: If the matrix is singular.
     """
-    update = None
+    if border is None:
+        return sparse_solve(matrix=blocked, rhs=rhs)
+
+    bordered = build_bordered_matrix(matrix=get_matrix(), border=border)
+    solution = sparse_solve(
+        matrix=bordered,
+        rhs=np.concatenate([rhs, np.zeros(border.u.shape[1])]),  # type: ignore[index]
+    )
+    return solution[: rhs.shape[0]]
+
+
+def compute_assembled_residual(
+    *,
+    get_matrix: typing.Callable[[], sparse.csr_array],
+    border: AquiferBorder | None,
+    solution: typing.Any,
+    rhs: typing.Any,
+) -> Number:
+    """
+    The relative residual of a solution on the system as assembled.
+
+    :param get_matrix: Makes the matrix as CSR.
+    :param border: The aquifers' coupling, `None` for none.
+    :param solution: The solution.
+    :param rhs: The right-hand side.
+    :returns: `|A x - b| / |b|`, zero for a zero right-hand side.
+    """
     if border is not None:
-        if (
-            blocked.shape[0] * border.rate_derivatives.shape[0]
-            > newton_options.compiled_border_size_limit
-        ):
-            return None
-        update = LowRankUpdate(u=border.u, v=border.v, rate_derivatives=border.rate_derivatives)
-
-    kept = None
-    if (
-        memory is not None
-        and newton_options.reuse_factorization
-        and memory.factorization is not None
-        and memory.iterations <= newton_options.factorization_refresh_iterations
-        and memory.factorization.factors.shape[0] == blocked.indices.shape[0]
-    ):
-        kept = memory.factorization
-
-    limit = 10.0 * tolerance
-    for factorization in (kept, None) if kept is not None else (None,):
-        result = krylov_solver(
-            blocked=blocked,
-            rhs=rhs,
-            solver=name,
-            tolerance=tolerance,
-            maximum_iterations=newton_options.maximum_linear_iterations,
-            factorization=factorization,
-            update=update,
+        applied = (get_matrix() - border.diagonal) @ solution + border.u @ (
+            border.rate_derivatives * (border.v.T @ solution)
         )
-        if result is not None and result.residual_norm <= limit:
-            if memory is not None:
-                memory.factorization = result.factorization
-                memory.iterations = result.iterations
-            return result
-    return None
+    else:
+        applied = get_matrix() @ solution
+    norm = float(np.linalg.norm(rhs))
+    return float(np.linalg.norm(applied - rhs)) / norm if norm > 0.0 else 0.0
 
 
 def solve_linear_system(
@@ -411,195 +474,239 @@ def solve_linear_system(
     profile: list[Integer] | None = None,
 ) -> LinearSolveResult:
     """
-    Solves `J dx = -R` with the solver the options name, into `system.update`.
+    Solves `J dx = -R` into `system.update`.
 
-    The solver is any of the registry (`"direct"` is a sparse LU), run on the Jacobian with the
-    wells' cross entries and, if iterative, preconditioned by `newton_options.linear_preconditioner`
-    (CPR is built for the block size of the system). `"auto"` is BiCGSTAB then GMRES above
-    `direct_solve_row_limit` unknowns, at `tolerance`. Up to that limit it is the compiled BiCGSTAB
-    at `newton_options.linear_tolerance`, whatever `tolerance` is (a small system is not given the
-    forcing term), and the sparse LU when the solve cannot run compiled (`compiled_solver_enabled`
-    is false, or the unknowns per cell are not three) or does not converge. `"direct"` is always the
-    sparse LU.
+    The solvers of `newton_options.linear_solver` are tried in order with each preconditioner of
+    `linear_preconditioner`: every preconditioner is set up once (or kept from the last solve of
+    the Newton loop with `reuse_preconditioner`), and each solver runs on it before the next
+    preconditioner is tried. A solve that every attempt fails is solved directly if the system has
+    at most `DirectOptions.maximum_rows` unknowns, or if `"direct"` ends the chain, and otherwise
+    fails with the attempts listed. `"direct"` alone sets up no preconditioner.
 
-    When `newton_options.compiled_solver_enabled` and the system has 3x3 blocks, the leading
-    solvers that have a compiled form (`COMPILED_SOLVERS`) run compiled, on the blocks. An aquifer
-    coupling is carried as a low-rank term of the compiled solve (`compiled_solve`), up to
-    `compiled_border_size_limit`; the scaled system has none. A scaled system is put back into 3x3
-    blocks (the scales are diagonal, so the block pattern is the same) and its solution is
-    unscaled. A compiled solve that fails, and the solvers after it, run in SciPy, an aquifer
-    coupling as the bordered system `build_bordered_matrix` with its own preconditioner. If all
-    fail and `fallback_to_direct` is set, the iteration is solved directly, if the system has at
-    most `DIRECT_FALLBACK_ROW_LIMIT` unknowns, and fails otherwise.
+    With `linear_scaling` the solve is of a scaled copy of the blocks and right-hand side, and its
+    residual is measured on the system as assembled. An aquifer's coupling is a low-rank term:
+    scaled with the system, applied in the product and corrected for in the preconditioner.
 
     :param workspace: The solver workspace, assembled.
     :param newton_options: The Newton settings, which carry the linear solver settings.
     :param tolerance: The relative residual an iterative solve must reach, `linear_tolerance`
         without it.
-    :param memory: What the earlier solves of this Newton loop left, which
-        `newton_options.reuse_factorization` lets this solve reuse. It is updated.
+    :param memory: What the earlier solves of this Newton loop left, updated.
     :param profile: Where the time of the matrix build (`LINEAR_SETUP`), of the solve
         (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.profile.new_profile`
         makes it. `None` takes no reading.
-    :returns: The relative residual, the number of Krylov iterations of the solve and the clock
-        reading at its end.
+    :returns: The relative residual, the iterations of the attempt that solved and the clock reading
+        at its end.
     :raises SimulationError: If the system cannot be solved.
     """
     started = clock.perf_counter_ns() if profile is not None else 0
 
     system = workspace.system
-    block_size = system.update.shape[1]
-    # The aquifers' coupling is carried as a border of the system, not as dense blocks of its
-    # matrix. A scaled system keeps the dense form, which the scaling has to see.
-    terms = (
-        get_aquifer_low_rank(workspace=workspace)
-        if newton_options.linear_scaling is None
+    size = int(system.update.shape[1])
+    terms = get_aquifer_low_rank(workspace=workspace)
+    blocked, get_matrix = build_blocked_system(workspace=workspace, aquifers=terms is None)
+    border = (
+        build_aquifer_border(terms=terms, size=int(blocked.shape[0]))
+        if terms is not None
         else None
     )
-    blocked, get_matrix = build_blocked_system(workspace=workspace, aquifers=terms is None)
-    size = blocked.shape[0]
-    border = build_aquifer_border(terms=terms, size=size) if terms is not None else None
-    rhs = -system.residual.ravel()
-    scaled = newton_options.linear_scaling is not None
-    preconditioner: typing.Any = newton_options.linear_preconditioner
-    # An unscaled system's block form is already in hand, so the block ILU does not rebuild it
-    blocked_hint = blocked if preconditioner == "block_ilu" and not scaled else None
+    linear = get_linear_workspace(workspace=workspace, blocked=blocked, size=size)
+    n_unknowns = linear.n_unknowns
 
-    solver = newton_options.linear_solver
+    rhs = linear.get_vector("rhs")
+    np.negative(system.residual.reshape(-1), out=rhs)
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
-    # A small system is not given the forcing term: a loose Krylov solve there costs Newton
-    # iterations and rejected steps, and the solve is cheap at `linear_tolerance`.
-    compiled_names: tuple[str, ...] = (solver,) if isinstance(solver, str) else tuple(solver)
-    if isinstance(solver, str) and solver == "auto":
-        if size <= newton_options.direct_solve_row_limit:
-            # BiCGSTAB at `linear_tolerance` when it can run compiled, the sparse LU when it
-            # cannot, or when it does not converge
-            solver = "direct"
-            compiled_names = ("bicgstab",)
-            tolerance = float(newton_options.linear_tolerance)
-        else:
-            solver = compiled_names = ("bicgstab", "gmres")
+    maximum_iterations = int(newton_options.maximum_linear_iterations)
+    solver_names = newton_options.get_solver_chain()
+    preconditioner_names = newton_options.get_preconditioner_chain()
+    parameters = get_kernel_parameters(workspace=workspace, newton_options=newton_options)
+    direct_options = newton_options.linear_options.direct
+    direct_last = solver_names[-1] == DIRECT
+    iterative = tuple(name for name in solver_names if name != DIRECT)
 
-    system_matrix: sparse.csr_array | None = None
-    scaled_matrix: sparse.csr_array | None = None
-    system_rhs, column_scale = rhs, None
-    if newton_options.linear_scaling is not None:
-        scaled_matrix, system_rhs, column_scale = scale_system(
-            get_matrix(),  # type: ignore[arg-type]
-            rhs,
-            methods=newton_options.linear_scaling,
-        )
-        system_matrix = scaled_matrix
+    values = blocked.data
+    prepared_rhs = rhs
+    scaled = newton_options.linear_scaling is not False
+    term = (
+        LowRankTerm(u=border.u, v=border.v, rate_derivatives=border.rate_derivatives)
+        if border is not None
+        else None
+    )
+    column_scale = None
+    if iterative and (scaled or border is not None):
+        values = linear.get_array(name="system_values", shape=blocked.data.shape)  # type: ignore[arg-type]
+        np.copyto(values, blocked.data)
+        if border is not None:
+            subtract_cell_entries(values=values, linear=linear, border=border)
+
+        if scaled:
+            prepared_rhs = linear.get_vector("scaled_rhs")
+            np.copyto(prepared_rhs, rhs)
+            factors = apply_scaling(
+                block=linear.block,
+                indptr=linear.indptr,
+                indices=linear.indices,
+                values=values,
+                diagonal_slots=linear.diagonal_slots,
+                rhs=prepared_rhs,
+                methods=get_method_codes(newton_options.linear_scaling),  # type: ignore[arg-type]
+                row_scale=linear.get_vector("row_scale"),
+                column_scale=linear.get_vector("column_scale"),
+                column_work=linear.get_vector("column_work"),
+            )
+            column_scale = factors.column_scale
+            if border is not None:
+                term = scale_low_rank_term(
+                    border=border,
+                    row_scale=factors.row_scale,
+                    column_scale=factors.column_scale,
+                )
+
+    matrix = linear.get_matrix(values=values)
+    empty_border = build_empty_border()
 
     prepared = 0
     if profile is not None:
         prepared = clock.perf_counter_ns()
         profile[LINEAR_SETUP] += prepared - started
-    solution = None
-    compiled: KrylovSolution | None = None
-    if newton_options.compiled_solver_enabled and block_size == 3:
-        # Scaling keeps the 3x3 block pattern (each scale is diagonal), so the scaled matrix
-        # goes back to blocks, and the solution is unscaled below like any other.
-        compiled_blocked = (
-            blocked
-            if scaled_matrix is None
-            else scaled_matrix.tobsr(blocksize=(block_size, block_size))
-        )
-        if border is not None:
-            # The cells' own entries of the coupling are in the blocks and in `U Λ V^T`
-            compiled_blocked = sparse.bsr_array(
-                compiled_blocked - border.diagonal.tobsr(blocksize=(block_size, block_size))
-            )
-        for name in compiled_names:
-            if name not in COMPILED_SOLVERS:
-                break
-            compiled = compiled_solve(
-                blocked=compiled_blocked,
-                rhs=system_rhs,
-                name=name,
-                tolerance=tolerance,
-                newton_options=newton_options,
-                memory=memory,
-                border=border,
-            )
-            if compiled is not None:
-                solution = compiled.solution
-                break
 
-    if solution is None and border is not None:
-        matrix = get_matrix()
-        system_matrix = build_bordered_matrix(matrix=matrix, border=border)
-        system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])  # type: ignore[arg-type]
-        if solver != "direct":
-            preconditioner = make_bordered_preconditioner(
-                inner=build_preconditioner(
-                    name=preconditioner,
+    attempts: list[status.Attempt] = []
+    solved = None
+    total_iterations = 0
+    if iterative:
+        check_solve_arguments(
+            workspace=linear,
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            values=values,
+            rhs=prepared_rhs,
+            tolerance=tolerance,
+            maximum_iterations=maximum_iterations,
+        )
+
+    for preconditioner_name in preconditioner_names if iterative else ():
+        preconditioner_parameters = parameters.get_preconditioner(preconditioner_name)
+        kept = None
+        if (
+            memory is not None
+            and newton_options.reuse_preconditioner
+            and memory.pattern is linear
+            and preconditioner_name in memory.setups
+            and memory.iterations <= newton_options.preconditioner_refresh_iterations
+        ):
+            kept = memory.setups[preconditioner_name]
+
+        for setup in (kept, None) if kept is not None else (None,):
+            if setup is None:
+                setup = setup_preconditioner(
+                    workspace=linear,
                     matrix=matrix,
-                    block_size=block_size,
-                    blocked=blocked_hint,
-                ),
-                border=border,
+                    name=preconditioner_name,
+                    parameters=preconditioner_parameters,
+                    rebuild_aggregates=memory is None or not memory.setups,
+                )
+                if setup.code != status.CONVERGED:
+                    attempts.append(
+                        status.Attempt(
+                            solver=iterative[0],
+                            preconditioner=preconditioner_name,
+                            code=setup.code,
+                            row=setup.row,
+                        )
+                    )
+                    break
+
+            used = setup
+            border_data = empty_border
+            if term is not None:
+                data = used.data
+                border_data = build_border(
+                    term=term,
+                    size=n_unknowns,
+                    apply_preconditioner=lambda vector, out, data=data: apply_preconditioner_to(
+                        workspace=linear,
+                        matrix=matrix,
+                        data=data,
+                        border=empty_border,
+                        rhs=vector,
+                        out=out,
+                    ),
+                )
+
+            for solver_name in iterative:
+                result = krylov_solve(
+                    workspace=linear,
+                    matrix=matrix,
+                    data=used.data,
+                    border=border_data,
+                    rhs=prepared_rhs,
+                    solver=solver_name,
+                    tolerance=tolerance,
+                    maximum_iterations=maximum_iterations,
+                    parameters=parameters.get_solver(solver_name),
+                )
+                total_iterations += result.iterations
+                if result.code == status.CONVERGED:
+                    solved = result
+                    break
+                attempts.append(
+                    status.Attempt(
+                        solver=solver_name,
+                        preconditioner=preconditioner_name,
+                        code=result.code,
+                        iterations=result.iterations,
+                        residual=result.residual,
+                        target=tolerance,
+                    )
+                )
+
+            if solved is not None:
+                if memory is not None:
+                    memory.setups[preconditioner_name] = used
+                    memory.iterations = solved.iterations
+                    memory.pattern = linear
+                break
+        if solved is not None:
+            break
+
+    iterations = 0
+    if solved is not None:
+        solution = solved.solution
+        if column_scale is not None:
+            unscale_solution(solution=solution, column_scale=column_scale)
+
+        iterations = int(solved.iterations)
+        residual = (
+            compute_assembled_residual(
+                get_matrix=get_matrix, border=border, solution=solution, rhs=rhs
             )
-
-    allow_direct_fallback = bool(newton_options.fallback_to_direct) and (
-        size <= DIRECT_FALLBACK_ROW_LIMIT
-    )
-    try:
-        if solution is None:
-            solution = solve_system(
-                get_matrix() if system_matrix is None else system_matrix,
-                system_rhs,
-                maximum_iterations=int(newton_options.maximum_linear_iterations),
-                rtol=tolerance,
-                atol=tolerance * float(np.linalg.norm(system_rhs)),
-                solver=solver,
-                preconditioner=preconditioner,
-                block_size=block_size,
-                blocked=blocked_hint,
-                fallback_to_direct=allow_direct_fallback,
-            )
-    except (SolverError, PreconditionerError) as exc:
-        raise SimulationError(f"The iterative linear solve failed: {exc}") from exc
-
-    if column_scale is not None:
-        solution = solution * column_scale
-
-    solution = solution[: rhs.shape[0]]
-
-    if not np.all(np.isfinite(solution)):
-        raise SimulationError("The linear solve returned a value that is not finite.")
-
-    system.update[:] = solution.reshape(system.update.shape)
-    norm = np.linalg.norm(rhs)
-    if compiled is not None and not scaled:
-        finished = 0
-        if profile is not None:
-            finished = clock.perf_counter_ns()
-            profile[LINEAR_SOLVE] += finished - prepared
-            profile[LINEAR_ITERATIONS] += compiled.iterations
-        return LinearSolveResult(
-            residual_norm=compiled.residual_norm,
-            iterations=compiled.iterations,
-            finished=finished,
-        )
-
-    if border is not None:
-        # The matrix without the cells' own entries of the coupling, with the coupling
-        applied = (get_matrix() - border.diagonal) @ solution + border.u @ (
-            border.rate_derivatives * (border.v.T @ solution)
+            if scaled
+            else float(solved.residual)
         )
     else:
-        applied = get_matrix() @ solution
+        allowed = direct_last or not iterative or n_unknowns <= direct_options.maximum_rows
+        if not allowed:
+            status.raise_linear_failure(attempts=attempts, size=n_unknowns)
+        try:
+            solution = solve_directly(
+                blocked=blocked, get_matrix=get_matrix, border=border, rhs=rhs
+            )
+        except SolverError as exc:
+            attempts.append(
+                status.Attempt(solver=DIRECT, preconditioner=None, code=status.SINGULAR_MATRIX)
+            )
+            raise SimulationError(
+                f"The linear solve of {n_unknowns} unknowns failed, and so did the direct solve: "
+                f"{exc}"
+            ) from exc
+        residual = compute_assembled_residual(
+            get_matrix=get_matrix, border=border, solution=solution, rhs=rhs
+        )
 
-    residual = np.linalg.norm(applied - rhs)
-    iterations = 0 if compiled is None else compiled.iterations
+    system.update[:] = solution.reshape(system.update.shape)
     finished = 0
     if profile is not None:
         finished = clock.perf_counter_ns()
         profile[LINEAR_SOLVE] += finished - prepared
-        profile[LINEAR_ITERATIONS] += iterations
-    return LinearSolveResult(
-        residual_norm=residual / norm if norm > 0.0 else 0.0,  # type: ignore[arg-type]
-        iterations=iterations,
-        finished=finished,
-    )
+        profile[LINEAR_ITERATIONS] += total_iterations
+    return LinearSolveResult(residual_norm=residual, iterations=iterations, finished=finished)

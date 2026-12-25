@@ -80,6 +80,7 @@ class TestThreadsStartedByTheWorkspace:
                 inverses=workspace.inverses,
                 start=0,
                 stop=4,
+                pivots=np.zeros(3),
             )
             assert first == -1
             assert abs(workspace.inverses[0, 0, 0] - 0.5) < 1e-14

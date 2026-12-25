@@ -16,8 +16,8 @@ from bores.solvers.linear import status
 from bores.solvers.linear.border import Border, correct_preconditioned
 from bores.solvers.linear.dense import get_block_tag
 from bores.solvers.linear.preconditioners.amg import (
-    AMG_SMOOTHERS,
     AmgData,
+    AmgParameters,
     apply_vcycle,
     build_amg_data,
     build_levels,
@@ -29,12 +29,15 @@ from bores.solvers.linear.preconditioners.cpr import (
     write_pressure_matrix,
 )
 from bores.solvers.linear.preconditioners.data import (
-    KIND_AMG,
-    KIND_BLOCK_ILU0,
-    KIND_BLOCK_JACOBI,
-    KIND_CPR,
+    AMG_KIND,
+    BLOCK_ILU0_KIND,
+    BLOCK_JACOBI_KIND,
+    CPR_KIND,
+    DEFAULT_PARAMETERS,
+    ILU0_SECOND_STAGE,
     KINDS,
     PreconditionerData,
+    PreconditionerParameters,
     SetupResult,
 )
 from bores.solvers.linear.preconditioners.ilu import (
@@ -74,10 +77,8 @@ def get_hierarchy(
     strengths: npt.NDArray,
     size: Integer,
     matrix: MatrixData,
-    smoother: Integer,
+    parameters: AmgParameters,
     rebuild: bool,
-    threshold: float,
-    maximum_coarse_rows: Integer,
 ) -> AmgData:
     """
     The multigrid hierarchy a preconditioner of this name keeps in the workspace, made when there is
@@ -88,24 +89,21 @@ def get_hierarchy(
     :param strengths: The coupling of each entry, which decides the aggregates.
     :param size: The block size of the hierarchy's values.
     :param matrix: The matrix.
-    :param smoother: The smoother kind.
+    :param parameters: The tunables. A kept hierarchy made with others is made again.
     :param rebuild: Whether to make the aggregates again.
-    :param threshold: The fraction of the strongest coupling a partner must reach.
-    :param maximum_coarse_rows: The rows at or below which a level is the coarsest.
     :returns: The hierarchy, its values not refreshed.
     """
     kept = workspace.hierarchies.get(name)
-    if kept is not None and not rebuild and kept.smoother == smoother:
+    if kept is not None and not rebuild and kept.parameters == parameters:
         return kept
 
     levels = build_levels(
         indptr=matrix.indptr,
         indices=matrix.indices,
         strengths=strengths,
-        threshold=threshold,
-        maximum_coarse_rows=maximum_coarse_rows,
+        parameters=parameters,
     )
-    made = build_amg_data(levels=levels, size=size, smoother=smoother)
+    made = build_amg_data(levels=levels, size=size, parameters=parameters)
     workspace.hierarchies[name] = made
     return made
 
@@ -116,10 +114,8 @@ def setup_preconditioner(
     matrix: MatrixData,
     name: str,
     domains: npt.NDArray | None = None,
-    smoother: str = "gauss_seidel",
+    parameters: PreconditionerParameters = DEFAULT_PARAMETERS,
     rebuild_aggregates: bool = False,
-    strength_threshold: float = 0.25,
-    maximum_coarse_rows: Integer = 100,
 ) -> SetupResult:
     """
     Sets up a preconditioner for the blocks of a matrix.
@@ -132,17 +128,18 @@ def setup_preconditioner(
     :param matrix: The matrix.
     :param name: The preconditioner, a key of `KINDS`.
     :param domains: Where the ILU(0) domains start, one domain for none.
-    :param smoother: The smoother of the multigrid hierarchy, a key of `AMG_SMOOTHERS`.
+    :param parameters: The tunables of the preconditioner.
     :param rebuild_aggregates: Whether to make the multigrid aggregates again, which are otherwise
         kept for as long as the pattern is.
-    :param strength_threshold: The fraction of a row's strongest coupling a partner must reach to
-        be paired with it.
-    :param maximum_coarse_rows: The rows at or below which a multigrid level is the coarsest.
     :returns: The data to apply, and how the setup ended.
     """
     n_rows = workspace.n_rows
     size = workspace.size
     kind = KINDS[name]
+    pivots = workspace.get_array(name="pivots", shape=(workspace.ranges.shape[0] - 1, size))
+    use_ilu = kind == BLOCK_ILU0_KIND or (
+        kind == CPR_KIND and parameters.second_stage == ILU0_SECOND_STAGE
+    )
     shape = (n_rows, size, size)
     inverses = workspace.get_array(name="diagonal_inverses", shape=shape)  # type: ignore[arg-type]
     empty_blocks = workspace.get_array(name="empty_blocks", shape=(0, size, size))  # type: ignore[arg-type]
@@ -152,6 +149,7 @@ def setup_preconditioner(
 
     if domains is None:
         domains = build_single_domain(n_rows=n_rows)
+
     domain_count = int(domains.shape[0]) - 1
     data = PreconditionerData(
         kind=kind,
@@ -164,9 +162,10 @@ def setup_preconditioner(
         weights=workspace.get_array(name="empty_weights", shape=(0, size)),  # type: ignore[arg-type]
         work=workspace.get_array(name="empty_work", shape=(0,)),
         amg=workspace.empty_amg,
+        parameters=parameters,
     )
 
-    if kind == KIND_BLOCK_JACOBI:
+    if kind == BLOCK_JACOBI_KIND:
         invert_diagonals(
             block=workspace.block,
             values=matrix.values,
@@ -174,10 +173,11 @@ def setup_preconditioner(
             inverses=inverses,
             ranges=matrix.ranges,
             failures=workspace.failures,
+            pivots=pivots,
         )
         row = get_first_failure(workspace.failures)
     else:
-        if kind in (KIND_BLOCK_ILU0, KIND_CPR):
+        if use_ilu:
             failures = workspace.get_array(
                 name="ilu_failures", shape=(domain_count,), dtype=np.int32
             )
@@ -201,7 +201,7 @@ def setup_preconditioner(
             )
             row = get_first_failure(failures)
 
-        if kind in (KIND_CPR, KIND_AMG):
+        if kind in (CPR_KIND, AMG_KIND):
             weights = workspace.get_array(name="pressure_weights", shape=(n_rows, size))  # type: ignore[arg-type]
             compute_weights(
                 block=workspace.block,
@@ -211,10 +211,12 @@ def setup_preconditioner(
                 weights=weights,
                 ranges=matrix.ranges,
                 failures=workspace.failures,
+                unknown=parameters.pressure_index,
+                pivots=pivots,
             )
             weight_row = get_first_failure(workspace.failures)
             if weight_row >= 0:
-                notices |= status.NOTICE_PRESSURE_WEIGHT_REPLACED
+                notices |= status.PRESSURE_WEIGHT_NOTICE
             pressure = workspace.get_array(
                 name="pressure_values", shape=(matrix.values.shape[0], 1, 1)
             )
@@ -225,21 +227,20 @@ def setup_preconditioner(
                 weights=weights,
                 out=pressure,
                 ranges=matrix.ranges,
+                unknown=parameters.pressure_index,
             )
-            hierarchy_size = 1 if kind == KIND_CPR else size
+            hierarchy_size = 1 if kind == CPR_KIND else size
             hierarchy = get_hierarchy(
                 workspace=workspace,
                 name=name,
                 strengths=pressure[:, 0, 0],
                 size=hierarchy_size,
                 matrix=matrix,
-                smoother=AMG_SMOOTHERS[smoother],
+                parameters=parameters.amg,
                 rebuild=rebuild_aggregates,
-                threshold=strength_threshold,
-                maximum_coarse_rows=maximum_coarse_rows,
             )
             entries = int(matrix.values.shape[0])
-            hierarchy.values[:entries] = pressure if kind == KIND_CPR else matrix.values
+            hierarchy.values[:entries] = pressure if kind == CPR_KIND else matrix.values
             hierarchy_failure, coarse_failed = refresh_hierarchy(
                 block=get_block_tag(size=hierarchy_size),
                 data=hierarchy,
@@ -250,16 +251,19 @@ def setup_preconditioner(
                         2 * hierarchy.coarse_inverse.shape[0],
                     ),
                 ),
+                pivots=pivots[0],
             )
             if coarse_failed:
                 code = status.SINGULAR_COARSE_SYSTEM
             elif hierarchy_failure >= 0:
                 code = (
-                    status.INVALID_PRESSURE_DIAGONAL if kind == KIND_CPR else status.SINGULAR_BLOCK
+                    status.INVALID_PRESSURE_DIAGONAL if kind == CPR_KIND else status.SINGULAR_BLOCK
                 )
                 row = hierarchy_failure
+
             if hierarchy.coarse_inverse.shape[0] == 0:
-                notices |= status.NOTICE_COARSE_NOT_FACTORED
+                notices |= status.COARSE_NOT_FACTORED_NOTICE
+
             data = data._replace(
                 weights=weights,
                 work=workspace.get_array(name="cpr_work", shape=(workspace.n_unknowns,)),  # type: ignore[arg-type]
@@ -267,7 +271,7 @@ def setup_preconditioner(
             )
 
     if row >= 0 and code == status.CONVERGED:
-        notices |= status.NOTICE_SINGULAR_BLOCK_REPLACED
+        notices |= status.SINGULAR_BLOCK_NOTICE
     return SetupResult(data=data, code=code, row=row, notices=notices)
 
 
@@ -290,11 +294,15 @@ def apply_preconditioner(
     :param rhs: The vector.
     :param out: The result, written. It may not be `rhs`.
     """
-    if data.kind == KIND_BLOCK_JACOBI:
+    if data.kind == BLOCK_JACOBI_KIND:
         multiply_by_inverse_diagonals(
-            block=block, inverses=data.inverses, rhs=rhs, out=out, ranges=matrix.ranges
+            block=block,
+            inverses=data.inverses,
+            rhs=rhs,
+            out=out,
+            ranges=matrix.ranges,
         )
-    elif data.kind == KIND_BLOCK_ILU0:
+    elif data.kind == BLOCK_ILU0_KIND:
         apply_ilu0(
             block=block,
             indptr=matrix.indptr,
@@ -306,7 +314,7 @@ def apply_preconditioner(
             scratch=data.scratch,
             domains=data.domains,
         )
-    elif data.kind == KIND_CPR:
+    elif data.kind == CPR_KIND:
         apply_cpr(block=block, matrix=matrix, data=data, rhs=rhs, out=out)
     else:
         for k in range(rhs.shape[0]):

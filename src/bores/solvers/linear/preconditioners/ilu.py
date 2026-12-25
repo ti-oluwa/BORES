@@ -57,6 +57,7 @@ def multiply_in_place(
             for m in range(size):
                 total += factors[entry, a, m] * inverses[row, m, c]
             scratch[c] = total
+
         for c in range(size):
             factors[entry, a, c] = scratch[c]
 
@@ -133,6 +134,7 @@ def factorize_range(
                 break
             if k < start:
                 continue
+
             multiply_in_place(
                 block=block,
                 factors=factors,
@@ -147,6 +149,7 @@ def factorize_range(
                     break
                 if j >= stop:
                     continue
+
                 target = markers[j]
                 if target < row_start or target >= row_stop or indices[target] != j:
                     continue
@@ -164,6 +167,7 @@ def factorize_range(
             source_index=diagonal_slots[row],
             out=inverses,
             out_index=row,
+            pivots=scratch,
         )
         if failed != 0 and first < 0:
             first = row
@@ -249,12 +253,14 @@ def sweep_range(
         base = row * size
         for a in range(size):
             out[base + a] = rhs[base + a]
+
         for entry in range(indptr[row], indptr[row + 1]):
             k = indices[entry]
             if k >= row:
                 break
             if k < start:
                 continue
+
             column_base = k * size
             for a in range(size):
                 total = out[base + a]
@@ -270,17 +276,20 @@ def sweep_range(
                 break
             if k >= stop:
                 continue
+
             column_base = k * size
             for a in range(size):
                 total = out[base + a]
                 for c in range(size):
                     total -= factors[entry, a, c] * out[column_base + c]
                 out[base + a] = total
+
         for a in range(size):
             total = 0.0
             for c in range(size):
                 total += inverses[row, a, c] * out[base + c]
             scratch[a] = total
+
         for a in range(size):
             out[base + a] = scratch[a]
 

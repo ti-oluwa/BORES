@@ -74,39 +74,24 @@ UNEXPECTED_FAILURE = 90
 STATUS_DTYPE = np.int16
 """The type of a status code."""
 
-NOTICE_SINGULAR_BLOCK_REPLACED = 1
+SINGULAR_BLOCK_NOTICE = 1
 """Notice bit: a diagonal block that cannot be inverted was replaced by the identity."""
 
-NOTICE_PRESSURE_WEIGHT_REPLACED = 2
+PRESSURE_WEIGHT_NOTICE = 2
 """Notice bit: a cell whose pressure weights cannot be found was given weight one."""
 
-NOTICE_COMPLEXITY_LIMIT = 4
+COMPLEXITY_LIMIT_NOTICE = 4
 """Notice bit: smoothing stopped on the coarse levels because the operator complexity passed its
 limit."""
 
-NOTICE_COARSE_NOT_FACTORED = 8
+COARSE_NOT_FACTORED_NOTICE = 8
 """Notice bit: the coarsest level is above the size that is factored, and is swept instead."""
 
-NOTICE_RESTARTED = 16
+RESTARTED_NOTICE = 16
 """Notice bit: a Krylov method restarted after a breakdown."""
 
-NOTICE_RESIDUAL_REPLACED = 32
+RESIDUAL_REPLACED_NOTICE = 32
 """Notice bit: a Krylov method replaced its tracked residual by the true one."""
-
-DETAIL_COLUMNS = 4
-"""How many numbers a failure keeps about itself."""
-
-DETAIL_ITERATIONS = 0
-"""Detail column: the iterations made."""
-
-DETAIL_RESIDUAL = 1
-"""Detail column: the relative residual reached."""
-
-DETAIL_TARGET = 2
-"""Detail column: the relative residual aimed at."""
-
-DETAIL_ROW = 3
-"""Detail column: the row or block row at fault, `-1` for none."""
 
 MAXIMUM_LISTED_ATTEMPTS = 12
 """How many attempts the message of a failed solve names."""

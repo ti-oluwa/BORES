@@ -1,26 +1,45 @@
 """How a step is solved: the Newton method and its linear solver, and how far a step may go."""
 
+import logging
 import typing
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 
 import attrs
 import numpy as np
 from typing_extensions import Self
 
-from bores.types import Boolean, Integer, Number, PreconditionerStr, SolverStr
+from bores.errors import ValidationError
+from bores.simulation.runspec.options.linear import (
+    DEFAULT_PRECONDITIONERS,
+    ITERATIVE_SOLVER_NAMES,
+    PRECONDITIONER_NAMES,
+    LinearOptionSet,
+    resolve_linear_options,
+)
+from bores.types import (
+    Boolean,
+    Integer,
+    LinearScaling,
+    Number,
+    PreconditionerStr,
+    SolverStr,
+)
 from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
 __all__ = [
-    "COMPILED_BORDER_SIZE_LIMIT",
+    "AUTOMATIC_SOLVERS",
     "LINEAR_TOLERANCE",
     "MASS_BALANCE_TOLERANCE",
     "NEWTON_TOLERANCE",
     "RELAXED_NEWTON_TOLERANCE",
+    "SCALING_NAMES",
+    "SOLVER_NAMES",
     "STRICT_WELL_NEWTON_ITERATIONS",
     "NewtonOptions",
     "StepLimitOptions",
+    "upgrade_newton_options",
 ]
 
 NEWTON_TOLERANCE = 1e-4
@@ -45,25 +64,108 @@ which the wells are solved to `WellSolveOptions.well_convergence_tolerance`. The
 a step use the relaxed tolerance.
 """
 
-COMPILED_BORDER_SIZE_LIMIT = 50_000_000
-"""
-The most entries `n * m` of the dense matrix `Y = M^-1 U` (`n` unknowns, `m` aquifer terms) a
-compiled solve holds for an aquifer coupling, 400 MB. A system above it is solved by SciPy.
-"""
+SOLVER_NAMES: tuple[str, ...] = ("auto", *ITERATIVE_SOLVER_NAMES, "direct")
+"""The names `NewtonOptions.linear_solver` takes."""
+
+AUTOMATIC_SOLVERS: tuple[str, ...] = ITERATIVE_SOLVER_NAMES
+"""The solvers `"auto"` stands for, in the order they are tried."""
+
+SCALING_NAMES: tuple[str, ...] = ("row", "column", "diagonal")
+"""The names `NewtonOptions.linear_scaling` takes."""
 
 
-def convert_solver_names(
-    value: SolverStr | Iterable[SolverStr],
-) -> SolverStr | tuple[SolverStr, ...]:
+def convert_names(value: typing.Any) -> typing.Any:
     """
-    Turns the linear solver setting into a name or a tuple of names.
+    Turns a setting that is a name or several into a name or a tuple of names.
 
-    :param value: A name, or any iterable of names (a list, a generator, ...).
+    :param value: A name, or any ordered iterable of names (a list, a tuple, a generator, ...).
     :returns: The name as it is, or the names as a tuple in the order given.
+    :raises ValidationError: If the value is a set, which has no order to try the names in.
     """
     if isinstance(value, str):
         return value
-    return tuple(value)
+    if isinstance(value, (set, frozenset)):
+        raise ValidationError(
+            "A set of names has no order, so it cannot say which is tried first. Give a list or a "
+            "tuple."
+        )
+    try:
+        return tuple(value)
+    except TypeError:
+        raise ValidationError(f"Expected a name or a sequence of names, not {value!r}.") from None
+
+
+def check_names(
+    *,
+    setting: str,
+    value: typing.Any,
+    names: typing.Sequence[str],
+    alone: typing.Sequence[str] = (),
+) -> None:
+    """
+    Checks a setting that is a name or an ordered sequence of names.
+
+    :param setting: The name of the setting, for the message.
+    :param value: The converted value.
+    :param names: The names that are allowed.
+    :param alone: The names that may stand only on their own, never in a sequence.
+    :raises ValidationError: If a name is unknown, the sequence is empty or repeats a name, or a
+        name that must stand alone is in a sequence.
+    """
+    given = (value,) if isinstance(value, str) else tuple(value)
+    if not given:
+        raise ValidationError(f"`{setting}` is empty: give at least one of {list(names)}.")
+
+    for name in given:
+        if name not in names:
+            raise ValidationError(
+                f"`{setting}` has an unknown name {name!r}: the names are {list(names)}."
+            )
+
+    if len(set(given)) != len(given):
+        raise ValidationError(f"`{setting}` repeats a name: {list(given)}.")
+    if not isinstance(value, str):
+        for name in alone:
+            if name in given:
+                raise ValidationError(
+                    f"`{setting}` has {name!r} in a sequence, where it cannot be."
+                )
+
+
+def validate_solver(instance: typing.Any, attribute: typing.Any, value: typing.Any) -> None:
+    """
+    Checks `NewtonOptions.linear_solver`: `"auto"` stands alone, and `"direct"` is last.
+
+    :raises ValidationError: If the setting is not valid.
+    """
+    check_names(setting="linear_solver", value=value, names=SOLVER_NAMES, alone=("auto",))
+    if not isinstance(value, str) and "direct" in value and value[-1] != "direct":
+        raise ValidationError(
+            f"`linear_solver` has 'direct' before the end of {list(value)}: it must be last, "
+            "since it runs once, after every preconditioner has been tried."
+        )
+
+
+def validate_preconditioner(
+    instance: typing.Any, attribute: typing.Any, value: typing.Any
+) -> None:
+    """
+    Checks `NewtonOptions.linear_preconditioner`.
+
+    :raises ValidationError: If the setting is not valid.
+    """
+    check_names(setting="linear_preconditioner", value=value, names=PRECONDITIONER_NAMES)
+
+
+def validate_scaling(instance: typing.Any, attribute: typing.Any, value: typing.Any) -> None:
+    """
+    Checks `NewtonOptions.linear_scaling`.
+
+    :raises ValidationError: If the setting is not valid.
+    """
+    if value is False:
+        return
+    check_names(setting="linear_scaling", value=value, names=SCALING_NAMES)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -171,29 +273,48 @@ class NewtonOptions:
     as a fraction of the larger of its value and its saturated value.
     """
 
-    linear_solver: SolverStr | Sequence[SolverStr] = attrs.field(
-        default="auto", converter=convert_solver_names
+    linear_solver: SolverStr | Sequence[SolverStr] = attrs.field(  # type: ignore[assignment]
+        default="auto", converter=convert_names, validator=validate_solver
     )
     """
-    Solver(s) of the linear system of each Newton iteration (several are tried in order). A list,
-    a generator or any other iterable of names is stored as a tuple, since the names are read
-    more than once.
-    `"direct"` is a sparse LU: exact, and the reference iterative solvers are checked against.
-    `"auto"` solves a system of up to `direct_solve_row_limit` unknowns with the compiled BiCGSTAB
-    at `linear_tolerance` (the forcing term is not used there, as a loose solve costs Newton
-    iterations on a small system) and falls back to the sparse LU if that does not converge or
-    cannot run compiled (see `use_compiled_solver`). Above the limit it is BiCGSTAB then GMRES at
-    the forcing tolerance (`linear_tolerance` unless `eisenstat_walker`), where the cost of the sparse LU grows much faster than the unknowns.
-    An explicit `"direct"` is always the sparse LU.
+    The solver or solvers of the linear system of each Newton iteration, tried in order: a name, or
+    any ordered iterable of names (it is stored as a tuple). `"bicgstab"` and `"gmres"` are
+    compiled Krylov solvers, right-preconditioned. `"auto"` stands for `("bicgstab", "gmres")` and
+    stands alone. `"direct"` alone is a sparse LU of any size, and sets up no preconditioner;
+    at the end of a sequence it runs once, after every preconditioner has been tried, whatever
+    `DirectOptions.maximum_rows` says.
     """
 
-    direct_solve_row_limit: Integer = attrs.field(default=5000, validator=attrs.validators.ge(1))
+    linear_preconditioner: PreconditionerStr | Sequence[PreconditionerStr] = attrs.field(  # type: ignore[assignment]
+        default=DEFAULT_PRECONDITIONERS, converter=convert_names, validator=validate_preconditioner
+    )
     """
-    The most unknowns (rows of the Jacobian) for which `linear_solver="auto"` takes the small
-    system path: compiled BiCGSTAB at `linear_tolerance`, then the sparse LU if it fails. A system
-    that cannot run compiled (`use_compiled_solver` off, a preconditioner other than
-    `"block_ilu"`, or not three unknowns per cell) is solved by the sparse LU up to this limit and
-    iterated on above it, so the limit is where the sparse LU stops being affordable.
+    The preconditioner or preconditioners of the iterative solvers, tried in order, each with each
+    solver. `"cpr"` solves the pressure equations by multigrid and then sweeps the whole system with
+    a block ILU(0); on SPE9 and a 30,000-cell model it needed fewer iterations but was not faster than `"block_ilu0"`, the default. `"amg"` is multigrid on the
+    coupled system, which may not converge when saturations dominate. `"block_ilu0"` and
+    `"block_jacobi"` are the block incomplete factorization and the block diagonal. A single name
+    means that one only. Ignored by `"direct"` alone.
+    """
+
+    linear_options: LinearOptionSet = attrs.field(
+        factory=LinearOptionSet, converter=resolve_linear_options
+    )
+    """
+    The settings of each solver and preconditioner, by name (`"bicgstab"`, `"gmres"`, `"direct"`,
+    `"cpr"`, `"amg"`, `"block_ilu0"`, `"block_jacobi"`): a class of
+    `bores.simulation.runspec.options.linear` or a mapping of its fields
+    (`{"gmres": {"restart": 40}}`). A name that is not given has the defaults. It is stored as a
+    `LinearOptionSet`, which cannot be changed. A solver or preconditioner in a
+    chain uses the settings of its own name.
+    """
+
+    linear_scaling: LinearScaling = attrs.field(default=False, validator=validate_scaling)  # type: ignore[assignment]
+    """
+    Scaling of the blocks and the right-hand side before the solve, in the order given (`"row"`,
+    `"column"`, `"diagonal"`), `False` for none. The solution is unscaled afterwards and the
+    residual is checked on the system as assembled. Nothing is done and nothing allocated when it is
+    `False`.
     """
 
     serial_row_limit: Integer = attrs.field(default=4096, validator=attrs.validators.ge(0))
@@ -203,82 +324,12 @@ class NewtonOptions:
     uses all of them.
     """
 
-    use_compiled_solver: Boolean = True
-    """
-    Whether the compiled form of a solver (`"bicgstab"`, `"gmres"`, `"lgmres"` or `"gcrotmk"`)
-    is used when the system has 3x3 blocks and `linear_preconditioner` is `"block_ilu"`. It
-    is 2 to 4 times faster than SciPy's on a small system and about 1.1 times on a large one
-    (Norne), where the preconditioner dominates. It solves to `linear_tolerance` (or the forcing
-    term) like every other solver. `linear_scaling` works with it: the scaled matrix is put back
-    into blocks and the solution is unscaled. `linear_solver="auto"` uses it for a small system too, at
-    `linear_tolerance`, and with it off a small system is solved by the sparse LU. An unscaled aquifer coupling runs compiled too, as a low-rank term of the matrix
-    (`U Λ V^T`) with a Woodbury correction in the preconditioner, up to
-    `compiled_border_size_limit`. A solve that does not converge in `maximum_linear_iterations`
-    (restart cycles for all but BiCGSTAB) is solved by SciPy, and so is one above that limit.
-    """
-
-    reuse_factorization: Boolean = False
-    """
-    Whether the compiled solves of one Newton loop keep the block ILU(0) of an iteration and
-    precondition the next iterations' matrices with it, instead of factoring each. The first solve
-    of a step always factors, and so does one that follows a solve of more than
-    `factorization_refresh_iterations` iterations. A reused factorization that fails to converge is
-    replaced by a fresh one before the solve is given up.
-    """
-
-    factorization_refresh_iterations: Integer = attrs.field(
-        default=6, validator=attrs.validators.ge(0)
-    )
-    """The most iterations a solve may take for the next one to reuse its factorization."""
-
-    linear_preconditioner: PreconditionerStr | None = "block_ilu"
-    """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
-
-    compiled_solver_enabled: bool = attrs.field(
-        init=False,
-        eq=False,
-        repr=False,
-        default=attrs.Factory(
-            lambda self: bool(
-                self.use_compiled_solver and self.linear_preconditioner == "block_ilu"
-            ),
-            takes_self=True,
-        ),
-    )
-    """
-    Whether a Krylov solve of a system of 3x3 blocks runs compiled: `use_compiled_solver` with
-    `linear_preconditioner="block_ilu"`. It is derived when the options are made, also by `update`
-    and `attrs.evolve`, so it cannot be set.
-    """
-
-    compiled_border_size_limit: Integer = attrs.field(
-        default=COMPILED_BORDER_SIZE_LIMIT, validator=attrs.validators.ge(0)
-    )
-    """
-    The most entries `n * m` (unknowns times aquifer terms) of the dense `Y = M^-1 U` that a
-    compiled solve of a system with an aquifer coupling may hold, 8 bytes each. A system above it
-    is solved by SciPy. Zero sends every system with an aquifer to SciPy.
-    """
-
-    linear_scaling: (
-        typing.Literal["row", "column", "diagonal"]
-        | tuple[typing.Literal["row", "column", "diagonal"], ...]
-        | None
-    ) = None
-    """
-    Scaling applied to the Jacobian and right-hand side of each Newton iteration before the linear
-
-    solve, in the order given (`"row"`, `"column"`, `"diagonal"`). The solution is unscaled
-
-    afterwards. `None` solves the system as assembled.
-    """
-
     linear_tolerance: Number = attrs.field(
         default=LINEAR_TOLERANCE, validator=attrs.validators.gt(0.0)
     )
     """Relative residual an iterative linear solve must reach."""
 
-    eisenstat_walker: Boolean = False
+    use_eisenstat_walker_forcing: Boolean = False
     """
     Whether an iterative linear solve is held to a tolerance that follows the Newton iteration
     (Eisenstat and Walker's second choice, `0.9 (r_k / r_{k-1})^2`, kept between
@@ -287,17 +338,23 @@ class NewtonOptions:
     """
 
     maximum_forcing_term: Number = attrs.field(default=0.1, validator=attrs.validators.gt(0.0))
-    """The loosest relative residual `eisenstat_walker` lets an iterative solve stop at."""
+    """The loosest relative residual `use_eisenstat_walker_forcing` lets an iterative solve stop at."""
 
     maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))
-    """Iteration limit of each iterative linear solver."""
+    """The most iterations of each attempt: a BiCGSTAB iteration or a GMRES step, never a cycle."""
 
-    fallback_to_direct: Boolean = True
+    reuse_preconditioner: Boolean = False
     """
-    Whether a Newton iteration whose iterative solvers all fail is solved directly instead. A
-    system above `bores.solvers.linear.system.DIRECT_FALLBACK_ROW_LIMIT` unknowns is not: the
-    iteration fails and the step is cut.
+    Whether the values of a preconditioner are kept from one solve to the next of a Newton loop,
+    instead of being set up again for each. The first solve of a step always sets up, and so does
+    one that follows a solve of more than `preconditioner_refresh_iterations` iterations. A kept
+    preconditioner that fails is set up again once before the next attempt.
     """
+
+    preconditioner_refresh_iterations: Integer = attrs.field(
+        default=6, validator=attrs.validators.ge(0)
+    )
+    """The most iterations a solve may take for the next one to keep its preconditioner."""
 
     switch_tolerance: Number = attrs.field(
         default=1e-6,
@@ -354,6 +411,26 @@ class NewtonOptions:
                 source=self,
                 message="`maximum_newton_saturation_change` is above 1, so it limits nothing.",
             )
+
+    def get_solver_chain(self) -> tuple[str, ...]:
+        """
+        The solvers that are tried, in order, with `"auto"` replaced by what it stands for.
+
+        :returns: Names of `SOLVER_NAMES` other than `"auto"`.
+        """
+        if isinstance(self.linear_solver, str):
+            return AUTOMATIC_SOLVERS if self.linear_solver == "auto" else (self.linear_solver,)
+        return tuple(self.linear_solver)
+
+    def get_preconditioner_chain(self) -> tuple[str, ...]:
+        """
+        The preconditioners that are tried, in order.
+
+        :returns: Names of `PRECONDITIONER_NAMES`.
+        """
+        if isinstance(self.linear_preconditioner, str):
+            return (self.linear_preconditioner,)
+        return tuple(self.linear_preconditioner)
 
     def update(self, **changes: typing.Any) -> Self:
         """
@@ -435,3 +512,148 @@ class StepLimitOptions:
             not valid.
         """
         return update(self, **changes)
+
+
+REMOVED_NEWTON_FIELDS: tuple[str, ...] = (
+    "direct_solve_row_limit",
+    "use_compiled_solver",
+    "compiled_solver_enabled",
+    "compiled_border_size_limit",
+)
+"""The linear solver fields of earlier versions that have no counterpart now."""
+
+RENAMED_NEWTON_FIELDS: typing.Mapping[str, str] = {
+    "reuse_factorization": "reuse_preconditioner",
+    "factorization_refresh_iterations": "preconditioner_refresh_iterations",
+    "eisenstat_walker": "use_eisenstat_walker_forcing",
+}
+"""The linear solver fields of earlier versions that were renamed, by old name."""
+
+logger = logging.getLogger(__name__)
+
+
+def upgrade_solver_setting(value: typing.Any) -> typing.Any:
+    """
+    Rewrites a saved `linear_solver` of an earlier version: LGMRES and GCROT are GMRES, a repeat is
+    dropped and `"direct"` goes last.
+
+    :param value: A name or a sequence of names.
+    :returns: The same, as the current version reads it.
+    """
+    if isinstance(value, str):
+        return "gmres" if value in ("lgmres", "gcrotmk") else value
+    names: list[str] = []
+    for name in value:
+        name = "gmres" if name in ("lgmres", "gcrotmk") else name
+        if name not in names:
+            names.append(name)
+    if "direct" in names:
+        names.remove("direct")
+        names.append("direct")
+    return tuple(names)
+
+
+def upgrade_preconditioner_setting(value: typing.Any) -> typing.Any:
+    """
+    Rewrites a saved `linear_preconditioner` of an earlier version: the block ILU is `block_ilu0`
+    and none is the block Jacobi.
+
+    :param value: A name, `None` or a sequence of names.
+    :returns: The same, as the current version reads it.
+    """
+    if value is None:
+        return "block_jacobi"
+    if isinstance(value, str):
+        return "block_ilu0" if value in ("block_ilu", "ilu") else value
+    names: list[str] = []
+    for name in value:
+        name = "block_ilu0" if name in ("block_ilu", "ilu") else name
+        if name not in names:
+            names.append(name)
+    return tuple(names)
+
+
+def upgrade_newton_options(data: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:
+    """
+    Rewrites the saved Newton options of an earlier version into the names and values of this one.
+    Data that has only the current names passes through unchanged.
+
+    The old default preconditioner, the block ILU, becomes `block_ilu0`: a saved run keeps its
+    preconditioner and does not move to CPR. A name that the data has in both forms is taken as the
+    current one.
+
+    :param data: The saved fields.
+    :returns: The fields as this version reads them.
+    """
+    upgraded = dict(data)
+    changes: list[str] = []
+
+    for name in REMOVED_NEWTON_FIELDS:
+        if upgraded.pop(name, None) is not None:
+            changes.append(f"{name} dropped")
+
+    for old, new in RENAMED_NEWTON_FIELDS.items():
+        if old in upgraded:
+            value = upgraded.pop(old)
+            if new not in upgraded:
+                upgraded[new] = value
+            changes.append(f"{old} -> {new}")
+
+    if "fallback_to_direct" in upgraded:
+        if not upgraded.pop("fallback_to_direct"):
+            options = dict(upgraded.get("linear_options") or {})
+            options.setdefault("direct", {"maximum_rows": 0})
+            upgraded["linear_options"] = options
+        changes.append("fallback_to_direct -> linear_options['direct']")
+
+    if "linear_solver" in upgraded:
+        value = upgrade_solver_setting(upgraded["linear_solver"])
+        if value != upgraded["linear_solver"] and not (
+            isinstance(upgraded["linear_solver"], (list, tuple))
+            and tuple(upgraded["linear_solver"]) == value
+        ):
+            changes.append("linear_solver")
+        upgraded["linear_solver"] = value
+
+    if "linear_preconditioner" in upgraded:
+        value = upgrade_preconditioner_setting(upgraded["linear_preconditioner"])
+        if value != upgraded["linear_preconditioner"] and not (
+            isinstance(upgraded["linear_preconditioner"], (list, tuple))
+            and tuple(upgraded["linear_preconditioner"]) == value
+        ):
+            changes.append("linear_preconditioner")
+        upgraded["linear_preconditioner"] = value
+
+    if "linear_scaling" in upgraded and upgraded["linear_scaling"] is None:
+        upgraded["linear_scaling"] = False
+        changes.append("linear_scaling")
+
+    if changes:
+        logger.info(
+            "Saved Newton options of an earlier version were upgraded: %s", ", ".join(changes)
+        )
+    return upgraded
+
+
+def register_newton_options_loader() -> None:
+    """Makes the loader of saved data read the Newton options of earlier versions."""
+    from bores.serde.base import converter
+
+    def structure_newton_options(data: typing.Any, cls: type[NewtonOptions]) -> NewtonOptions:
+        if isinstance(data, NewtonOptions):
+            return data
+        return converter.structure_attrs_fromdict(upgrade_newton_options(data), cls)  # type: ignore[attr-defined]
+
+    def unstructure_newton_options(options: NewtonOptions) -> dict[str, typing.Any]:
+        data = converter.unstructure_attrs_asdict(options)  # type: ignore[attr-defined]
+        data["linear_options"] = {
+            name: converter.unstructure(getattr(options.linear_options, name))
+            for name in options.linear_options._fields
+        }
+        return data
+
+    converter.register_structure_hook(NewtonOptions, structure_newton_options)
+    converter.register_unstructure_hook(NewtonOptions, unstructure_newton_options)
+
+
+register_newton_options_loader()
