@@ -364,6 +364,7 @@ def run_case(
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
             )
+
         if summary.profile is not None and summary.steps:
             logs.log_event(
                 logger,
@@ -442,6 +443,7 @@ def _run(
     run_profile = summary.profile
     if run_profile is not None:
         run_profile.setup_seconds = clock.perf_counter() - setup_started
+
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
@@ -514,6 +516,7 @@ def _run(
         if edited:
             # An item may have edited what the cached properties were evaluated from
             workspace.state.evaluated[0] = False
+            state_builder.mark_edited()
 
         if edited or first_advance:
             # Only an item that edits the model can open or shut a completion
@@ -744,6 +747,7 @@ def _run(
             notify(observers, "on_step_accepted", step_report, summary=summary)
             # The states a metric built are inside this interval, so they are not added twice
             accepted_totals[OUTPUT] = states_before + (tick() - accepted)
+
         scheduling = tick()
         stopped = advance_schedule(timer.elapsed_time)
         loop_mark = tick()

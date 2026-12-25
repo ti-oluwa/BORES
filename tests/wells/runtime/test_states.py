@@ -1,5 +1,7 @@
 """Tests for `bores.wells.runtime.states`."""
 
+import typing
+
 import numpy as np
 import pytest
 
@@ -13,7 +15,7 @@ from bores.wells.runtime.compile import (
     ProducerControlModeTag,
     compile_well_system,
 )
-from bores.wells.runtime.states import load_wells_states
+from bores.wells.runtime.states import WellStatesBuilder, load_wells_states
 from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 
 
@@ -120,3 +122,99 @@ class TestWellStates:
             states = load_wells_states(wells=wells, compiled_system=compiled, workspace=workspace)
         assert states.states["P1"].active_limit is None
         assert states.states["P1"].bhp == 1500.0
+
+
+class TestWellStatesBuilder:
+    """A builder shares what did not change between its states, and never changes a state it gave."""
+
+    @staticmethod
+    def make_builder() -> tuple[WellStatesBuilder, CompiledWellSystem, WellsWorkspace]:
+        wells, compiled, workspace = build_resolved_system()
+        builder = WellStatesBuilder(wells=wells, compiled_system=compiled, workspace=workspace)
+        return builder, compiled, workspace
+
+    def test_what_did_not_change_is_the_same_object_in_the_next_state(self) -> None:
+        builder, _, _ = self.make_builder()
+        first = builder.build()
+        second = builder.build()
+        for name in ("P1", "I1"):
+            assert second.states[name].active_control is first.states[name].active_control
+            assert (
+                second.states[name].perforation_states[0].perforation
+                is first.states[name].perforation_states[0].perforation
+            )
+
+    @pytest.mark.parametrize("change", ["target", "limit", "skin", "connection_factor"])
+    def test_a_changed_row_shows_in_the_next_state_only(self, change: str) -> None:
+        builder, compiled, _ = self.make_builder()
+        first = builder.build()
+        limits = compiled.controls.limits
+        perforations = compiled.perforations
+        if change == "target":
+            compiled.controls.target_rates[0] = 300.0
+        elif change == "limit":
+            limits.min_values[int(limits.well_offsets[0])] = 700.0
+        elif change == "skin":
+            perforations.skins[0] = 3.5
+        else:
+            perforations.well_indices[0] *= 2.0
+        second = builder.build()
+
+        before, after = first.states["P1"], second.states["P1"]
+        if change == "target":
+            assert before.active_control.target_rate == pytest.approx(500.0)
+            assert after.active_control.target_rate == pytest.approx(300.0)
+        elif change == "limit":
+            assert before.active_control.limits[0].min_value == pytest.approx(500.0)
+            assert after.active_control.limits[0].min_value == pytest.approx(700.0)
+        elif change == "skin":
+            assert before.perforation_states[0].perforation.skin != 3.5
+            assert after.perforation_states[0].perforation.skin == 3.5
+        else:
+            assert (
+                after.perforation_states[0].perforation.connection_factor_override
+                == perforations.well_indices[0]
+            )
+        # The well that did not change keeps its objects
+        assert second.states["I1"].active_control is first.states["I1"].active_control
+
+    def test_a_state_does_not_change_when_the_workspace_does(self) -> None:
+        builder, compiled, workspace = self.make_builder()
+        first = builder.build()
+        producer = first.states["P1"]
+        kept = (
+            producer.bhp,
+            producer.rates.oil,
+            producer.perforation_states[0].rates.gas,
+            producer.active_control.target_rate,
+        )
+        workspace.bhps[:] = 1.0
+        workspace.oil_rates[:] = 2.0
+        workspace.connection_gas_rates[:] = 4.0
+        compiled.controls.target_rates[0] = 1.0
+        builder.build()
+        assert kept == (
+            producer.bhp,
+            producer.rates.oil,
+            producer.perforation_states[0].rates.gas,
+            producer.active_control.target_rate,
+        )
+
+    def test_a_failed_build_is_followed_by_a_correct_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import bores.wells.runtime.states as states
+
+        builder, compiled, _ = self.make_builder()
+        builder.build()
+        compiled.controls.target_rates[0] = 300.0
+
+        def fail(**_: typing.Any) -> None:
+            raise MemoryError
+
+        with monkeypatch.context() as patched:
+            patched.setattr(states, "WellState", fail)
+            with pytest.raises(MemoryError):
+                builder.build()
+        recovered = builder.build()
+        assert recovered.states["P1"].active_control.target_rate == pytest.approx(300.0)

@@ -14,7 +14,7 @@ from bores.simulation.runspec.options.output import NON_FINITE_STATE_ACTION, Non
 from bores.solvers.states import ReservoirStateBuilder
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
-from bores.wells.runtime.states import load_wells_states
+from bores.wells.runtime.states import WellStatesBuilder
 from bores.wells.state import WellStates
 
 __all__ = ["ModelStateBuilder"]
@@ -27,8 +27,8 @@ class ModelStateBuilder:
     Made once, after the workspaces are built. A state is independent of the run: the arrays it
     owns are new, and the arrays that cannot change in the run are shared by every state and are
     read-only. The reservoir part of the step built last is kept, so a metric and the yield of one
-    step read one reservoir state. The wells part is read again for every state, since a schedule
-    item that fires after the step changes what the wells report.
+    step read one reservoir state. The wells part is kept the same way until a schedule item
+    fires, which changes what the wells report.
     """
 
     def __init__(
@@ -70,8 +70,23 @@ class ModelStateBuilder:
             freeze_saturation_pressure=workspace.inputs.freeze_saturation_pressure,
         )
         self.reports_wells = source is not None and source.wells is not None and wells is not None
+        self.wells_builder = (
+            WellStatesBuilder(
+                wells=typing.cast("typing.Any", source).wells.wells,
+                compiled_system=typing.cast("typing.Any", wells),
+                workspace=typing.cast("typing.Any", simulation_workspace.wells),
+            )
+            if self.reports_wells
+            else None
+        )
         self.kept_step: Integer | None = None
         self.kept_reservoir: ReservoirState | None = None
+        self.kept_wells_step: Integer | None = None
+        self.kept_wells: WellStates | None = None
+
+    def mark_edited(self) -> None:
+        """Forgets the well states of the step built last, as a schedule item changed the wells."""
+        self.kept_wells = None
 
     def build_reservoir(self, *, time: Number, step: Integer) -> ReservoirState:
         """
@@ -99,20 +114,22 @@ class ModelStateBuilder:
         self.kept_reservoir = state
         return state
 
-    def build_wells(self) -> WellStates | None:
+    def build_wells(self, *, step: Integer) -> WellStates | None:
         """
-        Reads the states of the wells as they are now.
+        Reads the states of the wells as they are now, or returns the ones read for the step
+        already if no schedule item has fired since.
 
+        :param step: The step the state is at.
         :returns: The well states, `None` for a case that reports none.
         """
-        if not self.reports_wells:
+        if self.wells_builder is None:
             return None
-        source = typing.cast("typing.Any", self.case.source_model)
-        return load_wells_states(
-            wells=source.wells.wells,
-            compiled_system=typing.cast("typing.Any", self.case.model.wells),
-            workspace=typing.cast("typing.Any", self.simulation_workspace.wells),
-        )
+        if self.kept_wells_step == step and self.kept_wells is not None:
+            return self.kept_wells
+
+        self.kept_wells = self.wells_builder.build()
+        self.kept_wells_step = step
+        return self.kept_wells
 
     def build(self, *, time: Number, step: Integer) -> BlackOilModelState:
         """
@@ -125,7 +142,7 @@ class ModelStateBuilder:
         """
         return BlackOilModelState(
             reservoir=self.build_reservoir(time=time, step=step),
-            wells=self.build_wells(),
+            wells=self.build_wells(step=step),
             time=time,
             step=step,
         )
