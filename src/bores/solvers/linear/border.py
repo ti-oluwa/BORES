@@ -3,8 +3,9 @@ A low-rank term `U Λ V^T` added to the matrix of a solve, such as an aquifer's 
 faces, and the Woodbury correction that keeps a preconditioner of the matrix without the term a good
 one for the matrix with it.
 
-The term is held as the nine arrays of `Border`. A solve without a term gets the empty one
-(`build_empty_border`), so the kernels read one form.
+The term is held as the arrays of `Border`. A solve without a term gets the empty one
+(`EMPTY_BORDER`), so the kernels read one form. The kernels never write a border's arrays except
+its `scratch`, which a term-free border has none of.
 """
 
 import typing
@@ -18,11 +19,11 @@ from bores.types import Integer
 
 __all__ = [
     "BORDER_SIZE_LIMIT",
+    "EMPTY_BORDER",
     "Border",
     "LowRankTerm",
     "add_low_rank_product",
     "build_border",
-    "build_empty_border",
     "correct_preconditioned",
 ]
 
@@ -79,24 +80,24 @@ class Border(typing.NamedTuple):
     schur_inverse: npt.NDArray[np.float64]
     """Shape `(m, m)`. The inverse of `S = Λ^-1 + V^T Y`."""
 
+    scratch: npt.NDArray[np.float64]
+    """Shape `(m,)`. Work space of the kernels, one term's worth, written by every product and
+    correction."""
 
-def build_empty_border() -> Border:
-    """
-    The border of a solve with no term.
 
-    :returns: Arrays of no entries.
-    """
-    return Border(
-        u_indptr=np.zeros(1, dtype=np.int32),
-        u_indices=np.zeros(0, dtype=np.int32),
-        u_values=np.zeros(0),
-        v_indptr=np.zeros(1, dtype=np.int32),
-        v_indices=np.zeros(0, dtype=np.int32),
-        v_values=np.zeros(0),
-        rate_derivatives=np.zeros(0),
-        y_rows=np.zeros((0, 0)),
-        schur_inverse=np.zeros((0, 0)),
-    )
+EMPTY_BORDER = Border(
+    u_indptr=np.zeros(1, dtype=np.int32),
+    u_indices=np.zeros(0, dtype=np.int32),
+    u_values=np.zeros(0),
+    v_indptr=np.zeros(1, dtype=np.int32),
+    v_indices=np.zeros(0, dtype=np.int32),
+    v_values=np.zeros(0),
+    rate_derivatives=np.zeros(0),
+    y_rows=np.zeros((0, 0)),
+    schur_inverse=np.zeros((0, 0)),
+    scratch=np.zeros(0),
+)
+"""The border of a solve with no term: arrays of no entries."""
 
 
 def build_border(
@@ -152,6 +153,7 @@ def build_border(
         rate_derivatives=rates,
         y_rows=y_rows,
         schur_inverse=schur_inverse,  # type: ignore[arg-type]
+        scratch=np.zeros(terms),
     )
 
 
@@ -160,7 +162,7 @@ def add_low_rank_product(border: Border, x: npt.NDArray, out: npt.NDArray) -> No
     """
     Adds `U (Λ (V^T x))` to `out`. Nothing happens without terms.
 
-    :param border: The arrays of the term.
+    :param border: The arrays of the term, whose `scratch` is overwritten.
     :param x: The vector.
     :param out: The vector to add to.
     """
@@ -168,7 +170,7 @@ def add_low_rank_product(border: Border, x: npt.NDArray, out: npt.NDArray) -> No
     if terms == 0:
         return
 
-    coefficients = np.empty(terms)
+    coefficients = border.scratch
     for k in range(terms):
         total = 0.0
         for entry in range(border.v_indptr[k], border.v_indptr[k + 1]):
@@ -188,14 +190,14 @@ def correct_preconditioned(border: Border, out: npt.NDArray) -> None:
     Turns `M^-1 r`, held in `out`, into `M^-1 r - Y S^-1 V^T M^-1 r`. Nothing happens without
     terms or without the correction.
 
-    :param border: The arrays of the term.
+    :param border: The arrays of the term, whose `scratch` is overwritten.
     :param out: `M^-1 r` on entry, the corrected vector on exit.
     """
     terms = border.rate_derivatives.shape[0]
     if terms == 0 or border.y_rows.shape[0] == 0:
         return
 
-    projected = np.empty(terms)
+    projected = border.scratch
     for k in range(terms):
         total = 0.0
         for entry in range(border.v_indptr[k], border.v_indptr[k + 1]):

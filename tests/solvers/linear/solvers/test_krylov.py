@@ -6,7 +6,7 @@ from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
 from bores.solvers.linear import status
-from bores.solvers.linear.border import LowRankTerm, build_border, build_empty_border
+from bores.solvers.linear.border import EMPTY_BORDER, LowRankTerm, build_border
 from bores.solvers.linear.preconditioners.data import PreconditionerData
 from bores.solvers.linear.preconditioners.dispatch import (
     apply_preconditioner_to,
@@ -53,7 +53,7 @@ def solve(
         workspace=workspace,
         matrix=data_matrix,
         data=data,
-        border=build_empty_border(),
+        border=EMPTY_BORDER,
         rhs=rhs,
         solver=solver,
         tolerance=tolerance,
@@ -122,7 +122,7 @@ class TestKrylovSolve:
             workspace=workspace,
             matrix=data_matrix,
             data=data,
-            border=build_empty_border(),
+            border=EMPTY_BORDER,
             rhs=rhs,
             solver=solver,
             tolerance=1e-12,
@@ -247,7 +247,7 @@ class TestLowRankTerm:
                 workspace=workspace,
                 matrix=data_matrix,
                 data=data,
-                border=build_empty_border(),
+                border=EMPTY_BORDER,
                 rhs=rhs,
                 out=out,
             ),
@@ -291,7 +291,7 @@ def solve_with_term(
             workspace=workspace,
             matrix=data_matrix,
             data=data,
-            border=build_empty_border(),
+            border=EMPTY_BORDER,
             rhs=rhs,
             out=out,
         ),
@@ -396,7 +396,7 @@ class TestCompiledSpecializations:
                 workspace=workspace,
                 matrix=data_matrix,
                 data=data,
-                border=build_empty_border(),
+                border=EMPTY_BORDER,
                 rhs=rhs,
                 solver=solver,
                 tolerance=1e-8,
@@ -417,7 +417,7 @@ class TestCompiledSpecializations:
                 workspace=workspace,
                 matrix=data_matrix,
                 data=data,
-                border=build_empty_border(),
+                border=EMPTY_BORDER,
                 rhs=rhs,
                 solver="gmres",
                 tolerance=1e-8,

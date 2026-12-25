@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from bores.solvers.linear import status
-from bores.solvers.linear.border import build_empty_border
+from bores.solvers.linear.border import EMPTY_BORDER
 from bores.solvers.linear.preconditioners.data import KINDS
 from bores.solvers.linear.preconditioners.dispatch import setup_preconditioner
 from bores.solvers.linear.solvers.krylov import DEFAULT_PARAMETERS, krylov_solve
@@ -29,7 +29,7 @@ class TestCpr:
                 workspace=workspace,
                 matrix=data_matrix,
                 data=result.data,
-                border=build_empty_border(),
+                border=EMPTY_BORDER,
                 rhs=rhs,
                 solver="bicgstab",
                 tolerance=1e-8,
@@ -70,7 +70,7 @@ class TestCpr:
             workspace=workspace,
             matrix=data_matrix,
             data=result.data,
-            border=build_empty_border(),
+            border=EMPTY_BORDER,
             rhs=rhs,
             solver="gmres",
             tolerance=1e-8,
@@ -109,7 +109,7 @@ class TestCpr:
                     workspace=workspace,
                     matrix=data_matrix,
                     data=result.data,
-                    border=build_empty_border(),
+                    border=EMPTY_BORDER,
                     rhs=rhs,
                     solver="bicgstab",
                     tolerance=1e-8,

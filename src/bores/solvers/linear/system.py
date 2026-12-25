@@ -27,9 +27,9 @@ from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
 from bores.solvers.linear import status
 from bores.solvers.linear.border import (
+    EMPTY_BORDER,
     LowRankTerm,
     build_border,
-    build_empty_border,
 )
 from bores.solvers.linear.checks import check_solve_arguments
 from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_matrix
@@ -559,7 +559,7 @@ def solve_linear_system(
                 )
 
     matrix = linear.get_matrix(values=values)
-    empty_border = build_empty_border()
+    empty_border = EMPTY_BORDER
 
     prepared = 0
     if profile is not None:

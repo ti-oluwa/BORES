@@ -7,7 +7,7 @@ import numpy.typing as npt
 from scipy import sparse
 
 from bores.solvers.linear import status
-from bores.solvers.linear.border import build_empty_border
+from bores.solvers.linear.border import EMPTY_BORDER
 from bores.solvers.linear.preconditioners.amg import get_amg_parameters
 from bores.solvers.linear.preconditioners.data import get_preconditioner_parameters
 from bores.solvers.linear.preconditioners.dispatch import (
@@ -211,7 +211,7 @@ def make_operator(
             workspace=workspace,
             matrix=data_matrix,
             data=result.data,
-            border=build_empty_border(),
+            border=EMPTY_BORDER,
             rhs=vector,
             out=out,
         )
