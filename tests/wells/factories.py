@@ -45,6 +45,7 @@ from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, Wel
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.state import ConnectionSample, ConnectionSampleDerivatives
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
+from tests.wells.golden import record_golden
 
 F64 = np.float64
 
@@ -546,6 +547,28 @@ def resolve_well_workspace(
         get_surface_sample=(lambda row: sample) if sample else None,
     )
     return well.workspace
+
+
+def get_workspace_fields(workspace: WellsWorkspace) -> dict[str, typing.Any]:
+    """:returns: The arrays of `FIELDS` of a workspace, by name."""
+    return {field: getattr(workspace, field) for field in FIELDS}
+
+
+def reference_workspace(
+    well: Well, *, fluids: ConnectionFluids | None = None, source: str = "resolve"
+) -> WellsWorkspace:
+    """
+    Resolves a `Well` with the reference implementation and records what it wrote as golden
+    values, for the generator.
+
+    :param well: The well.
+    :param fluids: The connection conditions, the first connections of `NORMAL` if not given.
+    :param source: The golden file to record in.
+    :returns: The workspace the well was resolved into.
+    """
+    workspace = resolve_well_workspace(well, compiled=False, fluids=fluids)
+    record_golden(source=source, fields=get_workspace_fields(workspace))
+    return workspace
 
 
 def resolve_wells_by_reference(

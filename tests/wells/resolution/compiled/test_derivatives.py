@@ -40,10 +40,12 @@ from tests.wells.factories import (
     NORMAL,
     SURFACE,
     WELLBORES,
+    get_workspace_fields,
     make_samples,
     make_vfp_tables,
     resolve_wells_by_reference,
 )
+from tests.wells.golden import record_golden
 
 pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
 
@@ -60,7 +62,7 @@ DERIVATIVE_FIELDS = (
     "dthp_dx",
 )
 
-CORRELATIONS = [*sorted(WELLBORES), "hydrostatic", "uniform"]
+CORRELATIONS = [*sorted(WELLBORES), "uniform"]
 
 
 @pytest.fixture(scope="module")
@@ -130,16 +132,15 @@ def make_scenario(
     for row, mode in enumerate(modes or ()):
         system.controls.control_modes[row] = mode
         system.controls.target_rates[row] = 800.0
-    mode = {
-        "hydrostatic": ConnectionPressureMode.HYDROSTATIC,
-        "uniform": ConnectionPressureMode.UNIFORM_BHP,
-        "held_heads": ConnectionPressureMode.HELD_HEADS,
-    }.get(correlation, ConnectionPressureMode.HYDRAULIC)
-    model = "homogeneous" if correlation == "held_heads" else correlation
+    mode = (
+        ConnectionPressureMode.UNIFORM_BHP
+        if correlation == "uniform"
+        else ConnectionPressureMode.HELD_HEADS
+    )
     tubing = (
         {}
-        if correlation in ("hydrostatic", "uniform")
-        else {row: WELLBORES[model](tubing_inner_diameter=0.25) for row in range(n_wells)}
+        if correlation in ("held", "uniform")
+        else {row: WELLBORES[correlation](tubing_inner_diameter=0.25) for row in range(n_wells)}
     )
     return Scenario(
         system=system,
@@ -194,7 +195,7 @@ def make_lateral_scenario(*, correlation: str) -> Scenario:
     rng = np.random.default_rng(7)
     return Scenario(
         system=system,
-        spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDRAULIC),
+        spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
         tubing={0: WELLBORES[correlation](tubing_inner_diameter=0.25)},
         states={
             0: (
@@ -354,6 +355,17 @@ def assert_same_as_one_at_a_time(
     """
     reference, _, _ = run(scenario, stacked=False)
     workspace, response, left = run(scenario, stacked=True)
+    expected_response = read_response(
+        system=scenario.system, workspace=reference, rows=np.arange(len(scenario.system.names))
+    )
+    record_golden(
+        source="derivatives",
+        fields={
+            **get_workspace_fields(reference),
+            **{field: getattr(reference, field) for field in DERIVATIVE_FIELDS},
+            "response": expected_response,
+        },
+    )
     assert len(scenario.system.names) - len(left) == taken
     for field in DERIVATIVE_FIELDS:
         if tolerance is not None and field.startswith("dthp"):
@@ -369,9 +381,7 @@ def assert_same_as_one_at_a_time(
             np.testing.assert_array_equal(
                 getattr(workspace, field), getattr(reference, field), err_msg=field
             )
-    expected = read_response(
-        system=scenario.system, workspace=reference, rows=np.arange(len(scenario.system.names))
-    )
+    expected = expected_response
     left_over = read_response(system=scenario.system, workspace=workspace, rows=left)
     if tolerance is None:
         np.testing.assert_array_equal(response + left_over, expected)
@@ -413,7 +423,7 @@ class TestCompiledDerivatives:
         )
         assert_same_as_one_at_a_time(scenario, taken=2)
 
-    @pytest.mark.parametrize("correlation", ["hydrostatic", "uniform", "beggs_brill"])
+    @pytest.mark.parametrize("correlation", ["held", "uniform", "beggs_brill"])
     def test_a_producer_held_to_a_zero_rate_is_a_stopped_well_whose_derivatives_match(
         self, correlation: str
     ) -> None:
@@ -426,7 +436,7 @@ class TestCompiledDerivatives:
         scenario.system.controls.target_rates[0] = 0.0
         assert_same_as_one_at_a_time(scenario, taken=2, tolerance=1e-8)
 
-    @pytest.mark.parametrize("correlation", [*CORRELATIONS, "held_heads"])
+    @pytest.mark.parametrize("correlation", [*CORRELATIONS, "held"])
     def test_connections_that_cross_flow_match(self, correlation: str) -> None:
         assert_same_as_one_at_a_time(
             make_scenario(correlation=correlation, state=CROSSFLOW), taken=2
@@ -481,7 +491,7 @@ def make_vfp_scenario(
     *, datum_depth: float, modes: tuple[typing.Any, ...] | None = None
 ) -> Scenario:
     """A producer and an injector whose tubing is a VFP table."""
-    scenario = make_scenario(correlation="hydrostatic", modes=modes)
+    scenario = make_scenario(correlation="held", modes=modes)
     tables = make_vfp_tables(datum_depth=datum_depth)
     scenario.system.controls.vfp_table_numbers[:] = [3, 4]
     return scenario._replace(tubing=dict.fromkeys(range(2), tables))
