@@ -12,14 +12,14 @@
 [![PyPI](https://img.shields.io/pypi/v/bores-framework)](https://pypi.org/project/bores-framework/)
 [![License](https://img.shields.io/github/license/ti-oluwa/bores)](LICENSE)
 
-BORES is a reservoir simulator you run from Python.
+BORES is a black-oil reservoir simulator written in Python.
 
-You describe a field: its rock, its fluids, its wells and what you plan to do with them. BORES steps it forward in time and hands you pressures, saturations, well rates and material balances as plain arrays and tables. It handles the three fluids of the black-oil model (oil, water and gas), including gas that dissolves in oil.
+You tell it about a field (its rock, its fluids, its wells and what you plan to do with them), and it steps that field forward in time. What you get back are pressures, saturations, well rates and material balances, as plain arrays and tables you can work with. It handles the three fluids of the black-oil model (oil, water and gas), including gas that dissolves in oil.
 
-It is built for students, researchers and engineers who want to see how the simulator works, change it, and script it: try an idea in minutes, or run a few hundred cases overnight.
+It's made for students, researchers and engineers who want to see how a simulator works, change it, and script it. You can try an idea in minutes, or set a few hundred cases running overnight.
 
 > [!IMPORTANT]
-> BORES is for **education, research and prototyping**. It is not production-grade and its results are not validated against another simulator yet. Don't use it for business or regulatory decisions.
+> BORES is for **education, research and prototyping**. It isn't production-grade, and its results haven't been validated against other simulators "yet". Please don't use it for business or regulatory decisions.
 
 **Documentation:** [https://ti-oluwa.github.io/BORES](https://ti-oluwa.github.io/BORES)
 
@@ -30,17 +30,17 @@ pip install bores-framework          # or: uv add bores-framework
 uv add "git+https://github.com/ti-oluwa/bores.git@main"   # the latest code, ahead of PyPI
 ```
 
-You need Python 3.10 or newer. The first run takes a few minutes while the solver's inner loops compile. They are cached, so every run after that starts straight away.
+You need Python 3.10 or newer. Don't be surprised if your first run takes a few minutes, because the solver's inner loops compile then. They're cached, so every run after that starts straight away.
 
-Optional extras: `loguru`, `tbb`, `yaml`, `toml` (for example `uv add "bores-framework[yaml]"`).
+There are a few optional extras too: `loguru`, `tbb`, `yaml` and `toml` (for example `uv add "bores-framework[yaml]"`).
 
 ## What you can do with it
 
-The examples below run as they are. They use the SPE1 benchmark deck from this repository, `data/SPE1CASE1.DATA`. Swap in a deck of your own whenever you like.
+You can copy and run the examples below as they are. They use the SPE1 benchmark deck from this repository, `data/SPE1CASE1.DATA`, and you can swap in a deck of your own whenever you like.
 
 ### Simulate a reservoir
 
-Load a model from an Eclipse-style `.DATA` deck and run it. `bores.run` hands you the model after every accepted time step, so you can look at it, plot it or stop early while it runs.
+Let's start with the basics. You load a model from an Eclipse-style `.DATA` deck and run it. As it runs, `bores.run` hands you the model state after every accepted time step, so you can look at it, plot it, or stop early.
 
 ```python
 import bores
@@ -51,7 +51,6 @@ deck = DeckFile("data/SPE1CASE1.DATA", encoding="utf-8")
 tubing = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
 
 case = bores.SimulationCase.from_deck(deck, tubing_performance=tubing, temperature=200.0)
-case.validate()  # reports problems before the run, such as cells with no pore volume
 
 for update in bores.run(case, yield_states=True):
     state = update.state
@@ -61,13 +60,31 @@ summary = update.summary
 print(summary.steps, "steps,", summary.rejections, "cut and retried")
 ```
 
-A **state** is a snapshot: pressure, water, oil and gas saturation and dissolved gas for every cell, plus the rate and bottom-hole pressure of every well. Arrays are flat, one value per cell, and `case.model.reservoir.grid` tells you where each cell is.
+Before it starts, `bores.run` checks your case. If something is wrong, such as cells with no pore volume, it warns you or refuses to run. You can pass `validate=False` if you want to skip that check.
 
-The model is solved **fully implicitly**. At each step, pressures, saturations and well rates are found together with Newton's method. It costs more per step than shortcuts, but it stays stable with long steps and strong coupling. If a step turns out inaccurate, BORES cuts it and tries again.
+A **state** is a snapshot of the reservoir at one moment. It holds the pressure, the water, oil and gas saturations and the dissolved gas of every cell, plus the rate and bottom-hole pressure of every well. The arrays are flat, with one value per cell, and `case.model.reservoir.grid` tells you where each cell is.
+
+So which value belongs to which cell? Cells are numbered from 0. The index `i` (x) runs fastest, then `j` (y), then `k` (z, the layers), so `index = i + j*nx + k*nx*ny`. The grid can convert in both directions, and you can reshape a flat array into a cube with `order="F"`:
+
+```python
+grid = case.model.reservoir.grid
+nx, ny, nz = grid.dimensions
+
+n = grid.flat_index(2, 0, 1)         # cell i=2, j=0, k=1 -> 102 on SPE1
+print(grid.ijk_index(n))             # (2, 0, 1)
+
+pressure = case.initial_state.pressure
+cube = pressure.reshape((nx, ny, nz), order="F")
+print(cube[2, 0, 1] == pressure[n])  # True
+```
+
+Inactive cells (an `ACTNUM` of 0, for example) keep their number and stay in the arrays, but they're cut off from their neighbours. Unstructured meshes have no `i, j, k`, so their cells are simply numbered 0 to `n_cells - 1` in the order of the mesh.
+
+The model is solved **fully implicitly**. That means that at each step, the pressures, saturations and well rates are found together, using Newton's method. This costs more per step than the shortcuts, but it stays stable when you take long steps or the physics is strongly coupled. And if a step turns out to be inaccurate, BORES simply cuts it and tries again.
 
 ### Read the results
 
-The last thing a run yields is a `RunSummary`: steps taken, steps cut, time spent and how well mass was conserved. The summary vectors your deck asked for (field oil rate, gas-oil ratio, well pressures and so on) come out as a table.
+Every step of a run carries a `RunSummary`. You get it as `update.summary` when you ask for states, or as the item itself when you don't. It's one object that's updated in place, so after the last step it holds the whole run: the steps taken, the steps cut, the time spent and how well mass was conserved. The summary vectors your deck asked for (field oil rate, gas-oil ratio, well pressures and so on) are in there too, and you can turn them into a table.
 
 ```python
 print(summary.maximum_mass_balance_error)  # fraction of pore volume; small means mass is conserved
@@ -77,16 +94,17 @@ table = summary.report.as_dataframe()      # pandas (polars works too)
 print(table[["time", "FOPR", "FGOR"]].tail())
 ```
 
-If a run can't go on, it raises `SimulationCaseError`. The error carries a `summary` with everything the run did up to that point.
+If a run can't go on, it raises a `SimulationCaseError`. Don't worry about losing the work, because the error carries a `summary` with everything the run did up to that point.
 
 ### Use the grid you have
 
-Real reservoirs aren't boxes. BORES works on regular Cartesian grids, **corner-point** grids with faults, and unstructured polyhedral meshes, including connections between cells that aren't neighbours. It reads and writes GRDECL and VTU, and reads whatever `meshio` and Gmsh can. To look at a result on the grid:
+Real reservoirs aren't boxes, and you don't have to pretend they are. BORES works on regular Cartesian grids, on **corner-point** grids with faults, and on unstructured polyhedral meshes, including connections between cells that aren't neighbours. It reads and writes GRDECL and VTU, and it reads whatever `meshio` and Gmsh can read. If you want to look at a result on the grid, you can do this:
 
 ```python
 import pyvista as pv
 from bores.grids.utils import make_pyvista_mesh
 
+...
 reservoir = state.reservoir
 mesh = make_pyvista_mesh(
     case.model.reservoir.grid,
@@ -98,28 +116,28 @@ mesh.plot(scalars="So", show_edges=True)
 
 ### Describe the rock and the fluids
 
-Everything a case is made of is an object you can also build by hand, without a deck: grid, rock, fluids, wells, boundaries.
+You don't need a deck at all. Everything a case is made of is an object you can build by hand, whether it's the grid, the rock, the fluids, the wells or the boundaries. Here's what you can describe.
 
-- **Fluid properties (PVT)** from standard correlations or from tables. Dissolved gas, oil and water that vaporize into gas, brine salinity, and a CO2-storage mode are covered.
-- **Relative permeability and capillary pressure**: Brooks-Corey, LET and tabulated curves, three-phase mixing rules, end-point scaling and the Leverett J-function. Different regions can have different rock.
-- **Hysteresis**: curves that change depending on whether a fluid is draining or coming back, which matters for gas storage and water-alternating-gas.
-- **Rock compressibility** and **regions**.
+- **Fluid properties (PVT)** come from standard correlations or from tables. Dissolved gas, oil and water that vaporize into gas, brine salinity, and a CO2-storage mode are all covered.
+- **Relative permeability and capillary pressure** can use Brooks-Corey, LET or tabulated curves, with three-phase mixing rules, end-point scaling and the Leverett J-function. Different regions can have different rock.
+- **Hysteresis** lets the curves change depending on whether a fluid is draining or coming back. You'll want this for gas storage and water-alternating-gas.
+- **Rock compressibility** and **regions** are there too.
 
 ### Start from equilibrium, with aquifers around
 
-A reservoir starts in balance: pressure grows with depth and fluids sit in layers by density. BORES builds that starting state from the deck's equilibrium data, including transition zones, wet gas and depth tables.
+A reservoir starts out in balance. Pressure grows with depth, and the fluids sit in layers by density. BORES builds that starting state from the deck's equilibrium data, including transition zones, wet gas and depth tables.
 
-Most fields are also connected to water outside the model. Fetkovich and Carter-Tracy **aquifers**, constant-pressure, constant-flux and productivity-index boundaries let that water push in, or fluid leave, while the run goes on. Influx is counted in the material balance, so it never goes missing.
+Most fields are also connected to water outside the model. To handle that, you can add Fetkovich and Carter-Tracy **aquifers**, or constant-pressure, constant-flux and productivity-index boundaries. They let water push in (or fluid leave) while the run goes on, and everything that crosses a boundary is counted in the material balance, so nothing goes missing.
 
 ### Wells and the schedule
 
-Wells are controlled by bottom-hole pressure or by rate. They can have several branches, and limits (minimum pressure, maximum water cut, a group target) that switch the control when they're hit. The wellbore itself can be modelled with five flow correlations (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, Woldesemayat and Ghajar) and lift tables, so tubing losses are part of the answer.
+You can control a well by bottom-hole pressure or by rate. A well can have several branches, and you can give it limits (a minimum pressure, a maximum water cut, a group target) that switch its control when they're hit. You can also model the wellbore itself, with five flow correlations (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, Woldesemayat and Ghajar) and lift tables, so tubing losses become part of the solution.
 
-A **schedule** changes the field while it runs: open or close wells, change targets, scale connection factors, change a group's control, end the run. Actions fire at a time, on a date, every so many days or steps, or when a condition on the model becomes true, and you can combine conditions with `AllOf` and `AnyOf`. A deck's own schedule is read as it is, including controls given to wells and groups later in the run.
+A **schedule** lets you change the field while it runs. You can open or close wells, change targets, scale connection factors, change a group's control, or end the run. You decide when an action fires. It can be at a given time or date, every so many days or steps, or when a condition on the model becomes true, and you can combine conditions with `AllOf` and `AnyOf`. If your deck already has a schedule, BORES reads it as it is, including controls that are given to wells and groups later in the run.
 
 ### Watch a run and record it
 
-Nothing prints unless you ask. Pick how to watch, and attach observers to record:
+Nothing is printed unless you ask for it. You can pick how you want to watch the run, and you can attach observers to record it:
 
 ```python
 history = bores.HistoryObserver()
@@ -132,7 +150,7 @@ cuts = history.rejections_table()    # one row per cut step, with the reason
 wells = history.wells_table()        # per-well values over the run
 ```
 
-A **metric** is a number of your own, recorded as the run goes. It shows up in the panel, in the log and as a column of `steps_table()`:
+A **metric** is a number of your own that you want recorded as the run goes. It then shows up in the panel, in the log and as a column of `steps_table()`:
 
 ```python
 @bores.metric(name="mean pressure", unit="psia", format="{:.1f}", every=5)
@@ -143,11 +161,11 @@ history = bores.HistoryObserver()
 *_, summary = bores.run(case, observers=[history], metrics=[mean_pressure])
 ```
 
-Need more control? Subclass `bores.RunObserver` and override only the hooks you want: `on_run_start`, `on_step_accepted`, `on_step_rejected`, `on_run_end`. Every run also keeps a profile of where its time went: `summary.describe_profile()`.
+If you need more control, subclass `bores.RunObserver` and override only the hooks you want (`on_run_start`, `on_step_accepted`, `on_step_rejected` and `on_run_end`). Every run also keeps a profile of where its time went, and you can read it with `summary.describe_profile()`.
 
 ### Stop a run, and pick it up later
 
-A run can stop itself when something happens:
+You can make a run stop itself when something happens:
 
 ```python
 for update in bores.run(case, yield_states=True):
@@ -155,9 +173,9 @@ for update in bores.run(case, yield_states=True):
         bores.stop("Pressure fell below 500.")   # ends cleanly after this step
 ```
 
-To stop it from another thread, give the run a handle: `bores.RunHandle(id="base")`, then `handle.stop("why")`. A `RunGroup` stops several runs at once.
+If you want to stop it from another thread, give the run a handle with `bores.RunHandle(id="base")` and call `handle.stop("why")`. A `RunGroup` can stop several runs at once.
 
-You can also take a **checkpoint** and **restart** from it. The restarted run gives exactly the results of a run that was never interrupted. A checkpoint can be written to a file, so a long job survives a crash or a cluster time-out.
+You can also take a **checkpoint** and **restart** from it later. The restarted run gives exactly the results the run would have given if it was never interrupted. You can even write a checkpoint to a file, so a long job survives a crash or a cluster time-out.
 
 ```python
 for progress in bores.run(case):          # each item is the run summary so far
@@ -168,11 +186,11 @@ for progress in bores.run(case):          # each item is the run summary so far
 *_, summary = bores.run(case_again, restart=checkpoint)   # `case_again`: the same case, rebuilt
 ```
 
-A case object runs once, so `case_again` is the same case built again, for example with `SimulationCase.from_deck`.
+Keep in mind that a case object runs only once, so `case_again` here is the same case built again, for example with `SimulationCase.from_deck`.
 
 ### Save a long run to disk
 
-A big run shouldn't have to fit in memory. `DataStream` writes each state to a store as it is produced, on a background thread, so the solver never waits for the disk. The file extension picks the format: `.h5` (one file most tools open), `.zarr` (a directory you can read while the run is still writing), or `.json` and `.yaml` for small, readable files. Arrays are compressed without loss.
+A big run shouldn't have to fit all yielded state in memory. With `DataStream`, each state is written to a store as it's produced. This can happen on a background thread, so the solver "mostly" never waits for the disk. The file extension picks the format. Use `.h5` if you want one file that most tools can open, `.zarr` if you want a directory you can read while the run is still writing, or `.json` and `.yaml` for small, readable, or config files. Arrays are compressed without any loss.
 
 ```python
 from bores.blackoil.state import BlackOilModelState
@@ -190,7 +208,7 @@ with DataStream(
         pass
 ```
 
-Read it back later. Only what you ask for is loaded:
+When you come back to it later, you can read it back. Only what you ask for is loaded:
 
 ```python
 stream = DataStream(BlackOilModelState, store=open_store("spe1.h5"))
@@ -199,20 +217,20 @@ for state in stream.replay(indices=[0, 10, 20]):      # a few states, not all of
     print(state.time)
 ```
 
-A store has one writer at a time and any number of readers. A write that gets interrupted leaves the earlier entries intact.
+A store can have only one writer at a time, but any number of readers. And if a write gets interrupted, the earlier entries stay intact.
 
 ### Run many cases at once
 
-To study uncertainty or pick a design, you run the same model many times with different inputs. An **ensemble** does that. Give it members, each with its own parameters. It runs them one after another, or several at a time in worker processes, and shares out the cores and memory for you. A member that fails doesn't stop the others.
+To study uncertainty or to pick a design, you often need to run the same model many times with different inputs. That's what an **ensemble** is for. You give it members, each with its own parameters. It then runs them one after another, or several at a time in worker processes, and it shares out the cores and memory for you. If a member fails, the others keep going.
 
 ```python
 import bores
 
 
-def build(vertical_factor):
+def build(vertical_factor: float):
     deck = bores.DeckFile("data/SPE1CASE1.DATA", encoding="utf-8")
     case = bores.SimulationCase.from_deck(deck, temperature=200.0)
-    return case  # change the case here using `vertical_factor`, with `case.update(...)`
+    return case.update(...)  # change the case here using `vertical_factor`, with `case.update(...)`
 
 
 def main():
@@ -239,11 +257,11 @@ if __name__ == "__main__":   # required with worker processes
     main()
 ```
 
-`bores.sample_latin_hypercube` draws parameter sets that cover a range evenly. Results are written to the output directory as they arrive. Add `resume=True` to `EnsembleOutput` and a second run skips the members that already finished; `states=True` saves each member's states too. Press Ctrl-C and the members stop after their current step and keep what they have.
+If you need parameter sets that cover a range evenly, `bores.sample_latin_hypercube` will draw them for you. Results are written to the output directory as they arrive. If you add `resume=True` to `EnsembleOutput`, a second run skips the members that already finished, and `states=True` saves each member's states too. You can also press Ctrl-C at any time. The members stop after their current step and keep what they have.
 
 ### Change a case without rebuilding it
 
-Cases are frozen, which keeps runs reproducible. `update` gives you a changed copy that shares everything you didn't touch, so it's cheap even on a big grid:
+Cases are frozen, and that's what keeps runs reproducible. So when you want a change, you use `update`. It gives you a changed copy that shares everything you didn't touch, so it's cheap even on a big grid:
 
 ```python
 tighter = case.update(
@@ -255,22 +273,22 @@ tighter = case.update(
 *_, summary = bores.run(tighter)
 ```
 
-A copy has its own timer and summary, so it runs from the start even if the original has already run. A misspelt field is refused with the closest name BORES knows.
+A copy has its own timer and summary, so it runs from the start even if the original has already run. And if you misspell a field, BORES refuses it and tells you the closest name it knows.
 
 ### Tune the solver
 
-The defaults suit most cases. When a hard one needs help, the Newton iteration and the linear solvers are options:
+The defaults suit most cases. When a hard case needs some help, you can change the Newton iteration and the linear solvers through options:
 
 ```python
 options = bores.NewtonOptions(maximum_newton_iterations=15, newton_tolerance=1e-5)
 *_, summary = bores.run(case, newton_options=options)
 ```
 
-The linear systems can be solved with BiCGSTAB or GMRES, preconditioned by incomplete factorizations or by CPR (a method made for reservoir problems), or with a direct solver. The inner loops run in parallel on your cores, and the result is identical to the last digit whether one thread or eight do the work.
+For the linear systems, you can use BiCGSTAB or GMRES, with incomplete factorizations or CPR (a method made for reservoir problems) as preconditioners, or you can use a direct solver. The inner loops run in parallel on your cores, and you get the same result, down to the last digit, whether one thread or eight do the work.
 
 ### Log what's going on
 
-BORES logs through Python's standard `logging`, under the name `bores`, and prints nothing until you switch it on. You can route different parts to different places:
+BORES logs through Python's standard `logging`, under the name `bores`, and it prints nothing to console until you switch logging on. Once you do, you can send different parts of the log to different places:
 
 ```python
 bores.configure_logging(
@@ -283,27 +301,28 @@ bores.configure_logging(
 )
 ```
 
-With `format="json"` you get one JSON record per line, with fields like the step and the time.
+If you want logs that a tool can read, use `format="json"`. You'll get one JSON record per line, with fields like the step and the time.
 
 ### Open files from other people safely
 
-Decks, meshes and stored results often come from someone else. BORES reads them as data. It never runs code from a file, limits how much memory a file can ask for, refuses links and files that aren't what they claim, and can confine a deck's `INCLUDE` to one directory with `include_root=`. A file it can't read safely raises `UnsafeDataError` or `UnsafePathError`. Two things are still on you: don't unpickle a case you didn't write, and keep the directory you write results to private.
+Decks, meshes and stored results often come from someone else, so BORES treats them as data and nothing more. It never runs code from a file, it limits how much memory a file can ask for, and it refuses links and files that aren't what they claim to be. You can also confine a deck's `INCLUDE` to one directory with `include_root=`. If BORES can't read a file safely, it raises `UnsafeDataError` or `UnsafePathError`. Two things are still up to you. Don't unpickle a case you didn't write, and keep the directory you write results to private.
 
 ## Where it stands
 
-BORES is in the middle of a rewrite, from simple boxes to free-form grids. The documentation site and the PyPI release can describe an older interface. This README describes `main`.
+BORES is in the middle of a rewrite, moving from simple boxes to free-form grids. So the documentation site and the PyPI release may describe an older interface. This README describes `main`.
 
 **Works today:** deck parsing and `SimulationCase.from_deck`, the fully implicit black-oil solver with wells and aquifers, grids, fluid and rock models, hysteresis, schedules, restart, ensembles and storage.
 
 **Not there yet:**
+
 - Deck keywords `TRANX`, `TRANY`, `TRANZ`, `MULTPV`, `EDITNNC`, `MINPORV`, `MINPVV` and `THPRES` are not read (you get a warning). `PPCWMAX`, `DIRECT`, and plain Killough and Carlson hysteresis on parametric curves aren't supported either.
 - CO2 injection into brine doesn't always converge.
-- Results are **not** validated against another simulator. Use them to learn, to explore, and to compare cases with each other.
+- Results are **not** validated against other proven simulators. Use them to learn, to explore, and to compare cases with each other, not as the final answer.
 - Planned: miscible flooding (Todd-Longstaff), plotting, and post-run analysis such as recovery factor and sweep efficiency.
 
 ## Development
 
-Clone the repository and let [uv](https://docs.astral.sh/uv/) set up the environment:
+To work on BORES, clone the repository and let [uv](https://docs.astral.sh/uv/) set up the environment:
 
 ```bash
 git clone https://github.com/ti-oluwa/bores.git
@@ -318,9 +337,9 @@ The tests mirror `src/bores`. [tests/README.md](tests/README.md) explains the ma
 
 ## Contributing
 
-BORES is built by a graduate petroleum engineer with research knowledge and limited field experience, so it doesn't have decades of practice behind its physics. Issues, bug reports, corrections to the physics and fixes from students, researchers and domain experts are very welcome.
+BORES is built by a graduate petroleum engineer with research knowledge and limited field and computational physics experience, so it doesn't have decades of practice behind its physics. the more reason why issues, bug reports, corrections to the physics and fixes from students, researchers and domain experts are very welcome.
 
-[Open an issue](https://github.com/ti-oluwa/bores/issues) with a clear description and, if you can, a small example that shows the problem. A pull request with a fix is even better. Keep changes focused and tested (`make test` and `make check`). Because of the rewrite, open an issue first to check a change still fits. Anything beyond black-oil (compositional, thermal) is out of scope.
+If you find a problem, [open an issue](https://github.com/ti-oluwa/bores/issues) with a clear description and, if you can, a small example that shows it. A pull request with a fix is even better. Please keep your changes focused and tested (run `make test` and `make check`). Because of the rewrite, it's best to open an issue first to check that your change still fits. Anything beyond black-oil (compositional or thermal, for example) is out of scope.
 
 ## License
 

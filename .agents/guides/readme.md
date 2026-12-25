@@ -9,6 +9,14 @@ Write it the way FastAPI's docs and README read: a tutorial, in the owner's voic
 simple, sharp but not harsh, natural, unambiguous. Talk to the reader ("you"), use short sentences
 and plain words, put the code early, and keep the back story to a few lines. No stiff, report-like
 phrasing ("is meant to", "it should be noted", "the following"), no padding, no sales talk.
+Write it like you are teaching someone, in natural speech. Say "You can pick how you want to
+watch the run", not "Pick how to watch". Say "Let's start with the basics", "Keep in mind that",
+"Don't worry, the error carries a summary". Use "you" and "it", contractions, and short
+connecting phrases. Avoid clipped, telegraphic fragments and lists of bare nouns.
+
+Do not write "blah blah: more blah" in prose. End the sentence with a full stop and start a new one,
+or use brackets. Keep a colon only where it introduces a code block, a formula or a list, and in
+bold labels at the start of a bullet. A semicolon is fine where it really joins two clauses.
 After drafting, read each paragraph aloud: if you would not say it to a colleague, rewrite it.
 
 ## Who reads it
