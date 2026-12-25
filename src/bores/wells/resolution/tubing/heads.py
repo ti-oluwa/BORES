@@ -738,9 +738,8 @@ def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integ
 
     half = count // 2
     half -= half % 8
-    return pairwise_sum(values=values, start=start, count=half) + pairwise_sum(
-        values=values, start=start + half, count=count - half
-    )
+    # Positional: numba compiles a self-recursive call with keyword arguments into a crash
+    return pairwise_sum(values, start, half) + pairwise_sum(values, start + half, count - half)
 
 
 @numba.njit(cache=True, error_model="numpy")
