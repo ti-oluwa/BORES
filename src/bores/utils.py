@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import math
 import typing
@@ -9,6 +10,7 @@ from numba.extending import overload  # type: ignore[import-untyped]
 
 from bores.precision import get_dtype
 from bores.types import (
+    Integer,
     NDimension,
     Number,
     NumberArray,
@@ -17,7 +19,22 @@ from bores.types import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["array", "clip", "is_array"]
+__all__ = ["array", "clip", "is_array", "parallel_chunks"]
+
+
+@contextlib.contextmanager
+def parallel_chunks(*, chunk_size: Integer) -> typing.Iterator[None]:
+    """
+    Sets how many iterations a thread takes at a time in the parallel loops of the compiled calls
+    made inside, and puts the previous setting back after, whether the calls return or raise.
+
+    :param chunk_size: Iterations a thread takes at a time, `0` for one block per thread.
+    """
+    previous = numba.set_parallel_chunksize(chunk_size)
+    try:
+        yield
+    finally:
+        numba.set_parallel_chunksize(previous)
 
 
 def array(obj: typing.Any, **kwargs: typing.Any):

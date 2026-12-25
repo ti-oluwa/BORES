@@ -18,6 +18,7 @@ from bores.types import (
     OneDimension,
     PhaseValues,
 )
+from bores.utils import parallel_chunks
 from bores.wells.compile import UNSET_INT, CompiledLimits, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     BranchTree,
@@ -2132,8 +2133,7 @@ def resolve_pass(
             thread_count=numba.get_num_threads(),
             chunk_size=spec.parallel_chunk_size,
         )
-        previous_chunk_size = numba.set_parallel_chunksize(spec.parallel_chunk_size)
-        try:
+        with parallel_chunks(chunk_size=spec.parallel_chunk_size):
             resolve_wells_kernel(
                 rows=kernel_rows,
                 inputs=wells_pass.inputs,
@@ -2148,8 +2148,6 @@ def resolve_pass(
                 relaxed_settings=wells_pass.relaxed_settings,
                 cold=cold,
             )
-        finally:
-            numba.set_parallel_chunksize(previous_chunk_size)
 
     taken_rows = taken
     raise_stop_simulation(compiled_system=compiled_system, workspace=workspace, rows=taken_rows)  # type: ignore[arg-type]
