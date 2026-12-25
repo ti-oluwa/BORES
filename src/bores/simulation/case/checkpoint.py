@@ -6,6 +6,8 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.schedule.summary import SummaryReport
+from bores.serde.stores.base import StoreSerializable
 from bores.timestep.control import TimerState
 from bores.types import Integer, Number
 
@@ -43,17 +45,25 @@ after a restart fills them from the unknowns.
 
 
 @attrs.define(kw_only=True)
-class RunCheckpoint:
+class RunCheckpoint(StoreSerializable):
     """
     What a run holds after an accepted step, in memory. `run_case(case, restart=checkpoint)` of the
     same case continues from it and, in double precision on the same machine, gives the results the
     uninterrupted run would have. Take one from `RunSummary.capture_checkpoint()` while the run is
     between two items it yielded.
 
-    Not in it: the summary vectors the schedule recorded (`case.summary` starts empty again), the
-    material of an action that edits the reservoir model and not the wells or the boundaries, and a
-    file form. A restart does not replay the schedule: the edits it made to the compiled wells are
-    in `arrays`.
+    It keeps the summary vectors recorded so far (`summary`, with what the vectors remember from
+    one call to the next in `summary_memory`), so a restarted run's report equals the uninterrupted
+    run's. `save`/`to_file` and `read`/`from_file` write and read it through the serde stores
+    (`.json`, and `.h5` or `.zarr` with their extras), which write atomically and refuse a file
+    that declares an unsafe array with `UnsafeDataError`.
+
+    A restart does not replay the schedule: what its actions did to the compiled wells (every
+    action of `bores.wells.schedule` edits only those arrays, `RecordSummary` only the report,
+    `RetuneTimer` only the timer) is in `arrays`, `summary` and `timer`. An action a user writes
+    that edits something else, such as the reservoir model, is not carried and has to be applied
+    again by the restarted case. What an observer collected (`HistoryObserver`, metrics) is the
+    observer's own: pass the same one to the restarted run to continue it.
     """
 
     arrays: dict[str, np.ndarray]
@@ -94,6 +104,12 @@ class RunCheckpoint:
 
     time: Number
     """The simulation time reached."""
+
+    summary: SummaryReport
+    """The summary vectors recorded so far."""
+
+    summary_memory: dict[str, dict[str, Number]]
+    """What the summary vectors remember from one call to the next, which `summary` does not dump."""
 
 
 def walk_arrays(value: object, path: str, found: dict[str, np.ndarray], seen: set[int]) -> None:

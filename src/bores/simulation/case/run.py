@@ -14,6 +14,7 @@ The summary is one live object, so the last item yielded is the finished summary
 The loop owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
 """
 
+import copy
 import logging
 import time as clock
 import typing
@@ -488,6 +489,9 @@ def _run(
         summary.cumulative_mass_balance_error = restart.cumulative_mass_balance_error
         summary.maximum_mass_balance_error = restart.maximum_mass_balance_error
         summary.time = restart.time
+        restored = copy.deepcopy(restart.summary).__getstate__()
+        restored["run_memory"] = copy.deepcopy(restart.summary_memory)
+        case.summary.__setstate__(restored)
 
     def capture_checkpoint() -> RunCheckpoint:
         return RunCheckpoint(
@@ -507,6 +511,10 @@ def _run(
             cumulative_mass_balance_error=summary.cumulative_mass_balance_error,
             maximum_mass_balance_error=summary.maximum_mass_balance_error,
             time=summary.time,
+            summary=copy.deepcopy(case.summary),
+            summary_memory={
+                str(key): dict(memory) for key, memory in case.summary.run_memory.items()
+            },
         )
 
     summary.capture_checkpoint = capture_checkpoint
