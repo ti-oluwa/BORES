@@ -213,7 +213,6 @@ class TestGroupShortfallJacobian:
         self,
     ) -> None:
         from bores.solvers.linear.system import build_coupling_matrix
-        from bores.wells.resolution.derivatives import get_control_quantity
 
         _, workspace = make_case_with_wells(name="three_phase_group_shortfall")
         terms = workspace.wells
@@ -221,11 +220,9 @@ class TestGroupShortfallJacobian:
         assemble(workspace)
         compiled = terms.compiled
         held, makes_up = compiled.well_row(name="PROD"), compiled.well_row(name="PROD2")
-        quantity = lambda well: get_control_quantity(  # noqa: E731
-            compiled_system=compiled, workspace=terms.workspace, well_row=well
-        )[0]
-        assert quantity(held) == "bhp"
-        assert quantity(makes_up) in ("surface_rate", "reservoir_rate")
+        limit_rows = terms.workspace.active_limit_rows
+        assert limit_rows[held] >= 0
+        assert limit_rows[makes_up] < 0
 
         offsets = compiled.perforations.well_offsets
         cell_to_row = workspace.topology.active.cell_to_row

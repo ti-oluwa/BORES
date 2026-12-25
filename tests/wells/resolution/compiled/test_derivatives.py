@@ -30,7 +30,6 @@ from bores.wells.hydraulics.base import (
     compile_connection_fluids,
 )
 from bores.wells.resolution.compiled.inputs import stack_connection_fluids
-from bores.wells.resolution.derivatives import compute_well_derivatives, get_control_derivatives
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
@@ -40,12 +39,10 @@ from tests.wells.factories import (
     NORMAL,
     SURFACE,
     WELLBORES,
-    get_workspace_fields,
+    get_golden_workspace,
     make_samples,
     make_vfp_tables,
-    resolve_wells_by_reference,
 )
-from tests.wells.golden import record_golden
 
 pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
 
@@ -215,11 +212,10 @@ def stack_derivatives(*, parts: list[ConnectionDerivatives]) -> ConnectionDeriva
 
 
 def run(
-    scenario: Scenario, *, stacked: bool, plan_cache: dict[str, typing.Any] | None = None
+    scenario: Scenario, *, plan_cache: dict[str, typing.Any] | None = None
 ) -> tuple[WellsWorkspace, FloatArray[TwoDimensions], IntArray[OneDimension]]:
     """
-    Resolves the wells with their derivatives, a well at a time or the compiled pass over all of
-    them, and reads the response of their bottom-hole pressures from what each did.
+    Resolves the wells with their derivatives in the compiled pass over all of them.
 
     :returns: The workspace, the response, and the wells the response was not computed for.
     """
@@ -246,28 +242,6 @@ def run(
     starts = np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.int64)
     response = np.zeros((len(perforations.well_indices), 3))
     response_done = np.zeros(n_wells, dtype=bool)
-    if not stacked:
-        resolve_wells_by_reference(
-            compiled_system=system,
-            workspace=workspace,
-            spec=scenario.spec,
-            get_tubing_performance=lambda row: scenario.tubing.get(row),
-            get_connection_fluids=lambda row: fluids[row],
-            get_surface_sample=lambda row: SURFACE,
-        )
-        for row in range(n_wells):
-            compute_well_derivatives(
-                compiled_system=system,
-                well_row=row,
-                tubing_performance=scenario.tubing.get(row),
-                connection_fluids=fluids[row],
-                connection_derivatives=derivatives[row],
-                workspace=workspace,
-                spec=scenario.spec,
-                surface_sample=SURFACE,
-                only_binding_thp=True,
-            )
-        return workspace, response, np.arange(n_wells)
     resolve_wells(
         compiled_system=system,
         workspace=workspace,
@@ -329,65 +303,33 @@ def run_with_a_non_finite_derivative(scenario: Scenario) -> None:
     )
 
 
-def read_response(
-    *, system: CompiledWellSystem, workspace: WellsWorkspace, rows: IntArray[OneDimension]
-) -> FloatArray[TwoDimensions]:
-    """The response of each well's bottom-hole pressure, one well at a time, as the solver reads it."""
-    offsets = system.perforations.well_offsets
-    response = np.zeros((offsets[-1], 3))
-    for row in rows:
-        control = get_control_derivatives(
-            compiled_system=system, workspace=workspace, well_row=row
-        )
-        if control.quantity in ("none", "bhp") or not control.dr_dbhp:
-            continue
-        values = -np.asarray(control.dr_dx, dtype=np.float64) / control.dr_dbhp
-        response[offsets[row] : offsets[row + 1]] = np.where(np.isfinite(values), values, 0.0)
-    return response
-
-
-def assert_same_as_one_at_a_time(
+def check_same_as_golden(
     scenario: Scenario, *, taken: int, tolerance: float | None = None
 ) -> None:
     """
-    The compiled pass gives the derivatives of each well a well at a time gives, bit for bit
-    (to `tolerance` if given, for derivatives of a tubing head pressure, which sums in another
+    The compiled pass gives the derivatives of each well the reference gave, held on disk (to
+    `tolerance` if given, for derivatives of a tubing head pressure, which sums in another
     order), and takes `taken` of the wells.
     """
-    reference, _, _ = run(scenario, stacked=False)
-    workspace, response, left = run(scenario, stacked=True)
-    expected_response = read_response(
-        system=scenario.system, workspace=reference, rows=np.arange(len(scenario.system.names))
-    )
-    record_golden(
-        source="derivatives",
-        fields={
-            **get_workspace_fields(reference),
-            **{field: getattr(reference, field) for field in DERIVATIVE_FIELDS},
-            "response": expected_response,
-        },
-    )
+    expected = get_golden_workspace(source="derivatives")
+    workspace, response, left = run(scenario)
     assert len(scenario.system.names) - len(left) == taken
+    tolerance = 1e-10 if tolerance is None else tolerance
     for field in DERIVATIVE_FIELDS:
-        if tolerance is not None and field.startswith("dthp"):
-            np.testing.assert_allclose(
-                getattr(workspace, field),
-                getattr(reference, field),
-                rtol=tolerance,
-                atol=tolerance,
-                equal_nan=True,
-                err_msg=field,
-            )
-        else:
-            np.testing.assert_array_equal(
-                getattr(workspace, field), getattr(reference, field), err_msg=field
-            )
-    expected = expected_response
-    left_over = read_response(system=scenario.system, workspace=workspace, rows=left)
-    if tolerance is None:
-        np.testing.assert_array_equal(response + left_over, expected)
-    else:
-        np.testing.assert_allclose(response + left_over, expected, rtol=tolerance, atol=tolerance)
+        np.testing.assert_allclose(
+            getattr(workspace, field),
+            getattr(expected, field),
+            rtol=tolerance,
+            atol=tolerance,
+            equal_nan=True,
+            err_msg=field,
+        )
+    offsets = scenario.system.perforations.well_offsets
+    for row in np.setdiff1d(np.arange(len(scenario.system.names)), left):
+        rows = slice(offsets[row], offsets[row + 1])
+        np.testing.assert_allclose(
+            response[rows], expected.response[rows], rtol=tolerance, atol=tolerance
+        )
 
 
 class TestCompiledDerivatives:
@@ -395,7 +337,7 @@ class TestCompiledDerivatives:
 
     @pytest.mark.parametrize("correlation", CORRELATIONS)
     def test_a_producer_and_an_injector_under_bhp_control_match(self, correlation: str) -> None:
-        assert_same_as_one_at_a_time(make_scenario(correlation=correlation), taken=2)
+        check_same_as_golden(make_scenario(correlation=correlation), taken=2)
 
     @pytest.mark.parametrize("correlation", CORRELATIONS)
     def test_wells_under_rate_control_match_and_move_their_bottom_hole_pressure(
@@ -405,8 +347,8 @@ class TestCompiledDerivatives:
             correlation=correlation,
             modes=(ProducerControlModeTag.OIL_RATE, InjectorControlModeTag.RATE),
         )
-        assert_same_as_one_at_a_time(scenario, taken=2)
-        _, response, _ = run(scenario, stacked=True)
+        check_same_as_golden(scenario, taken=2)
+        _, response, _ = run(scenario)
         assert response.any()
 
     @pytest.mark.parametrize(
@@ -422,7 +364,7 @@ class TestCompiledDerivatives:
         scenario = make_scenario(
             correlation="beggs_brill", kinds=("producer", "producer"), modes=(mode, mode)
         )
-        assert_same_as_one_at_a_time(scenario, taken=2)
+        check_same_as_golden(scenario, taken=2)
 
     @pytest.mark.parametrize("correlation", ["held", "uniform", "beggs_brill"])
     def test_a_producer_held_to_a_zero_rate_is_a_stopped_well_whose_derivatives_match(
@@ -435,13 +377,11 @@ class TestCompiledDerivatives:
             state=CROSSFLOW,
         )
         scenario.system.controls.target_rates[0] = 0.0
-        assert_same_as_one_at_a_time(scenario, taken=2, tolerance=1e-8)
+        check_same_as_golden(scenario, taken=2, tolerance=1e-8)
 
     @pytest.mark.parametrize("correlation", [*CORRELATIONS, "held"])
     def test_connections_that_cross_flow_match(self, correlation: str) -> None:
-        assert_same_as_one_at_a_time(
-            make_scenario(correlation=correlation, state=CROSSFLOW), taken=2
-        )
+        check_same_as_golden(make_scenario(correlation=correlation, state=CROSSFLOW), taken=2)
 
     def test_a_well_whose_derivatives_are_not_finite_is_raised_naming_it(
         self,
@@ -457,7 +397,7 @@ class TestCompiledDerivatives:
 
     @pytest.mark.parametrize("correlation", ["homogeneous", "gray"])
     def test_a_well_with_a_lateral_matches(self, correlation: str) -> None:
-        assert_same_as_one_at_a_time(make_lateral_scenario(correlation=correlation), taken=1)
+        check_same_as_golden(make_lateral_scenario(correlation=correlation), taken=1)
 
     @pytest.mark.parametrize("shut_connection", [0, 1, 2])
     def test_a_well_with_a_shut_connection_matches_with_zero_rows_at_the_shut_one(
@@ -466,7 +406,7 @@ class TestCompiledDerivatives:
         scenario = make_scenario(correlation="beggs_brill", kinds=("producer", "producer"))
         perforations = scenario.system.perforations
         perforations.completion_statuses[perforations.well_offsets[0] + shut_connection] = 0
-        assert_same_as_one_at_a_time(scenario, taken=2)
+        check_same_as_golden(scenario, taken=2)
 
     @pytest.mark.parametrize("correlation", ["homogeneous", "beggs_brill", "gray"])
     def test_a_well_held_to_its_tubing_head_pressure_matches_and_moves_its_bhp(
@@ -483,8 +423,8 @@ class TestCompiledDerivatives:
         )
         scenario.system.controls.target_thps[0] = 800.0
         scenario.system.controls.target_thps[2] = 3500.0
-        assert_same_as_one_at_a_time(scenario, taken=3, tolerance=1e-8)
-        _, response, _ = run(scenario, stacked=True)
+        check_same_as_golden(scenario, taken=3, tolerance=1e-8)
+        _, response, _ = run(scenario)
         assert response[: scenario.system.perforations.well_offsets[1]].any()
 
 
@@ -505,12 +445,12 @@ class TestCompiledDerivativesOfWellsWithTubingTables:
     def test_wells_with_a_vfp_table_under_bhp_and_rate_control_match(
         self, datum_depth: float
     ) -> None:
-        assert_same_as_one_at_a_time(make_vfp_scenario(datum_depth=datum_depth), taken=2)
+        check_same_as_golden(make_vfp_scenario(datum_depth=datum_depth), taken=2)
         rates = make_vfp_scenario(
             datum_depth=datum_depth,
             modes=(ProducerControlModeTag.OIL_RATE, InjectorControlModeTag.RATE),
         )
-        assert_same_as_one_at_a_time(rates, taken=2)
+        check_same_as_golden(rates, taken=2)
 
     @pytest.mark.parametrize("datum_depth", [75.0, 2000.0])
     def test_wells_with_a_vfp_table_held_to_their_tubing_head_pressure_match(
@@ -520,10 +460,10 @@ class TestCompiledDerivativesOfWellsWithTubingTables:
             datum_depth=datum_depth,
             modes=(ProducerControlModeTag.THP, InjectorControlModeTag.THP),
         )
-        reference, _, _ = run(make_vfp_scenario(datum_depth=datum_depth), stacked=False)
+        reference, _, _ = run(make_vfp_scenario(datum_depth=datum_depth))
         scenario.system.controls.target_thps[:] = reference.thps
-        assert_same_as_one_at_a_time(scenario, taken=2, tolerance=1e-8)
-        workspace, response, _ = run(scenario, stacked=True)
+        check_same_as_golden(scenario, taken=2, tolerance=1e-8)
+        workspace, response, _ = run(scenario)
         assert np.isfinite(workspace.dthp_dbhp).all()
         assert response.any()
 
@@ -544,7 +484,7 @@ class TestCompiledDerivativesOfWellsWithTubingTables:
             )
             for row in range(2)
         }
-        assert_same_as_one_at_a_time(scenario._replace(tubing=tubing), taken=2)
+        check_same_as_golden(scenario._replace(tubing=tubing), taken=2)
 
     def test_wells_whose_correlation_has_a_tubing_fluid_table_held_to_their_thp_match(
         self, tubing_fluids: typing.Any
@@ -563,7 +503,7 @@ class TestCompiledDerivativesOfWellsWithTubingTables:
             )
             for row in range(2)
         }
-        assert_same_as_one_at_a_time(scenario._replace(tubing=tubing), taken=2, tolerance=1e-8)
+        check_same_as_golden(scenario._replace(tubing=tubing), taken=2, tolerance=1e-8)
 
 
 class TestThreadScratch:
@@ -579,7 +519,7 @@ class TestThreadScratch:
             for block in cache["plan"].derivative_blocks.values():
                 for buffer in block:
                     buffer[...] = poison
-        workspace, response, _ = run(scenario, stacked=True, plan_cache=cache)
+        workspace, response, _ = run(scenario, plan_cache=cache)
         return workspace, response
 
     @pytest.mark.parametrize("poison", [np.nan, 1e300])

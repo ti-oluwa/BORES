@@ -6,8 +6,11 @@ import pytest
 from bores.errors import StopSimulation
 from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
 from bores.wells.resolution.system import resolve_wells
-from tests.wells.resolution.groups.factories import GroupDeck, make_group_deck
-from tests.wells.resolution.groups.reference import compare_with_reference
+from tests.wells.resolution.groups.factories import (
+    GroupDeck,
+    check_group_invariants,
+    make_group_deck,
+)
 
 IMPOSSIBLE_MINIMUM_RATE = 1e15
 
@@ -38,8 +41,8 @@ def oil_floor(action: WorkoverAction, *, end_run: bool = False) -> EconomicLimit
     )
 
 
-class TestGroupLimitsMatchReference:
-    """The compiled enforcement of group limits gives what the one-member-at-a-time loop gave."""
+class TestGroupLimitInvariants:
+    """Whatever a limit shuts, the groups stay finite, within target, and a shut well flows nothing."""
 
     @pytest.mark.parametrize(
         ("limit", "heavy"),
@@ -52,16 +55,14 @@ class TestGroupLimitsMatchReference:
         ],
         ids=["one_well_shut", "several_wells_shut", "rate_cut", "no_action", "every_well_shut"],
     )
-    def test_the_workspace_targets_and_outcomes_agree(
+    def test_the_groups_stay_within_their_targets(
         self, limit: EconomicLimit, heavy: tuple[int, ...]
     ) -> None:
-        compare_with_reference(
-            lambda: make_group_deck(gas_heavy_wells=heavy, group_limits=(limit,))
-        )
+        check_group_invariants(make_group_deck(gas_heavy_wells=heavy, group_limits=(limit,)))
 
-    def test_nested_groups_with_limits_agree(self) -> None:
-        compare_with_reference(
-            lambda: make_group_deck(
+    def test_nested_groups_with_limits_stay_within_their_targets(self) -> None:
+        check_group_invariants(
+            make_group_deck(
                 nested=True, gas_heavy_wells=(0,), group_limits=(gor_limit(WorkoverAction.WELL),)
             )
         )

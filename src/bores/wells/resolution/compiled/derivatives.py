@@ -3,7 +3,7 @@ The derivatives of many wells in one compiled pass, spread across threads.
 
 `compute_wells_derivatives` takes every well in effect in one call that runs the kernels well after
 well, together with the response of the well's bottom-hole pressure to its cells
-(`compute_bhp_response` of the solver). A well that is shut, stopped, held to a rate of zero, held
+(the response of the solver). A well that is shut, stopped, held to a rate of zero, held
 to a tubing head pressure, or has a VFP table or tubing fluid tables is taken like any other. A
 well whose derivatives are not finite gets the code `NON_FINITE_DERIVATIVE` in its status, and the
 pass raises it after every well is written.
@@ -145,8 +145,7 @@ def compute_response_of_well(
     derivative_outputs: CompiledDerivativeOutputs,
 ) -> None:
     """
-    Fills the response of one well's bottom-hole pressure to its cells, as `compute_bhp_response`
-    does: `-dr/dx / dr/dbhp` for the control `r` the well is held to, a rate or its tubing head
+    Fills the response of one well's bottom-hole pressure to its cells: `-dr/dx / dr/dbhp` for the control `r` the well is held to, a rate or its tubing head
     pressure.
 
     :param row: The well's row.
@@ -428,8 +427,8 @@ def differentiate_thp(
 ) -> None:
     """
     Differentiates a well's tubing head pressure against its bottom-hole pressure and its cells'
-    unknowns, as `compute_well_derivatives` does: directly against the pressure and the rates it
-    is found from, and through those rates against everything they respond to.
+    unknowns: directly against the pressure and the rates it is found from, and through those
+    rates against everything they respond to.
 
     A VFP table reads surface rates only, so its derivatives with the reservoir-condition rates are
     zero, and so are its derivatives with the rate at each connection, unless its datum depth
@@ -561,9 +560,9 @@ def differentiate_well(
     scratch: DerivativeScratch,
 ) -> Integer:
     """
-    Computes one resolved well's derivatives and the response of its bottom-hole pressure, as
-    `compute_well_derivatives` and `compute_bhp_response` do, for a well that is open. A well held
-    to its tubing head pressure also gets that pressure's derivatives.
+    Computes one resolved well's derivatives and the response of its bottom-hole pressure, for a
+    well that is open. A well held to its tubing head pressure also gets that pressure's
+    derivatives.
 
     :param row: The well's row.
     :param inputs: What is read about every well.

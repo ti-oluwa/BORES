@@ -20,8 +20,6 @@ __all__ = [
     "FIRST_FAILURE_CODE",
     "Failure",
     "format_failure",
-    "is_failure",
-    "make_failure_error",
     "raise_well_failures",
 ]
 
@@ -374,16 +372,6 @@ FAILURES: typing.Mapping[int, Failure] = {
 """The meaning of each failure code."""
 
 
-def is_failure(*, code: int) -> bool:
-    """
-    Whether a status code is a failure, and not an outcome.
-
-    :param code: A status code.
-    :returns: `True` for every code but `NOT_ATTEMPTED`, `RESOLVED` and `SHUT`.
-    """
-    return code in FAILURES
-
-
 def format_failure(*, code: int, details: typing.Sequence[float] | None = None) -> str:
     """
     Writes the message of a failure code, with the numbers its row of details holds.
@@ -415,21 +403,6 @@ def format_failure(*, code: int, details: typing.Sequence[float] | None = None) 
     elif code in (UNKNOWN_CONTROL_MODE, UNKNOWN_LIMIT_KIND, CONNECTION_COUNT_MISMATCH):
         values["value"] = int(row[DETAIL_VALUE])
     return failure.template.format(**values)
-
-
-def make_failure_error(
-    *, code: int, details: typing.Sequence[float] | None = None, prefix: str = ""
-) -> BORESError:
-    """
-    Builds the exception of a failure code, as the reference path and `raise_well_failures` both
-    raise it.
-
-    :param code: A failure code of `FAILURES`.
-    :param details: The row of `failure_details` of the well.
-    :param prefix: What the message starts with, which names the well.
-    :returns: The exception, of the class `FAILURES` gives the code.
-    """
-    return FAILURES[code].exception(prefix + format_failure(code=code, details=details))
 
 
 def raise_well_failures(

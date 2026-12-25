@@ -209,28 +209,6 @@ def get_stb_to_volume_factor(unit_system: UnitSystem) -> Number:
 
 
 @numba.njit(cache=True, error_model="numpy")
-def interpolate_column(
-    axis: NumberArray[OneDimension], values: NumberArray[OneDimension], x: Number
-) -> Number:
-    """
-    Reads a column at `x` by linear interpolation, holding the end values outside the axis.
-
-    :param axis: Ascending axis.
-    :param values: Column given at `axis`.
-    :param x: Where to read the column.
-    :returns: The interpolated value.
-    """
-    last = axis.shape[0] - 1
-    if x <= axis[0]:
-        return values[0]
-    if x >= axis[last]:
-        return values[last]
-    lower = np.searchsorted(axis, x, side="right") - 1
-    weight = (x - axis[lower]) / (axis[lower + 1] - axis[lower])
-    return values[lower] + weight * (values[lower + 1] - values[lower])
-
-
-@numba.njit(cache=True, error_model="numpy")
 def find_bubble_point_pressure(
     pressures: NumberArray[OneDimension],
     solution_gas_oil_ratios: NumberArray[OneDimension],

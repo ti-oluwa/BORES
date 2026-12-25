@@ -11,14 +11,11 @@ from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.schedule import ThresholdEvent
 from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
-from bores.types import FloatArray, Number, OneDimension, PhaseValues, UnitSystem
+from bores.types import Number, PhaseValues, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
 from bores.wells.compile import CompiledWellControls
 from bores.wells.hydraulics.base import compile_connection_fluids
-from bores.wells.resolution.spec import WellControlSpec
-from bores.wells.resolution.tubing import WellTubing
-from bores.wells.workspace import PerforationWorkspace
 
 
 def deck_from(tmp_path: Path, text: str, unit: str = "FIELD") -> DeckFile:
@@ -133,8 +130,6 @@ def scenario(
 ) -> SimpleNamespace:
     """Per-connection inputs for one well in `unit_system`, consistent in its units."""
 
-    from bores.types import PhaseValues
-    from bores.wells.hydraulics.base import compile_connection_fluids
     from bores.wells.state import ConnectionSample
 
     count = 6
@@ -209,15 +204,6 @@ def scenario(
     )
 
 
-KERNELS = [
-    ("homogeneous", "homogeneous_wellbore"),
-    ("beggs_and_brill", "beggs_and_brill_wellbore"),
-    ("hagedorn_brown", "hagedorn_brown_wellbore"),
-    ("gray", "gray_wellbore"),
-    ("woldesemayat_ghajar", "woldesemayat_ghajar_wellbore"),
-]
-
-
 def control_model() -> SimpleNamespace:
     rows = {"P1": 0, "I1": 1, "P2": 2}
 
@@ -268,147 +254,6 @@ def always_high_threshold() -> ThresholdEvent:
 def run_checks(schedule: Schedule, *, times: list[Number], firings: Firings) -> None:
     for time in times:
         schedule.advance(None, time=time, firings=firings)
-
-
-def build_case_workspace(
-    *,
-    unit_system: UnitSystem,
-    geometry: str = "vertical",
-    mobility: Number = 1e-4,
-    d_factor: Number = float("nan"),
-) -> tuple[SimpleNamespace, PerforationWorkspace]:
-    """A real perforation workspace for six connections, with rates of an ordinary size."""
-    from bores.types import PhaseValues
-    from bores.wells.state import ConnectionSample
-    from bores.wells.workspace import build_perforation_workspace
-
-    case = scenario(
-        unit_system=unit_system,
-        geometry=geometry,
-        reference_kind="middle",
-        rate_kind="zero",
-        dtype=np.float64,
-    )
-    from bores.wells.resolution.spec import WellControlSpec
-
-    factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
-    # The rate is well index * mobility * drawdown * the radial flow constant, so scaling the well
-    # index by the other factors keeps the rate the same size, in the unit system's own units, as
-    # it is in field units.
-    well_index_scale = (
-        factors["reservoir_rate"]
-        * factors["viscosity"]
-        * WellControlSpec(unit_system=UnitSystem.FIELD).radial_flow_constant
-        / (WellControlSpec(unit_system=unit_system).radial_flow_constant * factors["pressure"])
-    )
-    samples = [
-        ConnectionSample(
-            cell_index=s.cell_index,
-            pressure=s.pressure,
-            temperature=s.temperature,
-            saturations=s.saturations,
-            mobilities=PhaseValues(*([mobility / factors["viscosity"]] * 3)),
-            densities=s.densities,
-            viscosities=s.viscosities,
-            gas_liquid_surface_tension=s.gas_liquid_surface_tension,
-            formation_volume_factors=s.formation_volume_factors,
-        )
-        for s in case.samples
-    ]
-    workspace = build_perforation_workspace(
-        well_indices=np.full(6, 400.0 * well_index_scale),
-        representative_depths=case.depths,
-        representative_measured_depths=case.measured_depths,
-        connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=np.float64),
-        reference_measured_depth=case.reference_measured_depth,
-        connection_conductivities=np.full(6, 4000.0 * well_index_scale),
-        d_factor=d_factor / factors["reservoir_rate"],
-        dtype=np.float64,
-    )
-    return case, workspace
-
-
-def copy_workspace(workspace: PerforationWorkspace) -> PerforationWorkspace:
-    """A deep copy of a perforation workspace, since solving updates its arrays in place."""
-    import copy
-
-    return copy.deepcopy(workspace)
-
-
-FIXED_POINT_DRIVERS = ["uniform", "hydrostatic", *[name for name, _ in KERNELS]]
-
-
-def mode_setup(
-    solver_name: str, case: SimpleNamespace, unit_system: UnitSystem
-) -> tuple[WellTubing, WellControlSpec]:
-    """The tubing and control spec that select each of the seven fixed-point solvers."""
-    import importlib
-
-    from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-    from bores.wells.resolution.tubing import WellTubing
-
-    if solver_name == "uniform":
-        mode, wellbore = ConnectionPressureMode.UNIFORM_BHP, None
-    elif solver_name == "hydrostatic":
-        mode, wellbore = ConnectionPressureMode.HYDROSTATIC, None
-    else:
-        mode = ConnectionPressureMode.HYDRAULIC
-        wellbore = getattr(
-            importlib.import_module(f"bores.wells.hydraulics.{solver_name}"),
-            dict(KERNELS)[solver_name],
-        )(tubing_inner_diameter=case.diameter, unit_system=unit_system)
-    return (
-        WellTubing(wellbore, None, 0.0),
-        WellControlSpec(connection_pressure_mode=mode, unit_system=unit_system),
-    )
-
-
-def reference_rate_bisection(
-    *,
-    tubing: WellTubing,
-    case: SimpleNamespace,
-    workspace: PerforationWorkspace,
-    mask: PhaseValues,
-    is_injector: bool,
-    spec: WellControlSpec,
-    target: Number,
-    low: Number,
-    high: Number,
-    condition: str,
-) -> tuple[Number, FloatArray[OneDimension], PhaseValues]:
-    """The rate bisection written as a plain Python loop over the compiled solve."""
-    from bores.wells.resolution.fixed_point import (
-        get_trial_pressure,
-        make_bracket,
-        narrow_bracket,
-    )
-    from bores.wells.resolution.solvers import solve_connection_pressures_and_rates
-
-    bracket = make_bracket(low=low, high=high)
-    average = 0.5 * (low + high)
-    for _ in range(spec.maximum_well_pressure_iterations):
-        average = get_trial_pressure(bracket=bracket)
-        pressures, reservoir, surface = solve_connection_pressures_and_rates(
-            tubing=tubing,
-            reference_depth=case.reference_depth,
-            workspace=workspace,
-            reference_pressure=average,
-            relevant_phases=mask,
-            is_injector=is_injector,
-            spec=spec,
-        )
-        rates = reservoir if condition == "reservoir" else surface
-        value = rates.oil + rates.water + rates.gas
-        gap = value - target
-        if abs(gap) <= spec.well_convergence_tolerance * max(abs(target), 1.0):
-            break
-        bracket = narrow_bracket(
-            bracket=bracket,
-            trial=average,
-            gap=gap,
-            increases_with_pressure=is_injector,
-        )
-    return average, pressures, reservoir
 
 
 class TestLiftActionsAndEvents:
@@ -768,76 +613,6 @@ class TestScheduleNames:
         assert (plan - second).items == (other,)
         replacement = ScheduleItem(event=TimeEvent(at=9.0), action=FiringProbe(), name="twice")
         assert (plan | replacement).items == (other, replacement)
-
-    @pytest.mark.parametrize("solver_name", FIXED_POINT_DRIVERS)
-    @pytest.mark.parametrize("is_injector", [False, True])
-    @pytest.mark.parametrize("condition", ["surface", "reservoir"])
-    @pytest.mark.parametrize("fraction", [0.4, 50.0])
-    def test_the_rate_bisection_matches_a_python_loop_over_the_solve(
-        self, solver_name: str, is_injector: bool, condition: str, fraction: Number
-    ) -> None:
-        from bores.types import PhaseValues
-        from bores.wells.resolution.solvers import (
-            get_column_scale,
-            get_pressure_bracket,
-            solve_bhp,
-            solve_connection_pressures_and_rates,
-        )
-
-        unit_system = UnitSystem.FIELD
-        case, workspace = build_case_workspace(unit_system=unit_system)
-        tubing, spec = mode_setup(solver_name, case, unit_system)
-        mask = PhaseValues(0.0, 1.0, 0.0) if is_injector else PhaseValues(1.0, 1.0, 1.0)
-        low, high = get_pressure_bracket(
-            workspace,
-            reference_depth=case.reference_depth,
-            column_scale=get_column_scale(tubing=tubing, spec=spec),
-            is_injector=is_injector,
-            spec=spec,
-        )
-        _, _, probe = solve_connection_pressures_and_rates(
-            tubing=tubing,
-            reference_depth=case.reference_depth,
-            workspace=copy_workspace(workspace),
-            reference_pressure=0.5 * (low + high),
-            relevant_phases=mask,
-            is_injector=is_injector,
-            spec=spec,
-        )
-        # A fraction of the rate at the middle of the bracket is reachable; fifty times it is not, so
-        # the bisection runs out of steps at one end of the bracket.
-        target = fraction * (probe.oil + probe.water + probe.gas)
-
-        expected_bhp, expected_pressures, expected_rates = reference_rate_bisection(
-            tubing=tubing,
-            case=case,
-            workspace=copy_workspace(workspace),
-            mask=mask,
-            is_injector=is_injector,
-            spec=spec,
-            target=target,
-            low=low,
-            high=high,
-            condition=condition,
-        )
-        bhp, pressures, rates = solve_bhp(
-            tubing=tubing,
-            reference_depth=case.reference_depth,
-            workspace=copy_workspace(workspace),
-            relevant_phases=mask,
-            is_injector=is_injector,
-            target=target,
-            min_pressure=low,
-            max_pressure=high,
-            spec=spec,
-            target_rate_condition=condition,
-        )
-        # Both stop within the solver's own tolerance, one from a warm start and one from a cold one,
-        # so they agree to a small multiple of it and not to rounding.
-        agreement = max(1e-9, 10.0 * spec.well_convergence_tolerance)
-        assert bhp == pytest.approx(expected_bhp, rel=agreement)
-        assert pressures == pytest.approx(expected_pressures, rel=agreement)
-        assert tuple(rates) == pytest.approx(tuple(expected_rates), rel=agreement)
 
 
 class TestScheduledDeckTargetsAndLimits:

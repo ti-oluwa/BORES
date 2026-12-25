@@ -81,9 +81,6 @@ from bores.wells.resolution.compiled.tubing import (
     compute_heads_kernel,
     pairwise_mean,
 )
-from bores.wells.resolution.derivatives import (
-    get_control_derivatives,
-)
 from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
@@ -1255,36 +1252,21 @@ def get_cross_entries(
     return terms.cross_rows[:count], terms.cross_columns[:count], terms.cross_values[:count]  # type: ignore[return-value]
 
 
-def compute_bhp_response(*, terms: WellTerms, rows: IntArray[OneDimension] | None = None) -> None:
+def compute_bhp_response(*, terms: WellTerms, rows: IntArray[OneDimension]) -> None:
     """
-    Fills `terms.bhp_response` from the derivatives of each well's control.
+    Zeroes `terms.bhp_response` for the wells the compiled pass did not give a response.
 
-    A well held to a control `r(x, bhp) = target` has its bottom-hole pressure move with the cells
-    as `dbhp/dx = -(dr/dx) / (dr/dbhp)`. A well on a bottom-hole pressure control, or one with no
-    control, does not move.
+    The pass writes the response of every well it took: a well held to a control `r(x, bhp) =
+    target` has its bottom-hole pressure move with the cells as `dbhp/dx = -(dr/dx) / (dr/dbhp)`.
+    A well it did not take has no result of this pass, so its bottom-hole pressure does not move.
 
-    :param terms: The well terms, whose wells have been resolved with derivatives.
-    :param rows: The wells to fill, all of them if not given. The response of the others is left
-        as it is.
+    :param terms: The well terms.
+    :param rows: The wells the pass did not take.
     """
-    compiled = terms.compiled
-    offsets = compiled.perforations.well_offsets
+    offsets = terms.compiled.perforations.well_offsets
     response = terms.bhp_response
-    if rows is None:
-        rows = np.arange(len(compiled.names))
-
     for well_row in rows.tolist():
-        start, stop = offsets[well_row], offsets[well_row + 1]
-        response[start:stop] = 0.0
-        control = get_control_derivatives(
-            compiled_system=compiled,
-            workspace=terms.workspace,
-            well_row=well_row,
-        )
-        if control.quantity in ("none", "bhp") or not control.dr_dbhp:
-            continue
-        values = -np.asarray(control.dr_dx, dtype=np.float64) / control.dr_dbhp
-        response[start:stop] = np.where(np.isfinite(values), values, 0.0)
+        response[offsets[well_row] : offsets[well_row + 1]] = 0.0
 
 
 def compute_group_response(*, terms: WellTerms) -> None:

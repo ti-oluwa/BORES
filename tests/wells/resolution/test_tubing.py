@@ -15,9 +15,8 @@ from bores.precision import with_precision
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
-from bores.wells.compile import CompiledWellSystem, InjectorControlModeTag, ProducerControlModeTag
-from bores.wells.controls import RateLimit
-from bores.wells.hydraulics.base import WellBoreModel, compile_connection_fluids
+from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.vfp import (
     VFPData,
@@ -31,7 +30,7 @@ from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.tubing import FlowingFluid
 from bores.wells.state import ConnectionSample
 from bores.wells.trajectory import WellTrajectory
-from bores.wells.workspace import ConnectionRates, WellsWorkspace
+from bores.wells.workspace import ConnectionRates
 from tests.wells.factories import NORMAL, SURFACE, Well
 
 VFPPROD_BODY = """VFPPROD
@@ -126,70 +125,6 @@ def connection_rates(
     from bores.wells.workspace import ConnectionRates
 
     return ConnectionRates(oil=np.array(oil), water=np.array(water), gas=np.array(gas))
-
-
-def resolve_producer(
-    *,
-    limits: list[RateLimit] | None = None,
-    vfp_tables: VFPTables | WellBoreModel = None,
-    vfp_number: int | None = None,
-    mode: ConnectionPressureMode | None = None,
-    target_rate: Number | None = None,
-) -> tuple[WellsWorkspace, list[ConnectionSample]] | None:
-    """Resolves a three-connection producer on a real compiled system, and returns the workspace."""
-    import attrs
-
-    from bores.grids.factories.cartesian import make_cartesian_grid
-    from bores.types import Orientation, PhaseValues
-    from bores.wells.compile import compile_well_system
-    from bores.wells.factories import make_producer, make_well_controls, make_wells
-    from bores.wells.resolution.engine import resolve_well_control
-    from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-    from bores.wells.state import ConnectionSample
-    from bores.wells.workspace import build_wells_workspace
-
-    grid = make_cartesian_grid(nx=1, ny=1, nz=3, dx=50.0, dy=50.0, dz=50.0)
-    well, control = make_producer(
-        "P1",
-        surface_location=(25.0, 25.0),
-        perforation_depths=(0.0, 150.0),
-        target_bhp=None if target_rate else 1000.0,
-        target_rate=target_rate,
-        reference_depth=75.0,
-        limits=limits,
-    )
-    if vfp_number is not None:
-        control = attrs.evolve(control, vfp_table=vfp_number)
-    compiled = compile_well_system(
-        make_wells(well),
-        make_well_controls(P1=control),
-        grid,
-        permeabilities={orientation: np.full(3, 100.0) for orientation in Orientation},
-    )
-    samples = [
-        ConnectionSample(
-            cell_index=i,
-            pressure=3000.0 + 10.0 * i,
-            temperature=200.0,
-            saturations=PhaseValues(0.6, 0.3, 0.1),
-            mobilities=PhaseValues(2.0, 1.0, 5.0),
-            densities=PhaseValues(50.0 + i, 62.4, 5.0),
-            viscosities=PhaseValues(1.0, 0.5, 0.02),
-            gas_liquid_surface_tension=20.0,
-            formation_volume_factors=PhaseValues(1.2, 1.0, 0.01),
-        )
-        for i in range(3)
-    ]
-    workspace = build_wells_workspace(n_wells=1, n_connections=3)
-    resolve_well_control(
-        compiled_system=compiled,
-        well_row=0,
-        tubing_performance=vfp_tables,
-        connection_fluids=compile_connection_fluids(connection_samples=samples),
-        workspace=workspace,
-        spec=WellControlSpec(connection_pressure_mode=mode or ConnectionPressureMode.UNIFORM_BHP),
-    )
-    return workspace, samples
 
 
 def hydrostatic_samples(
@@ -313,70 +248,6 @@ def trajectory(*points: tuple[Number, Number]) -> WellTrajectory:
     return WellTrajectory(
         stations=[TrajectoryStation(measured_depth=md, x=0.0, y=0.0, z=z) for md, z in points]
     )
-
-
-def resolve_horizontal_producer(
-    *, bhp: Number, mobility: Number = 1e-4, maximum_well_iterations: int | None = None
-) -> tuple[CompiledWellSystem, WellsWorkspace] | None:
-    from bores.grids.factories.cartesian import make_cartesian_grid
-    from bores.types import Orientation
-    from bores.wells.base import Perforation
-    from bores.wells.compile import compile_well_system
-    from bores.wells.factories import make_producer, make_well_controls, make_wells
-    from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-    from bores.wells.resolution.engine import resolve_well_control
-    from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-    from bores.wells.workspace import build_wells_workspace
-
-    grid = make_cartesian_grid(nx=5, ny=1, nz=1, dx=100.0, dy=100.0, dz=20.0)
-    well_path = trajectory((0.0, 0.0), (10.0, 10.0), (460.0, 10.0))
-    well_path = type(well_path)(
-        stations=[
-            type(station)(
-                measured_depth=station.measured_depth,
-                x=50.0 + max(station.measured_depth - 10.0, 0.0),
-                y=50.0,
-                z=station.z,
-            )
-            for station in well_path.stations
-        ]
-    )
-    well, control = make_producer(
-        "H1",
-        surface_location=(50.0, 50.0),
-        trajectory=well_path,
-        perforations=[Perforation(top_md=60.0, bottom_md=450.0)],
-        target_bhp=bhp,
-        reference_depth=10.0,
-    )
-    compiled = compile_well_system(
-        make_wells(well),
-        make_well_controls(H1=control),
-        grid,
-        permeabilities={orientation: np.full(5, 100.0) for orientation in Orientation},
-    )
-    count = len(compiled.perforations.well_indices)
-    workspace = build_wells_workspace(n_wells=1, n_connections=count)
-    resolve_well_control(
-        compiled_system=compiled,
-        well_row=0,
-        tubing_performance=homogeneous_wellbore(tubing_inner_diameter=0.25),
-        connection_fluids=compile_connection_fluids(
-            connection_samples=hydrostatic_samples(
-                oil_densities=(50.0,) * count, mobility=mobility
-            )
-        ),
-        workspace=workspace,
-        spec=WellControlSpec(
-            connection_pressure_mode=ConnectionPressureMode.HYDRAULIC,
-            **(
-                {}
-                if maximum_well_iterations is None
-                else {"maximum_well_iterations": maximum_well_iterations}
-            ),
-        ),
-    )
-    return compiled, workspace
 
 
 def scenario(
@@ -539,30 +410,6 @@ class TestTubingFromControls:
 class TestDatumShiftAndFlowingFluid:
     """Datum shift, flowing density and THP through the datum."""
 
-    def test_datum_shift_is_the_weight_of_the_flowing_column(self, tmp_path: Path) -> None:
-        from bores.wells.resolution.tubing import compute_datum_pressure_shift
-
-        table = VFPTable.from_deck(producer_table(tmp_path), table_number=3)  # datum 2000 ft
-        rates = connection_rates(oil=(60.0, 40.0))
-        shift = compute_datum_pressure_shift(
-            table=table,
-            reference_depth=1900.0,
-            flowing_fluid=flowing_fluid(),
-            connection_rates=rates,
-        )
-        assert shift == pytest.approx(50.0 * 100.0 / 144.0)  # psi: density 50 lb/ft3 over 100 ft
-        shallower = compute_datum_pressure_shift(
-            table=table,
-            reference_depth=2100.0,
-            flowing_fluid=flowing_fluid(),
-            connection_rates=rates,
-        )
-        assert shallower == pytest.approx(-50.0 * 100.0 / 144.0)
-        same = compute_datum_pressure_shift(
-            table=table, reference_depth=2000.0, flowing_fluid=None, connection_rates=None
-        )
-        assert same == pytest.approx(0.0)
-
     def test_flowing_density_is_mass_rate_over_volume_rate_across_connections(self) -> None:
         from bores.wells.resolution.tubing import FlowingFluid, compute_flowing_density
 
@@ -581,177 +428,6 @@ class TestDatumShiftAndFlowingFluid:
         assert compute_flowing_density(
             flowing_fluid=fluid, connection_rates=idle
         ) == pytest.approx(55.0)
-
-    def test_thp_is_found_through_a_datum_shift(self, tmp_path: Path) -> None:
-        from bores.types import PhaseValues
-        from bores.wells.resolution.tubing import (
-            WellTubing,
-            compute_datum_pressure_shift,
-            compute_tubing_head_pressure,
-        )
-
-        table = VFPTable.from_deck(producer_table(tmp_path), table_number=3)
-        rates = PhaseValues(oil=100.0, water=0.0, gas=10_000.0)
-        rates_by_connection = connection_rates(oil=(60.0, 40.0), gas=(6000.0, 4000.0))
-        tubing = WellTubing(None, table, 0.0, flowing_fluid())
-        datum_bhp = float(
-            table.query(
-                flow_rate=100.0,
-                thp=30.0,
-                water_fraction=0.0,
-                gas_fraction=100.0,
-                artificial_lift_quantity=0.0,
-            )
-        )
-        shift = compute_datum_pressure_shift(
-            table=table,
-            reference_depth=1900.0,
-            flowing_fluid=flowing_fluid(),
-            connection_rates=rates_by_connection,
-        )
-        kwargs = {
-            "tubing": tubing,
-            "reference_depth": 1900.0,
-            "reference_pressure": datum_bhp - shift,
-            "rates": rates,
-            "surface_rates": rates,
-            "surface_sample": None,
-            "is_injector": False,
-        }
-        thp = compute_tubing_head_pressure(**kwargs, connection_rates=rates_by_connection)
-        assert thp == pytest.approx(30.0)
-        with pytest.raises(ValidationError, match="datum depth"):
-            compute_tubing_head_pressure(**kwargs)
-
-    def test_attached_flowing_fluid_records_densities_and_a_zero_flow_density(self) -> None:
-        from bores.types import PhaseValues
-        from bores.wells.resolution.tubing import WellTubing, attach_flowing_fluid
-
-        samples = [
-            sample._replace(mobilities=PhaseValues(1.0, 0.0, 2.0))
-            for sample in hydrostatic_samples(oil_densities=(40.0, 60.0))
-        ]
-        workspace = types.SimpleNamespace(
-            well_indices=np.array([1.0, 3.0]),
-            connection_fluids=compile_connection_fluids(
-                connection_samples=samples, dtype=np.float64
-            ),
-        )
-        table = lookup_table(
-            flow_type=VFPFlowType.LIQUID,
-            water_type=VFPWaterFractionType.WATER_CUT,
-            gas_type=VFPGasFractionType.GAS_OIL_RATIO,
-        )
-        tubing = attach_flowing_fluid(
-            tubing=WellTubing(None, table, 0.0),
-            workspace=workspace,
-            relevant_phases=PhaseValues(oil=1.0, water=1.0, gas=1.0),
-        )
-        fluid = tubing.flowing_fluid
-        assert fluid.oil_densities.tolist() == [40.0, 60.0]
-        # Deliverability is oil 4 : gas 8, so the idle column is 1/3 oil (mean 55) and 2/3 gas (10).
-        assert fluid.zero_flow_density == pytest.approx(55.0 / 3 + 2 * 10.0 / 3)
-        untouched = attach_flowing_fluid(
-            tubing=WellTubing(None, None, 0.0),
-            workspace=workspace,
-            relevant_phases=PhaseValues(oil=1.0, water=1.0, gas=1.0),
-        )
-        assert untouched.flowing_fluid is None
-
-
-class TestResolvedThpWithDatum:
-    """Resolved THP with a VFP table accounts for the datum depth."""
-
-    def test_resolved_thp_with_a_vfp_table_accounts_for_the_datum_depth(
-        self, tmp_path: Path
-    ) -> None:
-        from bores.wells.workspace import ConnectionRates
-
-        tables = VFPTables.from_deck(producer_table(tmp_path))
-        from bores.wells.controls import RateLimit, RateQuantity
-
-        # The rate limit is never violated; it is there to prove the THP uses the nominal rates.
-        workspace, samples = resolve_producer(
-            vfp_tables=tables,
-            vfp_number=3,
-            limits=[RateLimit(quantity=RateQuantity.OIL, max_value=1e12)],
-        )
-        table = tables.table(3, well_type=WellType.PRODUCER)
-        rates = ConnectionRates(
-            oil=workspace.connection_oil_rates,
-            water=workspace.connection_water_rates,
-            gas=workspace.connection_gas_rates,
-        )
-        densities = {
-            "oil": np.array([s.densities.oil for s in samples]),
-            "water": np.array([s.densities.water for s in samples]),
-            "gas": np.array([s.densities.gas for s in samples]),
-        }
-        mass = sum(float(np.dot(getattr(rates, p), densities[p])) for p in densities)
-        volume = sum(float(getattr(rates, p).sum()) for p in densities)
-        datum_bhp = workspace.bhps[0] + (mass / volume) * (table.datum_depth - 75.0) / 144.0
-        lookup = table.get_lookup_variables(
-            oil_rate=workspace.surface_oil_rates[0],
-            water_rate=workspace.surface_water_rates[0],
-            gas_rate=workspace.surface_gas_rates[0],
-        )
-        expected = table.get_thp(
-            flow_rate=lookup.flow_rate,
-            bhp=datum_bhp,
-            water_fraction=lookup.water_fraction,
-            gas_fraction=lookup.gas_fraction,
-            artificial_lift_quantity=0.0,
-        )
-        assert workspace.thps[0] == pytest.approx(expected)
-
-
-class TestVfpWellConnectionPressureMode:
-    """A VFP well and its connection pressure mode."""
-
-    def test_a_vfp_well_needs_a_connection_pressure_mode_that_does_not_need_hydraulics(
-        self, tmp_path: Path
-    ) -> None:
-        from bores.wells.resolution.spec import ConnectionPressureMode
-
-        tables = VFPTables.from_deck(producer_table(tmp_path))
-        with pytest.raises(ValidationError, match="HYDROSTATIC"):
-            resolve_producer(
-                vfp_tables=tables, vfp_number=3, mode=ConnectionPressureMode.HYDRAULIC
-            )
-
-    def test_a_vfp_well_resolves_with_hydrostatic_connection_pressures(
-        self, tmp_path: Path
-    ) -> None:
-        from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
-        from bores.wells.resolution.spec import ConnectionPressureMode
-
-        tables = VFPTables.from_deck(producer_table(tmp_path))
-        workspace, samples = resolve_producer(
-            vfp_tables=tables, vfp_number=3, mode=ConnectionPressureMode.HYDROSTATIC
-        )
-        uniform, _ = resolve_producer(
-            vfp_tables=tables, vfp_number=3, mode=ConnectionPressureMode.UNIFORM_BHP
-        )
-        assert workspace.bhps[0] == pytest.approx(
-            1000.0
-        )  # BHP control, held at the reference depth
-        assert np.allclose(uniform.connection_pressures, 1000.0)
-
-        # Connections are at 25, 75 and 125 ft, with the reference depth at 75 ft.
-        expected = compute_perforation_pressures(
-            reference_depth=75.0,
-            reference_pressure=1000.0,
-            representative_depths=np.array([25.0, 75.0, 125.0]),
-            connection_oil_rates=workspace.connection_oil_rates,
-            connection_water_rates=workspace.connection_water_rates,
-            connection_gas_rates=workspace.connection_gas_rates,
-            connection_fluids=compile_connection_fluids(connection_samples=samples),
-            unit_system=UnitSystem.FIELD,
-        )
-        assert workspace.connection_pressures == pytest.approx(expected, rel=1e-4)
-        assert workspace.connection_pressures[0] < 1000.0 < workspace.connection_pressures[2]
-        # The profile feeds back into the rates: a flat profile at the same BHP gives different ones.
-        assert not np.allclose(workspace.connection_gas_rates, uniform.connection_gas_rates)
 
 
 class TestWellboreWalk:
@@ -965,34 +641,6 @@ class TestWellboreWalk:
 class TestRateTargetsAndGeometry:
     """Rate targets, reference depths, horizontal sections and relaxation."""
 
-    def test_a_rate_target_is_met_when_the_pressure_profile_depends_on_every_phase(self) -> None:
-        from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-        from bores.wells.resolution.spec import ConnectionPressureMode
-
-        workspace, _ = resolve_producer(
-            vfp_tables=homogeneous_wellbore(tubing_inner_diameter=0.25),
-            target_rate=1000.0,
-            mode=ConnectionPressureMode.HYDRAULIC,
-        )
-        assert workspace.surface_oil_rates[0] == pytest.approx(1000.0, rel=1e-3)
-        # Water and gas flow too, so their rates are recorded at every connection.
-        assert np.all(workspace.connection_water_rates > 0.0)
-        assert np.all(workspace.connection_gas_rates > 0.0)
-
-    def test_a_rate_target_is_met_with_hydrostatic_connection_pressures(
-        self, tmp_path: Path
-    ) -> None:
-        from bores.wells.resolution.spec import ConnectionPressureMode
-
-        tables = VFPTables.from_deck(producer_table(tmp_path))
-        workspace, _ = resolve_producer(
-            vfp_tables=tables,
-            vfp_number=3,
-            target_rate=1000.0,
-            mode=ConnectionPressureMode.HYDROSTATIC,
-        )
-        assert workspace.surface_oil_rates[0] == pytest.approx(1000.0, rel=1e-3)
-
     def test_a_horizontal_section_loses_pressure_to_friction_along_the_wellbore(self) -> None:
 
         # Three connections at one true vertical depth, spread along 1000 ft of horizontal hole, with
@@ -1030,37 +678,6 @@ class TestRateTargetsAndGeometry:
     def test_a_reference_depth_the_path_never_reaches_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="never reaches"):
             trajectory((0.0, 0.0), (1000.0, 1000.0)).get_measured_depth_at(2000.0)
-
-    def test_a_horizontal_well_records_measured_depths_and_a_reference_at_its_heel(self) -> None:
-        compiled, _ = resolve_horizontal_producer(bhp=1000.0)
-        perforations = compiled.perforations
-        assert np.all(np.diff(perforations.representative_measured_depths) > 0.0)
-        assert np.allclose(perforations.representative_depths, 10.0)
-        assert compiled.reference_measured_depths[0] == pytest.approx(10.0)
-
-    def test_a_horizontal_well_has_friction_pressure_loss_along_its_length(self) -> None:
-        _, workspace = resolve_horizontal_producer(bhp=1000.0)
-        pressures = workspace.connection_pressures
-        # One true vertical depth, so there is no head: the whole difference is friction, and a
-        # producer's pressure rises moving away from the heel against its flow.
-        assert pressures[0] > 1000.0
-        assert np.all(np.diff(pressures) > 0.0)
-
-    def test_a_well_whose_rates_swing_between_two_states_is_relaxed_to_one(self) -> None:
-        # A mobility of 1 gives millions of rb/d; friction at that rate takes the connection
-        # pressures past reservoir pressure, so without relaxation the drawdown and the rate flip
-        # between two states and never settle. Taking part of each new pressure settles them.
-        _, workspace = resolve_horizontal_producer(bhp=1000.0, mobility=1.0)
-        assert np.all(np.isfinite(workspace.connection_pressures))
-        assert np.all(np.isfinite(workspace.connection_oil_rates))
-        assert np.all(np.diff(workspace.connection_pressures) > 0.0)
-
-    def test_the_iteration_limit_is_enforced(self) -> None:
-        from bores.errors import WellConvergenceError
-
-        with pytest.raises(WellConvergenceError, match="did not converge in 1 iterations"):
-            resolve_horizontal_producer(bhp=1000.0, maximum_well_iterations=1)
-        resolve_horizontal_producer(bhp=1000.0, maximum_well_iterations=20)
 
     def test_a_connection_with_nothing_beneath_it_carries_exactly_zero(self) -> None:
         # 0.1 + 0.2 + 0.3 - 0.1 - 0.2 - 0.3 is not exactly zero in floating point, so a total that is

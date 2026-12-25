@@ -29,7 +29,7 @@ from bores.wells.decompile import (
     decompile_well_control,
     has_decompilable_control,
 )
-from bores.wells.hydraulics.base import BranchTree, ConnectionFluids, make_single_bore_tree
+from bores.wells.hydraulics.base import BranchTree, ConnectionFluids
 from bores.wells.resolution.status import DETAIL_COLUMNS
 from bores.wells.state import (
     PerforationState,
@@ -54,14 +54,11 @@ __all__ = [
     "accumulate_well_volumes",
     "apply_non_darcy_correction_to_well_indices",
     "build_derivative_scratch",
-    "build_perforation_workspace",
     "build_thread_derivative_scratch",
     "build_wells_workspace",
     "compute_perforation_drawdown",
-    "get_connection_rates",
     "get_mixture_fractions",
     "load_wells_states",
-    "restore_connection_rates",
     "sum_connection_rates",
 ]
 
@@ -175,124 +172,6 @@ class PerforationWorkspace(typing.NamedTuple):
     Volume of one stock-tank barrel in the volume unit of reservoir rates. Reservoir rates are
     in volume per day, while oil and water rates at the surface are in stock-tank barrels per day.
     """
-
-
-def build_perforation_workspace(
-    well_indices: NumberArray[OneDimension],
-    representative_depths: NumberArray[OneDimension],
-    representative_measured_depths: NumberArray[OneDimension],
-    connection_fluids: ConnectionFluids,
-    reference_measured_depth: Number,
-    branches: BranchTree | None = None,
-    connection_conductivities: NumberArray[OneDimension] | None = None,
-    d_factor: Number = math.nan,
-    allows_crossflow: Boolean = True,
-    stb_to_volume_factor: Number = 1.0,
-    surface_rate_weights: NumberArray[OneDimension] | None = None,
-    dtype: npt.DTypeLike = None,
-) -> PerforationWorkspace:
-    """
-    Builds a `PerforationWorkspace` for one well.
-
-    :param well_indices: This well's active connections' connection
-        factors, at zero rate. Becomes `static_well_indices`.
-    :param representative_depths: Matching depths, same order as `well_indices`.
-    :param representative_measured_depths: Matching measured depths along the wellbore, same
-        order as `well_indices`.
-    :param connection_fluids: Matching reservoir conditions, same order as `well_indices`.
-    :param reference_measured_depth: Measured depth along the wellbore of this well's reference
-        depth.
-    :param branches: How the branches of the wellbore join, in the order of the connections. A
-        single bore, with no laterals, if not given.
-    :param connection_conductivities: Matching Peaceman numerators, same
-        order as `well_indices`, `NaN` at an overridden connection. All
-        `NaN` (the default) if this well has no non-Darcy correction to apply.
-    :param d_factor: This well's non-Darcy flow coefficient. `NaN`
-        (the default) disables the correction.
-    :param allows_crossflow: Whether this well allows crossflow. `True` (the default) matches
-        a deck that does not say.
-    :param stb_to_volume_factor: Volume of one stock-tank barrel in the volume unit of reservoir
-        rates. One (the default) in the unit systems where a stock-tank volume is a plain volume.
-    :param surface_rate_weights: What a unit of the oil, water and gas surface rate counts
-        toward a rate target, used as given so that later changes to it apply. Ones if not given.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
-    :returns: `PerforationWorkspace` for this well.
-    """
-    resolved_dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-    n = len(well_indices)
-    resolved_fluids = ConnectionFluids(
-        *(np.asarray(array, dtype=resolved_dtype) for array in connection_fluids)  # type: ignore[arg-type]
-    )
-    if len(resolved_fluids.pressures) != n:
-        raise ValidationError(
-            f"`connection_fluids` has {len(resolved_fluids.pressures)} connections but "
-            f"`well_indices` has {n}; they must match 1:1."
-        )
-
-    static_well_indices = typing.cast(
-        "NumberArray[OneDimension]", np.asarray(well_indices, dtype=resolved_dtype)
-    )
-    resolved_connection_conductivities = (
-        np.full(n, np.nan, dtype=resolved_dtype)
-        if connection_conductivities is None
-        else np.asarray(connection_conductivities, dtype=resolved_dtype)
-    )
-    resolved_branches = (
-        make_single_bore_tree(dtype=resolved_dtype)
-        if branches is None
-        else BranchTree(
-            branch_indices=branches.branch_indices,
-            branch_numbers=branches.branch_numbers,
-            branch_parents=branches.branch_parents,
-            junction_measured_depths=typing.cast(
-                "NumberArray[OneDimension]",
-                np.asarray(branches.junction_measured_depths, dtype=resolved_dtype),
-            ),
-            junction_depths=typing.cast(
-                "NumberArray[OneDimension]",
-                np.asarray(branches.junction_depths, dtype=resolved_dtype),
-            ),  # type: ignore[arg-type]
-        )
-    )
-    return PerforationWorkspace(
-        surface_rate_weights=np.ones(3, dtype=resolved_dtype)
-        if surface_rate_weights is None
-        else surface_rate_weights,
-        well_indices=static_well_indices.copy(),
-        static_well_indices=static_well_indices,
-        connection_conductivities=typing.cast(
-            "NumberArray[OneDimension]", resolved_connection_conductivities
-        ),
-        d_factor=d_factor,
-        allows_crossflow=allows_crossflow,
-        connection_fluids=resolved_fluids,
-        representative_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(representative_depths, dtype=resolved_dtype),
-        ),
-        representative_measured_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(representative_measured_depths, dtype=resolved_dtype),
-        ),
-        reference_measured_depth=reference_measured_depth,
-        branches=resolved_branches,
-        connection_pressures=typing.cast(
-            "NumberArray[OneDimension]", np.empty(n, dtype=resolved_dtype)
-        ),
-        connection_oil_rates=typing.cast(
-            "NumberArray[OneDimension]", np.empty(n, dtype=resolved_dtype)
-        ),
-        connection_water_rates=typing.cast(
-            "NumberArray[OneDimension]", np.empty(n, dtype=resolved_dtype)
-        ),
-        connection_gas_rates=typing.cast(
-            "NumberArray[OneDimension]", np.zeros(n, dtype=resolved_dtype)
-        ),
-        dissolved_gas_ratios=resolved_fluids.solution_gas_oil_ratios,
-        dissolved_gas_water_ratios=resolved_fluids.solution_gas_water_ratios,
-        vaporized_oil_ratios=resolved_fluids.vaporized_oil_gas_ratios,
-        stb_to_volume_factor=stb_to_volume_factor,
-    )
 
 
 class DerivativeScratch(typing.NamedTuple):
@@ -566,7 +445,7 @@ class WellsWorkspace(typing.NamedTuple):
     change in that pressure that the cell's fluid properties make, the non-Darcy correction, and
     the reversed connections' dependence on the producing ones, with the well's bottom-hole
     pressure held fixed. A connection that is not flowing has zero
-    rows and columns. `get_well_derivatives` reads a well's block.
+    rows and columns.
     """
 
     dqs_dx_connection: NumberArray[OneDimension]
@@ -804,42 +683,6 @@ class ConnectionRates(typing.NamedTuple):
 
     gas: NumberArray[OneDimension]
     """Gas rate at each connection."""
-
-
-def get_connection_rates(workspace: PerforationWorkspace, copy: bool = False) -> ConnectionRates:
-    """
-    Returns the per-connection rates the most recent solve left in a well's `PerforationWorkspace`.
-
-    The workspace's rate arrays are overwritten by every solve, so the values only stay valid
-    until the next one. Take a copy to keep them past it.
-
-    :param workspace: The well's perforation workspace.
-    :param copy: Whether to copy the arrays instead of returning the workspace's own.
-    :returns: The connection rates.
-    """
-    rates = ConnectionRates(
-        oil=workspace.connection_oil_rates,
-        water=workspace.connection_water_rates,
-        gas=workspace.connection_gas_rates,
-    )
-    if copy:
-        return ConnectionRates(
-            oil=rates.oil.copy(), water=rates.water.copy(), gas=rates.gas.copy()
-        )
-    return rates
-
-
-@numba.njit(cache=True, error_model="numpy")
-def restore_connection_rates(workspace: PerforationWorkspace, rates: ConnectionRates) -> None:
-    """
-    Writes saved per-connection rates back into a well's `PerforationWorkspace`.
-
-    :param workspace: The well's perforation workspace.
-    :param rates: Rates saved with `get_connection_rates(..., copy=True)`.
-    """
-    workspace.connection_oil_rates[:] = rates.oil
-    workspace.connection_water_rates[:] = rates.water
-    workspace.connection_gas_rates[:] = rates.gas
 
 
 @numba.njit(cache=True, error_model="numpy")

@@ -100,26 +100,22 @@ class TestRateTargetWarning:
 class TestResolvedWellWarnings:
     """A rate-controlled well warns when its target is out of reach, and not otherwise."""
 
-    def resolve(self, *, target_rate: Number, compiled: bool) -> None:
+    def resolve(self, *, target_rate: Number) -> None:
         well = Well(kind="producer", mode=ConnectionPressureMode.UNIFORM_BHP, bhp=1000.0)
         well.system.controls.control_modes[0] = ProducerControlModeTag.OIL_RATE
         well.system.controls.target_rates[0] = target_rate
-        resolve_well_workspace(well, compiled=compiled)
+        resolve_well_workspace(well)
 
-    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
     def test_a_target_beyond_what_the_reservoir_delivers_is_logged(
-        self, compiled: bool, caplog: pytest.LogCaptureFixture
+        self, caplog: pytest.LogCaptureFixture
     ) -> None:
         with caplog.at_level(logging.WARNING, logger=LOGGER):
-            self.resolve(target_rate=1e12, compiled=compiled)
+            self.resolve(target_rate=1e12)
         assert "did not reach its rate target" in caplog.text
 
-    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
-    def test_a_target_within_reach_is_not_logged(
-        self, compiled: bool, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    def test_a_target_within_reach_is_not_logged(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(logging.WARNING, logger=LOGGER):
-            self.resolve(target_rate=1000.0, compiled=compiled)
+            self.resolve(target_rate=1000.0)
         assert caplog.text == ""
 
 
@@ -128,13 +124,13 @@ class TestZeroRateTargetProducer:
 
     @staticmethod
     def get_net_surface_flow(
-        *, mode: ProducerControlModeTag, compiled: bool
+        *, mode: ProducerControlModeTag
     ) -> tuple[FloatArray[OneDimension], Number]:
         """The net surface oil, water and gas of the well, and the volume its connections swap."""
         well = Well(kind="producer", mode=ConnectionPressureMode.UNIFORM_BHP, bhp=1000.0)
         well.system.controls.control_modes[0] = mode
         well.system.controls.target_rates[0] = 0.0
-        workspace = resolve_well_workspace(well, compiled=compiled, fluids=make_crossflow_fluids())
+        workspace = resolve_well_workspace(well, fluids=make_crossflow_fluids())
         net = np.array([
             workspace.surface_oil_rates[0],
             workspace.surface_water_rates[0],
@@ -149,7 +145,6 @@ class TestZeroRateTargetProducer:
         )
         return net, swapped
 
-    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
     @pytest.mark.parametrize(
         "mode",
         [
@@ -160,10 +155,8 @@ class TestZeroRateTargetProducer:
             ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
         ],
     )
-    def test_no_component_enters_or_leaves_the_well(
-        self, mode: ProducerControlModeTag, compiled: bool
-    ) -> None:
-        net, swapped = self.get_net_surface_flow(mode=mode, compiled=compiled)
+    def test_no_component_enters_or_leaves_the_well(self, mode: ProducerControlModeTag) -> None:
+        net, swapped = self.get_net_surface_flow(mode=mode)
         # What the crossflowing connections swap is tens of thousands of rb/d
         assert swapped > 1e3
         np.testing.assert_allclose(net, 0.0, atol=1e-4 * swapped)

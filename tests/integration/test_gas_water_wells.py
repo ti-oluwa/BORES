@@ -10,11 +10,10 @@ from bores.precision import with_precision
 from bores.types import FluidPhase, Number
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.hydraulics.base import PhaseValues, compile_connection_fluids
-from bores.wells.resolution.engine import resolve_well_control
 from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.state import ConnectionSample
 from bores.wells.workspace import WellsWorkspace
-from tests.wells.factories import CORRELATIONS, Well, make_samples
+from tests.wells.factories import CORRELATIONS, Well, make_samples, resolve_well_workspace
 
 WATER_SATURATIONS = [0.6, 0.7, 0.8]
 
@@ -72,15 +71,7 @@ def resolve(
     if bhp is not None:
         well.system.controls.target_bhps[0] = bhp
     fluids = compile_connection_fluids(connection_samples=gas_water_samples(), dtype=np.float64)
-    resolve_well_control(
-        compiled_system=well.system,
-        well_row=0,
-        tubing_performance=well.tubing,
-        connection_fluids=fluids,
-        workspace=well.workspace,
-        spec=well.spec,
-        surface_sample=well.surface_sample,
-    )
+    resolve_well_workspace(well, fluids=fluids)
     return well.workspace
 
 
@@ -104,7 +95,7 @@ class TestGasWaterWells:
     """Wells in a model without oil."""
 
     @pytest.mark.parametrize(
-        "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HYDRAULIC]
+        "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HELD_HEADS]
     )
     def test_a_rate_controlled_gas_injector_reaches_its_target_with_no_oil(
         self, mode: ConnectionPressureMode
@@ -128,7 +119,7 @@ class TestGasWaterWells:
             assert np.all(np.isfinite(getattr(workspace, field))), field
 
     @pytest.mark.parametrize(
-        "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HYDRAULIC]
+        "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HELD_HEADS]
     )
     def test_a_producer_makes_water_and_gas_and_no_oil(self, mode: ConnectionPressureMode) -> None:
         from bores.wells.hydraulics.homogeneous import homogeneous_wellbore

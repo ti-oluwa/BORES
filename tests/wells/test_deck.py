@@ -57,7 +57,6 @@ from bores.wells.indices.wells import (
     resolve_connection_terms,
 )
 from bores.wells.model import WellSystem
-from bores.wells.workspace import PerforationWorkspace
 
 VFPPROD_BODY = """VFPPROD
  3 2000 LIQ {wfr} {gfr} THP GRAT {units} BHP /
@@ -135,7 +134,6 @@ def scenario(
 
     from bores.types import PhaseValues
     from bores.units import get_conversion_factors
-    from bores.wells.hydraulics.base import compile_connection_fluids
     from bores.wells.state import ConnectionSample
 
     count = 6
@@ -210,15 +208,6 @@ def scenario(
     )
 
 
-KERNELS = [
-    ("homogeneous", "homogeneous_wellbore"),
-    ("beggs_and_brill", "beggs_and_brill_wellbore"),
-    ("hagedorn_brown", "hagedorn_brown_wellbore"),
-    ("gray", "gray_wellbore"),
-    ("woldesemayat_ghajar", "woldesemayat_ghajar_wellbore"),
-]
-
-
 def connection_target(**target: int) -> None:
     from bores.datastructures import GridDimensions
     from bores.wells.schedule import get_matching_connection_rows
@@ -288,118 +277,6 @@ def wpimult_perforations(
         grid, welspecs, compdat, wpimult_records=wpimult_records, current_time=current_time
     )
     return [perforation.connection_factor_multiplier for perforation in well.perforations]
-
-
-def build_case_workspace(
-    *,
-    unit_system: UnitSystem,
-    geometry: str = "vertical",
-    mobility: Number = 1e-4,
-    d_factor: Number = float("nan"),
-) -> tuple[SimpleNamespace, PerforationWorkspace]:
-    """A real perforation workspace for six connections, with rates of an ordinary size."""
-    from bores.types import PhaseValues
-    from bores.units import get_conversion_factors
-    from bores.wells.state import ConnectionSample
-    from bores.wells.workspace import build_perforation_workspace
-
-    case = scenario(
-        unit_system=unit_system,
-        geometry=geometry,
-        reference_kind="middle",
-        rate_kind="zero",
-        dtype=np.float64,
-    )
-    from bores.wells.resolution.spec import WellControlSpec
-
-    factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
-    # The rate is well index * mobility * drawdown * the radial flow constant, so scaling the well
-    # index by the other factors keeps the rate the same size, in the unit system's own units, as
-    # it is in field units.
-    well_index_scale = (
-        factors["reservoir_rate"]
-        * factors["viscosity"]
-        * WellControlSpec(unit_system=UnitSystem.FIELD).radial_flow_constant
-        / (WellControlSpec(unit_system=unit_system).radial_flow_constant * factors["pressure"])
-    )
-    samples = [
-        ConnectionSample(
-            cell_index=s.cell_index,
-            pressure=s.pressure,
-            temperature=s.temperature,
-            saturations=s.saturations,
-            mobilities=PhaseValues(*([mobility / factors["viscosity"]] * 3)),
-            densities=s.densities,
-            viscosities=s.viscosities,
-            gas_liquid_surface_tension=s.gas_liquid_surface_tension,
-            formation_volume_factors=s.formation_volume_factors,
-        )
-        for s in case.samples
-    ]
-    workspace = build_perforation_workspace(
-        well_indices=np.full(6, 400.0 * well_index_scale),
-        representative_depths=case.depths,
-        representative_measured_depths=case.measured_depths,
-        connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=np.float64),
-        reference_measured_depth=case.reference_measured_depth,
-        connection_conductivities=np.full(6, 4000.0 * well_index_scale),
-        d_factor=d_factor / factors["reservoir_rate"],
-        dtype=np.float64,
-    )
-    return case, workspace
-
-
-def copy_workspace(workspace: PerforationWorkspace) -> PerforationWorkspace:
-    """A deep copy of a perforation workspace, since solving updates its arrays in place."""
-    import copy
-
-    return copy.deepcopy(workspace)
-
-
-def solver_arguments(
-    solver_name: str,
-    case: SimpleNamespace,
-    workspace: PerforationWorkspace,
-    unit_system: UnitSystem,
-) -> typing.Any:
-    from bores.units import get_conversion_factors
-    from bores.wells.hydraulics.base import get_hydrostatic_divisor
-    from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
-    from bores.wells.resolution.spec import WellControlSpec
-
-    spec = WellControlSpec(unit_system=unit_system)
-    pressure = 2000.0 * get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
-    common = (True, True, True, False)
-    tail = (spec.radial_flow_constant, 20, 1e-6)
-    if solver_name == "uniform":
-        return (pressure, workspace, *common, *tail)
-    if solver_name == "hydrostatic":
-        return (
-            case.reference_depth,
-            pressure,
-            workspace,
-            *common,
-            get_pressure_per_density_and_depth(unit_system),
-            *tail,
-        )
-    import importlib
-
-    factory = dict(KERNELS)[solver_name]
-    options = getattr(importlib.import_module(f"bores.wells.hydraulics.{solver_name}"), factory)(
-        tubing_inner_diameter=case.diameter, unit_system=unit_system
-    ).options
-    return (
-        options,
-        case.reference_depth,
-        pressure,
-        workspace,
-        *common,
-        get_hydrostatic_divisor(unit_system),
-        *tail,
-    )
-
-
-FIXED_POINT_DRIVERS = ["uniform", "hydrostatic", *[name for name, _ in KERNELS]]
 
 
 def reentry_records() -> list[dict[str, int | str]]:
@@ -756,43 +633,6 @@ class TestConnectionFactorMultipliers:
         ]
         with pytest.raises(ValidationError, match=r"i=1, j=1, k1=1, k2=1 "):
             wpimult_perforations(records, current_time=1.0)
-
-    @pytest.mark.parametrize("solver_name", FIXED_POINT_DRIVERS)
-    @pytest.mark.parametrize("unit_system", list(UnitSystem))
-    @pytest.mark.parametrize("d_factor", [float("nan"), 0.002])
-    def test_each_compiled_solver_matches_the_same_code_run_as_python(
-        self, solver_name: str, unit_system: UnitSystem, d_factor: Number
-    ) -> None:
-        from bores.wells.resolution import fixed_point
-
-        driver = {
-            "uniform": fixed_point.solve_uniform,
-            "hydrostatic": fixed_point.solve_hydrostatic,
-            "homogeneous": fixed_point.solve_homogeneous,
-            "beggs_and_brill": fixed_point.solve_beggs_and_brill,
-            "hagedorn_brown": fixed_point.solve_hagedorn_brown,
-            "gray": fixed_point.solve_gray,
-            "woldesemayat_ghajar": fixed_point.solve_woldesemayat_ghajar,
-        }[solver_name]
-        case, workspace = build_case_workspace(unit_system=unit_system, d_factor=d_factor)
-        compiled_workspace, python_workspace = copy_workspace(workspace), copy_workspace(workspace)
-        compiled = driver(*solver_arguments(solver_name, case, compiled_workspace, unit_system))
-        interpreted = driver.py_func(
-            *solver_arguments(solver_name, case, python_workspace, unit_system)
-        )
-        assert compiled.converged and interpreted.converged
-        assert tuple(compiled) == pytest.approx(tuple(interpreted), rel=1e-9)
-        for name in (
-            "connection_pressures",
-            "connection_oil_rates",
-            "connection_water_rates",
-            "connection_gas_rates",
-            "well_indices",
-        ):
-            assert getattr(compiled_workspace, name) == pytest.approx(
-                getattr(python_workspace, name), rel=1e-9
-            )
-        assert compiled.oil_rate > 0.0
 
 
 class TestReenteredConnections:

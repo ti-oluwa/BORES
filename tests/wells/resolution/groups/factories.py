@@ -188,10 +188,42 @@ def make_group_deck(
             n_wells=count, n_connections=int(compiled.perforations.well_indices.shape[0])
         ),
         spec=WellControlSpec(
-            connection_pressure_mode=ConnectionPressureMode.HYDRAULIC, **spec_options
+            connection_pressure_mode=ConnectionPressureMode.HELD_HEADS, **spec_options
         ),
         fluids=compile_connection_fluids(connection_samples=samples),
         heavy_fluids=compile_connection_fluids(connection_samples=heavy),
         gas_heavy_wells=tuple(gas_heavy_wells),
         group_target=group_target,
     )
+
+
+def check_group_invariants(deck: GroupDeck, *, groups: int = 2) -> None:
+    """
+    Resolves a deck and checks what a group must satisfy whatever its members do: every rate is
+    finite, a group delivers no more than its target, and a well an economic limit shut in flows
+    nothing.
+
+    :param deck: A deck, not yet resolved.
+    :param groups: How many groups it was built with, the members of group `g` being the wells
+        `g, g + groups, ...`.
+    """
+    from bores.wells.resolution.system import resolve_wells
+
+    resolve_wells(
+        compiled_system=deck.compiled,
+        workspace=deck.workspace,
+        spec=deck.spec,
+        get_tubing_performance=deck.get_tubing,
+        get_connection_fluids=deck.get_fluids,
+    )
+    workspace = deck.workspace
+    count = len(deck.compiled.names)
+    assert np.isfinite(workspace.surface_oil_rates).all()
+    assert np.isfinite(workspace.surface_gas_rates).all()
+    shut = workspace.economic_shutins != 0
+    assert (workspace.surface_oil_rates[shut] == 0.0).all()
+    target = deck.group_target
+    group_targets = deck.compiled.group_controls.target_rates
+    for group in range(groups):
+        delivered = float(workspace.surface_oil_rates[group:count:groups].sum())
+        assert delivered <= max(target, float(group_targets[group])) * (1.0 + 1e-3)

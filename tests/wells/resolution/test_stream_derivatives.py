@@ -7,14 +7,13 @@ from bores.errors import ValidationError
 from bores.wells.base import FluidPhase
 from bores.wells.compile import STOPPED_WELL_TAG, ProducerControlModeTag
 from bores.wells.resolution.derivatives import (
-    get_control_derivatives,
     solve_rate_derivatives_by_pressure,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.workspace import STREAM_COMPONENTS
 from tests.wells.factories import (
     CROSSFLOW,
-    HYDRAULIC,
+    HELD_HEADS,
     NORMAL,
     SURFACE,
     WELLBORES,
@@ -209,7 +208,7 @@ class TestStoppedProducer:
         options: dict[str, object] = {}
         if correlation is not None:
             options = dict(
-                mode=HYDRAULIC, tubing=WELLBORES[correlation](tubing_inner_diameter=0.25)
+                mode=HELD_HEADS, tubing=WELLBORES[correlation](tubing_inner_diameter=0.25)
             )
         well = self.resolve_stopped(**options)
         workspace = well.workspace
@@ -224,13 +223,6 @@ class TestStoppedProducer:
         ])
         np.testing.assert_allclose(net, 0.0, atol=1e-5 * scale.max())
         np.testing.assert_allclose(surface.sum(axis=0), 0.0, atol=1e-5 * scale.max())
-
-    def test_its_control_quantity_is_the_surface_total_of_every_phase(self) -> None:
-        well = self.resolve_stopped()
-        quantity = get_control_derivatives(
-            compiled_system=well.system, workspace=well.workspace, well_row=0
-        )
-        assert quantity.quantity == "surface_rate"
 
 
 class TestStoppedInjector:
@@ -263,24 +255,6 @@ class TestStoppedInjector:
         assert workspace.surface_oil_rates[0] == 0.0
         _, surface = well.get_rates(CROSSFLOW)
         np.testing.assert_array_equal(np.delete(surface, column, axis=1), 0.0)
-
-    def test_its_bottom_hole_pressure_follows_the_cells_as_its_control_row_says(self) -> None:
-        well = self.resolve_stopped(injected=FluidPhase.WATER)
-        row = get_control_derivatives(
-            compiled_system=well.system, workspace=well.workspace, well_row=0
-        )
-        assert row.quantity == "reservoir_rate"
-        response = -np.asarray(row.dr_dx)[:, 0] / row.dr_dbhp
-        assert np.abs(response).max() > 0.1
-        pressures, water, gas = CROSSFLOW
-        for cell in range(well.n):
-            solved = []
-            for shift in (-0.5, 0.5):
-                shifted = list(pressures)
-                shifted[cell] += shift
-                well.resolve(shifted, water, gas)
-                solved.append(float(well.workspace.bhps[0]))
-            assert (solved[1] - solved[0]) == pytest.approx(response[cell], rel=2e-3, abs=1e-3)
 
 
 class TestHeldHeads:

@@ -8,8 +8,6 @@ import pytest
 import bores.simulation.case.run as run_module
 from bores.deck import DeckFile
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.monitoring.history import HistoryObserver
-from bores.wells.resolution import engine
 from tests.factories import build_many_producers_text
 
 PRODUCERS = 35
@@ -23,19 +21,6 @@ def many_producers_case(tmp_path: Path) -> SimulationCase:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
-
-
-class TestCompiledOnlyRun:
-    def test_a_run_of_many_wells_never_resolves_a_well_one_at_a_time(
-        self, many_producers_case: SimulationCase, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def refuse(**kwargs: object) -> None:
-            raise AssertionError("A run resolved a well one at a time.")
-
-        monkeypatch.setattr(engine, "resolve_well_control", refuse)
-        history = HistoryObserver()
-        list(many_producers_case.run(observers=[history], display="none"))
-        assert history.steps[-1].time == pytest.approx(15.0)
 
 
 class TestStoppedProducerThroughTwoLayers:

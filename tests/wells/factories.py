@@ -1,3 +1,4 @@
+import types
 import typing
 
 import attrs
@@ -36,16 +37,12 @@ from bores.wells.hydraulics.vfp import (
     VFPWaterFractionType,
 )
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
-from bores.wells.resolution import engine
-from bores.wells.resolution.derivatives import (
-    compute_well_derivatives,
-    get_well_derivatives,
-)
+from bores.wells.resolution.compiled.tubing import build_compiled_heads, compute_heads_kernel
 from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.state import ConnectionSample, ConnectionSampleDerivatives
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
-from tests.wells.golden import record_golden
+from tests.wells.golden import load_golden
 
 F64 = np.float64
 
@@ -53,7 +50,7 @@ F64 = np.float64
 STB = c.STB_TO_CUBIC_FEET
 
 
-HYDRAULIC = ConnectionPressureMode.HYDRAULIC
+HELD_HEADS = ConnectionPressureMode.HELD_HEADS
 
 
 SURFACE = SurfaceSample(
@@ -217,6 +214,7 @@ class Well:
         self.n = n
         self.tubing = tubing
         self.surface_sample = surface_sample
+        self.frozen_heads: FloatArray[OneDimension] | None = None
         self.spec = WellControlSpec(connection_pressure_mode=mode)
         self.workspace = build_wells_workspace(
             n_wells=1,
@@ -224,6 +222,42 @@ class Well:
             well_offsets=self.system.perforations.well_offsets,
             dtype=dtype,
         )
+
+    def weigh_column(self, *, fluids: ConnectionFluids) -> FloatArray[OneDimension] | None:
+        """
+        Weighs the column between the datum and the connections the way the solver does before
+        a step: with the rates at rest and the cells' mean pressure for a well with none yet.
+
+        :param fluids: The connection conditions.
+        :returns: The head of each connection, `None` if the well has no column to weigh.
+        """
+        hydrostatic = self.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+        if self.tubing is None and not hydrostatic:
+            return None
+
+        count = len(fluids.pressures)
+        rows = self.system.get_flowing_connection_rows(well_row=0)
+        inputs = build_compiled_heads(
+            compiled_system=self.system, flowing_rows=rows, wellbore_models=[self.tubing]
+        )
+        heads = np.zeros(count)
+        rates = np.zeros(self.system.perforations.well_offsets[-1])
+        compute_heads_kernel(
+            heads_inputs=inputs,
+            flowing_offsets=np.array([0, count], dtype=np.int64),
+            flowing_rows=rows,
+            fluids=fluids,
+            bhps=np.array([np.nan]),
+            oil_rates=rates,
+            water_rates=rates,
+            gas_rates=rates,
+            hydrostatic=hydrostatic,
+            pressure_per_density_and_depth=float(
+                UnitFactors().get_pressure_per_density_and_depth(unit_system=self.spec.unit_system)
+            ),
+            heads=heads,
+        )
+        return heads
 
     def resolve(
         self,
@@ -233,37 +267,55 @@ class Well:
         *,
         bhp: Number | None = None,
         derivatives: bool = False,
-        exhaustive: bool = False,
         only_binding_thp: bool = False,
+        freeze_heads: bool = False,
     ) -> None:
+        """
+        Resolves the well at the given cell conditions with the compiled pass, with the heads of
+        its column out of the connection pressures and added back to the ones it reports.
+
+        :param bhp: Sets the well's bottom-hole pressure target.
+        :param derivatives: Whether to compute the derivatives too.
+        :param only_binding_thp: Whether a tubing head pressure's derivatives are computed only
+            for a well held to it.
+        :param freeze_heads: Whether to keep the heads this call weighs for the calls after it, as
+            a step holds them, until `frozen_heads` is cleared. The derivatives of a well are
+            those with its heads held, so a difference of the rates has to hold them too.
+        """
         if bhp is not None:
             self.system.controls.target_bhps[0] = bhp
         samples = make_samples(pressures, water_saturations, gas_saturations)
         fluids = compile_connection_fluids(connection_samples=samples, dtype=self.dtype)
-        engine.resolve_well_control(
-            compiled_system=self.system,
-            well_row=0,
-            tubing_performance=self.tubing,
-            connection_fluids=fluids,
-            workspace=self.workspace,
-            spec=self.spec,
-            surface_sample=self.surface_sample,
+        heads = (
+            self.frozen_heads
+            if self.frozen_heads is not None
+            else self.weigh_column(fluids=fluids)
         )
-        if derivatives:
-            compute_well_derivatives(
-                compiled_system=self.system,
-                well_row=0,
-                tubing_performance=self.tubing,
-                connection_fluids=fluids,
-                connection_derivatives=compile_connection_derivatives(
-                    connection_samples=samples, dtype=self.dtype
-                ),
-                workspace=self.workspace,
-                spec=self.spec,
-                surface_sample=self.surface_sample,
-                exhaustive=exhaustive,
-                only_binding_thp=only_binding_thp,
-            )
+        if freeze_heads:
+            self.frozen_heads = heads
+        spec = self.spec
+        if heads is not None:
+            fluids.pressures[:] -= heads
+            spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+        connection_derivatives = (
+            compile_connection_derivatives(connection_samples=samples, dtype=self.dtype)
+            if derivatives
+            else None
+        )
+        resolve_wells(
+            compiled_system=self.system,
+            workspace=self.workspace,
+            spec=spec,
+            get_tubing_performance=lambda row: self.tubing,
+            get_connection_fluids=lambda row: fluids,
+            get_surface_sample=(lambda row: self.surface_sample) if self.surface_sample else None,
+            get_connection_derivatives=(lambda row: connection_derivatives)
+            if derivatives
+            else None,
+            only_binding_thp=only_binding_thp,
+        )
+        if heads is not None:
+            self.workspace.connection_pressures[:] += heads
 
     def get_rates(
         self,
@@ -305,7 +357,8 @@ def assert_derivatives_match(
 ) -> None:
     """Compares every derivative of `well` at `state` with a central finite difference."""
     _pressures, _water_saturations, _gas_saturations = state
-    well.resolve(*state, bhp=bhp, derivatives=True)
+    well.frozen_heads = None
+    well.resolve(*state, bhp=bhp, derivatives=True, freeze_heads=True)
     derivatives = get_well_derivatives(
         compiled_system=well.system, workspace=well.workspace, well_row=0
     )
@@ -367,6 +420,7 @@ def assert_derivatives_match(
         rtol=tolerance,
         atol=1e-6,
     )
+    well.frozen_heads = None
 
 
 WELLBORES = {
@@ -423,7 +477,7 @@ class DeepWell(Well):
         self.n = n
         self.tubing = tubing
         self.surface_sample = surface_sample
-        self.spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDRAULIC)
+        self.spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
         self.workspace = build_wells_workspace(
             n_wells=1,
             n_connections=n,
@@ -514,31 +568,18 @@ def make_mixed_wells(
 
 
 def resolve_well_workspace(
-    well: Well, *, compiled: bool, fluids: ConnectionFluids | None = None
+    well: Well, *, fluids: ConnectionFluids | None = None
 ) -> WellsWorkspace:
     """
-    Resolves a `Well` once, with the compiled pass or with the reference implementation, one well
-    at a time.
+    Resolves a `Well` once with the compiled pass.
 
     :param well: The well.
-    :param compiled: Whether to take the compiled pass. Otherwise `resolve_well_control` resolves
-        each well in turn, which the compiled pass is held to.
     :param fluids: The connection conditions, the first connections of `NORMAL` if not given.
     :returns: The workspace the well was resolved into.
     """
     fluids = make_connection_fluids(count=well.n) if fluids is None else fluids
     sample = well.surface_sample
-    if compiled:
-        resolve_wells(
-            compiled_system=well.system,
-            workspace=well.workspace,
-            spec=well.spec,
-            get_tubing_performance=lambda row: well.tubing,
-            get_connection_fluids=lambda row: fluids,
-            get_surface_sample=(lambda row: sample) if sample else None,
-        )
-        return well.workspace
-    resolve_wells_by_reference(
+    resolve_wells(
         compiled_system=well.system,
         workspace=well.workspace,
         spec=well.spec,
@@ -554,54 +595,80 @@ def get_workspace_fields(workspace: WellsWorkspace) -> dict[str, typing.Any]:
     return {field: getattr(workspace, field) for field in FIELDS}
 
 
-def reference_workspace(
-    well: Well, *, fluids: ConnectionFluids | None = None, source: str = "resolve"
-) -> WellsWorkspace:
+def get_golden_workspace(*, source: str = "resolve") -> types.SimpleNamespace:
     """
-    Resolves a `Well` with the reference implementation and records what it wrote as golden
-    values, for the generator.
+    The workspace the reference implementation resolved to, held on disk, for the test running
+    and the comparison it asks for next.
 
-    :param well: The well.
-    :param fluids: The connection conditions, the first connections of `NORMAL` if not given.
-    :param source: The golden file to record in.
-    :returns: The workspace the well was resolved into.
+    :param source: The golden file to read.
+    :returns: The arrays of `FIELDS` as attributes.
     """
-    workspace = resolve_well_workspace(well, compiled=False, fluids=fluids)
-    record_golden(source=source, fields=get_workspace_fields(workspace))
-    return workspace
+    return types.SimpleNamespace(**load_golden(source=source))
 
 
-def resolve_wells_by_reference(
-    *,
-    compiled_system: CompiledWellSystem,
-    workspace: WellsWorkspace,
-    spec: WellControlSpec,
-    get_tubing_performance: typing.Callable[[int], typing.Any],
-    get_connection_fluids: typing.Callable[[int], ConnectionFluids],
-    get_surface_sample: typing.Callable[[int], typing.Any] | None = None,
-) -> None:
-    """
-    Resolves every well one at a time with `resolve_well_control`, the reference implementation
-    the compiled pass is held to. It takes what `resolve_wells` takes.
+class WellDerivatives(typing.NamedTuple):
+    """One well's derivatives, as views of its place in a `WellsWorkspace`."""
 
-    :param compiled_system: The compiled well system.
-    :param workspace: The workspace, updated in place.
-    :param spec: Solver tunables.
-    :param get_tubing_performance: What relates a well's BHP to its THP, given its row.
-    :param get_connection_fluids: A well's connection conditions, given its row.
-    :param get_surface_sample: A well's surface sample, given its row.
+    dq_dx: FloatArray[TwoDimensions]
+    """Shape `(3 * n, 3 * n)`. Reservoir-condition connection rates against every cell's unknowns."""
+
+    dqs_dx: FloatArray[TwoDimensions]
+    """Shape `(3 * n, 3 * n)`. Surface-condition component rates against every cell's unknowns."""
+
+    dq_dbhp: FloatArray[TwoDimensions]
+    """Shape `(n, 3)`. Reservoir-condition connection rates against the bottom-hole pressure."""
+
+    dqs_dbhp: FloatArray[TwoDimensions]
+    """Shape `(n, 3)`. Surface-condition component rates against the bottom-hole pressure."""
+
+    dq_dx_well: FloatArray[TwoDimensions]
+    """Shape `(n, 3, 3)`. The well's total reservoir rates against each cell's unknowns."""
+
+    dqs_dx_well: FloatArray[TwoDimensions]
+    """Shape `(n, 3, 3)`. The well's total surface rates against each cell's unknowns."""
+
+    dq_dbhp_well: FloatArray[OneDimension]
+    """Shape `(3,)`. The well's total reservoir rates against its bottom-hole pressure."""
+
+    dqs_dbhp_well: FloatArray[OneDimension]
+    """Shape `(3,)`. The well's total surface rates against its bottom-hole pressure."""
+
+    dthp_dbhp: Number
+    """The well's tubing head pressure against its bottom-hole pressure, `NaN` if it has none."""
+
+    dthp_dx: FloatArray[TwoDimensions]
+    """Shape `(n, 3)`. The well's tubing head pressure against each cell's unknowns."""
+
+
+def get_well_derivatives(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: int
+) -> WellDerivatives:
     """
-    spec = attrs.evolve(spec, unit_factors=UnitFactors())
-    for row in range(len(compiled_system.names)):
-        engine.resolve_well_control(
-            compiled_system=compiled_system,
-            well_row=row,
-            tubing_performance=get_tubing_performance(row),
-            connection_fluids=get_connection_fluids(row),
-            workspace=workspace,
-            spec=spec,
-            surface_sample=get_surface_sample(row) if get_surface_sample else None,
-        )
+    Reads one well's derivatives from a workspace the compiled pass wrote them into.
+
+    :param compiled_system: The compiled well system `workspace` was resolved against.
+    :param workspace: A workspace whose derivatives have been computed.
+    :param well_row: The well's row.
+    :returns: Views of the well's derivatives.
+    """
+    offsets = compiled_system.perforations.well_offsets
+    start, end = offsets[well_row], offsets[well_row + 1]
+    size = 3 * (end - start)
+    block = slice(
+        workspace.derivative_offsets[well_row], workspace.derivative_offsets[well_row + 1]
+    )
+    return WellDerivatives(
+        dq_dx=workspace.dq_dx_connection[block].reshape(size, size),
+        dqs_dx=workspace.dqs_dx_connection[block].reshape(size, size),
+        dq_dbhp=workspace.dq_dbhp_connection[start:end],
+        dqs_dbhp=workspace.dqs_dbhp_connection[start:end],
+        dq_dx_well=workspace.dq_dx_well[start:end],
+        dqs_dx_well=workspace.dqs_dx_well[start:end],
+        dq_dbhp_well=workspace.dq_dbhp_well[well_row],
+        dqs_dbhp_well=workspace.dqs_dbhp_well[well_row],
+        dthp_dbhp=workspace.dthp_dbhp[well_row],
+        dthp_dx=workspace.dthp_dx[start:end],
+    )
 
 
 def make_vfp_table(

@@ -61,7 +61,6 @@ from bores.wells.resolution.compiled.plan import (
     WellPass,
     build_well_pass,
     order_wells_for_threads,
-    refresh_well_targets,
 )
 from bores.wells.resolution.compiled.tubing import (
     classify_thp_failure,
@@ -734,8 +733,7 @@ def resolve_well_once(
     cold: Boolean,
 ) -> Integer:
     """
-    Resolves one well in effect, as `resolve_well_control` does, and writes the result into
-    `outputs`. A well that is stopped, or whose control holds it to a rate of zero, is solved for
+    Resolves one well in effect and writes the result into `outputs`. A well that is stopped, or whose control holds it to a rate of zero, is solved for
     no flow in total. A well with no connection that flows is recorded as shut.
 
     Nothing is written until the well is solved: a failed well leaves its results as they were.
@@ -1871,39 +1869,6 @@ def resolve_pass(
             wells_pass=wells_pass,
             rows=taken_rows,  # type: ignore[arg-type]
         )
-
-
-def resolve_group_members(
-    *,
-    compiled_system: CompiledWellSystem,
-    workspace: WellsWorkspace,
-    wells_pass: WellPass,
-    rows: typing.Sequence[Integer] | IntArray[OneDimension],
-) -> None:
-    """
-    Resolves the members of a group again, after their targets moved, in one compiled call. Each is
-    searched from the bracket, as a well with no last pressure to start from is.
-
-    :param compiled_system: The compiled well system.
-    :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param wells_pass: The pass the wells were resolved in. Its controls and targets are brought up
-        to the group's allocation first.
-    :param rows: The members to resolve.
-    :raises StopSimulation: If a member breached an economic limit flagged to end the run.
-    :raises BORESError: The exception of the first member that failed, naming it.
-    """
-    refresh_well_targets(
-        compiled_system=compiled_system, workspace=workspace, wells_pass=wells_pass
-    )
-    names = compiled_system.names
-    resolve_pass(
-        compiled_system=compiled_system,
-        workspace=workspace,
-        wells_pass=wells_pass,
-        rows=rows,
-        cold=True,
-        describe=lambda well_row: f"Well {names[well_row]!r}: ",
-    )
 
 
 def resolve_wells(

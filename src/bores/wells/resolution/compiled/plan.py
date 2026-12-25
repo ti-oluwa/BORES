@@ -607,7 +607,7 @@ def build_well_inputs(
             "IntArray[OneDimension]", np.asarray(selection.plan.needs_thp, dtype=np.int64)
         ),
         target_rates=target_rates,
-        surface_rate_weights=np.ascontiguousarray(controls.surface_rate_weights),
+        surface_rate_weights=np.ascontiguousarray(controls.surface_rate_weights),  # type: ignore[arg-type]
         target_bhps=controls.target_bhps,
         target_thps=controls.target_thps,
         reports_thp=typing.cast(
@@ -743,8 +743,8 @@ def build_well_pass(
         fluid_starts[taken] = stacked_fluids[1][taken]
         check_stacked_layout(
             compiled_system=compiled_system,
-            counts=counts,
-            taken=taken,
+            counts=counts,  # type: ignore[arg-type]
+            taken=taken,  # type: ignore[arg-type]
             starts=stacked_fluids[1],
             total=len(stacked_fluids[0].pressures),
         )

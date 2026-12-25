@@ -20,7 +20,7 @@ from bores.wells.compile import (
     WellKind,
 )
 from bores.wells.hydraulics.base import WellBoreModel
-from bores.wells.resolution.solvers import FIXED_POINT_SOLVERS, RATE_BISECTORS
+from bores.wells.resolution.compiled.common import CORRELATION_TAGS
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import TOO_FEW_THPS, format_failure
 from bores.wells.resolution.tubing import WellTubing, resolve_well_tubing
@@ -154,10 +154,10 @@ def check_wellbore(*, name: str, tubing: WellTubing) -> None:
         diameter.
     """
     wellbore = typing.cast("WellBoreModel", tubing.wellbore)
-    if wellbore.name not in FIXED_POINT_SOLVERS or wellbore.name not in RATE_BISECTORS:
+    if wellbore.name not in CORRELATION_TAGS:
         raise ValidationError(
             f"Well {name!r}: Unknown wellbore model {wellbore.name!r}; expected one of "
-            f"{sorted(FIXED_POINT_SOLVERS)}."
+            f"{sorted(CORRELATION_TAGS)}."
         )
 
     diameter = getattr(wellbore.options, "tubing_inner_diameter", None)

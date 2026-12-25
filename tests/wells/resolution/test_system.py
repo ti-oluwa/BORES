@@ -100,12 +100,11 @@ class TestWellEconomicLimitSwitch:
         well.resolve(*NORMAL)
         assert well.workspace.economic_shutins[0] == 1
 
-    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled_pass"])
     @pytest.mark.parametrize("enforce", [True, False])
-    def test_both_resolution_paths_follow_the_switch(self, compiled: bool, enforce: bool) -> None:
+    def test_the_pass_follows_the_switch(self, enforce: bool) -> None:
         well = self.make_violating_well()
         well.spec = attrs.evolve(well.spec, enforce_economic_limits=enforce)
-        resolve_well_workspace(well, compiled=compiled)
+        resolve_well_workspace(well)
         assert well.workspace.economic_shutins[0] == (1 if enforce else 0)
 
 
@@ -127,11 +126,11 @@ class TestRelaxedRetry:
         self,
     ) -> None:
         well = self.make_hard_well(relaxed_tolerance=1e-3)
-        workspace = resolve_well_workspace(well, compiled=True)
+        workspace = resolve_well_workspace(well)
         assert np.isfinite(workspace.bhps[0])
         assert workspace.surface_oil_rates[0] > 0.0
 
     def test_a_well_that_fails_both_tolerances_is_named_in_the_error(self) -> None:
         well = self.make_hard_well(relaxed_tolerance=1e-14)
         with pytest.raises(WellConvergenceError, match=r"Well 'W', under BHP control at 1000.0"):
-            resolve_well_workspace(well, compiled=True)
+            resolve_well_workspace(well)

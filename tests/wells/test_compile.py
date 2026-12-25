@@ -148,50 +148,6 @@ class TestLateralCompilation:
         assert compiled.junction_depths.tolist() == [10.0]
 
 
-class TestLateralWorkspace:
-    """A well's workspace carries the tree of its branches, for the flowing connections."""
-
-    def test_the_workspace_has_the_laterals_and_each_connections_branch(self) -> None:
-        from bores.wells.hydraulics.base import compile_connection_fluids
-        from bores.wells.resolution.engine import build_well_perforation_workspace
-        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
-
-        compiled = TestLateralCompilation.compile_well()
-        rows = compiled.get_flowing_connection_rows(well_row=0)
-        workspace = build_well_perforation_workspace(
-            compiled_system=compiled,
-            well_row=0,
-            active_open=rows,
-            connection_fluids=compile_connection_fluids(
-                connection_samples=[hydrostatic_samples()[1]] * len(rows), dtype=np.float64
-            ),
-        )
-        assert workspace.branches.branch_numbers.tolist() == [2]
-        assert workspace.branches.branch_parents.tolist() == [1]
-        assert workspace.branches.junction_measured_depths.tolist() == [255.0]
-        assert (
-            workspace.branches.branch_indices.tolist()
-            == compiled.perforations.branch_indices[rows].tolist()
-        )
-        assert set(workspace.branches.branch_indices.tolist()) == {1, 2}
-
-    def test_a_well_with_no_laterals_has_an_empty_tree(self) -> None:
-        from bores.wells.hydraulics.base import compile_connection_fluids
-        from bores.wells.workspace import build_perforation_workspace
-        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
-
-        workspace = build_perforation_workspace(
-            well_indices=np.ones(2),
-            representative_depths=np.array([100.0, 200.0]),
-            representative_measured_depths=np.array([100.0, 200.0]),
-            connection_fluids=compile_connection_fluids(
-                connection_samples=hydrostatic_samples()[:2], dtype=np.float64
-            ),
-            reference_measured_depth=100.0,
-        )
-        assert workspace.branches.branch_numbers.shape == (0,)
-
-
 def build_grouped_system() -> CompiledWellSystem:
     """A two-well compiled system with limits and a group control."""
     from bores.grids.factories.cartesian import make_cartesian_grid
