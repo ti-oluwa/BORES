@@ -546,6 +546,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         if threading.current_thread() is not threading.main_thread():
             yield
             return
+
         previous = blosc.set_nthreads(int(self.compression_threads))
         try:
             yield
@@ -578,6 +579,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """
         if self._handle is not None:
             return
+
         claim = None if mode == "r" else self._take_claim(timeout=0)
         try:
             handle = zarr.open_group(
@@ -590,6 +592,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             if claim is not None:
                 claim.release()
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
+
         self._handle = handle
         self._claim = claim
         logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.store!s}")
@@ -713,6 +716,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         except _MISSING_ERRORS:
             if not isinstance(self.store, Path):
                 return None
+
         # On NFS the missing `.zgroup` may only be remembered: ask the server for the store
         # directory and the one that holds it, then look once more
         refresh_directory(self.store)
@@ -781,10 +785,6 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             dumped = item.dump()
         return dumped
 
-    def _write_entry(
-        self,
-        root: zarr.Group,
-        index: int,
     def _check_free_space(self, size: Integer) -> None:
         """
         Refuses a write that would leave less than `minimum_free_space` on the disk.
@@ -802,6 +802,10 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
                 f"{free:,} bytes are free and {self.minimum_free_space:,} must stay free"
             )
 
+    def _write_entry(
+        self,
+        root: zarr.Group,
+        index: int,
         item: SerializableT,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
@@ -811,11 +815,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             separator=".",
             native_array_min_size=self.native_array_min_size if self.native_arrays else None,
         )
+        self._check_free_space(sum(array.nbytes for array in arrays.values()) + document.nbytes)
         checksums = {**arrays, DOCUMENT_NAME: document}
         group_name = _get_group_name(index)
         # `overwrite` clears whatever a crashed write left behind under this name
         item_group = root.create_group(group_name, overwrite=True)
-        self._check_free_space(sum(array.nbytes for array in arrays.values()) + document.nbytes)
         with self._codec_threads():
             for name, array in arrays.items():
                 self._create_dataset(group=item_group, name=name, data=array)
@@ -905,6 +909,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         )
         root.attrs[_GENERATION_ATTRIBUTE] = uuid.uuid4().hex
         count = 0
+
         for index, item in enumerate(data):
             if validator is not None:
                 item = validator(item)
@@ -943,10 +948,12 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         platform = "win32" if is_on_smb(old) else sys.platform
         if old.is_dir() and not any(old.iterdir()):
             old.rmdir()
+
         if not old.exists():
             retry_while_open(lambda: os.replace(new, old), platform=platform)
             sync_directory(old.parent)
             return
+
         retired = get_partial_path(old)
         retry_while_open(lambda: os.replace(old, retired), platform=platform)
         try:
@@ -954,9 +961,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         except BaseException:
             os.replace(retired, old)
             raise
+
         for child in retired.iterdir():
             if not _is_written_by_zarr_store(child.name):
                 os.replace(child, old / child.name)
+
         # An open file may keep it: the next `dump` removes what is left
         shutil.rmtree(retired, ignore_errors=True)
         sync_directory(old.parent)
