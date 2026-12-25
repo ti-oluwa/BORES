@@ -1,6 +1,6 @@
 # solvers: fully implicit solver kernel (`src/bores/solvers/`)
 
-Plan: `.agents/plans/implicit-solver.md` (source of truth; Opus orchestrates, Sonnet implements). Built stage by stage; only what is listed here exists.
+Built stage by stage; only what is listed here exists.
 
 Layout (the groups are names for related files, not layers: they import each other both ways, and the package `__init__.py` files hold no imports, as in `wells/`; modules are imported by their full path, such as `bores.solvers.assembly.wells`):
 - `workspace.py` and `states.py` at the top of `solvers/` (`workspace.py` is the hub most modules import; it imports `assembly/boundary`, `assembly/wells` and the two import it back inside functions).
