@@ -36,7 +36,11 @@ from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.workspace import SimulationWorkspace
-from bores.solvers.assembly.boundary import BoundaryTerms, build_boundary_terms
+from bores.solvers.assembly.boundary import (
+    BoundaryTerms,
+    build_boundary_terms,
+    check_boundary_phases,
+)
 from bores.solvers.assembly.topology import (
     ActiveCells,
     BlockPattern,
@@ -723,6 +727,8 @@ def build_solver_workspace(
         has_row = np.zeros(compiled_boundary.n_boundary_faces, dtype=np.bool_)
         has_row[boundary_faces.position] = True
         compiled_boundary = restrict_to_faces(compiled_boundary, usable=has_row)
+        check_boundary_phases(compiled=compiled_boundary, component_row=phase_system.component_row)
+
     centroids = getattr(grid, "cell_centroids", None)
     topology = Topology(
         active=active,
@@ -973,6 +979,7 @@ def build_solver_workspace(
         fresh = (aquifer_state.previous_time == aquifer_state.origin_time) & (
             aquifer_state.previous_cumulative_influx == 0.0
         )
+        assert compiled_boundary is not None
         starting_pressures = compiled_boundary.aquifers.initial_pressures[fresh]
         aquifer_state.previous_aquifer_pressure[fresh] = starting_pressures
         aquifer_state.previous_boundary_pressure[fresh] = starting_pressures

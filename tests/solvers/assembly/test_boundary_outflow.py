@@ -1,9 +1,19 @@
 """Tests of the fluid that leaves through a flux face: it is the mobile share of the cell's fluid."""
 
+import types
+
 import numpy as np
 import pytest
 
+from bores.errors import ValidationError
+from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.reservoir.boundary.compile import compile_boundary_conditions
+from bores.reservoir.boundary.factories import make_boundary_conditions
+from bores.reservoir.boundary.types import ConstantFluxBoundary
+from bores.solvers.assembly.boundary import check_boundary_phases
+from bores.types import FluidPhase, UnitSystem
 from tests.solvers.assembly.test_boundary import (
+    COMPONENT_ROW,
     INVERSE_REFERENCE_DENSITIES,
     STATE,
     build_properties,
@@ -74,3 +84,29 @@ class TestOutflowOfAPhase:
             ) / (2.0 * step)
         np.testing.assert_allclose(analytic, numeric, rtol=1e-6, atol=1e-9 * np.abs(numeric).max())
         assert np.abs(analytic).max() > 0.0
+
+
+class TestBoundaryPhases:
+    """A boundary may only carry a phase the model has."""
+
+    @staticmethod
+    def compile_flux(phase: FluidPhase):
+        grid = make_cartesian_grid(nx=2, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
+        reservoir = types.SimpleNamespace(grid=grid, unit_system=UnitSystem.FIELD)
+        conditions = make_boundary_conditions(
+            grid,
+            sides={"west": ConstantFluxBoundary(flux=5.0, phase=phase)},
+            unit_system=UnitSystem.FIELD,
+        )
+        return compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+
+    def test_a_gas_flux_in_an_oil_water_model_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="gas"):
+            check_boundary_phases(
+                compiled=self.compile_flux(FluidPhase.GAS), component_row=COMPONENT_ROW
+            )
+
+    def test_a_water_flux_in_an_oil_water_model_is_accepted(self) -> None:
+        check_boundary_phases(
+            compiled=self.compile_flux(FluidPhase.WATER), component_row=COMPONENT_ROW
+        )

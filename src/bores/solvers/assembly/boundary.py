@@ -35,6 +35,7 @@ import typing
 import numba
 import numpy as np
 
+from bores.errors import ValidationError
 from bores.reservoir.boundary.cache import BoundaryCache, compute_boundary_cache
 from bores.reservoir.boundary.compile import (
     AQUIFER_PHASE,
@@ -152,6 +153,35 @@ def build_boundary_terms(
         accumulated_inflow=np.zeros(3, dtype=np.float64),  # type: ignore[arg-type]
         matrix_cache={},
     )
+
+
+def check_boundary_phases(
+    *, compiled: CompiledBoundaryConditions, component_row: IntArray[OneDimension]
+) -> None:
+    """
+    Checks that every phase a boundary carries is a phase of the model.
+
+    :param compiled: The compiled boundary conditions.
+    :param component_row: Shape `(3,)` equation of oil, water and gas, -1 if the model lacks it.
+    :raises ValidationError: If a flux, productivity index or pressure boundary carries a phase
+        the model does not have, which would otherwise be ignored without a word.
+    """
+    carried = {
+        int(tag)
+        for tag in (
+            *compiled.static_flux_phases[compiled.static_flux_values != 0.0],
+            *compiled.productivity_indices.phases,
+            *compiled.static_inflow_phases[compiled.static_is_dirichlet],
+        )
+        if tag >= 0
+    }
+    names = {OIL: "oil", WATER: "water", GAS: "gas"}
+    missing = sorted(names[tag] for tag in carried if component_row[tag] < 0)
+    if missing:
+        raise ValidationError(
+            f"A boundary condition carries {', '.join(missing)}, which the model does not have. "
+            "Give the boundary a phase the model has."
+        )
 
 
 def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
