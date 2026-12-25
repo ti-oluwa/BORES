@@ -126,7 +126,7 @@ def get_wells(*, model: "CompiledBlackOilModel") -> CompiledWellSystem:
     return model.wells
 
 
-def is_expected_to_flow(*, wells: CompiledWellSystem, well_row: Integer) -> bool:
+def is_expected_to_flow(*, wells: CompiledWellSystem, well_row: Integer) -> Boolean:
     """
     Checks whether the well is in effect and has a control, so its rates should have been resolved.
 
@@ -140,7 +140,7 @@ def is_expected_to_flow(*, wells: CompiledWellSystem, well_row: Integer) -> bool
         if wells.well_kinds[well_row] == INJECTOR_KIND
         else ProducerControlModeTag.UNSET
     )
-    return bool(
+    return (
         wells.schedule_statuses[well_row] == 1
         and wells.controls.control_modes[well_row] != unset_mode
     )

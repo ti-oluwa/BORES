@@ -881,6 +881,7 @@ def apply_well_segments(
             while parent != MAIN_BORE and parent not in used:
                 used.add(parent)
                 parent = segments.get_junction(parent).branch
+
         well = attrs.evolve(
             well,
             # The pressure of a multi-segment well is that of its top segment's node

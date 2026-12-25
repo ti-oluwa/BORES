@@ -328,6 +328,7 @@ class CellSelection:
         ordering = self.ordering
         if ordering is None:
             return everywhere
+
         ordered = get_shared_cells(
             context=self.context,
             name=("ordered", name),
