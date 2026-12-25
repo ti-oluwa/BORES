@@ -5,7 +5,7 @@ import typing
 import attrs
 
 from bores.errors import StopSimulation
-from bores.schedule.base import Action, ModelT, ScheduleContext
+from bores.schedule.base import Action, ModelT, ScheduleContext, is_carried_by_checkpoint
 
 __all__ = ["EndRun", "NoOp", "RunSequence"]
 
@@ -63,6 +63,11 @@ class RunSequence(Action[ModelT]):
 
     actions: tuple[Action[ModelT], ...] = attrs.field(converter=tuple)
     """Every action to apply, in order."""
+
+    @property
+    def carried_by_checkpoint(self) -> bool:
+        """Whether every action of the sequence is carried by a `RunCheckpoint`."""
+        return all(is_carried_by_checkpoint(action) for action in self.actions)
 
     def __call__(self, model: ModelT, context: ScheduleContext) -> ModelT:
         """

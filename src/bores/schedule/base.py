@@ -28,6 +28,7 @@ __all__ = [
     "Schedule",
     "ScheduleContext",
     "ScheduleItem",
+    "is_carried_by_checkpoint",
 ]
 
 ModelT = typing.TypeVar("ModelT")
@@ -58,6 +59,10 @@ class Firings(Serializable):
     applied: int = 0
     """How many times an item that may edit the model has fired, limited or not. A change of it
     says the model may have been edited."""
+
+    uncarried: dict[str, str] = attrs.field(factory=dict)
+    """The items, by name, that fired an action a checkpoint does not carry
+    (`Action.carried_by_checkpoint`), with the type of the action."""
 
     def count(self, name: str, /) -> int:
         """
@@ -141,6 +146,18 @@ class Event(typing.Protocol[ModelTcon]):
         ...
 
 
+def is_carried_by_checkpoint(action: object) -> bool:
+    """
+    Whether what an action edits is in a `RunCheckpoint`.
+
+    :param action: The action.
+    :returns: `carried_by_checkpoint` of the action, which for one that does not say is `True` when
+        it edits nothing (`edits_model` is `False`) and `False` otherwise.
+    """
+    default = not getattr(action, "edits_model", True)
+    return bool(getattr(action, "carried_by_checkpoint", default))
+
+
 @typing.runtime_checkable
 class Action(typing.Protocol[ModelT]):
     """
@@ -149,6 +166,12 @@ class Action(typing.Protocol[ModelT]):
     An action that reads the model and never changes it can say so with an `edits_model`
     attribute of `False`, so that the run does not treat its firing as an edit. An action
     without the attribute is taken to edit the model.
+
+    An action that edits something a `RunCheckpoint` does not hold (it carries the compiled
+    wells and boundaries, the timer and the summary report) leaves `carried_by_checkpoint`
+    unset. A run restarted from a checkpoint made after such an action fired warns, since the
+    edit is not in the restarted model. Set it to `True` only for an action whose every edit is
+    in what the checkpoint carries.
     """
 
     def __call__(self, model: ModelT, context: ScheduleContext) -> ModelT:
@@ -419,6 +442,8 @@ class Schedule(typing.Generic[ModelT]):
             )
             if firings is not None and getattr(item.action, "edits_model", True):
                 firings.applied += 1
+                if not is_carried_by_checkpoint(item.action):
+                    firings.uncarried[item.name] = type(item.action).__qualname__
             if limited:
                 firings.record(name=item.name, time=context.time)  # type: ignore[union-attr]
 

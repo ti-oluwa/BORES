@@ -86,6 +86,7 @@ __all__ = [
     "ShutInWells",
     "UpdateWellStatuses",
     "WaterCutThreshold",
+    "WellAction",
     "as_number_or_array",
     "broadcast_or_match",
     "check_thp_references",
@@ -476,8 +477,20 @@ class ApplicationMode(enum.Enum):
     """
 
 
+class WellAction(Action["CompiledBlackOilModel"]):
+    """
+    The base of the actions that edit the compiled wells in place. A checkpoint carries the arrays
+    they write, so a run restarted from one does not need them applied again.
+    """
+
+    __slots__ = ()
+
+    carried_by_checkpoint: typing.ClassVar[bool] = True
+    """What these actions change is in the arrays of a `RunCheckpoint`."""
+
+
 @attrs.frozen(kw_only=True, slots=True)
-class ActivateWells(Action["CompiledBlackOilModel"]):
+class ActivateWells(WellAction):
     """
     Brings wells online, changing their schedule status from `PENDING` to `ACTIVE`. A deck
     `WELSPECS` record that starts after the run begins loads as one of these.
@@ -507,7 +520,7 @@ class ActivateWells(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class UpdateWellStatuses(Action["CompiledBlackOilModel"]):
+class UpdateWellStatuses(WellAction):
     """
     Opens or shuts wells, or specific connections on them. A deck `WELOPEN` record loads as
     one of these, and so does the status item of a `WCONPROD` or `WCONINJE` record.
@@ -598,7 +611,7 @@ class ShutInWells(UpdateWellStatuses):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class MultiplyConnectionFactors(Action["CompiledBlackOilModel"]):
+class MultiplyConnectionFactors(WellAction):
     """
     Multiplies the connection factors of wells, or of specific connections on them, all
     against the same targeted connection(s). A deck `WPIMULT` record loads as one of these.
@@ -664,7 +677,7 @@ class MultiplyConnectionFactors(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class ActivateCompletions(Action["CompiledBlackOilModel"]):
+class ActivateCompletions(WellAction):
     """
     Brings connections online, all against the same targeted connection(s). A deck `COMPDAT`
     record that starts after the run begins loads as one of these.
@@ -765,7 +778,7 @@ class ActivateCompletions(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetWellControls(Action["CompiledBlackOilModel"]):
+class SetWellControls(WellAction):
     """
     Changes wells' control mode and whichever targets are given. A deck `WCONPROD` or
     `WCONINJE` record loads as one of these.
@@ -905,7 +918,7 @@ def get_target_conversion_factor(
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetWellTargets(Action["CompiledBlackOilModel"]):
+class SetWellTargets(WellAction):
     """
     Changes wells' control mode and the one target value that mode names. A deck `WELTARG`
     record loads as one of these.
@@ -1160,7 +1173,7 @@ def apply_limit_values(
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetLimits(Action["CompiledBlackOilModel"]):
+class SetLimits(WellAction):
     """
     Changes existing limits across several `(well, limit)` targets in one bulk write. A deck
     `WECON` reissue loads as one of these per quantity, and so does the BHP or THP limit
@@ -1329,7 +1342,7 @@ class SetLimits(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class ClearLimits(Action["CompiledBlackOilModel"]):
+class ClearLimits(WellAction):
     """
     Takes every limit of the given kinds off the named wells, in place. A limit row stays in the
     table but has no bounds, a workover action of none and does not end the run, so the kernels
@@ -1381,7 +1394,7 @@ class ClearLimits(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetGroupLimit(Action["CompiledBlackOilModel"]):
+class SetGroupLimit(WellAction):
     """
     Updates one of a group's existing `GECON` limit rows in place, the
     group-level counterpart of `SetLimits`. A `GECON` reissue loads as one of these.
@@ -1438,7 +1451,7 @@ class SetGroupLimit(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetGroupControl(Action["CompiledBlackOilModel"]):
+class SetGroupControl(WellAction):
     """
     Changes a group's control mode and target, in place. A deck `GCONPROD` or `GCONINJE` after the
     start of the run loads as one of these.
@@ -1489,7 +1502,7 @@ class SetGroupControl(Action["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetGuideRates(Action["CompiledBlackOilModel"]):
+class SetGuideRates(WellAction):
     """Changes wells' guide rates, in place. A deck `WGRUPCON` after the start of the run loads as one of these."""
 
     well_names: tuple[str, ...] = attrs.field(
@@ -1650,7 +1663,7 @@ class GasOilRatioThreshold(ThresholdEvent["CompiledBlackOilModel"]):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SetWellLift(Action["CompiledBlackOilModel"]):
+class SetWellLift(WellAction):
     """
     Changes a well's VFP table, artificial lift quantity (ALQ) and efficiency factor.
 

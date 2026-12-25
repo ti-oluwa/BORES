@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import array
-import collections.abc
 import typing
+from collections.abc import Sequence
 
 import attrs
 import numpy as np
@@ -289,7 +289,7 @@ class HistoryObserver(RunObserver):
         )
 
 
-class StepReports(collections.abc.Sequence[StepReport]):
+class StepReports(Sequence[StepReport]):
     """
     The reports of a history's accepted steps. A report is given its `wells` from the history's
     columns when it is asked for, so the history keeps no object for each well and step.
@@ -302,10 +302,10 @@ class StepReports(collections.abc.Sequence[StepReport]):
         return len(self.history._steps)
 
     @typing.overload
-    def __getitem__(self, index: int, /) -> StepReport: ...
+    def __getitem__(self, index: int) -> StepReport: ...
     @typing.overload
-    def __getitem__(self, index: slice, /) -> list[StepReport]: ...
-    def __getitem__(self, index: int | slice, /) -> StepReport | list[StepReport]:  # type: ignore[override]
+    def __getitem__(self, index: slice) -> Sequence[StepReport]: ...
+    def __getitem__(self, index: int | slice) -> StepReport | Sequence[StepReport]:  # type: ignore[override]
         if isinstance(index, slice):
             return [self[position] for position in range(*index.indices(len(self)))]
 
@@ -335,4 +335,4 @@ class StepReports(collections.abc.Sequence[StepReport]):
         return attrs.evolve(report, wells=wells)
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, collections.abc.Sequence) and list(self) == list(other)
+        return isinstance(other, Sequence) and list(self) == list(other)

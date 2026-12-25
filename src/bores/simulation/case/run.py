@@ -18,6 +18,7 @@ import copy
 import logging
 import time as clock
 import typing
+import warnings
 
 import attrs
 import numpy as np
@@ -482,7 +483,16 @@ def _run(
             counts=dict(restart.firings_counts),
             last_times=dict(restart.firings_last_times),
             applied=restart.firings_applied,
+            uncarried=dict(restart.firings_uncarried),
         )
+        if restart.firings_uncarried:
+            warnings.warn(
+                "The checkpoint was taken after schedule items fired actions that it does not "
+                f"carry ({restart.firings_uncarried}). What they edited is not in the restarted "
+                "model: apply it again, or give the action `carried_by_checkpoint = True` if "
+                "everything it edits is in a checkpoint.",
+                stacklevel=2,
+            )
         summary.steps = restart.steps
         summary.rejections = restart.rejections
         summary.newton_iterations = restart.newton_iterations
@@ -503,6 +513,7 @@ def _run(
             firings_counts=dict(firings.counts),
             firings_last_times=dict(firings.last_times),
             firings_applied=firings.applied,
+            firings_uncarried=dict(firings.uncarried),
             previous_time=previous_time,
             previous_time_step=previous_time_step,
             steps=summary.steps,

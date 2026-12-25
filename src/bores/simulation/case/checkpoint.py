@@ -61,8 +61,9 @@ class RunCheckpoint(StoreSerializable):
     A restart does not replay the schedule: what its actions did to the compiled wells (every
     action of `bores.wells.schedule` edits only those arrays, `RecordSummary` only the report,
     `RetuneTimer` only the timer) is in `arrays`, `summary` and `timer`. An action a user writes
-    that edits something else, such as the reservoir model, is not carried and has to be applied
-    again by the restarted case. What an observer collected (`HistoryObserver`, metrics) is the
+    that edits something else, such as the reservoir model, is not carried (its
+    `carried_by_checkpoint` is not `True`): the checkpoint lists such items in `firings_uncarried`
+    and a run restarted from it warns, and the edit has to be applied again by the restarted case. What an observer collected (`HistoryObserver`, metrics) is the
     observer's own: pass the same one to the restarted run to continue it.
     """
 
@@ -80,6 +81,10 @@ class RunCheckpoint(StoreSerializable):
 
     firings_applied: Integer
     """How many times an item that may edit the model has fired."""
+
+    firings_uncarried: dict[str, str]
+    """The schedule items that fired an action this checkpoint does not carry, with its type. A
+    run restarted from it warns, since what those actions edited is not in the restarted model."""
 
     previous_time: Number | None
     """The time the schedule was last advanced to."""
