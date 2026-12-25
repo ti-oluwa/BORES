@@ -17,7 +17,13 @@ import numpy as np
 import numpy.typing as npt
 from typing_extensions import Self
 
-from bores.errors import DeserializationError, SerializationError, ValidationError
+from bores.errors import (
+    DeserializationError,
+    SerializationError,
+    UnsafeDataError,
+    ValidationError,
+)
+from bores.serde.limits import entry_budget
 from bores.serde.utils import deserialize_ndarray, dump_ndarray
 
 __all__ = [
@@ -387,6 +393,8 @@ def fallback_union_disambiguator(data: typing.Any, typ: typing.Any) -> typing.An
     for member in exact_matches:
         try:
             return converter.structure(data, member)
+        except UnsafeDataError:
+            raise
         except Exception as exc:
             errors.append((member, exc))
 
@@ -400,6 +408,8 @@ def fallback_union_disambiguator(data: typing.Any, typ: typing.Any) -> typing.An
     for member in instance_matches:
         try:
             return converter.structure(data, member)
+        except UnsafeDataError:
+            raise
         except Exception as exc:
             errors.append((member, exc))
 
@@ -415,6 +425,8 @@ def fallback_union_disambiguator(data: typing.Any, typ: typing.Any) -> typing.An
     for member in ordered:
         try:
             return converter.structure(data, member)
+        except UnsafeDataError:
+            raise
         except Exception as exc:
             errors.append((member, exc))
 
@@ -650,6 +662,8 @@ def build_field_loader(
         def load_nested(value: typing.Any) -> typing.Any:
             try:
                 return origin_cls.load(value)
+            except UnsafeDataError:
+                raise
             except Exception as exc:
                 raise DeserializationError(
                     f"Failed to load nested `Serializable` field {field!r} of type {typ!r}"
@@ -660,6 +674,8 @@ def build_field_loader(
     def load_value(value: typing.Any) -> typing.Any:
         try:
             return converter.structure(value, typ)
+        except UnsafeDataError:
+            raise
         except Exception as exc:
             raise DeserializationError(f"Failed to load field {field!r} of type {typ!r}") from exc
 
@@ -905,8 +921,9 @@ class Serializable(metaclass=SerializableMeta):
     @classmethod
     def load(cls, data: typing.Mapping[str, typing.Any]) -> Self:
         try:
-            return cls.__load__(data)  # type: ignore[arg-type]
-        except DeserializationError:
+            with entry_budget():
+                return cls.__load__(data)  # type: ignore[arg-type]
+        except (DeserializationError, UnsafeDataError):
             raise
         except Exception as exc:
             raise DeserializationError(f"Failed to load {cls.__name__!r} object") from exc

@@ -180,6 +180,10 @@ def _read_dataset(
     return np.asarray(dataset[selection])
 
 
+_SEQUENCE_GAP_SLACK = 16
+"""Positions a sequence of an old entry may skip beyond twice its items before it is refused."""
+
+
 def _normalize_loaded_mapping_sequence(value: typing.Any) -> typing.Any:
     """
     Detects if a loaded mapping represents a sequence and converts it back.
@@ -193,6 +197,11 @@ def _normalize_loaded_mapping_sequence(value: typing.Any) -> typing.Any:
         and all(isinstance(k, str) and k.isdigit() for k in value)
     ):
         max_idx = max(int(k) for k in value)
+        if max_idx >= _SEQUENCE_GAP_SLACK + 2 * len(value):
+            raise UnsafeDataError(
+                f"A group holds {len(value)} items but names the position {max_idx}, which would "
+                f"fill the sequence with {max_idx + 1 - len(value):,} empty items."
+            )
         result = []
         for i in range(max_idx + 1):
             key = str(i)

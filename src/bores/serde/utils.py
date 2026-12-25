@@ -3,6 +3,7 @@ import binascii
 import contextvars
 import functools
 import logging
+import math
 import typing
 from contextlib import contextmanager
 
@@ -10,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import orjson
 
+from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.types import AnyDimension, BooleanArray, FloatArray, IntArray, Integer, OneDimension
 
 AnyArray = FloatArray[AnyDimension] | IntArray[AnyDimension] | BooleanArray[AnyDimension]
@@ -440,12 +442,20 @@ def deserialize_ndarray(
     if not data.get(NDARRAY_SENTINEL, None):  # type: ignore
         raise ValueError("Missing '__ndarray__' sentinel.")
 
-    stored_dtype = np.dtype(data["dtype"])  # type: ignore
-    shape = tuple(int(s) for s in data["shape"])  # type: ignore
-    size = int(np.prod(shape, dtype=np.int64)) if shape else 1
+    stored_dtype = check_dtype(data["dtype"], name="ndarray")  # type: ignore
+    declared_bytes = check_array_size(
+        shape=data["shape"],  # type: ignore
+        itemsize=stored_dtype.itemsize,
+        name="ndarray",
+    )
+    shape = tuple(int(length) for length in data["shape"])  # type: ignore
+    spend_on_active_entry(declared_bytes, name="ndarray")
+    size = math.prod(shape)
     encoding = data.get("encoding", "dense")  # type: ignore # legacy dicts have no encoding key
 
     if encoding == "empty":
+        if size:
+            raise ValueError(f"An empty array has no cells; this one declares the shape {shape}")
         array = np.empty(shape, dtype=stored_dtype)
 
     elif encoding == "scalar":
@@ -454,6 +464,8 @@ def deserialize_ndarray(
 
     elif encoding == "layered":
         axis = int(data["axis"])  # type: ignore
+        if not 0 <= axis < len(shape):
+            raise ValueError(f"Layered payload has the axis {axis} for the shape {shape}")
         layer_count = shape[axis]
         layer_values = _b64_decode(
             text=data["data"],  # type: ignore
@@ -509,7 +521,11 @@ def _numpy_default(obj: typing.Any) -> typing.Mapping[str, typing.Any]:
 
 
 def _decode_ndarray(obj: typing.Mapping[str, typing.Any]) -> npt.NDArray:
-    dtype = np.dtype(obj["dtype"])
+    dtype = check_dtype(obj["dtype"], name="ndarray")
+    spend_on_active_entry(
+        check_array_size(shape=obj["shape"], itemsize=dtype.itemsize, name="ndarray"),
+        name="ndarray",
+    )
     shape = tuple(obj["shape"])
 
     if obj["encoding"] == "list":

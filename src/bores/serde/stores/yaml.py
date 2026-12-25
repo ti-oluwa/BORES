@@ -9,9 +9,10 @@ import numpy as np
 import numpy.typing as npt
 import yaml
 
-from bores.errors import StorageError
+from bores.errors import StorageError, UnsafeDataError
 from bores.filesystem.files import exists_now, read_file_bytes
 from bores.serde.base import SerializableT
+from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT, atomic_write
 from bores.types import Number
@@ -67,8 +68,12 @@ def _ndarray_constructor(
 
         mapping = loader.construct_mapping(node, deep=True)
         data = mapping["data"]
-        dtype = np.dtype(mapping["dtype"])
+        dtype = check_dtype(mapping["dtype"], name="!ndarray")
         shape = tuple(mapping["shape"])
+        spend_on_active_entry(
+            check_array_size(shape=shape, itemsize=dtype.itemsize, name="!ndarray"),
+            name="!ndarray",
+        )
         if isinstance(data, str):
             return _ndarray_from_base64(data, dtype=dtype, shape=shape)
         array = np.array(data, dtype=dtype)
@@ -89,7 +94,7 @@ def _np_scalar_constructor(
 ):
     node = typing.cast(yaml.MappingNode, node)
     mapping = loader.construct_mapping(node, deep=True)
-    dtype = np.dtype(mapping["dtype"])
+    dtype = check_dtype(mapping["dtype"], name="!np_scalar")
     return dtype.type(mapping["value"])
 
 
@@ -113,6 +118,25 @@ class StoreDumper(_BaseDumper):
         in each, so two entries with references could not be read from the same file.
         """
         return True
+
+
+def _refuse_aliases(content: bytes, *, name: str) -> None:
+    """
+    Refuses a document with an alias, an anchor's second use.
+
+    `StoreDumper` never writes one, and a few lines of aliases can expand to a document that no
+    memory holds, as each alias names a value that holds the aliases before it.
+
+    :param content: The YAML text.
+    :param name: What it is called, for the message.
+    :raises UnsafeDataError: At the first alias.
+    """
+    for event in yaml.parse(content, Loader=StoreLoader):
+        if isinstance(event, yaml.AliasEvent):
+            raise UnsafeDataError(
+                f"{name!r} uses a YAML alias (line {event.start_mark.line + 1}), which a store "
+                f"of BORES never writes; the file is refused unread."
+            )
 
 
 StoreLoader.add_constructor("!np_scalar", _np_scalar_constructor)
@@ -158,7 +182,9 @@ class YAMLStore(ListFileStore[SerializableT]):
     def _read_items(self) -> list[EntryRecord]:
         if not exists_now(self.filepath):
             return []
-        items = yaml.load(read_file_bytes(self.filepath), Loader=StoreLoader) or []
+        content = read_file_bytes(self.filepath)
+        _refuse_aliases(content, name=str(self.filepath))
+        items = yaml.load(content, Loader=StoreLoader) or []
         if not isinstance(items, list):
             raise StorageError(
                 f"Expected a list of entries in {self.filepath}, got {type(items).__name__}"
