@@ -1,14 +1,16 @@
 """Tests for `bores.serde.stores._listfile`, through the JSON and YAML stores built on it."""
 
+import os
 import typing
 from pathlib import Path
 
 import attrs
 import pytest
 
-from bores.errors import StorageError
+from bores.errors import StorageError, UnsafeDataError
 from bores.filesystem.files import atomic_write
 from bores.serde import Serializable
+from bores.serde.limits import load_limits
 from bores.serde.stores._listfile import ListFileStore
 from bores.serde.stores.json import JSONStore
 from bores.serde.stores.yaml import YAMLStore
@@ -182,3 +184,48 @@ class TestCloseAfterAFailedWrite:
             file_store.close()
         file_store.close()
         assert [sample.step for sample in file_store.load(Sample)] == [3]
+
+
+class TestReadLimit:
+    """A file is read whole, so one that is over the limit in force or is no regular file is refused."""
+
+    @pytest.fixture(params=list(FILE_STORES))
+    def store_path(self, request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, str]:
+        extension = "json" if request.param == "json" else "yaml"
+        return tmp_path / f"data.{extension}", request.param
+
+    def test_a_file_over_the_entry_limit_is_refused_unread(
+        self, store_path: tuple[Path, str]
+    ) -> None:
+        path, name = store_path
+        store = FILE_STORES[name](path.parent)
+        store.dump([make_sample(step=0)])
+        with load_limits(entry_bytes=10), pytest.raises(UnsafeDataError, match="limit"):
+            list(store.load(Sample))
+
+    def test_opening_a_file_over_the_limit_fails_as_a_storage_error(
+        self, store_path: tuple[Path, str]
+    ) -> None:
+        path, name = store_path
+        store = FILE_STORES[name](path.parent)
+        store.dump([make_sample(step=0)])
+        with load_limits(entry_bytes=10), pytest.raises(StorageError, match="limit"):
+            store.open(mode="r")
+
+    def test_a_file_within_the_limit_is_read(self, store_path: tuple[Path, str]) -> None:
+        path, name = store_path
+        store = FILE_STORES[name](path.parent)
+        store.dump([make_sample(step=0)])
+        size = path.stat().st_size
+        with load_limits(entry_bytes=size):
+            assert [item.step for item in store.load(Sample)] == [0]
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+    def test_a_pipe_in_place_of_the_file_is_refused_without_waiting(
+        self, store_path: tuple[Path, str]
+    ) -> None:
+        path, name = store_path
+        store = FILE_STORES[name](path.parent)
+        os.mkfifo(path)
+        with pytest.raises(UnsafeDataError, match="regular file"):
+            list(store.load(Sample))

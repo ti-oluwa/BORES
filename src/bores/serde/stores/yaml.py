@@ -10,7 +10,7 @@ import numpy.typing as npt
 import yaml
 
 from bores.errors import StorageError, UnsafeDataError
-from bores.filesystem.files import atomic_write, exists_now, read_file_bytes
+from bores.filesystem.files import atomic_write, exists_now
 from bores.serde.base import SerializableT
 from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
@@ -182,7 +182,7 @@ class YAMLStore(ListFileStore[SerializableT]):
     def _read_items(self) -> list[EntryRecord]:
         if not exists_now(self.filepath):
             return []
-        content = read_file_bytes(self.filepath)
+        content = self._read_content()
         _refuse_aliases(content, name=str(self.filepath))
         items = yaml.load(content, Loader=StoreLoader) or []
         if not isinstance(items, list):

@@ -6,7 +6,7 @@ from os import PathLike
 import orjson
 
 from bores.errors import StorageError
-from bores.filesystem.files import atomic_write, exists_now, read_file_bytes
+from bores.filesystem.files import atomic_write, exists_now
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT
@@ -64,7 +64,7 @@ class JSONStore(ListFileStore[SerializableT]):
     def _read_items(self) -> list[EntryRecord]:
         if not exists_now(self.filepath):
             return []
-        content = read_file_bytes(self.filepath)
+        content = self._read_content()
         if not content.strip():
             return []
         items = orjson.loads(content)
