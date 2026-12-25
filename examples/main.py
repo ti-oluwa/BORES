@@ -15,7 +15,6 @@ bores.configure_logging(
     },
 )
 
-# Load the simulation case from the deck.
 df = DeckFile("/home/tioluwa/Projects/opm-data/norne/NORNE_ATW2013.DATA", encoding="latin-1")
 case = SimulationCase.from_deck(df, title="NORNE ATW2013", temperature=93.0)
 
@@ -27,12 +26,12 @@ updates = case.run(
     observers=[history],
     metrics=[bores.peak_rss, bores.process_rss],
     newton_options=bores.NewtonOptions(
-        linear_solver="gmres",
+        # linear_solver="gmres",
         newton_tolerance=1e-2,
-        linear_tolerance=1e-12,
+        linear_tolerance=1e-7,
         # switch_tolerance=1e-2,
-        eisenstat_walker=True,
-        reuse_factorization=True,
+        # eisenstat_walker=True,
+        # reuse_factorization=True,
         relaxed_newton_tolerance=1e-2,
     ),
 )
