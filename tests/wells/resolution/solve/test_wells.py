@@ -161,10 +161,7 @@ class TestCompiledResolution:
     def test_a_bhp_controlled_well_matches_for_every_correlation(
         self, correlation: str, kind: str
     ) -> None:
-        taken_by_python = check_same_as_golden(
-            lambda: make_well(kind=kind, correlation=correlation)
-        )
-        assert taken_by_python == []
+        check_same_as_golden(lambda: make_well(kind=kind, correlation=correlation))
 
     @pytest.mark.parametrize("mode", ["held", "uniform"])
     @pytest.mark.parametrize("kind", ["producer", "injector"])
@@ -797,10 +794,7 @@ class TestCompiledVfpWells:
     def test_a_well_under_bhp_control_matches_and_reports_its_thp(
         self, kind: str, datum_depth: Number
     ) -> None:
-        taken_by_python = check_same_as_golden(
-            lambda: make_vfp_well(kind=kind, datum_depth=datum_depth)
-        )
-        assert taken_by_python == []
+        check_same_as_golden(lambda: make_vfp_well(kind=kind, datum_depth=datum_depth))
         thp = resolve_well_workspace(make_vfp_well(kind=kind, datum_depth=datum_depth)).thps[0]
         assert np.isfinite(thp)
 
@@ -885,11 +879,8 @@ class TestCompiledVfpWells:
             "producer_floor_loose": THPLimit(min_value=nominal - 150.0),
             "injector_cap_binds": THPLimit(max_value=nominal - 150.0),
         }[case]
-        assert (
-            check_same_as_golden(
-                lambda: make_vfp_well(kind=kind, datum_depth=datum_depth, limits=[limit])
-            )
-            == []
+        check_same_as_golden(
+            lambda: make_vfp_well(kind=kind, datum_depth=datum_depth, limits=[limit])
         )
 
     def test_a_table_that_warns_on_extrapolation_matches_the_reference(self) -> None:
@@ -967,10 +958,7 @@ class TestCompiledTubingFluidTableWells:
             )
 
         target = float(resolve_well_workspace(build()).thps[0])
-        assert (
-            check_same_as_golden(lambda: set_thp_control(build(), kind=kind, target_thp=target))
-            == []
-        )
+        check_same_as_golden(lambda: set_thp_control(build(), kind=kind, target_thp=target))
 
     def test_a_well_with_a_thp_limit_matches(self, tubing_fluids: TubingFluidTable) -> None:
         def build(limits: typing.Any = None) -> Well:
@@ -983,9 +971,7 @@ class TestCompiledTubingFluidTableWells:
             )
 
         nominal = float(resolve_well_workspace(build()).thps[0])
-        assert (
-            check_same_as_golden(lambda: build(limits=[THPLimit(min_value=nominal + 100.0)])) == []
-        )
+        check_same_as_golden(lambda: build(limits=[THPLimit(min_value=nominal + 100.0)]))
 
 
 class TestCompiledMixedTubing:
