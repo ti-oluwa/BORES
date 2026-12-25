@@ -64,6 +64,8 @@ class TestHistoryTargets:
             gas_formation_volume_factors=np.array([0.001, 0.003]),
             solution_gas_oil_ratios=np.array([100.0, 300.0]),
             vaporized_oil_gas_ratios=np.zeros(2),
+            solution_gas_water_ratios=np.zeros(2),
+            vaporized_water_gas_ratios=np.zeros(2),
             stb_to_volume_factor=1.0,
         )
 
@@ -87,6 +89,8 @@ class TestVoidageWeights:
             gas_volume_factor=self.GAS_FVF,
             solution_gas_oil_ratio=self.DISSOLVED,
             vaporized_oil_gas_ratio=self.VAPORIZED,
+            solution_gas_water_ratio=0.0,
+            vaporized_water_gas_ratio=0.0,
             stb_to_volume_factor=1.0,
         )
 
@@ -1190,6 +1194,8 @@ class TestComputeVoidageWeights:
             gas_volume_factor=0.005,
             solution_gas_oil_ratio=500.0,
             vaporized_oil_gas_ratio=0.0,
+            solution_gas_water_ratio=0.0,
+            vaporized_water_gas_ratio=0.0,
             stb_to_volume_factor=1.0,
         )
 
@@ -1204,10 +1210,57 @@ class TestComputeVoidageWeights:
             gas_volume_factor=0.005,
             solution_gas_oil_ratio=500.0,
             vaporized_oil_gas_ratio=0.0,
+            solution_gas_water_ratio=0.0,
+            vaporized_water_gas_ratio=0.0,
             stb_to_volume_factor=1.0,
         )
 
         assert np.dot(weights, [100.0, 0.0, 20000.0]) == pytest.approx(100 * 1.5)
+
+
+class TestVoidageWeightsWithVaporizedWater:
+    """A gas-water well's weighted surface rates are the reservoir volume its fluids occupy."""
+
+    WATER_FVF = 1.02
+    GAS_FVF = 0.004
+    DISSOLVED_IN_WATER = 20.0
+    VAPORIZED_WATER = 0.0001
+
+    def weights(self, water_rate: float, gas_rate: float) -> tuple[float, float, float]:
+        return compute_voidage_weights(
+            observed_rates=np.array([0.0, water_rate, gas_rate]),
+            oil_volume_factor=1.0,
+            water_volume_factor=self.WATER_FVF,
+            gas_volume_factor=self.GAS_FVF,
+            solution_gas_oil_ratio=0.0,
+            vaporized_oil_gas_ratio=0.0,
+            solution_gas_water_ratio=self.DISSOLVED_IN_WATER,
+            vaporized_water_gas_ratio=self.VAPORIZED_WATER,
+            stb_to_volume_factor=1.0,
+        )
+
+    def test_the_volume_is_that_of_the_liquid_water_plus_the_gas_that_carries_vapor(self) -> None:
+        water_rate, gas_rate = 500.0, 3_000_000.0
+        _, water_weight, gas_weight = self.weights(water_rate, gas_rate)
+
+        determinant = 1.0 - self.DISSOLVED_IN_WATER * self.VAPORIZED_WATER
+        liquid_water = (water_rate - self.VAPORIZED_WATER * gas_rate) / determinant
+        free_gas = (gas_rate - self.DISSOLVED_IN_WATER * water_rate) / determinant
+        # The wet gas takes the volume of the dry gas, the vapor being put in its volume factor
+        expected = self.WATER_FVF * liquid_water + self.GAS_FVF * free_gas
+        assert water_weight * water_rate + gas_weight * gas_rate == pytest.approx(expected)
+
+    def test_the_vapor_ratio_is_not_taken_above_what_the_measured_rates_carry(self) -> None:
+        water_rate, gas_rate = 100.0, 3_000_000.0
+        _, water_weight, gas_weight = self.weights(water_rate, gas_rate)
+
+        # The gas carries all the water, `Rvw = W / G`, so no liquid water remains and the whole
+        # gas rate is free gas
+        vaporized = water_rate / gas_rate
+        determinant = 1.0 - self.DISSOLVED_IN_WATER * vaporized
+        gas_volume = (self.GAS_FVF - vaporized * self.WATER_FVF) / determinant
+        assert gas_weight == pytest.approx(gas_volume)
+        assert water_weight == pytest.approx(self.WATER_FVF - self.DISSOLVED_IN_WATER * gas_volume)
 
 
 class TestConnectionsInCellsWithoutARow:

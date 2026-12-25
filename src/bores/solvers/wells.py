@@ -495,13 +495,17 @@ def compute_voidage_weights(
     gas_volume_factor: Number,
     solution_gas_oil_ratio: Number,
     vaporized_oil_gas_ratio: Number,
+    solution_gas_water_ratio: Number,
+    vaporized_water_gas_ratio: Number,
     stb_to_volume_factor: Number,
 ) -> tuple[Number, Number, Number]:
     """
     Computes the reservoir volume that a unit of each phase's surface rate stands for.
 
-    Neither ratio is taken above what the measured rates can carry, so a well that produces less
-    gas than its oil can dissolve has no free gas.
+    A unit of surface gas is the free gas that carries oil and water as vapor, and a unit of
+    surface oil or water is the liquid that holds gas in solution. No ratio is taken above what the
+    measured rates can carry, so a well that produces less gas than its oil can dissolve has no
+    free gas.
 
     :param observed_rates: Measured oil, water and gas surface rates of the well.
     :param oil_volume_factor: Average oil formation volume factor.
@@ -509,10 +513,12 @@ def compute_voidage_weights(
     :param gas_volume_factor: Average gas formation volume factor.
     :param solution_gas_oil_ratio: Average gas dissolved in oil.
     :param vaporized_oil_gas_ratio: Average oil vaporized in gas.
+    :param solution_gas_water_ratio: Average gas dissolved in water.
+    :param vaporized_water_gas_ratio: Average water vaporized in gas.
     :param stb_to_volume_factor: Volume of one stock-tank barrel in the unit of reservoir rates.
     :returns: The weights of oil, water and gas.
     """
-    oil_rate, _, gas_rate = observed_rates
+    oil_rate, water_rate, gas_rate = observed_rates
     dissolved = (
         min(solution_gas_oil_ratio, gas_rate / oil_rate)
         if oil_rate > 0.0
@@ -523,15 +529,36 @@ def compute_voidage_weights(
         if gas_rate > 0.0
         else vaporized_oil_gas_ratio
     )
-    determinant = 1.0 - dissolved * vaporized
+    dissolved_in_water = (
+        min(solution_gas_water_ratio, gas_rate / water_rate)
+        if water_rate > 0.0
+        else solution_gas_water_ratio
+    )
+    vaporized_water = (
+        min(vaporized_water_gas_ratio, water_rate / gas_rate)
+        if gas_rate > 0.0
+        else vaporized_water_gas_ratio
+    )
+    determinant = 1.0 - dissolved * vaporized - dissolved_in_water * vaporized_water
     if determinant <= 0.0:
         dissolved, vaporized, determinant = 0.0, 0.0, 1.0
+        dissolved_in_water, vaporized_water = 0.0, 0.0
 
     oil_volume = oil_volume_factor * stb_to_volume_factor
+    water_volume = water_volume_factor * stb_to_volume_factor
+    gas_weight = (gas_volume_factor - vaporized * oil_volume - vaporized_water * water_volume) / (
+        determinant
+    )
     return (
-        (oil_volume - dissolved * gas_volume_factor) / determinant,
-        water_volume_factor * stb_to_volume_factor,
-        (gas_volume_factor - vaporized * oil_volume) / determinant,
+        (
+            oil_volume
+            - dissolved * gas_volume_factor
+            - oil_volume * dissolved_in_water * vaporized_water
+            + dissolved * vaporized_water * water_volume
+        )
+        / determinant,
+        water_volume - dissolved_in_water * gas_weight,
+        gas_weight,
     )
 
 
@@ -549,6 +576,8 @@ def _set_history_targets_kernel(
     gas_formation_volume_factors: NumberArray[OneDimension],
     solution_gas_oil_ratios: NumberArray[OneDimension],
     vaporized_oil_gas_ratios: NumberArray[OneDimension],
+    solution_gas_water_ratios: NumberArray[OneDimension],
+    vaporized_water_gas_ratios: NumberArray[OneDimension],
     stb_to_volume_factor: Number,
 ) -> None:
     """
@@ -568,6 +597,8 @@ def _set_history_targets_kernel(
     :param gas_formation_volume_factors: Gas formation volume factor of every active row.
     :param solution_gas_oil_ratios: Solution gas-oil ratio of every active row.
     :param vaporized_oil_gas_ratios: Vaporized oil-gas ratio of every active row.
+    :param solution_gas_water_ratios: Solution gas-water ratio of every active row.
+    :param vaporized_water_gas_ratios: Vaporized water-gas ratio of every active row.
     :param stb_to_volume_factor: Volume of one stock-tank barrel in reservoir-rate units.
     """
     total_volume = 0.0
@@ -586,6 +617,8 @@ def _set_history_targets_kernel(
     gas_volume_factor = 0.0
     solution_gas_oil_ratio = 0.0
     vaporized_oil_gas_ratio = 0.0
+    solution_gas_water_ratio = 0.0
+    vaporized_water_gas_ratio = 0.0
     for row in range(reference_pore_volumes.shape[0]):
         volume = reference_pore_volumes[row]
         if use_hydrocarbon_pore_volume:
@@ -595,12 +628,16 @@ def _set_history_targets_kernel(
         gas_volume_factor += gas_formation_volume_factors[row] * volume
         solution_gas_oil_ratio += solution_gas_oil_ratios[row] * volume
         vaporized_oil_gas_ratio += vaporized_oil_gas_ratios[row] * volume
+        solution_gas_water_ratio += solution_gas_water_ratios[row] * volume
+        vaporized_water_gas_ratio += vaporized_water_gas_ratios[row] * volume
 
     oil_volume_factor /= total_volume
     water_volume_factor /= total_volume
     gas_volume_factor /= total_volume
     solution_gas_oil_ratio /= total_volume
     vaporized_oil_gas_ratio /= total_volume
+    solution_gas_water_ratio /= total_volume
+    vaporized_water_gas_ratio /= total_volume
     for row in well_rows:
         weights = compute_voidage_weights(
             observed_rates=observed_rates[row],
@@ -609,6 +646,8 @@ def _set_history_targets_kernel(
             gas_volume_factor=gas_volume_factor,
             solution_gas_oil_ratio=solution_gas_oil_ratio,
             vaporized_oil_gas_ratio=vaporized_oil_gas_ratio,
+            solution_gas_water_ratio=solution_gas_water_ratio,
+            vaporized_water_gas_ratio=vaporized_water_gas_ratio,
             stb_to_volume_factor=stb_to_volume_factor,
         )
         surface_rate_weights[row, 0] = weights[0]
@@ -658,6 +697,13 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
     ]
     solution_ratios = properties.ratios[:, OIL] if has_oil else np.zeros(n_rows)
     vaporized_ratios = properties.ratios[:, GAS] if has_oil and has_gas else np.zeros(n_rows)
+    # Water dissolves gas only where there is gas, and the gas carries water only without oil
+    solution_water_ratios = (
+        properties.ratios[:, WATER] if has_water and has_gas else np.zeros(n_rows)
+    )
+    vaporized_water_ratios = (
+        properties.ratios[:, GAS] if has_water and has_gas and not has_oil else np.zeros(n_rows)
+    )
     _set_history_targets_kernel(
         well_rows=np.flatnonzero(matching),  # type: ignore[arg-type]
         observed_rates=controls.observed_rates,
@@ -670,6 +716,8 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
         gas_formation_volume_factors=factors[2],  # type: ignore[arg-type]
         solution_gas_oil_ratios=solution_ratios,  # type: ignore[arg-type]
         vaporized_oil_gas_ratios=vaporized_ratios,  # type: ignore[arg-type]
+        solution_gas_water_ratios=solution_water_ratios,  # type: ignore[arg-type]
+        vaporized_water_gas_ratios=vaporized_water_ratios,  # type: ignore[arg-type]
         stb_to_volume_factor=workspace.static.stb_to_volume_factor,
     )
 
