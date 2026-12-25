@@ -17,6 +17,7 @@ from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.assembly import assemble_system, begin_step
 from bores.solvers.assembly.boundary import get_aquifer_low_rank
+from bores.solvers.assembly.wells import get_cross_entries
 from bores.solvers.linear import merge
 from bores.solvers.linear import system as linear_system
 from bores.solvers.linear.border import Border, LowRankTerm, build_border
@@ -32,7 +33,12 @@ from bores.solvers.linear.system import (
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import NumberArray
 from tests.solvers.assembly.test_assembly import dense_jacobian
-from tests.solvers.factories import make_bounded_case, make_case_with_wells
+from tests.solvers.factories import (
+    AQUIFER_MODELS,
+    make_aquifer,
+    make_bounded_case,
+    make_case_with_wells,
+)
 from tests.solvers.linear.test_system import assert_same_update
 
 STRONG_AQUIFER = FetkovichAquifer(
@@ -63,6 +69,36 @@ def make_assembled(*, case: str = "three_phase", sides: tuple[str, ...] = ("west
         for index, side in enumerate(sides)
     }
     _, workspace = make_bounded_case(name=case, sides=aquifers)
+    begin_step(workspace=workspace)
+    assemble_system(workspace=workspace, time_step_size=TIME_STEP, time=TIME_STEP)
+    return workspace
+
+
+def make_assembled_with_wells(
+    *,
+    name: str = "layered_five_spot",
+    west: str = "fetkovich",
+    controls: dict[str, float] | None = None,
+    spread: bool = True,
+) -> SolverWorkspace:
+    """
+    A case with its wells and an aquifer on its west and east sides, assembled at an iterate
+    that is away from the corners of the relative permeability curves.
+
+    :param name: The tiny case.
+    :param west: The model of the west aquifer. The east one is a Fetkovich aquifer.
+    :param controls: Keyword arguments of `make_bounded_case` that hold the wells.
+    :param spread: Whether the saturations are moved over the table first.
+    :returns: The solver workspace.
+    """
+    sides = {
+        "west": make_aquifer(model=west, initial_pressure=9000.0),
+        "east": make_aquifer(model="fetkovich", initial_pressure=9100.0),
+    }
+    _, workspace = make_bounded_case(name=name, sides=sides, with_wells=True, **(controls or {}))
+    if spread:
+        x = workspace.state.x
+        x[:, 1] = 0.25 + 0.5 * np.random.default_rng(3).random(x.shape[0])
     begin_step(workspace=workspace)
     assemble_system(workspace=workspace, time_step_size=TIME_STEP, time=TIME_STEP)
     return workspace
@@ -188,6 +224,105 @@ class TestSolveWithBorder:
             linear_scaling=scaling,
         )
         update, _ = solve(workspace=workspace, options=options)
+        assert_same_update(update, expected, rtol=1e-6)
+
+
+SWAPPED_CONTROLS = {"producer_rate": 300.0, "injector_bhp": 4300.0}
+"""A producer held to a liquid rate and an injector to a bottom-hole pressure."""
+
+
+class TestAquiferNextToWells:
+    """The cross entries of a well through its bottom-hole pressure are in the solved system."""
+
+    def test_the_cross_entries_of_the_injector_join_cells_of_the_west_aquifer(self) -> None:
+        workspace = make_assembled_with_wells()
+        terms = get_aquifer_low_rank(workspace=workspace)
+        assert terms is not None and workspace.wells is not None
+        n_variables = workspace.state.x.shape[1]
+        rows, columns, values = get_cross_entries(terms=workspace.wells)
+        aquifer_rows = set((terms.v_rows // n_variables).tolist())
+        joined = [
+            (row, column)
+            for row, column, value in zip(
+                rows // n_variables, columns // n_variables, values, strict=True
+            )
+            if row != column and row in aquifer_rows and column in aquifer_rows and value != 0.0
+        ]
+        assert joined
+
+    @pytest.mark.parametrize("controls", [None, SWAPPED_CONTROLS], ids=["deck", "swapped"])
+    def test_leaving_the_cross_entries_out_gives_another_update(
+        self, controls: dict[str, float] | None
+    ) -> None:
+        workspace = make_assembled_with_wells(controls=controls)
+        with_wells = solve_densely(workspace=workspace)
+        aquifers_only = np.linalg.solve(
+            dense_jacobian(workspace)
+            + build_coupling_matrix(workspace=workspace).toarray()  # type: ignore[union-attr]
+            - self.wells_cross_entries(workspace=workspace),
+            -workspace.system.residual.ravel(),
+        ).reshape(with_wells.shape)
+        assert np.linalg.norm(with_wells - aquifers_only) > 1e-3 * np.linalg.norm(with_wells)
+
+    @staticmethod
+    def wells_cross_entries(*, workspace: SolverWorkspace) -> NumberArray:
+        """The wells' cross entries as a dense matrix."""
+        assert workspace.wells is not None
+        size = workspace.system.update.size
+        rows, columns, values = get_cross_entries(terms=workspace.wells)
+        dense = np.zeros((size, size))
+        np.add.at(dense, (rows, columns), values)
+        return dense
+
+    @pytest.mark.parametrize("controls", [None, SWAPPED_CONTROLS], ids=["deck", "swapped"])
+    @SOLVERS
+    @PRECONDITIONERS
+    def test_the_update_is_the_dense_solve(
+        self, controls: dict[str, float] | None, solver: str, preconditioner: str
+    ) -> None:
+        workspace = make_assembled_with_wells(controls=controls)
+        expected = solve_densely(workspace=workspace)
+        update, result = solve(
+            workspace=workspace,
+            options=iterative_options(solver=solver, preconditioner=preconditioner),
+        )
+        assert_same_update(update, expected, rtol=1e-6)
+        assert result.iterations > 0
+
+    @pytest.mark.parametrize("model", AQUIFER_MODELS)
+    @SOLVERS
+    @PRECONDITIONERS
+    def test_every_aquifer_model_gives_the_dense_solve(
+        self, model: str, solver: str, preconditioner: str, borders: list[Border]
+    ) -> None:
+        workspace = make_assembled_with_wells(west=model)
+        expected = solve_densely(workspace=workspace)
+        update, _ = solve(
+            workspace=workspace,
+            options=iterative_options(solver=solver, preconditioner=preconditioner),
+        )
+        assert len(borders) == 1
+        assert borders[0].rate_derivatives.shape[0] == 2
+        assert_same_update(update, expected, rtol=1e-6)
+
+    @pytest.mark.parametrize("model", AQUIFER_MODELS)
+    def test_the_direct_solve_of_every_model_is_the_dense_solve(self, model: str) -> None:
+        workspace = make_assembled_with_wells(west=model)
+        expected = solve_densely(workspace=workspace)
+        update, _ = solve(workspace=workspace, options=NewtonOptions(linear_solver="direct"))
+        assert_same_update(update, expected, rtol=1e-6)
+
+    @SOLVERS
+    @PRECONDITIONERS
+    def test_wells_under_a_group_limit_give_the_dense_solve(
+        self, solver: str, preconditioner: str
+    ) -> None:
+        workspace = make_assembled_with_wells(name="three_phase_group_target", spread=False)
+        expected = solve_densely(workspace=workspace)
+        update, _ = solve(
+            workspace=workspace,
+            options=iterative_options(solver=solver, preconditioner=preconditioner),
+        )
         assert_same_update(update, expected, rtol=1e-6)
 
 

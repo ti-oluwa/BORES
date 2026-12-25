@@ -269,3 +269,46 @@ class TestWaterLedger:
         water = ledger.components.index("water")
         assert ledger.boundary_inflow[water] > 0.0
         assert max(abs(error) for error in ledger.relative_error) < 1e-6
+
+
+class TestCostOfALongRun:
+    """An aquifer's step needs its last committed state and nothing of the steps before it."""
+
+    LONG_RUN = 64
+
+    @pytest.mark.parametrize("model", [m for m in AQUIFER_MODELS if m != "fetkovich"])
+    def test_the_state_does_not_grow_with_the_steps_and_a_step_reads_only_the_last_one(
+        self, model: str
+    ) -> None:
+        _, workspace = make_bounded_case(name=CASE, sides=make_sides(model=model), with_wells=True)
+        boundary = workspace.boundary
+        assert boundary is not None
+        state = boundary.aquifer_workspace
+        sizes = [array.nbytes for array in state]
+        for step in range(1, self.LONG_RUN + 1):
+            result = solve_timestep(
+                workspace=workspace,
+                time_step_size=0.5,
+                time=0.5 * step,
+                newton_options=NewtonOptions(),
+            )
+            assert result.converged
+            if step == self.LONG_RUN - 1:
+                last = [array.copy() for array in state]
+                pressures = workspace.state.x.copy()
+        final = state.previous_cumulative_influx.copy()
+        assert [array.nbytes for array in state] == sizes
+        assert all(array.shape == (2,) for array in state)
+
+        # The last step again, from the state before it alone
+        for array, saved in zip(state, last, strict=True):
+            array[:] = saved
+        workspace.state.x[:] = pressures
+        again = solve_timestep(
+            workspace=workspace,
+            time_step_size=0.5,
+            time=0.5 * self.LONG_RUN,
+            newton_options=NewtonOptions(),
+        )
+        assert again.converged
+        np.testing.assert_allclose(state.previous_cumulative_influx, final, rtol=1e-6)

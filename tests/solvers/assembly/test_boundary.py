@@ -8,7 +8,6 @@ tests check is the boundary kernel and not the tables.
 
 import typing
 
-import attrs
 import numpy as np
 import pytest
 
@@ -21,7 +20,7 @@ from bores.solvers.workspace import CellProperties, SolverWorkspace
 from bores.types import FluidPhase
 from tests.solvers.assembly.test_assembly import dense_jacobian
 from tests.solvers.assembly.test_assembly_kernel import PAIRS, make_chain
-from tests.solvers.factories import make_bounded_case, make_tiny_case
+from tests.solvers.factories import AQUIFER_MODELS, make_aquifer, make_bounded_case, make_tiny_case
 
 OIL, WATER = 0, 1
 COMPONENT_ROW = np.array([0, 1, -1], dtype=np.int8)  # oil, water
@@ -567,8 +566,6 @@ class TestAquiferBorder:
 class TestAquiferLowRankJacobian:
     """The low-rank terms, with the block Jacobian, are the derivatives of the residual."""
 
-    STRONG = attrs.evolve(TestAquiferCoupling.AQUIFER, aquifer_productivity_index=5000.0)
-
     @staticmethod
     def get_operator(workspace: SolverWorkspace) -> np.ndarray:
         """The block Jacobian with the aquifers' coupling written from its low-rank terms."""
@@ -587,17 +584,18 @@ class TestAquiferLowRankJacobian:
             )
         return operator
 
+    @pytest.mark.parametrize("model", AQUIFER_MODELS)
     @pytest.mark.parametrize(
         ("name", "unknowns_with_a_dependence"),
         [("three_phase_capillary", 2), ("dead_oil_water", 1)],
         ids=["capillary", "no-capillary"],
     )
     def test_every_unknown_of_a_face_matches_finite_differences(
-        self, name: str, unknowns_with_a_dependence: int
+        self, model: str, name: str, unknowns_with_a_dependence: int
     ) -> None:
         sides = {
-            "west": self.STRONG,
-            "east": attrs.evolve(self.STRONG, initial_pressure=9100.0),
+            "west": make_aquifer(model=model, initial_pressure=9000.0),
+            "east": make_aquifer(model=model, initial_pressure=9100.0),
         }
         _, with_aquifers = make_bounded_case(name=name, sides=sides)
         _, closed = make_bounded_case(name=name, sides={})
@@ -634,3 +632,75 @@ class TestAquiferLowRankJacobian:
                 np.testing.assert_allclose(actual, expected, atol=2e-3 * scale, rtol=2e-3)
                 compared += int(np.abs(actual).max() > 1e-6 * np.abs(operator).max())
         assert compared >= unknowns_with_a_dependence * len(face_rows)
+
+
+class TestWholeJacobianWithWellsAndAquifers:
+    """
+    The block Jacobian with the cross entries of the wells and the aquifers' coupling is the
+    derivative of the whole residual, the wells being solved at each iterate.
+
+    The saturations are spread over the table so that no cell sits at a corner of a relative
+    permeability curve, where a difference gives the mean of two slopes.
+    """
+
+    RELATIVE_TOLERANCE = 5e-4
+    """Of the largest entry. The wells are solved to a tolerance, which a difference amplifies."""
+
+    @staticmethod
+    def get_matrix(workspace: SolverWorkspace) -> np.ndarray:
+        from bores.solvers.linear.system import build_coupling_matrix
+
+        assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+        coupling = build_coupling_matrix(workspace=workspace)
+        assert coupling is not None
+        return dense_jacobian(workspace) + coupling.toarray()
+
+    @pytest.mark.parametrize("model", AQUIFER_MODELS)
+    @pytest.mark.parametrize(
+        "controls",
+        [{}, {"producer_rate": 300.0, "injector_bhp": 4300.0}],
+        ids=["deck", "rate-producer-bhp-injector"],
+    )
+    def test_every_entry_matches_central_differences(
+        self, model: str, controls: dict[str, float]
+    ) -> None:
+        sides = {
+            "west": make_aquifer(model=model, initial_pressure=4400.0, strength=0.1),
+            "east": make_aquifer(model="fetkovich", initial_pressure=4450.0, strength=0.1),
+        }
+        _, workspace = make_bounded_case(
+            name="layered_five_spot", sides=sides, with_wells=True, **controls
+        )
+        rng = np.random.default_rng(3)
+        workspace.state.x[:, 1] = 0.25 + 0.5 * rng.random(workspace.state.x.shape[0])
+        workspace.state.x[:, 0] += rng.uniform(-50.0, 50.0, workspace.state.x.shape[0])
+        begin_step(workspace=workspace)
+        analytic = self.get_matrix(workspace)
+        blocks_only = dense_jacobian(workspace)
+        start = workspace.state.x.copy()
+        shape = start.shape
+
+        def residual(x: np.ndarray) -> np.ndarray:
+            upwind = workspace.upwind
+            if upwind is not None:
+                upwind.last[:] = 0
+                upwind.flips[:] = 0
+                upwind.frozen[:] = 0
+            workspace.state.x[:] = x.reshape(shape)
+            assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+            return workspace.system.residual.copy().ravel()
+
+        numeric = np.zeros_like(analytic)
+        for column in range(start.size):
+            step = 1e-3 * (abs(start.ravel()[column]) if column % 2 == 0 else 0.2)
+            plus, minus = start.ravel().copy(), start.ravel().copy()
+            plus[column] += step
+            minus[column] -= step
+            numeric[:, column] = (residual(plus) - residual(minus)) / (2.0 * step)
+
+        largest = np.abs(analytic).max()
+        # The cross entries of the wells and the aquifers' coupling are what the blocks lack
+        assert np.abs(analytic - blocks_only).max() > self.RELATIVE_TOLERANCE * largest
+        np.testing.assert_allclose(
+            analytic, numeric, rtol=0.0, atol=self.RELATIVE_TOLERANCE * largest
+        )
