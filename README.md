@@ -343,4 +343,4 @@ If you find a problem, [open an issue](https://github.com/ti-oluwa/bores/issues)
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+BORES is released under the [Apache License 2.0](LICENSE). You can use it, change it and build on it, including in your own work and products. The licenses of the sample decks in `data/` are listed in [NOTICE](NOTICE).

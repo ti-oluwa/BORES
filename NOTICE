@@ -1,0 +1,13 @@
+BORES
+Copyright 2025-2026 ti-oluwa
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Sample data in data/ is not part of the installed package. Some of it comes from other
+projects under its own license:
+
+- CO2STORE_GW.DATA, SPE1CASE1.DATA, SPE3CASE1.DATA and Norne.grdecl carry the Open Database
+  License (ODbL 1.0, http://opendatacommons.org/licenses/odbl/1.0/) and the Database Contents
+  License (http://opendatacommons.org/licenses/dbcl/1.0/) in their headers. Keep those headers
+  when you copy or change these files.
+- The other grid files in data/ carry no license header and their source is not recorded here.
