@@ -352,7 +352,9 @@ class TestFailureOfAThpThatIsNotFinite:
 class TestPairwiseSum:
     """The sum is what `numpy` gives, bit for bit, whatever the number of values."""
 
-    @pytest.mark.parametrize("count", [1, 3, 7, 8, 9, 15, 64, 127, 128, 129, 130, 255, 1000])
+    @pytest.mark.parametrize(
+        "count", [1, 3, 7, 8, 9, 15, 64, 127, 128, 129, 130, 255, 1000, 4097]
+    )
     def test_the_mean_has_the_bits_of_numpys(self, count: int) -> None:
         from bores.wells.resolution.tubing.heads import pairwise_mean
 

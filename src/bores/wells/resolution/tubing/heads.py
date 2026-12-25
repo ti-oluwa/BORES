@@ -693,14 +693,14 @@ def pairwise_mean(values: NumberArray[OneDimension]) -> Number:
 
 
 @numba.njit(cache=True, error_model="numpy")
-def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integer) -> Number:
+def sum_block(values: NumberArray[OneDimension], start: Integer, count: Integer) -> Number:
     """
-    Sums `count` values from `start` as `numpy` sums a contiguous array: in order below eight, in
-    eight running sums up to one hundred and twenty eight, and by halves above.
+    Sums up to a hundred and twenty eight values from `start` as `numpy` does: in order below
+    eight, and in eight running sums above.
 
     :param values: The values.
     :param start: Where the sum starts.
-    :param count: How many values to sum.
+    :param count: How many values to sum, at most 128.
     :returns: Their sum.
     """
     if count < 8:
@@ -709,37 +709,82 @@ def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integ
             total += values[start + index]
         return total
 
+    r0 = values[start]
+    r1 = values[start + 1]
+    r2 = values[start + 2]
+    r3 = values[start + 3]
+    r4 = values[start + 4]
+    r5 = values[start + 5]
+    r6 = values[start + 6]
+    r7 = values[start + 7]
+    index = 8
+    while index < count - (count % 8):
+        r0 += values[start + index]
+        r1 += values[start + index + 1]
+        r2 += values[start + index + 2]
+        r3 += values[start + index + 3]
+        r4 += values[start + index + 4]
+        r5 += values[start + index + 5]
+        r6 += values[start + index + 6]
+        r7 += values[start + index + 7]
+        index += 8
+
+    total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
+    while index < count:
+        total += values[start + index]
+        index += 1
+    return total
+
+
+@numba.njit(cache=True, error_model="numpy")
+def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integer) -> Number:
+    """
+    Sums `count` values from `start` as `numpy` sums a contiguous array: in order below eight, in
+    eight running sums up to one hundred and twenty eight, and by halves above. The halves are
+    walked with a stack of their own and no recursion, so that the kernel has one compiled form.
+
+    :param values: The values.
+    :param start: Where the sum starts.
+    :param count: How many values to sum.
+    :returns: Their sum.
+    """
     if count <= 128:
-        r0 = values[start]
-        r1 = values[start + 1]
-        r2 = values[start + 2]
-        r3 = values[start + 3]
-        r4 = values[start + 4]
-        r5 = values[start + 5]
-        r6 = values[start + 6]
-        r7 = values[start + 7]
-        index = 8
-        while index < count - (count % 8):
-            r0 += values[start + index]
-            r1 += values[start + index + 1]
-            r2 += values[start + index + 2]
-            r3 += values[start + index + 3]
-            r4 += values[start + index + 4]
-            r5 += values[start + index + 5]
-            r6 += values[start + index + 6]
-            r7 += values[start + index + 7]
-            index += 8
+        return sum_block(values=values, start=start, count=count)
 
-        total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
-        while index < count:
-            total += values[start + index]
-            index += 1
-        return total
+    # Each level at least halves its count, so a few dozen levels cover any array
+    starts = np.empty(64, dtype=np.int64)
+    counts = np.empty(64, dtype=np.int64)
+    lefts = np.empty(64, dtype=np.float64)
+    stages = np.zeros(64, dtype=np.int8)
+    depth = 0
+    starts[0] = start
+    counts[0] = count
+    while True:
+        level_count = counts[depth]
+        if level_count > 128:
+            half = level_count // 2
+            half -= half % 8
+            stages[depth] = 0
+            starts[depth + 1] = starts[depth]
+            counts[depth + 1] = half
+            depth += 1
+            continue
 
-    half = count // 2
-    half -= half % 8
-    # Positional: numba compiles a self-recursive call with keyword arguments into a crash
-    return pairwise_sum(values, start, half) + pairwise_sum(values, start + half, count - half)
+        result = sum_block(values=values, start=starts[depth], count=level_count)
+        while True:
+            if depth == 0:
+                return result
+            depth -= 1
+            if stages[depth] == 0:
+                lefts[depth] = result
+                stages[depth] = 1
+                half = counts[depth] // 2
+                half -= half % 8
+                starts[depth + 1] = starts[depth] + half
+                counts[depth + 1] = counts[depth] - half
+                depth += 1
+                break
+            result = lefts[depth] + result
 
 
 @numba.njit(cache=True, error_model="numpy")
