@@ -341,7 +341,14 @@ class NewtonOptions:
     """The loosest relative residual `use_eisenstat_walker_forcing` lets an iterative solve stop at."""
 
     maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))
-    """The most iterations of each attempt: a BiCGSTAB iteration or a GMRES step, never a cycle."""
+    """
+    The most work of each attempt of a linear solve, in the unit of the solver. BiCGSTAB makes at
+    most this many iterations, each of two matrix products and two preconditioner applications.
+    GMRES makes at most this many restart cycles, each of at most `GMRESOptions.restart` Krylov
+    steps, so at most `maximum_linear_iterations * restart` steps. An attempt that reaches its
+    limit has failed, and the next attempt or the direct solve follows. A deck's `LITMAX` sets
+    this.
+    """
 
     reuse_preconditioner: Boolean = False
     """

@@ -6,8 +6,10 @@ wall time and the peak memory. Run it from the repository root with
     uv run python scripts/benchmarks/linear_solve.py --preconditioner block_ilu0
 
 `--large` adds the 100,800-cell case, `--cases` picks cases by name, `--options` is a JSON object
-of further `NewtonOptions` fields (`'{"linear_options": {"gmres": {"restart": 40}}}'`). Each case runs in its own process so
-that its peak memory is its own, and stops at its time limit.
+of `NewtonOptions` fields that replace the deck's own (`'{"linear_options": {"gmres": {"restart": 40}}}'`).
+A case runs with the Newton options its deck sets (`TUNING`, such as `LITMAX`) and the fields given on the
+command line on top of them. The `direct` column counts the solves that fell through to the sparse LU.
+Each case runs in its own process so that its peak memory is its own, and stops at its time limit.
 """
 
 import argparse
@@ -155,6 +157,9 @@ def run_case(*, name: str, options: dict[str, object]) -> dict[str, object]:
     :param options: The keyword arguments of `NewtonOptions` to set.
     :returns: The measurements.
     """
+    import attrs
+
+    import bores.solvers.linear.system as linear_system
     from bores.deck import DeckFile
     from bores.profile import (
         ASSEMBLY,
@@ -166,7 +171,6 @@ def run_case(*, name: str, options: dict[str, object]) -> dict[str, object]:
     )
     from bores.simulation.case.base import SimulationCase
     from bores.simulation.control import RunHandle
-    from bores.simulation.runspec.options.newton import NewtonOptions
     from bores.types import UnitSystem
 
     warnings.simplefilter("ignore")
@@ -195,10 +199,18 @@ def run_case(*, name: str, options: dict[str, object]) -> dict[str, object]:
         return original(workspace=workspace, **arguments)
 
     case_run.solve_timestep = watched
+    direct_solves = [0]
+    solve_directly = linear_system.solve_directly
+
+    def counted(**arguments):  # type: ignore[no-untyped-def]
+        direct_solves[0] += 1
+        return solve_directly(**arguments)
+
+    linear_system.solve_directly = counted
     summary = None
     for item in case.run(
         yield_states=False,
-        newton_options=NewtonOptions(**options),  # type: ignore[arg-type]
+        newton_options=attrs.evolve(case.runspec.newton_options, **options),  # type: ignore[arg-type]
         profile=True,
         handle=handle,
     ):
@@ -219,6 +231,7 @@ def run_case(*, name: str, options: dict[str, object]) -> dict[str, object]:
         "assembly_seconds": profile.seconds(ASSEMBLY),
         "wells_seconds": profile.seconds(WELLS),
         "wall_seconds": wall,
+        "direct_solves": direct_solves[0],
         "time_reached": summary.time,
         "stopped": summary.stop_reason,
         "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
@@ -254,7 +267,7 @@ def main() -> None:
         names.append("synthetic_100k")
     header = (
         f"{'case':>15} {'steps':>6} {'cut':>4} {'newton':>7} {'lin/newt':>9} {'lin share':>10} "
-        f"{'lin s':>8} {'wall s':>8} {'rss MB':>7}"
+        f"{'direct':>7} {'lin s':>8} {'wall s':>8} {'rss MB':>7}"
     )
     print(header)
     for name in names:
@@ -274,7 +287,8 @@ def main() -> None:
         print(
             f"{name:>15} {r['steps']:6d} {r['cut_steps']:4d} {r['newton']:7d} "
             f"{r['linear_iterations_per_newton']:9.2f} {100 * r['linear_share']:9.1f}% "
-            f"{r['linear_seconds']:8.1f} {r['wall_seconds']:8.1f} {r['peak_rss_mb']:7.0f}"
+            f"{r['direct_solves']:7d} {r['linear_seconds']:8.1f} {r['wall_seconds']:8.1f} "
+            f"{r['peak_rss_mb']:7.0f}"
             + (f"  [{r['stopped']} at day {r['time_reached']:.0f}]" if r["stopped"] else "")
         )
 

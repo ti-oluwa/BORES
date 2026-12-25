@@ -196,6 +196,36 @@ class TestChainOfAttempts:
         options = NewtonOptions(**self.HARD, linear_options={"direct": {"maximum_rows": rows}})
         assert solve_linear_system(workspace=assembled, newton_options=options).iterations == 0
 
+    def test_a_gmres_limit_counts_restart_cycles(self, assembled: SolverWorkspace) -> None:
+        unlimited = NewtonOptions(
+            linear_solver="gmres",
+            linear_preconditioner="block_jacobi",
+            linear_tolerance=1e-10,
+            maximum_linear_iterations=500,
+            linear_options={"gmres": {"restart": 4}, "direct": {"maximum_rows": 0}},
+        )
+        _, reference = solve_update(workspace=assembled, options=unlimited)
+        cycles = -(-reference.iterations // 4)
+        assert cycles < reference.iterations
+        options = attrs.evolve(unlimited, maximum_linear_iterations=cycles)
+        _, result = solve_update(workspace=assembled, options=options)
+        assert result.iterations == reference.iterations
+        assert result.residual_norm < 1e-8
+
+    def test_a_deck_limit_of_fifteen_does_not_fall_through_to_the_direct_solve(
+        self, assembled: SolverWorkspace
+    ) -> None:
+        options = NewtonOptions(
+            linear_solver=["bicgstab", "gmres"],
+            linear_preconditioner="block_jacobi",
+            linear_tolerance=1e-10,
+            maximum_linear_iterations=15,
+            linear_options={"direct": {"maximum_rows": 0}},
+        )
+        _, result = solve_update(workspace=assembled, options=options)
+        assert result.iterations > 0
+        assert result.residual_norm < 1e-8
+
     def test_the_next_solver_of_the_chain_is_tried(self, assembled: SolverWorkspace) -> None:
         options = NewtonOptions(
             linear_solver=["bicgstab", "gmres"],

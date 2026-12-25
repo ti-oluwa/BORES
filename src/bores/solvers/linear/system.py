@@ -69,10 +69,6 @@ __all__ = [
 PRESSURE_INDEX = 0
 """The position of the pressure among a cell's unknowns, in the order the assembly writes them."""
 
-ACCEPTANCE_FACTOR = 1.0
-"""How many times the tolerance the true residual of a converged attempt may be. One: a solver
-reports convergence only when its true residual met the tolerance."""
-
 DIRECT = "direct"
 """The name of the direct solver."""
 

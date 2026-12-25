@@ -46,7 +46,7 @@ class KrylovResult(typing.NamedTuple):
     """`CONVERGED`, or a failure code of `status`."""
 
     iterations: Integer
-    """The BiCGSTAB iterations or GMRES steps made."""
+    """The BiCGSTAB iterations made, or the GMRES steps over all its cycles."""
 
     residual: Number
     """`|b - A x|` relative to `|b|`, computed from the solution, `NaN` if it could not be."""
@@ -77,7 +77,9 @@ def krylov_solve(
     :param rhs: The right-hand side, `n_unknowns` float64 values.
     :param solver: `"bicgstab"` or `"gmres"`.
     :param tolerance: The relative residual to reach.
-    :param maximum_iterations: The most iterations (BiCGSTAB) or steps (GMRES) to make.
+    :param maximum_iterations: The most BiCGSTAB iterations to make, or the most GMRES restart
+        cycles, each of at most `restart` steps, so a GMRES solve makes at most
+        `maximum_iterations * restart` steps.
     :param parameters: The tunables of the solver, `BiCGSTABParameters` or `GMRESParameters`
         to match `solver`.
     :returns: The solution, in a vector of the workspace, and how the solve ended.
@@ -100,6 +102,7 @@ def krylov_solve(
     else:
         gmres_parameters = parameters
         restart = gmres_parameters.restart  # type: ignore[attr-defined]
+        step_limit = int(maximum_iterations) * int(restart)
         code, iterations, residual, notices = solve_gmres(
             block=workspace.block,
             matrix=matrix,
@@ -112,7 +115,7 @@ def krylov_solve(
             hessenberg=workspace.get_array(name="gmres_hessenberg", shape=(restart + 1, restart)),
             rotations=workspace.get_array(name="gmres_rotations", shape=(4, restart + 1)),
             tolerance=float(tolerance),
-            maximum_iterations=int(maximum_iterations),
+            maximum_iterations=step_limit,
             parameters=gmres_parameters,  # type: ignore[arg-type]
         )
     return KrylovResult(
