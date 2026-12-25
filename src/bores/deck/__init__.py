@@ -30,6 +30,9 @@ show the parse errors to whoever sent the deck: they quote the deck's lines.
 from bores.deck.core import Deck, DeckParseError, Record, parse_repeat_token, tokenize
 from bores.deck.file import DEFAULT_KEYWORDS, DeckFile
 from bores.deck.keywords import (
+    AAQP,
+    AAQR,
+    AAQT,
     ACTNUM,
     ANQP,
     ANQR,
@@ -337,6 +340,9 @@ from bores.deck.operators import (
 from bores.deck.phases import DeckPhases, read_deck_phases
 
 __all__ = [
+    "AAQP",
+    "AAQR",
+    "AAQT",
     "ACTNUM",
     "ANQP",
     "ANQR",

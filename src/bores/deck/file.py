@@ -239,6 +239,9 @@ from bores.deck.keywords.solution import (
     tvdpf_tracer,
 )
 from bores.deck.keywords.summary import (
+    AAQP,
+    AAQR,
+    AAQT,
     ANQP,
     ANQR,
     ANQT,
@@ -600,6 +603,9 @@ DEFAULT_KEYWORDS = frozenset({
     FGIP,
     FGIPL,
     FGIPG,
+    AAQP,
+    AAQR,
+    AAQT,
     ANQP,
     ANQR,
     ANQT,

@@ -15,6 +15,7 @@ if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
 
 __all__ = [
+    "ANALYTIC_AQUIFER_SUMMARY_VECTORS",
     "AQUIFER_SUMMARY_VECTORS",
     "BLOCK_SUMMARY_VECTORS",
     "FIELD_SUMMARY_VECTORS",
@@ -62,6 +63,13 @@ AQUIFER_SUMMARY_VECTORS: dict[str, type[rs.AquiferVector]] = {
     "ANQP": rs.AquiferAveragePressure,
 }
 """Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per `AQUNUM` aquifer."""
+
+ANALYTIC_AQUIFER_SUMMARY_VECTORS: dict[str, type[rs.AnalyticAquiferVector]] = {
+    "AAQT": rs.AnalyticAquiferWaterInflux,
+    "AAQR": rs.AnalyticAquiferWaterRate,
+    "AAQP": rs.AnalyticAquiferPressure,
+}
+"""Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per `AQUCT` or `AQUFETP` aquifer."""
 
 BLOCK_SUMMARY_VECTORS: dict[str, type[rs.BlockVector]] = {
     "BPORV": rs.BlockPoreVolume,
@@ -135,6 +143,17 @@ def load_summary_quantities(
             continue
         regions = [int(region) for region in requested] or get_fluid_in_place_regions(deck_file)
         quantities.extend(region_summary_cls(region=region) for region in regions)
+
+    for mnemonic, analytic_summary_cls in ANALYTIC_AQUIFER_SUMMARY_VECTORS.items():
+        requested = deck_file.get(mnemonic)
+        if requested is None:
+            continue
+        analytic = [int(aquifer) for aquifer in requested] or sorted({
+            int(record["aquifer_id"])
+            for keyword in ("AQUCT", "AQUFETP")
+            for record in deck_file.get(keyword) or ()
+        })
+        quantities.extend(analytic_summary_cls(aquifer=aquifer) for aquifer in analytic)
 
     for mnemonic, aquifer_summary_cls in AQUIFER_SUMMARY_VECTORS.items():
         requested = deck_file.get(mnemonic)

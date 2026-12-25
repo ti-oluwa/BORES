@@ -243,6 +243,9 @@ from bores.deck.keywords.solution import (
     tvdpf_tracer,
 )
 from bores.deck.keywords.summary import (
+    AAQP,
+    AAQR,
+    AAQT,
     ANQP,
     ANQR,
     ANQT,
@@ -327,6 +330,9 @@ from bores.deck.keywords.summary import (
 )
 
 __all__ = [
+    "AAQP",
+    "AAQR",
+    "AAQT",
     "ACTNUM",
     "ANQP",
     "ANQR",

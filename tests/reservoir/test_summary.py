@@ -817,3 +817,36 @@ class TestWaterInPlaceOfAGasThatCarriesWater:
         saturated = self.SATURATED_RATIO * PORE_VOLUMES[1] / self.GAS_FVF / c.CUBIC_FEET_TO_STB
         assert 0.0 < in_gas[1] < saturated
         assert in_gas[3] == 0.0
+
+
+class TestAnalyticAquiferVectors:
+    """An analytic aquifer's committed state is reported by aquifer number."""
+
+    @staticmethod
+    def make_state() -> object:
+        import types
+
+        return types.SimpleNamespace(
+            origin_time=np.array([0.0]),
+            previous_time=np.array([10.0]),
+            previous_cumulative_influx=np.array([500.0]),
+            previous_aquifer_pressure=np.array([4321.0]),
+        )
+
+    def test_the_influx_is_the_committed_cumulative_influx(self) -> None:
+        vector = rs.AnalyticAquiferWaterInflux(aquifer=1)
+        value = vector.get_value(row=0, state=self.make_state(), time=10.0, memory={})
+        assert value == 500.0
+
+    def test_the_rate_is_the_influx_since_the_last_read_over_the_time_since(self) -> None:
+        vector = rs.AnalyticAquiferWaterRate(aquifer=1)
+        memory: dict[str, float] = {}
+        state = self.make_state()
+        assert vector.get_value(row=0, state=state, time=10.0, memory=memory) == 50.0
+        state.previous_time[0] = 20.0  # type: ignore[attr-defined]
+        state.previous_cumulative_influx[0] = 800.0  # type: ignore[attr-defined]
+        assert vector.get_value(row=0, state=state, time=20.0, memory=memory) == 30.0
+
+    def test_the_pressure_is_the_committed_aquifer_pressure(self) -> None:
+        vector = rs.AnalyticAquiferPressure(aquifer=1)
+        assert vector.get_value(row=0, state=self.make_state(), time=10.0, memory={}) == 4321.0

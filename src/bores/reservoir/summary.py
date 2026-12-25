@@ -33,6 +33,9 @@ if typing.TYPE_CHECKING:
     from bores.simulation.case.workspace import SimulationWorkspace
 
 __all__ = [
+    "AAQP",
+    "AAQR",
+    "AAQT",
     "ANQP",
     "ANQR",
     "ANQT",
@@ -74,6 +77,10 @@ __all__ = [
     "RWIP",
     "RWIPG",
     "RWIPL",
+    "AnalyticAquiferPressure",
+    "AnalyticAquiferVector",
+    "AnalyticAquiferWaterInflux",
+    "AnalyticAquiferWaterRate",
     "AquiferAveragePressure",
     "AquiferVector",
     "AquiferWaterInflux",
@@ -1147,6 +1154,121 @@ class AquiferAveragePressure(AquiferVector):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class AnalyticAquiferVector(Summary["CompiledBlackOilModel"]):
+    """
+    Base for a vector over one analytic aquifer (`AQUCT` or `AQUFETP`), read from the aquifer's
+    committed state, as of the last accepted step.
+
+    Subclasses set `mnemonic` and implement `get_value`.
+    """
+
+    mnemonic: typing.ClassVar[str] = ""
+
+    aquifer: Integer = 1
+    """The aquifer's number, the id its `AQUCT` or `AQUFETP` record gives."""
+
+    memory: dict[str, Number] = attrs.field(factory=dict, eq=False, repr=False)
+    """What the vector keeps between calls when it is read outside a run."""
+
+    @property
+    def key(self) -> str:
+        """
+        Returns this vector's report key.
+
+        :returns: The mnemonic and aquifer number, e.g. `"AAQT:1"`.
+        """
+        return f"{self.mnemonic}:{self.aquifer}"
+
+    def get_value(
+        self, *, row: Integer, state: typing.Any, time: Number, memory: dict[str, Number]
+    ) -> Number:
+        """
+        Computes this vector's value for one aquifer. Must be overridden.
+
+        :param row: The aquifer's row in the compiled aquifers and the aquifer workspace.
+        :param state: The run's `AquiferWorkspace`.
+        :param time: The elapsed time.
+        :param memory: What this vector keeps from one call to the next in this run.
+        :returns: The vector's value.
+        """
+        raise NotImplementedError
+
+    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+        """
+        Computes this vector's value for its aquifer.
+
+        :param model: The model whose compiled boundary conditions name the aquifer.
+        :param context: The current moment's context, carrying the workspace.
+        :returns: The vector's value.
+        :raises SummaryError: If the model has no such analytic aquifer.
+        """
+        workspace = get_workspace(context=context)
+        compiled = model.boundary_conditions
+        name = f"aquifer_{self.aquifer}"
+        if compiled is None or name not in compiled.aquifer_names or workspace.aquifers is None:
+            raise SummaryError(f"{self.mnemonic}: there is no analytic aquifer {self.aquifer}.")
+        report = get_report(context=context)
+        memory = self.memory if report is None else report.run_memory.setdefault(self.key, {})
+        return self.get_value(
+            row=compiled.aquifer_names.index(name),
+            state=workspace.aquifers,
+            time=context.time,
+            memory=memory,
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class AnalyticAquiferWaterInflux(AnalyticAquiferVector):
+    """Water an analytic aquifer has put into the reservoir so far (`AAQT`), at reservoir conditions."""
+
+    mnemonic = "AAQT"
+
+    def get_value(
+        self, *, row: Integer, state: typing.Any, time: Number, memory: dict[str, Number]
+    ) -> Number:
+        return float(state.previous_cumulative_influx[row])
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class AnalyticAquiferWaterRate(AnalyticAquiferVector):
+    """
+    Rate an analytic aquifer puts water into the reservoir at (`AAQR`), at reservoir conditions:
+    its influx since the last time the vector was read, over the time since then.
+    """
+
+    mnemonic = "AAQR"
+
+    def get_value(
+        self, *, row: Integer, state: typing.Any, time: Number, memory: dict[str, Number]
+    ) -> Number:
+        influx = float(state.previous_cumulative_influx[row])
+        committed = float(state.previous_time[row])
+        elapsed = committed - memory.get("time", float(state.origin_time[row]))
+        rate = (
+            (influx - memory.get("influx", 0.0)) / elapsed
+            if elapsed > 0.0
+            else memory.get("rate", 0.0)
+        )
+        memory.update(time=committed, influx=influx, rate=rate)
+        return rate
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class AnalyticAquiferPressure(AnalyticAquiferVector):
+    """
+    Pressure of an analytic aquifer (`AAQP`): a Fetkovich aquifer's own declining pressure, and
+    for a Carter-Tracy aquifer, which has none of its own, the pressure it saw at its connections.
+    """
+
+    mnemonic = "AAQP"
+
+    def get_value(
+        self, *, row: Integer, state: typing.Any, time: Number, memory: dict[str, Number]
+    ) -> Number:
+        return float(state.previous_aquifer_pressure[row])
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class BlockVector(Summary["CompiledBlackOilModel"]):
     """Base for a per-cell vector. Subclasses set `mnemonic` and implement `get_value`."""
 
@@ -1418,6 +1540,9 @@ FGIPG = FieldGasInPlaceFree
 FWIP = FieldWaterInPlace
 FWIPL = FieldWaterInPlaceInWater
 FWIPG = FieldWaterInPlaceInGas
+AAQT = AnalyticAquiferWaterInflux
+AAQR = AnalyticAquiferWaterRate
+AAQP = AnalyticAquiferPressure
 ANQT = AquiferWaterInflux
 ANQR = AquiferWaterRate
 ANQP = AquiferAveragePressure

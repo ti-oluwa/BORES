@@ -74,6 +74,9 @@ from bores.deck.keywords.base import (
 from bores.deck.operators import Operation
 
 __all__ = [
+    "AAQP",
+    "AAQR",
+    "AAQT",
     "ANQP",
     "ANQR",
     "ANQT",
@@ -352,6 +355,15 @@ FWIPL = SummaryVectorKeyword("FWIPL")
 
 FWIPG = SummaryVectorKeyword("FWIPG")
 """`FWIPG` - stock-tank water in place in the field that is vaporized in free gas. Takes no object list (whole field)."""
+
+AAQT = SummaryVectorKeyword("AAQT")
+"""`AAQT [aquifer1 aquifer2 ...] /` - water each analytic aquifer (`AQUCT`, `AQUFETP`) has put into the reservoir so far."""
+
+AAQR = SummaryVectorKeyword("AAQR")
+"""`AAQR [aquifer1 ...] /` - rate at which each analytic aquifer puts water into the reservoir (see `AAQT`)."""
+
+AAQP = SummaryVectorKeyword("AAQP")
+"""`AAQP [aquifer1 ...] /` - pressure of each analytic aquifer (see `AAQT`)."""
 
 ANQT = SummaryVectorKeyword("ANQT")
 """`ANQT [aquifer1 aquifer2 ...] /` - water each numerical aquifer (`AQUNUM`) has put into the reservoir so far."""
