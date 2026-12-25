@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.quiescence import compute_quiescent_source
+from bores.solvers.assembly.assembly import assemble_system, begin_step
+from bores.solvers.newton.quiescence import compute_quiescent_source
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_bounded_case
 

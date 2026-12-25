@@ -1,9 +1,9 @@
-"""Tests for `bores.solvers.convergence`."""
+"""Tests for `bores.solvers.newton.convergence`."""
 
 import numpy as np
 import pytest
 
-from bores.solvers.convergence import compute_convergence
+from bores.solvers.newton.convergence import compute_convergence
 
 PORE_VOLUMES = np.array([100.0, 200.0, 50.0, 150.0])
 

@@ -25,8 +25,8 @@ from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, StepReport
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.newton import assemble_iterate, run_newton
+from bores.solvers.assembly.assembly import assemble_system, begin_step
+from bores.solvers.newton.newton import assemble_iterate, run_newton
 from tests.solvers.factories import make_case_with_wells, make_fresh_case
 
 

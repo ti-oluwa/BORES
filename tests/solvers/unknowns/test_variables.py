@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.variables`."""
+"""Tests for `bores.solvers.unknowns.variables`."""
 
 import typing
 
@@ -6,7 +6,7 @@ import numba
 import numpy as np
 import pytest
 
-from bores.solvers.variables import pack_variables, unpack_variables
+from bores.solvers.unknowns.variables import pack_variables, unpack_variables
 
 N_CELLS = 9
 ROW_TO_CELL = np.array([0, 2, 3, 5, 6, 8], dtype=np.int32)
@@ -217,7 +217,7 @@ def update_one_row(
     switch_column: int = 2,
     **overrides: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    from bores.solvers.variables import apply_newton_update
+    from bores.solvers.unknowns.variables import apply_newton_update
 
     x_array = np.array([x], dtype=np.float64)
     applied = np.zeros_like(x_array)
@@ -400,7 +400,7 @@ def switch_one_row(
     switches: int = 0,
     **overrides: object,
 ) -> tuple[np.ndarray, int, int]:
-    from bores.solvers.variables import apply_variable_switching
+    from bores.solvers.unknowns.variables import apply_variable_switching
 
     x_array = np.array([x], dtype=np.float64)
     tags = np.array([tag], dtype=np.int8)
@@ -554,7 +554,7 @@ class TestVariableSwitching:
 
 class TestRatioScale:
     def test_each_row_gets_the_saturated_ratio_of_its_own_regime_and_cell(self) -> None:
-        from bores.solvers.variables import fill_ratio_scale
+        from bores.solvers.unknowns.variables import fill_ratio_scale
 
         tags = np.array([0, 1, 2, 3, 1], dtype=np.int8)
         row_to_cell = np.array([4, 3, 2, 1, 0], dtype=np.int32)
@@ -571,7 +571,7 @@ class TestRatioScale:
         np.testing.assert_array_equal(scale, [0.0, 13.0, 22.0, 31.0, 10.0])
 
     def test_a_dry_row_gets_the_saturated_vapor_ratio_of_its_cell(self) -> None:
-        from bores.solvers.variables import fill_ratio_scale
+        from bores.solvers.unknowns.variables import fill_ratio_scale
 
         scale = np.full(2, -1.0)
         fill_ratio_scale(

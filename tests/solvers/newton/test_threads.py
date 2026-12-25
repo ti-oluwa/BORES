@@ -1,10 +1,10 @@
-"""Tests for `bores.solvers.threads`."""
+"""Tests for `bores.solvers.newton.threads`."""
 
 import numba
 import pytest
 
-import bores.solvers.threads as threads
-from bores.solvers.threads import (
+import bores.solvers.newton.threads as threads
+from bores.solvers.newton.threads import (
     choose_thread_count,
     count_physical_cores,
     get_default_thread_count,

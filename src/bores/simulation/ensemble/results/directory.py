@@ -63,7 +63,7 @@ from bores.simulation.ensemble.results.states import (
 )
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
-from bores.solvers.ledger import MaterialBalanceLedger
+from bores.solvers.newton.ledger import MaterialBalanceLedger
 from bores.types import Boolean
 
 __all__ = ["ResultsDirectory"]

@@ -6,9 +6,9 @@ import numba
 import numpy as np
 import pytest
 
-from bores.solvers import topology as topology_module
-from bores.solvers.assembly import assemble_interior, assemble_rows, begin_step
-from bores.solvers.topology import build_row_blocks
+from bores.solvers.assembly import topology as topology_module
+from bores.solvers.assembly.assembly import assemble_interior, assemble_rows, begin_step
+from bores.solvers.assembly.topology import build_row_blocks
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_case_with_wells
 

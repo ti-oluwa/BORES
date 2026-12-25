@@ -26,7 +26,7 @@ import typing
 import numba
 import numpy as np
 
-from bores.solvers.wells import record_wells_step_start, set_history_targets
+from bores.solvers.assembly.wells import record_wells_step_start, set_history_targets
 from bores.solvers.workspace import (
     PACKED_MOBILITY_PLACES,
     PACKED_MULTIPLIER,
@@ -80,8 +80,12 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
         evaluation was capped by. Nothing may change the iterate before that assembly if it is
         relied on.
     """
-    from bores.solvers.properties import evaluate_properties
-    from bores.solvers.ratio_limits import limits_active, set_ceilings, start_step_ceilings
+    from bores.solvers.assembly.properties import evaluate_properties
+    from bores.solvers.unknowns.ratio_limits import (
+        limits_active,
+        set_ceilings,
+        start_step_ceilings,
+    )
 
     limited = time_step_size is not None and limits_active(workspace=workspace)
     if limited:
@@ -307,7 +311,7 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
         overwritten.
     :param time_step_size: The step size `dt`.
     """
-    from bores.solvers.properties import evaluate_properties
+    from bores.solvers.assembly.properties import evaluate_properties
 
     evaluate_properties(workspace=workspace)
     system = workspace.phase_system
@@ -386,8 +390,8 @@ def assemble_system(
     :param relax_wells: Whether the wells are solved to the relaxed tolerance of their spec rather
         than the strict one, which a Newton loop asks for after its first few iterations.
     """
-    from bores.solvers.boundary import assemble_boundary
-    from bores.solvers.wells import couple_wells
+    from bores.solvers.assembly.boundary import assemble_boundary
+    from bores.solvers.assembly.wells import couple_wells
 
     assemble_interior(workspace=workspace, time_step_size=time_step_size)
     if workspace.quiescent_source is not None:

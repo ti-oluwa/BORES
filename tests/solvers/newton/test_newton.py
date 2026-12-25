@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.newton`."""
+"""Tests for `bores.solvers.newton.newton`."""
 
 import types
 
@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers import newton
-from bores.solvers.assembly import begin_step
-from bores.solvers.newton import NewtonFailure, _rings, run_newton
+from bores.solvers.assembly.assembly import begin_step
+from bores.solvers.newton import newton
+from bores.solvers.newton.newton import NewtonFailure, _rings, run_newton
 from tests.solvers.factories import make_case_with_bhp_wells, make_case_with_wells
 
 
@@ -102,7 +102,7 @@ class TestWellFailure:
 
     @staticmethod
     def failing_after(monkeypatch: pytest.MonkeyPatch, *, calls: int) -> None:
-        import bores.solvers.newton as newton
+        import bores.solvers.newton.newton as newton
         from bores.errors import WellConvergenceError
 
         real = newton.assemble_iterate
@@ -145,7 +145,7 @@ class TestPropertiesReuse:
     def test_properties_the_update_made_are_reused_and_equal_a_fresh_evaluation(
         self, monkeypatch
     ) -> None:
-        from bores.solvers import properties
+        from bores.solvers.assembly import properties
 
         calls: list[int] = []
         original = properties.compute_pvt_cache

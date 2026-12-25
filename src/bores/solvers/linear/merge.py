@@ -21,8 +21,8 @@ import numba
 import numpy as np
 import scipy.sparse as sparse
 
-from bores.solvers.boundary import get_aquifer_coupling
-from bores.solvers.wells import WellTerms, get_cross_entries
+from bores.solvers.assembly.boundary import get_aquifer_coupling
+from bores.solvers.assembly.wells import WellTerms, get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import (
     Boolean,

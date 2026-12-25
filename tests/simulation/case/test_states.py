@@ -7,7 +7,7 @@ import pytest
 from bores.errors import SimulationError, ValidationError
 from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.runspec.options.output import NonFiniteStateAction
-from bores.solvers.properties import evaluate_properties
+from bores.solvers.assembly.properties import evaluate_properties
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_fresh_case
 

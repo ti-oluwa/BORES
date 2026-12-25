@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from bores.solvers.formulation import VariableTag, regime_flags_from_tag
-from bores.solvers.properties import evaluate_properties
+from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.unknowns.formulation import VariableTag, regime_flags_from_tag
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_tiny_case
 

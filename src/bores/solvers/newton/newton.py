@@ -30,16 +30,16 @@ from bores.profile import (
     WELLS,
 )
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import assemble_interior, release_misaligned_upwind
-from bores.solvers.boundary import assemble_boundary
-from bores.solvers.convergence import ConvergenceReport, compute_convergence
+from bores.solvers.assembly.assembly import assemble_interior, release_misaligned_upwind
+from bores.solvers.assembly.boundary import assemble_boundary
+from bores.solvers.assembly.wells import couple_wells
 from bores.solvers.linear.system import (
     LinearSolveMemory,
     compute_forcing_term,
     solve_linear_system,
 )
-from bores.solvers.update import update_variables
-from bores.solvers.wells import couple_wells
+from bores.solvers.newton.convergence import ConvergenceReport, compute_convergence
+from bores.solvers.unknowns.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
 

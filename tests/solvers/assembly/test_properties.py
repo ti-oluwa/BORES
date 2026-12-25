@@ -1,11 +1,11 @@
-"""Tests for `bores.solvers.properties`."""
+"""Tests for `bores.solvers.assembly.properties`."""
 
 import numpy as np
 import pytest
 
 from bores.reservoir.mass import compute_masses
-from bores.solvers.formulation import VariableTag
-from bores.solvers.properties import evaluate_properties
+from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.unknowns.formulation import VariableTag
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.scenarios import (
     SCENARIOS,

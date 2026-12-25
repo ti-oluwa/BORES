@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from bores.simulation.case.base import SimulationCase
-from bores.solvers.formulation import VariableTag
+from bores.solvers.unknowns.formulation import VariableTag
 from bores.solvers.workspace import (
     SolverWorkspace,
     assign_initial_tags,
@@ -286,7 +286,7 @@ class TestRestrictedSaturationFunctionInputs:
 
 class TestSolverRefreshesTheSimulationCaches:
     def test_the_physics_a_report_reads_follows_the_last_evaluation(self) -> None:
-        from bores.solvers.properties import evaluate_properties
+        from bores.solvers.assembly.properties import evaluate_properties
 
         _, simulation_workspace, workspace = make_tiny_case(name="dead_oil_water")
         original = workspace.state.x.copy()

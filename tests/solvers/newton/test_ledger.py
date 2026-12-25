@@ -3,7 +3,7 @@
 import pytest
 
 from bores.reservoir.boundary import ConstantPressureBoundary
-from bores.solvers.ledger import MaterialBalanceLedger
+from bores.solvers.newton.ledger import MaterialBalanceLedger
 from tests.solvers.factories import make_bounded_case, make_fresh_case
 
 pytestmark = pytest.mark.integration

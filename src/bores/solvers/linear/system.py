@@ -25,7 +25,12 @@ from bores.errors import SimulationError, SolverError
 from bores.profile import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
 from bores.simulation.runspec.options.linear import KernelParameters, make_kernel_parameters
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
+from bores.solvers.assembly.boundary import (
+    AquiferLowRank,
+    get_aquifer_coupling,
+    get_aquifer_low_rank,
+)
+from bores.solvers.assembly.wells import get_cross_entries
 from bores.solvers.linear import status
 from bores.solvers.linear.border import (
     EMPTY_BORDER,
@@ -49,7 +54,6 @@ from bores.solvers.linear.scaling import (
 from bores.solvers.linear.solvers.direct import sparse_solve
 from bores.solvers.linear.solvers.krylov import krylov_solve
 from bores.solvers.linear.workspace import LinearWorkspace, build_linear_workspace
-from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
 

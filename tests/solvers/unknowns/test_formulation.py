@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.formulation`."""
+"""Tests for `bores.solvers.unknowns.formulation`."""
 
 import warnings
 
@@ -7,7 +7,7 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.simulation.runspec.options.physics import PhysicsOptions
-from bores.solvers.formulation import (
+from bores.solvers.unknowns.formulation import (
     PhaseSystem,
     VariableTag,
     build_phase_system,

@@ -15,16 +15,16 @@ import numpy as np
 from bores.profile import NUMBER_OF_ENTRIES, STEP_BOUNDARY
 from bores.reservoir.boundary.cache import commit_boundary_conditions
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import begin_step
-from bores.solvers.formulation import regime_flags_from_tag
-from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
-from bores.solvers.ratio_limits import commit_ratios, limits_active
-from bores.solvers.threads import choose_thread_count
-from bores.solvers.wells import (
+from bores.solvers.assembly.assembly import begin_step
+from bores.solvers.assembly.wells import (
     has_economic_limits,
     judge_economic_limits,
     restore_wells_step_start,
 )
+from bores.solvers.newton.newton import NewtonFailure, NewtonResult, run_newton
+from bores.solvers.newton.threads import choose_thread_count
+from bores.solvers.unknowns.formulation import regime_flags_from_tag
+from bores.solvers.unknowns.ratio_limits import commit_ratios, limits_active
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
 from bores.wells.runtime.workspace import accumulate_well_volumes
@@ -50,7 +50,7 @@ def solve_timestep(
 
     A system of at most `newton_options.serial_row_limit` rows runs its compiled kernels on one
     thread, since the cost of waking the others is more than a small kernel takes. A larger one
-    runs on the physical cores (`bores.solvers.threads`) unless a thread count was chosen with
+    runs on the physical cores (`bores.solvers.newton.threads`) unless a thread count was chosen with
     `NUMBA_NUM_THREADS` or `numba.set_num_threads`. The caller's thread count is back when the step
     returns.
 

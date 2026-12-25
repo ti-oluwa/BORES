@@ -278,7 +278,7 @@ class TestDarcyFlowConstant:
     def test_a_face_and_an_nnc_carrying_the_scaled_value_give_the_same_flux(self) -> None:
         from bores.grids.factories.cartesian import make_cartesian_grid
         from bores.reservoir.transmissibility import ConnectionTransmissibilities
-        from bores.solvers.topology import build_active_cell_map, build_connections
+        from bores.solvers.assembly.topology import build_active_cell_map, build_connections
 
         geometric = 12.5
         constant = get_darcy_flow_constant(UnitSystem.FIELD)

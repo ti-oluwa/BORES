@@ -13,13 +13,13 @@ import pytest
 
 from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.reservoir.boundary.types import ConstantPressureBoundary, ProductivityIndexBoundary
-from bores.solvers.assembly import assemble_rows, assemble_system, begin_step
-from bores.solvers.boundary import assemble_boundary_faces
-from bores.solvers.topology import build_block_pattern, build_row_connections
+from bores.solvers.assembly.assembly import assemble_rows, assemble_system, begin_step
+from bores.solvers.assembly.boundary import assemble_boundary_faces
+from bores.solvers.assembly.topology import build_block_pattern, build_row_connections
 from bores.solvers.workspace import CellProperties, SolverWorkspace
 from bores.types import FluidPhase
+from tests.solvers.assembly.test_assembly_kernel import PAIRS, make_chain
 from tests.solvers.factories import make_bounded_case, make_tiny_case
-from tests.solvers.test_assembly_kernel import PAIRS, make_chain
 
 OIL, WATER = 0, 1
 COMPONENT_ROW = np.array([0, 1, -1], dtype=np.int8)  # oil, water

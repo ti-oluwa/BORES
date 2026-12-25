@@ -51,7 +51,7 @@ def capture(*, case: str, directory: Path) -> None:
     :param case: A key of `DECKS`.
     :param directory: Where `<case>.npz` is written.
     """
-    import bores.solvers.newton as newton
+    import bores.solvers.newton.newton as newton
     from bores.deck import DeckFile
     from bores.simulation.case.base import SimulationCase
     from bores.solvers.linear.system import build_blocked_system

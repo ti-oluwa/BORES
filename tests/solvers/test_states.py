@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from bores.reservoir.mass import compute_masses
-from bores.solvers.formulation import VariableTag
 from bores.solvers.states import ReservoirStateBuilder
+from bores.solvers.unknowns.formulation import VariableTag
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import UnitSystem
 from tests.solvers.factories import make_fresh_case

@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from bores.solvers.assembly import assemble_rows
-from bores.solvers.topology import Connections, build_block_pattern, build_row_connections
+from bores.solvers.assembly.assembly import assemble_rows
+from bores.solvers.assembly.topology import Connections, build_block_pattern, build_row_connections
 from bores.solvers.workspace import CellProperties
 
 OIL, WATER = 0, 1

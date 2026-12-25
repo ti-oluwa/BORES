@@ -7,10 +7,10 @@ import typing
 import numpy as np
 
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.formulation import VariableTag
-from bores.solvers.properties import evaluate_properties
-from bores.solvers.ratio_limits import effective_curves
-from bores.solvers.variables import (
+from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.unknowns.formulation import VariableTag
+from bores.solvers.unknowns.ratio_limits import effective_curves
+from bores.solvers.unknowns.variables import (
     apply_newton_update,
     apply_variable_switching,
     fill_ratio_scale,

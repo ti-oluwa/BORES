@@ -1,11 +1,11 @@
-"""Tests for `bores.solvers.assembly`."""
+"""Tests for `bores.solvers.assembly.assembly`."""
 
 import tracemalloc
 
 import numpy as np
 import pytest
 
-from bores.solvers.assembly import (
+from bores.solvers.assembly.assembly import (
     assemble_rows,
     assemble_system,
     begin_step,
@@ -220,7 +220,7 @@ class TestUpwindFreezing:
     def test_only_a_direction_against_the_potential_is_released(
         self, held: int, potential: float, released: int
     ) -> None:
-        from bores.solvers.assembly import release_upwind_directions
+        from bores.solvers.assembly.assembly import release_upwind_directions
 
         pressures = np.zeros((2, 3))
         pressures[0, :] = potential
@@ -255,7 +255,7 @@ class TestUpwindFreezing:
 class TestBeginStepReusesTheLastEvaluation:
     @staticmethod
     def count_evaluations(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-        import bores.solvers.properties as properties
+        import bores.solvers.assembly.properties as properties
 
         calls: list[int] = []
         original = properties.evaluate_properties

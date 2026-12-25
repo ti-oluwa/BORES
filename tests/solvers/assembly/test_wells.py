@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.wells`."""
+"""Tests for `bores.solvers.assembly.wells`."""
 
 import attrs
 import numpy as np
@@ -6,8 +6,8 @@ import pytest
 
 from bores.errors import ValidationError, WellConvergenceError
 from bores.simulation.runspec.options.wells import ConnectionPressureMode
-from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.wells import (
+from bores.solvers.assembly.assembly import assemble_system, begin_step
+from bores.solvers.assembly.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
     WellTerms,
     _set_history_targets_kernel,
@@ -27,6 +27,12 @@ from bores.units import get_conversion_factors
 from bores.wells.hydraulics.dispatch import compute_perforation_pressures
 from bores.wells.runtime.compile import UNSET_INT, WellKind
 from bores.wells.runtime.coupling import get_well_connection_fluids
+from tests.solvers.assembly.test_assembly_kernel import PAIRS
+from tests.solvers.assembly.test_boundary import (
+    COMPONENT_ROW,
+    INVERSE_REFERENCE_DENSITIES,
+    build_properties,
+)
 from tests.solvers.factories import (
     make_case_with_bhp_wells,
     make_case_with_tubing_limit,
@@ -34,12 +40,6 @@ from tests.solvers.factories import (
     make_tiny_case,
 )
 from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes, switch_to_saturated_gas
-from tests.solvers.test_assembly_kernel import PAIRS
-from tests.solvers.test_boundary import (
-    COMPONENT_ROW,
-    INVERSE_REFERENCE_DENSITIES,
-    build_properties,
-)
 from tests.wells.factories import WELLBORES
 
 TIME_STEP = 2.0
@@ -556,7 +556,7 @@ class TestWellsStepStart:
             np.testing.assert_array_equal(getattr(terms.workspace, name), before[name])
 
     def test_every_persistent_array_comes_back_and_keeps_its_identity(self) -> None:
-        from bores.solvers.wells import PERSISTENT_ARRAYS
+        from bores.solvers.assembly.wells import PERSISTENT_ARRAYS
 
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells
@@ -897,7 +897,7 @@ class TestWellToleranceOfTheSolverWells:
     def test_the_tolerance_the_wells_are_solved_to_follows_the_loop(
         self, relax: bool, expected: float, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bores.solvers import wells as wells_module
+        from bores.solvers.assembly import wells as wells_module
 
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells
@@ -1117,7 +1117,7 @@ class TestGatheredSlotConditions:
     def test_the_pressure_adds_the_column_between_the_cell_centre_and_the_perforation(
         self,
     ) -> None:
-        from bores.solvers.wells import refresh_slot_conditions
+        from bores.solvers.assembly.wells import refresh_slot_conditions
 
         _, workspace = make_case_with_wells(name="three_phase")
         begin_step(workspace=workspace)
@@ -1151,7 +1151,7 @@ class TestStackedFluidsForTheCompiledPass:
     def test_the_wells_resolve_as_they_do_with_the_fluids_gathered_well_by_well(
         self, monkeypatch: pytest.MonkeyPatch, name: str
     ) -> None:
-        import bores.solvers.wells as wells_module
+        import bores.solvers.assembly.wells as wells_module
 
         calls: list[bool] = []
         mode = {"stacked": True}
@@ -1318,7 +1318,7 @@ class TestJudgeEconomicLimits:
     ) -> None:
         import types
 
-        from bores.solvers import wells as solver_wells
+        from bores.solvers.assembly import wells as solver_wells
         from tests.wells.resolution.groups.factories import make_group_deck
 
         deck = make_group_deck()

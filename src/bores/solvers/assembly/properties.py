@@ -29,8 +29,8 @@ import numpy as np
 
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
-from bores.solvers.formulation import VariableTag, regime_flags_from_tag
-from bores.solvers.variables import unpack_variables
+from bores.solvers.unknowns.formulation import VariableTag, regime_flags_from_tag
+from bores.solvers.unknowns.variables import unpack_variables
 from bores.solvers.workspace import PACKED_WIDTH, CellProperties, SolverWorkspace
 from bores.types import (
     Boolean,

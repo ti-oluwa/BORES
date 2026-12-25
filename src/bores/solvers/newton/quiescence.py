@@ -11,7 +11,7 @@ import logging
 
 import numpy as np
 
-from bores.solvers.assembly import assemble_interior, begin_step
+from bores.solvers.assembly.assembly import assemble_interior, begin_step
 from bores.solvers.workspace import SolverWorkspace
 
 logger = logging.getLogger(__name__)

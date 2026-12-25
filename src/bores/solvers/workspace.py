@@ -35,14 +35,8 @@ from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.workspace import SimulationWorkspace
-from bores.solvers.boundary import BoundaryTerms, build_boundary_terms
-from bores.solvers.formulation import (
-    PhaseSystem,
-    VariableTag,
-    build_phase_system,
-    regime_flags_from_tag,
-)
-from bores.solvers.topology import (
+from bores.solvers.assembly.boundary import BoundaryTerms, build_boundary_terms
+from bores.solvers.assembly.topology import (
     ActiveCells,
     BlockPattern,
     BoundaryFaces,
@@ -57,8 +51,14 @@ from bores.solvers.topology import (
     build_row_blocks,
     build_row_connections,
 )
-from bores.solvers.variables import pack_variables
-from bores.solvers.wells import WellTerms, build_well_terms
+from bores.solvers.assembly.wells import WellTerms, build_well_terms
+from bores.solvers.unknowns.formulation import (
+    PhaseSystem,
+    VariableTag,
+    build_phase_system,
+    regime_flags_from_tag,
+)
+from bores.solvers.unknowns.variables import pack_variables
 from bores.types import (
     Boolean,
     BooleanArray,

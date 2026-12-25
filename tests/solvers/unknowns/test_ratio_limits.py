@@ -1,11 +1,11 @@
-"""Tests for `bores.solvers.ratio_limits`: DRSDT and DRVDT."""
+"""Tests for `bores.solvers.unknowns.ratio_limits`: DRSDT and DRVDT."""
 
 import numpy as np
 import pytest
 
-from bores.solvers.assembly import begin_step
-from bores.solvers.formulation import VariableTag
-from bores.solvers.properties import evaluate_properties
+from bores.solvers.assembly.assembly import begin_step
+from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.unknowns.formulation import VariableTag
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_limited_workspace
 from tests.solvers.scenarios import switch_to_saturated_gas
@@ -69,7 +69,7 @@ class TestDissolvedGasLimit:
         assert (rs < start).all()
 
     def test_the_value_of_an_accepted_step_is_what_the_next_one_is_limited_from(self) -> None:
-        from bores.solvers.ratio_limits import commit_ratios
+        from bores.solvers.unknowns.ratio_limits import commit_ratios
 
         workspace = with_free_gas(
             make_limited_workspace(name="three_phase", maximum_solution_gor_increase_rate=0.0)
@@ -184,7 +184,7 @@ class TestCappedCellsEvaluatedInOnePass:
         limits: dict,
         pressure_factor: float,
     ) -> None:
-        import bores.solvers.properties as properties_module
+        import bores.solvers.assembly.properties as properties_module
 
         if case == "wet_gas":
             workspace = TestVaporizedOilLimit.workspace(

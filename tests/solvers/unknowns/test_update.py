@@ -1,12 +1,12 @@
-"""Tests for `bores.solvers.update`."""
+"""Tests for `bores.solvers.unknowns.update`."""
 
 import numpy as np
 import pytest
 
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.formulation import VariableTag
-from bores.solvers.update import update_variables
+from bores.solvers.assembly.assembly import assemble_system, begin_step
+from bores.solvers.unknowns.formulation import VariableTag
+from bores.solvers.unknowns.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.scenarios import Scenario, prepare_workspace, restore_workspace
 
@@ -74,7 +74,7 @@ class TestUpdateAfterASwitchingUpdate:
 
     @staticmethod
     def record_evaluations(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
-        import bores.solvers.update as update_module
+        import bores.solvers.unknowns.update as update_module
 
         curves_only: list[bool] = []
         original = update_module.evaluate_properties

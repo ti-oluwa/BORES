@@ -10,8 +10,8 @@ from scipy import sparse
 from bores.errors import SimulationError
 from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.boundary import get_aquifer_low_rank
+from bores.solvers.assembly.assembly import assemble_system, begin_step
+from bores.solvers.assembly.boundary import get_aquifer_low_rank
 from bores.solvers.linear.system import (
     LinearSolveMemory,
     LinearSolveResult,
@@ -26,11 +26,11 @@ from bores.solvers.linear.system import (
     solve_linear_system,
 )
 from bores.solvers.linear.workspace import LinearWorkspace
-from bores.solvers.update import update_variables
+from bores.solvers.unknowns.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
+from tests.solvers.assembly.test_assembly import dense_jacobian
 from tests.solvers.factories import make_bounded_case
 from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_workspace
-from tests.solvers.test_assembly import dense_jacobian
 
 TIME_STEP = 0.5
 DIRECT = NewtonOptions(linear_solver="direct")

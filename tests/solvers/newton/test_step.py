@@ -1,14 +1,14 @@
-"""Tests for `bores.solvers.step`."""
+"""Tests for `bores.solvers.newton.step`."""
 
 import numpy as np
 import pytest
 
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import begin_step
-from bores.solvers.newton import NewtonFailure
-from bores.solvers.properties import evaluate_properties
-from bores.solvers.step import advance_hysteresis, solve_timestep
-from bores.solvers.wells import WellTerms, couple_wells, refresh_well_layout
+from bores.solvers.assembly.assembly import begin_step
+from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.assembly.wells import WellTerms, couple_wells, refresh_well_layout
+from bores.solvers.newton.newton import NewtonFailure
+from bores.solvers.newton.step import advance_hysteresis, solve_timestep
 from bores.wells.base import CompletionStatus
 from bores.wells.runtime.compile import get_well_open_status_tag
 from tests.solvers.factories import (
@@ -167,7 +167,7 @@ class TestThreadsOfASmallStep:
     def threads_inside_the_step(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         import numba
 
-        import bores.solvers.step as step
+        import bores.solvers.newton.step as step
 
         seen: list[int] = []
         real = step.solve_step
@@ -208,7 +208,7 @@ class TestThreadsOfASmallStep:
     ) -> None:
         import numba
 
-        import bores.solvers.step as step
+        import bores.solvers.newton.step as step
 
         pool = numba.get_num_threads()
         monkeypatch.setattr(step, "choose_thread_count", lambda *, current: max(1, current - 1))
@@ -228,7 +228,7 @@ class TestThreadsOfASmallStep:
     ) -> None:
         import numba
 
-        import bores.solvers.step as step
+        import bores.solvers.newton.step as step
 
         def fail(**kwargs: object):
             raise RuntimeError("boom")
@@ -433,7 +433,7 @@ class TestEconomicLimits:
 
 class TestEconomicLimitsGate:
     def test_only_a_case_with_a_limit_is_judged_at_acceptance(self) -> None:
-        from bores.solvers.wells import has_economic_limits
+        from bores.solvers.assembly.wells import has_economic_limits
 
         _, plain = make_case_with_wells(name="three_phase")
         _, limited = make_case_with_wells(name="three_phase_economic_limit")
@@ -444,7 +444,7 @@ class TestEconomicLimitsGate:
     def test_a_group_limit_alone_is_judged_at_acceptance(self, with_limit: bool) -> None:
         from types import SimpleNamespace
 
-        from bores.solvers.wells import has_economic_limits
+        from bores.solvers.assembly.wells import has_economic_limits
         from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
         from tests.wells.resolution.groups.factories import make_group_deck
 
@@ -471,7 +471,7 @@ class TestStepStartEvaluationReuse:
     def march(
         monkeypatch: pytest.MonkeyPatch, workspace, *, reuse: bool, step_size: float
     ) -> tuple:
-        import bores.solvers.step as step
+        import bores.solvers.newton.step as step
 
         original = step.begin_step
 

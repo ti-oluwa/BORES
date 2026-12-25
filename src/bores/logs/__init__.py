@@ -21,7 +21,7 @@ configure_logging(
 ```
 
 **Channels and fields.** The logger name is the channel (`bores.wells.resolution`,
-`bores.solvers.newton`). Structured data lives in *fields*: `bind(logger, well="INJ-1")` adds fields
+`bores.solvers.newton.newton`). Structured data lives in *fields*: `bind(logger, well="INJ-1")` adds fields
 to every record of a logger, `log_context(step=3)` adds them to every record logged in a block, and
 `log_event(...)` logs a named event with its fields. A route matches on the channel, a field or the
 level, and a sink receives the record with its fields (`LogEvent`), so structure is not lost to text.

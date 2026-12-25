@@ -58,12 +58,12 @@ from bores.simulation.monitoring.reports import (
     WellReport,
 )
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.convergence import ConvergenceReport
-from bores.solvers.ledger import build_ledger, compute_in_place_volumes
-from bores.solvers.newton import NewtonFailure, NewtonResult
-from bores.solvers.quiescence import compute_quiescent_source
-from bores.solvers.step import solve_timestep
-from bores.solvers.wells import refresh_well_layout
+from bores.solvers.assembly.wells import refresh_well_layout
+from bores.solvers.newton.convergence import ConvergenceReport
+from bores.solvers.newton.ledger import build_ledger, compute_in_place_volumes
+from bores.solvers.newton.newton import NewtonFailure, NewtonResult
+from bores.solvers.newton.quiescence import compute_quiescent_source
+from bores.solvers.newton.step import solve_timestep
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time, Timer
 from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem

@@ -22,8 +22,12 @@ import numpy.typing as npt
 from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
 from bores.reservoir.state import Hysteresis, ReservoirState
-from bores.solvers.properties import evaluate_properties
-from bores.solvers.variables import UNDERSATURATED_GAS, UNDERSATURATED_OIL, UNDERSATURATED_WATER
+from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.unknowns.variables import (
+    UNDERSATURATED_GAS,
+    UNDERSATURATED_OIL,
+    UNDERSATURATED_WATER,
+)
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import (
     Boolean,

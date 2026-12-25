@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.topology`."""
+"""Tests for `bores.solvers.assembly.topology`."""
 
 import typing
 
@@ -11,7 +11,7 @@ from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.reservoir.transmissibility import ConnectionTransmissibilities
-from bores.solvers.topology import (
+from bores.solvers.assembly.topology import (
     INACTIVE_ROW,
     ActiveCells,
     BlockPattern,
@@ -320,7 +320,7 @@ class TestActiveMask:
         from types import SimpleNamespace
 
         from bores.reservoir.model import Reservoir
-        from bores.solvers.topology import build_active_mask
+        from bores.solvers.assembly.topology import build_active_mask
 
         volumes = np.array(pore_volumes)
         reservoir = SimpleNamespace(
@@ -370,7 +370,7 @@ class TestRowBlocks:
 
     @pytest.fixture
     def blocks(self, grid: Grid, monkeypatch: pytest.MonkeyPatch):
-        import bores.solvers.topology as topology_module
+        import bores.solvers.assembly.topology as topology_module
 
         monkeypatch.setattr(topology_module, "ROWS_PER_BLOCK", 3)
         monkeypatch.setattr(topology_module, "MINIMUM_ROWS_TO_SPLIT", 6)
