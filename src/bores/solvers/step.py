@@ -19,6 +19,7 @@ from bores.solvers.assembly import begin_step
 from bores.solvers.formulation import regime_flags_from_tag
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.ratio_limits import commit_ratios, limits_active
+from bores.solvers.threads import choose_thread_count
 from bores.solvers.wells import (
     has_economic_limits,
     judge_economic_limits,
@@ -48,8 +49,10 @@ def solve_timestep(
     Solves one step from `workspace.state` as it is now, to `time`.
 
     A system of at most `newton_options.serial_row_limit` rows runs its compiled kernels on one
-    thread, since the cost of waking the others is more than a small kernel takes. The caller's
-    thread count is back when the step returns.
+    thread, since the cost of waking the others is more than a small kernel takes. A larger one
+    runs on the physical cores (`bores.solvers.threads`) unless a thread count was chosen with
+    `NUMBA_NUM_THREADS` or `numba.set_num_threads`. The caller's thread count is back when the step
+    returns.
 
     :param workspace: The solver workspace, holding the accepted state of the previous step.
     :param time_step_size: The step size.
@@ -67,12 +70,14 @@ def solve_timestep(
     if profile is not None:
         profile[:] = ZERO_PROFILE
     threads = numba.get_num_threads()
-    serial = (
-        threads > 1
-        and workspace.topology.active.row_to_cell.shape[0] <= newton_options.serial_row_limit
+    wanted = (
+        1
+        if workspace.topology.active.row_to_cell.shape[0] <= newton_options.serial_row_limit
+        else choose_thread_count(current=threads)
     )
-    if serial:
-        numba.set_num_threads(1)
+    changed = wanted != threads
+    if changed:
+        numba.set_num_threads(wanted)
     try:
         return solve_step(
             workspace=workspace,
@@ -84,7 +89,7 @@ def solve_timestep(
             profile=profile,
         )
     finally:
-        if serial:
+        if changed:
             numba.set_num_threads(threads)
 
 

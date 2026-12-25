@@ -192,6 +192,26 @@ class TestThreadsOfASmallStep:
         )
         assert seen == [2]
 
+    def test_a_larger_system_is_cut_to_the_default_count_and_the_count_is_restored(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import numba
+
+        import bores.solvers.step as step
+
+        pool = numba.get_num_threads()
+        monkeypatch.setattr(step, "choose_thread_count", lambda *, current: max(1, current - 1))
+        _, _, workspace = make_fresh_case(name="three_phase")
+        seen = self.threads_inside_the_step(monkeypatch)
+        solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(serial_row_limit=0),
+        )
+        assert seen == [max(1, pool - 1)]
+        assert numba.get_num_threads() == pool
+
     def test_the_count_is_restored_when_the_step_raises(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
