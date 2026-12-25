@@ -1161,6 +1161,56 @@ class TestCopyChain:
         with pytest.raises(DeckParseError, match="MAXIMUM_COPY_DEPTH"):
             deck.get("PERMX")
 
+    def test_the_timelines_are_built_once_however_long_the_chain(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built: list[str] = []
+        original = ArrayKeyword._timeline
+
+        def counting(self: ArrayKeyword, *args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+            built.append(self.name)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(ArrayKeyword, "_timeline", counting)
+        deck = self.chain(200)
+        deck.get("PERMX")
+        deck.get("PORO")
+
+        assert built.count("PORO") <= 2 and built.count("PERMX") <= 2
+
+    def test_the_records_replayed_for_sources_grow_with_the_chain_not_its_square(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made: list[keywords_base.CopyWork] = []
+        original = keywords_base.CopyWork
+
+        def recording(*args: typing.Any, **kwargs: typing.Any) -> keywords_base.CopyWork:
+            work = original(*args, **kwargs)
+            made.append(work)
+            return work
+
+        monkeypatch.setattr(keywords_base, "CopyWork", recording)
+        replayed = []
+        for links in (50, 100, 200):
+            made.clear()
+            self.chain(links).get("PERMX")
+            replayed.append(sum(work.operations for work in made))
+
+        assert replayed[1] <= 2 * replayed[0] + 4
+        assert replayed[2] <= 2 * replayed[1] + 4
+
+    def test_more_records_replayed_than_the_limit_are_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(core, "MAXIMUM_COPY_OPERATIONS", 20)
+        deck = self.chain(100)
+        with pytest.raises(DeckParseError, match="maximum_copy_operations"):
+            deck.get("PERMX")
+
+    def test_no_limit_is_set_by_default(self) -> None:
+        assert core.MAXIMUM_COPY_OPERATIONS is None
+        assert self.chain(200).get("PERMX").tolist() == [0.1, 0.2, 0.3]
+
 
 class TestResolveIncludes:
     """`INCLUDE` directives are found in linear time, and names are checked as written."""

@@ -210,6 +210,12 @@ MAXIMUM_GRID_CELLS: Integer = 100_000_000
 """Most cells a deck may declare in `SPECGRID` or `DIMENS`, unless the caller passes a larger
 `maximum_grid_cells`. Each cell costs hundreds of bytes, and cell numbers are 32-bit integers."""
 
+MAXIMUM_COPY_OPERATIONS: Integer | None = None
+"""Most records that may be replayed to resolve the sources of the `COPY` records of one array,
+unless the caller passes `maximum_copy_operations`. `None`, the default, sets no limit: a chain of
+`COPY` records costs time in proportion to its length, and a deck from someone else may chain
+many."""
+
 MAXIMUM_RECORD_TOKENS: Integer = 10_000_000
 """Most tokens one record may expand to when its `N*value` repeat groups are expanded."""
 
@@ -911,9 +917,15 @@ class Deck:
         `strict`.
     """
 
-    __slots__ = ("_keyword_records", "records", "strict")
+    __slots__ = ("_keyword_records", "maximum_copy_operations", "records", "strict")
 
-    def __init__(self, text: str, *, strict: bool = False) -> None:
+    def __init__(
+        self,
+        text: str,
+        *,
+        strict: bool = False,
+        maximum_copy_operations: Integer | None = None,
+    ) -> None:
         """
         Initializes the deck.
 
@@ -923,9 +935,14 @@ class Deck:
         :param strict: Raise a `DeckParseError` for malformed input that a lenient parse only
             warns about (here: data without a terminating `/`, unterminated quotes). The keyword
             parsers read this too, so one flag sets the mode for the whole deck.
+        :param maximum_copy_operations: Most records that may be replayed to resolve the sources
+            of the `COPY` records of one array. `None` uses `MAXIMUM_COPY_OPERATIONS`.
         :raises DeckParseError: If `strict` and the deck is malformed.
         """
         self.strict = strict
+        self.maximum_copy_operations = (
+            MAXIMUM_COPY_OPERATIONS if maximum_copy_operations is None else maximum_copy_operations
+        )
         self.records, self._keyword_records = self._scan(text, strict)
 
     @staticmethod

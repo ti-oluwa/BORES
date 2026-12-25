@@ -4,6 +4,7 @@ for various common keyword patterns.
 """
 
 import abc
+import bisect
 import datetime
 import fnmatch
 import itertools
@@ -59,6 +60,33 @@ MAXIMUM_EXPANDED_RECORDS: Integer = 1_000_000
 """Most records a keyword may have once its well name patterns are expanded."""
 
 T = typing.TypeVar("T")
+
+Event: typing.TypeAlias = tuple[tuple[int, int], str, typing.Any]
+"""One `(order, kind, payload)` event of an array keyword's timeline."""
+
+
+@attrs.define(slots=True)
+class CopyWork:
+    """
+    What the replays that resolve the sources of `COPY` records share while one array is resolved,
+    so that each source is read once however many records copy from it.
+    """
+
+    maximum_operations: Integer | None = None
+    """Most records that may be replayed for the sources, `None` for no limit."""
+
+    operations: Integer = 0
+    """Records replayed for the sources so far."""
+
+    states: dict[tuple[str, int], FloatArray[OneDimension]] = attrs.field(factory=dict)
+    """Arrays already resolved, by `(source name, number of that source's records replayed)`.
+    They are only read."""
+
+    counts: dict[str, list[int]] = attrs.field(factory=dict)
+    """For each source name, the ascending numbers of records replayed in `states`."""
+
+    timelines: dict[str, tuple[list[Event], list[tuple[int, int]]]] = attrs.field(factory=dict)
+    """For each source name, its timeline and the order of each event in it."""
 
 
 @attrs.frozen(slots=True, frozen=True)
@@ -424,7 +452,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         *,
         operations: list[Operation] | None = None,
         stop_before_order: tuple[int, int] | None,
-        source_states: dict[tuple[str, int], FloatArray[OneDimension]] | None = None,
+        work: CopyWork | None = None,
         copy_depth: Integer = 0,
     ) -> FloatArray[OneDimension] | None:
         """
@@ -443,25 +471,50 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
             `order < stop_before_order`. Used by `COPY` to resolve a
             source keyword's value *as of* the point in the file where the
             `COPY` record itself occurs.
-        :param source_states: Arrays already resolved for `COPY` sources during this parse, by
-            `(source name, number of that source's events replayed)`. Reading a source more than
-            once, or through a chain of copies, then costs one replay. The arrays are only read.
+        :param work: What the resolution of the sources of `COPY` records shares during this
+            parse. Reading a source more than once, or through a chain of copies, then costs one
+            replay, and a source that is read again later starts from the array it had.
         :param copy_depth: How many `COPY` records were followed to reach this array.
         :returns: The resolved array, or `None` if this keyword has no
             data block and no operator ever targets it.
-        :raises DeckParseError: If more than `MAXIMUM_COPY_DEPTH` `COPY` records are followed.
+        :raises DeckParseError: If more than `MAXIMUM_COPY_DEPTH` `COPY` records are followed, or
+            more records are replayed for them than `deck.maximum_copy_operations`.
         """
-        events = self._timeline(deck, dims, operations=operations)
-        if stop_before_order is not None:
-            events = [event for event in events if event[0] < stop_before_order]
-        if not events:
+        if operations is None:
+            operations = resolve_operations(deck, dims)
+        if work is None:
+            work = CopyWork(maximum_operations=deck.maximum_copy_operations)
+
+        events, orders = self._events(deck, dims, operations, work)
+        count = (
+            len(events)
+            if stop_before_order is None
+            else bisect.bisect_left(orders, stop_before_order)
+        )
+        if count == 0:
             return None
 
-        if source_states is None:
-            source_states = {}
-        array = np.full(dims.n_cells, self.default_value, dtype=np.float64)
+        # A source read before, a few records ago, is the start of this one
+        start = 0
+        array = None
+        earlier = work.counts.get(self.name, ())
+        if copy_depth > 0 and earlier:
+            position = bisect.bisect_left(earlier, count)
+            if position > 0:
+                start = earlier[position - 1]
+                array = work.states[self.name, start].copy()
+        if array is None:
+            array = np.full(dims.n_cells, self.default_value, dtype=np.float64)
 
-        for _, kind, payload in events:
+        if copy_depth > 0:
+            work.operations += count - start
+            if work.maximum_operations is not None and work.operations > work.maximum_operations:
+                raise DeckParseError(
+                    f"The `COPY` records of the deck replay more than maximum_copy_operations "
+                    f"({work.maximum_operations:,}) records, at the source `{self.name}`."
+                )
+
+        for _, kind, payload in events[start:count]:
             if kind == "assign":
                 self._assign(array, payload, dims, strict=deck.strict)
             else:  # kind == "operate"
@@ -471,7 +524,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
                     operation,
                     dims,
                     resolve_source=lambda _name, _operation=operation: self._resolve_source(
-                        deck, dims, _operation, operations, source_states, copy_depth + 1
+                        deck, dims, _operation, operations, work, copy_depth + 1
                     ),
                 )
         if np.issubdtype(self.dtype, np.integer):
@@ -488,7 +541,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         :raises DeckParseError: If a value is not finite, has a fraction, or is outside the range
             of `dtype` or below `minimum_value`.
         """
-        limits = np.iinfo(self.dtype)
+        limits = np.iinfo(self.dtype)  # type: ignore
         lowest = limits.min if self.minimum_value is None else max(limits.min, self.minimum_value)
         if (
             not np.isfinite(array).all()
@@ -506,8 +559,8 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         deck: Deck,
         dims: GridDimensions,
         operation: Operation,
-        operations: list[Operation] | None,
-        source_states: dict[tuple[str, int], FloatArray[OneDimension]],
+        operations: list[Operation],
+        work: CopyWork,
         copy_depth: Integer,
     ) -> FloatArray[OneDimension] | None:
         """
@@ -518,13 +571,14 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         :param dims: Resolved grid dimensions.
         :param operation: The `COPY` operation.
         :param operations: Every resolved operation in the deck.
-        :param source_states: See `_resolve`.
+        :param work: See `_resolve`.
         :param copy_depth: Depth of the source array in the chain of copies, `1` for a source
             that is not itself a copy.
         :returns: The source array (read-only, shared), or `None` if the source has no events
             before the `COPY`.
-        :raises DeckParseError: If `copy_depth` is past `MAXIMUM_COPY_DEPTH`, or the arrays kept
-            for the sources are more than `MAXIMUM_COPY_BYTES`.
+        :raises DeckParseError: If `copy_depth` is past `MAXIMUM_COPY_DEPTH`, the arrays kept
+            for the sources are more than `MAXIMUM_COPY_BYTES`, or more records are replayed for
+            them than the deck allows.
         """
         name = operation.source
         assert name is not None
@@ -543,29 +597,27 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
             name, default_value=default, column_shape=operation.source_column_shape
         )
 
-        replayed = sum(
-            1
-            for event in probe._timeline(deck, dims, operations=operations)
-            if event[0] < operation.order
-        )
+        _, orders = probe._events(deck, dims, operations, work)
+        replayed = bisect.bisect_left(orders, operation.order)
         if replayed == 0:
             return None
 
         key = (name, replayed)
-        state = source_states.get(key)
+        state = work.states.get(key)
         if state is None:
             state = probe._resolve(
                 deck,
                 dims,
                 operations=operations,
                 stop_before_order=operation.order,
-                source_states=source_states,
+                work=work,
                 copy_depth=copy_depth,
             )
             assert state is not None
             state.flags.writeable = False
-            source_states[key] = state
-            if len(source_states) * state.nbytes > MAXIMUM_COPY_BYTES:
+            work.states[key] = state
+            bisect.insort(work.counts.setdefault(name, []), replayed)
+            if len(work.states) * state.nbytes > MAXIMUM_COPY_BYTES:
                 raise DeckParseError(
                     f"The `COPY` records of the deck keep more than MAXIMUM_COPY_BYTES "
                     f"({MAXIMUM_COPY_BYTES:,}) bytes of arrays, at the source `{name}`."
@@ -699,13 +751,36 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         full[:] = np.broadcast_to(arr_expanded, (int(dims.nx), int(dims.ny), int(dims.nz)))
         return full.ravel(order="F")  # Flat order: i fastest
 
+    def _events(
+        self,
+        deck: Deck,
+        dims: GridDimensions,
+        operations: list[Operation],
+        work: CopyWork,
+    ) -> tuple[list[Event], list[tuple[int, int]]]:
+        """
+        Gives the timeline of this keyword, built once for all the replays of one resolution.
+
+        :param deck: Scanned deck.
+        :param dims: Resolved grid dimensions.
+        :param operations: Every resolved operation in the deck.
+        :param work: What the replays of one resolution share.
+        :returns: `(events, orders)`: the timeline (see `_timeline`) and the order of each event.
+        """
+        cached = work.timelines.get(self.name)
+        if cached is None:
+            events = self._timeline(deck, dims, operations=operations)
+            cached = (events, [event[0] for event in events])
+            work.timelines[self.name] = cached
+        return cached
+
     def _timeline(
         self,
         deck: Deck,
         dims: GridDimensions,
         *,
-        operations: list[Operation] | None = None,
-    ) -> list[tuple[tuple[int, int], str, typing.Any]]:
+        operations: list[Operation],
+    ) -> list[Event]:
         """
         Builds the ordered `(order, kind, payload)` events affecting this
         keyword: `("assign", Record)` for each of its own explicit
@@ -716,14 +791,14 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         `(record_start, line_index)` tuple. Nothing is parsed here: a data block is only read when
         it is replayed.
 
+        :param deck: Scanned deck.
+        :param dims: Resolved grid dimensions.
+        :param operations: Every resolved operation in the deck.
         :returns: Events sorted ascending (earliest in file first).
         """
-        events: list[tuple[tuple[int, int], str, typing.Any]] = [
+        events: list[Event] = [
             ((record.start, 0), "assign", record) for record in deck.get_records_for(self.name)
         ]
-
-        if operations is None:
-            operations = resolve_operations(deck, dims)
 
         for operation in operations:
             if operation.target == self.name:
