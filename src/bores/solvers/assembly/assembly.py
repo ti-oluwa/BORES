@@ -92,6 +92,14 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
         start_step_ceilings(workspace=workspace)
 
     state = workspace.state
+    # With hysteresis the properties are evaluated again at the converged unknowns, now with the
+    # history of the step that ended, and so give another mass than the step ended with. That
+    # step's own mass is the start of this one, unless something edited the model since.
+    carry_accepted_mass = (
+        workspace.inputs.hysteresis is not None
+        and bool(state.accepted_mass_valid[0])
+        and np.array_equal(state.x, state.accepted_x)
+    )
     if not limited and workspace.inputs.hysteresis is None and holds_evaluation(state=state):
         # The converged iterate of the last step was evaluated in full and nothing that enters
         # the properties has changed since: its caches and properties are this start's
@@ -108,7 +116,10 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     )
     np.copyto(state.step_start_x, state.x)
     np.copyto(state.step_start_tag, state.tag)
-    np.copyto(state.step_start_mass, workspace.properties.mass)
+    np.copyto(
+        state.step_start_mass,
+        state.accepted_mass if carry_accepted_mass else workspace.properties.mass,
+    )
     record_wells_step_start(terms=workspace.wells)
     set_history_targets(workspace=workspace)
     previous = workspace.inputs.step_start_saturations

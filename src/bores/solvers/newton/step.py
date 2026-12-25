@@ -21,6 +21,7 @@ from bores.solvers.assembly.wells import (
     judge_economic_limits,
     restore_wells_step_start,
 )
+from bores.solvers.newton.measures import largest_pressure_change, largest_saturation_change
 from bores.solvers.newton.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.unknowns.formulation import regime_flags_from_tag
 from bores.solvers.unknowns.ratio_limits import commit_ratios, limits_active
@@ -170,7 +171,7 @@ def _finish_step(
     """
     # The timer sizes the next step from how far pressure moved over this one, not from the
     # largest move of a single iteration
-    change = np.abs(workspace.state.x[:, 0] - workspace.state.step_start_x[:, 0]).max()
+    change = largest_pressure_change(x=workspace.state.x, start_x=workspace.state.step_start_x)
     result = result._replace(maximum_pressure_change=float(change))
     saturation_change = step_saturation_change(workspace=workspace)
     result = result._replace(maximum_saturation_change=saturation_change)
@@ -189,6 +190,11 @@ def _finish_step(
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
 
+    if workspace.inputs.hysteresis is not None:
+        # The mass at the converged unknowns, before the history moves on
+        np.copyto(workspace.state.accepted_mass, workspace.properties.mass)
+        np.copyto(workspace.state.accepted_x, workspace.state.x)
+        workspace.state.accepted_mass_valid[0] = True
     advance_hysteresis(workspace=workspace)
     carry_closure_residual(workspace=workspace, time_step_size=time_step_size)
     if workspace.wells is not None:
@@ -256,10 +262,12 @@ def step_saturation_change(*, workspace: SolverWorkspace) -> Number:
     start = inputs.step_start_saturations
     if start is None:
         return 0.0
-    water = np.asarray(inputs.reservoir.water_saturation) - start[0]
-    gas = np.asarray(inputs.reservoir.gas_saturation) - start[1]
-    oil = water + gas
-    return max(np.abs(water).max(), np.abs(gas).max(), np.abs(oil).max())
+    return largest_saturation_change(
+        water=np.ravel(inputs.reservoir.water_saturation),  # type: ignore[arg-type]
+        gas=np.ravel(inputs.reservoir.gas_saturation),  # type: ignore[arg-type]
+        start_water=np.ravel(start[0]),  # type: ignore[arg-type]
+        start_gas=np.ravel(start[1]),  # type: ignore[arg-type]
+    )
 
 
 def advance_hysteresis(*, workspace: SolverWorkspace) -> None:

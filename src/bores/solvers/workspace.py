@@ -214,6 +214,21 @@ class VariableState(typing.NamedTuple):
     step_start_mass: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_components)`. The accumulation at the start of the step."""
 
+    accepted_mass: FloatArray[TwoDimensions]
+    """
+    Shape `(n_rows, n_components)`. The accumulation the last accepted step ended with, which with
+    saturation hysteresis is not what the same unknowns give once the history has moved on.
+    """
+
+    accepted_x: FloatArray[TwoDimensions]
+    """Shape `(n_rows, n_variables)`. The unknowns `accepted_mass` belongs to."""
+
+    accepted_mass_valid: BooleanArray[OneDimension]
+    """
+    Shape `(1,)`. Whether `accepted_mass` is what a step starts from, if it starts from
+    `accepted_x`. A schedule edit of the model clears it.
+    """
+
     applied_update: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_variables)`. The change the last `update_variables` applied to `x`."""
 
@@ -881,6 +896,9 @@ def build_solver_workspace(
         step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),
         step_start_mass=np.empty((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
+        accepted_mass=np.zeros((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
+        accepted_x=x.copy(),  # type: ignore[arg-type]
+        accepted_mass_valid=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
         step_start_solution_gor=gather(state.solution_gor),  # type: ignore[arg-type]
         step_start_vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
         solution_gor_ceiling=np.full(n_rows, np.inf, dtype=FLOAT),  # type: ignore[arg-type]

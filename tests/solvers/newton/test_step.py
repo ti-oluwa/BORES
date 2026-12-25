@@ -519,3 +519,34 @@ class TestStepStartEvaluationReuse:
             name="three_phase", maximum_solution_gor_increase_rate=0.5
         )
         assert not begin_step(workspace=workspace, time_step_size=1.0)
+
+
+class TestStartMassWithHysteresis:
+    """With saturation hysteresis a step starts from the mass the last one ended with."""
+
+    @staticmethod
+    def accept_a_step():
+        workspace = make_hysteresis_workspace(name="three_phase_hysteresis")
+        result = solve_timestep(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        return workspace
+
+    def test_the_mass_the_step_ended_with_is_the_next_ones_start(self) -> None:
+        workspace = self.accept_a_step()
+        state = workspace.state
+        assert state.accepted_mass_valid[0]
+        # What the end of the step held, which a re-evaluation with moved history may not give
+        state.accepted_mass[:] *= 1.5
+        begin_step(workspace=workspace)
+        np.testing.assert_array_equal(state.step_start_mass, state.accepted_mass)
+
+    def test_an_edit_of_the_model_makes_the_next_step_start_from_what_it_evaluates(self) -> None:
+        workspace = self.accept_a_step()
+        state = workspace.state
+        state.accepted_mass[:] *= 1.5
+        state.accepted_mass_valid[0] = False
+        begin_step(workspace=workspace)
+        np.testing.assert_array_equal(state.step_start_mass, workspace.properties.mass)
+        assert not np.array_equal(state.step_start_mass, state.accepted_mass)
