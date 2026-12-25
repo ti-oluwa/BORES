@@ -8,10 +8,6 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.wells.compile import (
-    CompiledWellSystem,
-    ProducerControlModeTag,
-)
 from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
@@ -22,7 +18,8 @@ from bores.wells.resolution.well_pass.plan import (
     order_wells_for_threads,
     select_wells,
 )
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import CompiledWellSystem, ProducerControlModeTag
+from bores.wells.runtime.workspace import WellsWorkspace
 from tests.wells.factories import (
     FIELDS,
     SURFACE,

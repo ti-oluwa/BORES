@@ -50,9 +50,7 @@ from bores.wells.resolution.well_pass.inputs import (
     CompiledWellbores,
     CompiledWellOutputs,
 )
-from bores.wells.workspace import (
-    PerforationWorkspace,
-)
+from bores.wells.runtime.workspace import PerforationWorkspace
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -288,8 +286,10 @@ def bisect_thp(
                 outputs=outputs, row=row, pressure=pressure, result=result, settings=settings
             )
             return NOT_CONVERGED, pressure
+
         if not has_finite_rates(result=result):
             return NON_FINITE_RATE, pressure
+
         value = compute_thp(
             wellbores=wellbores,
             surface_samples=surface_samples,
@@ -332,6 +332,7 @@ def bisect_thp(
                 ),
                 pressure,
             )
+
         if math.isnan(value):
             is_outside_table = True
             gap = 1.0 if is_injector else -1.0
@@ -348,6 +349,7 @@ def bisect_thp(
             gap = value - target
             if abs(gap) <= settings.tolerance * max(abs(target), 1.0):
                 break
+
         bracket = narrow_bracket(
             bracket=bracket, trial=pressure, gap=gap, increases_with_pressure=True
         )
@@ -465,6 +467,7 @@ def search_rate_near(
         )
         if not result.converged:
             return False, trial, result
+
         value = get_search_value(
             result=result,
             weights=workspace.surface_rate_weights,

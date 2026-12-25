@@ -24,7 +24,7 @@ from bores.types import (
 from bores.units import get_conversion_factors
 from bores.utils import scale
 from bores.wells.base import Perforation, Well, convert_perforation
-from bores.wells.segments import MAIN_BORE
+from bores.wells.geometry.segments import MAIN_BORE
 
 __all__ = [
     "PerforationIndex",

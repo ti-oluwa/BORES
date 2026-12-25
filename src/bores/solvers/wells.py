@@ -49,20 +49,6 @@ from bores.types import (
     TwoDimensions,
 )
 from bores.wells.base import CompletionStatus
-from bores.wells.compile import (
-    INJECTOR_KIND,
-    UNSET_INT,
-    CompiledWellSystem,
-    ProducerControlModeTag,
-    WellKind,
-)
-from bores.wells.coupling import (
-    WellCouplingBuffers,
-    build_well_coupling_buffers,
-    get_well_connection_derivatives,
-    get_well_connection_fluids,
-    refresh_flowing_layout,
-)
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
     ConnectionFluids,
@@ -86,7 +72,21 @@ from bores.wells.resolution.well_pass.inputs import (
     CompiledSurfaceSamples,
     build_compiled_surface_samples,
 )
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import (
+    INJECTOR_KIND,
+    UNSET_INT,
+    CompiledWellSystem,
+    ProducerControlModeTag,
+    WellKind,
+)
+from bores.wells.runtime.coupling import (
+    WellCouplingBuffers,
+    build_well_coupling_buffers,
+    get_well_connection_derivatives,
+    get_well_connection_fluids,
+    refresh_flowing_layout,
+)
+from bores.wells.runtime.workspace import WellsWorkspace
 
 logger = logging.getLogger(__name__)
 

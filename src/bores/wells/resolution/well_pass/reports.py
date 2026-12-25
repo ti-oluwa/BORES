@@ -17,14 +17,6 @@ from bores.types import (
     OneDimension,
     PhaseValues,
 )
-from bores.wells.compile import (
-    UNSET_INT,
-    CompiledWellSystem,
-    FluidPhaseTag,
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-    WellKind,
-)
 from bores.wells.resolution.controls import (
     INJECTOR_KIND,
 )
@@ -43,7 +35,15 @@ from bores.wells.resolution.status import (
 from bores.wells.resolution.well_pass.plan import (
     WellPass,
 )
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import (
+    UNSET_INT,
+    CompiledWellSystem,
+    FluidPhaseTag,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    WellKind,
+)
+from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = [
     "describe_well_control",

@@ -107,7 +107,7 @@ from bores.wells.resolution.well_pass.inputs import (
     build_compiled_wellbores,
     slice_connection_fluids,
 )
-from bores.wells.workspace import ConnectionRates, PerforationWorkspace
+from bores.wells.runtime.workspace import ConnectionRates, PerforationWorkspace
 
 __all__ = [
     "CompiledHeads",

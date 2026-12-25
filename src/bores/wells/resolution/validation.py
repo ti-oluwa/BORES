@@ -12,18 +12,18 @@ import numpy as np
 
 from bores.errors import ValidationError
 from bores.types import BooleanArray, Integer, OneDimension
-from bores.wells.compile import (
+from bores.wells.hydraulics.base import WellBoreModel
+from bores.wells.resolution.controls import CORRELATION_TAGS
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.status import TOO_FEW_THPS, format_failure
+from bores.wells.resolution.tubing.performance import WellTubing, resolve_well_tubing
+from bores.wells.runtime.compile import (
     CompiledWellSystem,
     InjectorControlModeTag,
     LimitKind,
     ProducerControlModeTag,
     WellKind,
 )
-from bores.wells.hydraulics.base import WellBoreModel
-from bores.wells.resolution.controls import CORRELATION_TAGS
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-from bores.wells.resolution.status import TOO_FEW_THPS, format_failure
-from bores.wells.resolution.tubing.performance import WellTubing, resolve_well_tubing
 
 __all__ = ["validate_well_resolution"]
 

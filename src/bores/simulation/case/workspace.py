@@ -36,7 +36,7 @@ from bores.types import (
     NumberArray,
     OneDimension,
 )
-from bores.wells.workspace import WellsWorkspace, build_wells_workspace
+from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 
 __all__ = ["SimulationWorkspace", "build_simulation_workspace"]
 

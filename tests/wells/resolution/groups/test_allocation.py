@@ -8,11 +8,11 @@ import pytest
 
 from bores.types import Number
 from bores.wells.base import Wells
-from bores.wells.compile import CompiledWellSystem
 from bores.wells.controls import EconomicLimit
 from bores.wells.hydraulics.base import ConnectionFluids, WellBoreModel, compile_connection_fluids
 from bores.wells.resolution.spec import WellControlSpec
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import CompiledWellSystem
+from bores.wells.runtime.workspace import WellsWorkspace
 
 
 def build_group_system(
@@ -45,7 +45,6 @@ def build_group_system(
 
     from bores.grids.factories.cartesian import make_cartesian_grid
     from bores.types import Orientation, PhaseValues
-    from bores.wells.compile import compile_well_system
     from bores.wells.controls import ProducerControlMode
     from bores.wells.factories import (
         make_group_control,
@@ -57,8 +56,9 @@ def build_group_system(
     from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
     from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
     from bores.wells.resolution.system import resolve_wells
+    from bores.wells.runtime.compile import compile_well_system
+    from bores.wells.runtime.workspace import build_wells_workspace
     from bores.wells.state import ConnectionSample
-    from bores.wells.workspace import build_wells_workspace
 
     count = wells_per_group * groups
     grid = make_cartesian_grid(nx=count, ny=1, nz=connections, dx=50.0, dy=50.0, dz=10.0)
@@ -179,7 +179,7 @@ class TestGroupAllocation:
         assert np.all(others > even.surface_oil_rates[groups:count:groups])
 
     def test_group_control_stays_configured_after_wells_are_resolved(self) -> None:
-        from bores.wells.compile import ProducerControlModeTag
+        from bores.wells.runtime.compile import ProducerControlModeTag
 
         workspace, _, _, count, system = build_group_system(return_system=True)
         compiled = system[0]
@@ -210,8 +210,8 @@ class TestGroupAllocation:
         assert workspace.surface_oil_rates[0:count:groups].sum() == pytest.approx(target, rel=1e-3)
 
     def test_a_group_member_is_reported_with_the_control_its_group_gave_it(self) -> None:
-        from bores.wells.compile import ProducerControlModeTag
-        from bores.wells.workspace import load_wells_states
+        from bores.wells.runtime.compile import ProducerControlModeTag
+        from bores.wells.runtime.workspace import load_wells_states
 
         workspace, _, _, _, system = build_group_system(return_system=True)
         compiled = system[0]
@@ -423,7 +423,7 @@ class TestGroupWithoutAnAllocatableMode:
 
     def test_a_member_left_without_an_allocation_is_refused_naming_it(self) -> None:
         from bores.errors import ValidationError
-        from bores.wells.compile import GroupProducerControlModeTag
+        from bores.wells.runtime.compile import GroupProducerControlModeTag
         from tests.wells.resolution.groups.factories import make_group_deck
 
         deck = make_group_deck()

@@ -6,27 +6,6 @@ import numpy as np
 from bores.types import Boolean, FluidPhase, Integer, UnitSystem
 from bores.utils import none_if_nan
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
-from bores.wells.compile import (
-    INJECTOR_KIND,
-    UNSET_INT,
-    CompiledGroupControls,
-    CompiledGroupLimits,
-    CompiledPerforations,
-    CompiledWellControls,
-    CompiledWellSystem,
-    EconomicQuantityTag,
-    FluidPhaseTag,
-    GroupInjectorControlModeTag,
-    GroupKind,
-    GroupProducerControlModeTag,
-    InjectorControlModeTag,
-    LimitKind,
-    ProducerControlModeTag,
-    RateQuantityTag,
-    WellKind,
-    WorkoverActionTag,
-    get_well_open_status,
-)
 from bores.wells.controls import (
     BHPLimit,
     EconomicLimit,
@@ -50,6 +29,27 @@ from bores.wells.groups import (
     GroupProducerControlMode,
 )
 from bores.wells.model import WellSystem
+from bores.wells.runtime.compile import (
+    INJECTOR_KIND,
+    UNSET_INT,
+    CompiledGroupControls,
+    CompiledGroupLimits,
+    CompiledPerforations,
+    CompiledWellControls,
+    CompiledWellSystem,
+    EconomicQuantityTag,
+    FluidPhaseTag,
+    GroupInjectorControlModeTag,
+    GroupKind,
+    GroupProducerControlModeTag,
+    InjectorControlModeTag,
+    LimitKind,
+    ProducerControlModeTag,
+    RateQuantityTag,
+    WellKind,
+    WorkoverActionTag,
+    get_well_open_status,
+)
 
 __all__ = [
     "decompile_control",
@@ -140,7 +140,7 @@ WELL_TYPE_FROM_KIND = {
 def get_well_status(tag: Integer) -> WellStatus:
     """
     Converts a compiled well-status tag back to `WellStatus`. Inverse of
-    `bores.wells.compile.get_well_status_tag`.
+    `bores.wells.runtime.compile.get_well_status_tag`.
 
     :param tag: `1` for `ACTIVE`, `0` for `PENDING`.
     :returns: The matching `WellStatus`.
@@ -151,7 +151,7 @@ def get_well_status(tag: Integer) -> WellStatus:
 def get_completion_status(tag: Integer) -> CompletionStatus:
     """
     Converts a compiled completion-status tag back to `CompletionStatus`.
-    Inverse of `bores.wells.compile.get_completion_status_tag`.
+    Inverse of `bores.wells.runtime.compile.get_completion_status_tag`.
 
     :param tag: `1` for `OPEN`, `0` for `SHUT`.
     :returns: The matching `CompletionStatus`.

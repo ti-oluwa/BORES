@@ -20,8 +20,8 @@ from bores.simulation.case.workspace import SimulationWorkspace, build_simulatio
 from bores.solvers.linear.system import AquiferBorder
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
 from tests.factories import (
     CO2STORE_GAS_WATER_DECK,
     DEAD_OIL_WATER_DECK,

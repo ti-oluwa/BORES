@@ -15,7 +15,6 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
-from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
     ConnectionFluids,
@@ -37,7 +36,8 @@ from bores.wells.resolution.groups.rounds import get_group_scratch
 from bores.wells.resolution.solve import wells as solve_wells
 from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 from bores.wells.resolution.well_pass.inputs import CompiledSurfaceSamples
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
+from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = ["resolve_wells"]
 

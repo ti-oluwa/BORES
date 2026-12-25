@@ -21,7 +21,7 @@ from bores.types import (
 )
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
-from bores.wells.trajectory import WellLateral, WellTrajectory
+from bores.wells.geometry.trajectory import WellLateral, WellTrajectory
 
 __all__ = [
     "CompletionStatus",

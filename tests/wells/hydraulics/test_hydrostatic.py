@@ -6,8 +6,8 @@ import pytest
 from bores.errors import ValidationError
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.runtime.workspace import ConnectionRates
 from bores.wells.state import ConnectionSample
-from bores.wells.workspace import ConnectionRates
 
 
 def connection_rates(
@@ -16,7 +16,7 @@ def connection_rates(
     water: tuple[Number, Number, Number] = (0.0, 0.0),
     gas: tuple[Number, Number, Number] = (0.0, 0.0),
 ) -> ConnectionRates:
-    from bores.wells.workspace import ConnectionRates
+    from bores.wells.runtime.workspace import ConnectionRates
 
     return ConnectionRates(oil=np.array(oil), water=np.array(water), gas=np.array(gas))
 

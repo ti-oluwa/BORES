@@ -15,7 +15,7 @@ from bores.reservoir.boundary.compile import (
 from bores.reservoir.model import Reservoir
 from bores.types import GridIntersectionMethod, Number, Orientation, UnitSystem
 from bores.validation import ValidationReport, validator
-from bores.wells.compile import CompiledWellSystem, compile_well_system
+from bores.wells.runtime.compile import CompiledWellSystem, compile_well_system
 
 __all__ = ["CompiledBlackOilModel", "compile_model"]
 

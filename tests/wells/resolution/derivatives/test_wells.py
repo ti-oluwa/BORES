@@ -10,12 +10,6 @@ from bores.errors import WellConvergenceError
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.types import FloatArray, IntArray, OneDimension, Orientation, TwoDimensions
 from bores.wells.base import FluidPhase
-from bores.wells.compile import (
-    CompiledWellSystem,
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-    compile_well_system,
-)
 from bores.wells.factories import (
     make_injector,
     make_perforation,
@@ -23,6 +17,7 @@ from bores.wells.factories import (
     make_well_controls,
     make_wells,
 )
+from bores.wells.geometry.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
     ConnectionFluids,
@@ -32,8 +27,13 @@ from bores.wells.hydraulics.base import (
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.well_pass.inputs import stack_connection_fluids
-from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
-from bores.wells.workspace import WellsWorkspace, build_wells_workspace
+from bores.wells.runtime.compile import (
+    CompiledWellSystem,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    compile_well_system,
+)
+from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 from tests.wells.factories import (
     CROSSFLOW,
     NORMAL,

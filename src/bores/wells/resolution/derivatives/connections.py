@@ -38,7 +38,7 @@ from bores.types import (
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
 )
-from bores.wells.workspace import (
+from bores.wells.runtime.workspace import (
     STREAM_COMPONENTS,
     PerforationWorkspace,
     get_mixture_fractions,

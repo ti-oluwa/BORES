@@ -25,17 +25,6 @@ from bores.types import (
 )
 from bores.units import get_conversion_factors
 from bores.wells.base import CompletionStatus, WellStatus
-from bores.wells.compile import (
-    INJECTOR_KIND,
-    UNSET_INT,
-    CompiledGroupLimits,
-    CompiledLimits,
-    CompiledPerforations,
-    CompiledWellControls,
-    CompiledWellSystem,
-    LimitKind,
-    get_well_status_tag,
-)
 from bores.wells.controls import (
     EconomicQuantity,
     InjectorControlMode,
@@ -50,7 +39,18 @@ from bores.wells.mappings import (
     PRODUCER_CONTROL_MODE_MAP,
     WELTARG_TARGET_FIELD,
 )
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import (
+    INJECTOR_KIND,
+    UNSET_INT,
+    CompiledGroupLimits,
+    CompiledLimits,
+    CompiledPerforations,
+    CompiledWellControls,
+    CompiledWellSystem,
+    LimitKind,
+    get_well_status_tag,
+)
+from bores.wells.runtime.workspace import WellsWorkspace
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel

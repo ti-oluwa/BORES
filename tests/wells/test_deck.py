@@ -321,8 +321,8 @@ def reentered_compiled_system() -> SimpleNamespace:
     from bores.grids.factories.cartesian import make_cartesian_grid
     from bores.types import Orientation
     from bores.wells.base import WellStatus
-    from bores.wells.compile import compile_well_system
     from bores.wells.factories import make_producer, make_well_controls, make_wells
+    from bores.wells.runtime.compile import compile_well_system
 
     grid = make_cartesian_grid(nx=1, ny=1, nz=3, dx=50.0, dy=50.0, dz=50.0)
     well, control = make_producer(
@@ -566,8 +566,8 @@ class TestConnectionFactorMultipliers:
     def test_a_connection_factor_multiplier_also_scales_a_connection_factor_override(self) -> None:
         from bores.grids.factories.cartesian import make_cartesian_grid
         from bores.types import Orientation
-        from bores.wells.compile import compile_well_system
         from bores.wells.factories import make_producer, make_well_controls, make_wells
+        from bores.wells.runtime.compile import compile_well_system
 
         grid = make_cartesian_grid(nx=1, ny=1, nz=1, dx=50.0, dy=50.0, dz=50.0)
         well, control = make_producer(
@@ -860,7 +860,7 @@ class TestThpPreflight:
 
     def test_a_thp_limit_without_tubing_is_named_with_its_source(self) -> None:
         from bores.errors import ValidationError
-        from bores.wells.compile import LimitKind
+        from bores.wells.runtime.compile import LimitKind
         from bores.wells.schedule import SetLimits, check_thp_references
 
         plan = self.make_plan(
@@ -1924,8 +1924,8 @@ class TestDeckLateralsCompile:
 
     def test_the_compiled_well_has_the_decks_branches_and_junctions(self) -> None:
         from bores.types import Orientation
-        from bores.wells.compile import compile_well_system
         from bores.wells.factories import make_producer, make_well_controls, make_wells
+        from bores.wells.runtime.compile import compile_well_system
 
         well = TestDeckLaterals().apply(TestDeckLaterals.INCREMENTAL)
         _, control = make_producer(

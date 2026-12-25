@@ -14,7 +14,7 @@ import numpy as np
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import FloatArray, Number, OneDimension
-from bores.wells.compile import WellKind
+from bores.wells.runtime.compile import WellKind
 
 __all__ = ["MaterialBalanceLedger", "build_ledger", "compute_in_place_volumes"]
 

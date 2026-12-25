@@ -32,7 +32,7 @@ from bores.wells.resolution.well_pass.inputs import (
     build_compiled_vfp_tables,
     build_compiled_wellbores,
 )
-from bores.wells.workspace import ConnectionRates
+from bores.wells.runtime.workspace import ConnectionRates
 from tests.wells.factories import (
     SURFACE,
     WELLBORES,

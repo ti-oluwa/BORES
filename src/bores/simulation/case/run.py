@@ -67,7 +67,7 @@ from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time, Timer
 from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
-from bores.wells.compile import WellKind
+from bores.wells.runtime.compile import WellKind
 
 __all__ = ["run_case"]
 

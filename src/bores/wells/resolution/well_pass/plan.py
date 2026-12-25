@@ -15,14 +15,6 @@ from bores.types import (
     NumberArray,
     OneDimension,
 )
-from bores.wells.compile import (
-    STOPPED_WELL_TAG,
-    UNSET_INT,
-    CompiledWellSystem,
-    InjectorControlModeTag,
-    LimitKind,
-    ProducerControlModeTag,
-)
 from bores.wells.hydraulics.base import (
     ConnectionFluids,
     SurfaceSample,
@@ -60,7 +52,15 @@ from bores.wells.resolution.well_pass.inputs import (
     build_well_outputs,
     stack_connection_fluids,
 )
-from bores.wells.workspace import DerivativeScratch, WellsWorkspace
+from bores.wells.runtime.compile import (
+    STOPPED_WELL_TAG,
+    UNSET_INT,
+    CompiledWellSystem,
+    InjectorControlModeTag,
+    LimitKind,
+    ProducerControlModeTag,
+)
+from bores.wells.runtime.workspace import DerivativeScratch, WellsWorkspace
 
 
 def order_wells_for_threads(

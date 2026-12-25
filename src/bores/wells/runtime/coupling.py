@@ -30,8 +30,8 @@ import numpy.typing as npt
 
 from bores.precision import get_compute_dtype
 from bores.types import IntArray, Number, NumberArray, OneDimension
-from bores.wells.compile import CompiledWellSystem
 from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
+from bores.wells.runtime.compile import CompiledWellSystem
 
 __all__ = [
     "WellCouplingBuffers",

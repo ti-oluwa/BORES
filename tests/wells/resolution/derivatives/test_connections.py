@@ -7,9 +7,6 @@ import pytest
 
 from bores.types import FloatArray, Number, OneDimension, PhaseValues
 from bores.wells.base import FluidPhase
-from bores.wells.compile import (
-    ProducerControlModeTag,
-)
 from bores.wells.controls import (
     EconomicLimit,
     EconomicQuantity,
@@ -20,6 +17,7 @@ from bores.wells.hydraulics.base import (
 )
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.runtime.compile import ProducerControlModeTag
 from tests.wells.factories import (
     CROSSFLOW,
     F64,

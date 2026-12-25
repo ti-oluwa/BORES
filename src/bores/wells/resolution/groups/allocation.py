@@ -19,7 +19,6 @@ import numpy.typing as npt
 from bores.errors import ValidationError
 from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension
 from bores.utils import parallel_chunks
-from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.resolution.groups.rounds import (
     INJECTOR_GROUP_MODE,
     INJECTOR_KIND,
@@ -45,7 +44,8 @@ from bores.wells.resolution.groups.rounds import (
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
 from bores.wells.resolution.well_pass.plan import WellPass
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
+from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = ["allocate_groups", "redistribute_groups"]
 

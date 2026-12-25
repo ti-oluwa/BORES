@@ -22,7 +22,6 @@ from bores.types import (
     PhaseValues,
 )
 from bores.utils import parallel_chunks
-from bores.wells.compile import UNSET_INT, CompiledWellSystem, WorkoverActionTag
 from bores.wells.resolution.controls import check_economic_violation
 from bores.wells.resolution.groups.allocation import (
     allocate_group,
@@ -43,7 +42,8 @@ from bores.wells.resolution.groups.rounds import (
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
 from bores.wells.resolution.well_pass.plan import WellPass
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem, WorkoverActionTag
+from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = [
     "GroupEconomicLimitOutcome",

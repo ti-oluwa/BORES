@@ -9,7 +9,7 @@ well's injection vectors read zero for a producer and its production vectors rea
 zero for an injector. Every volume and rate is in the model's own unit system, so FIELD
 reports cubic feet and cubic feet per day, not barrels. Cumulative totals
 (`FOPT`, `WWIT`, ...) read the workspace's running volumes, which the run advances every
-accepted step with `bores.wells.workspace.accumulate_well_volumes`.
+accepted step with `bores.wells.runtime.workspace.accumulate_well_volumes`.
 
 A well that has not come into effect yet, or has no control, reads zero for every rate and
 total. A well with no open connection also reads zero. Reading a rate from a well that is in
@@ -30,7 +30,7 @@ from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
 from bores.types import Boolean, Integer, Number
-from bores.wells.compile import (
+from bores.wells.runtime.compile import (
     INJECTOR_KIND,
     CompiledWellSystem,
     InjectorControlModeTag,

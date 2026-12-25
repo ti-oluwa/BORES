@@ -26,7 +26,6 @@ from bores.types import FluidPhase, Integer, Number, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells import summary as ws
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
-from bores.wells.compile import LimitKind
 from bores.wells.controls import (
     BHPLimit,
     EconomicLimit,
@@ -44,6 +43,8 @@ from bores.wells.controls import (
     WellTargetMode,
     WorkoverAction,
 )
+from bores.wells.geometry.segments import MAIN_BORE, WellSegments, build_well_segments
+from bores.wells.geometry.trajectory import WellLateral
 from bores.wells.groups import (
     GroupControl,
     GroupControls,
@@ -64,6 +65,7 @@ from bores.wells.mappings import (
     WELTARG_TARGET_FIELD,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.runtime.compile import LimitKind
 from bores.wells.schedule import (
     ActivateCompletions,
     ActivateWells,
@@ -80,8 +82,6 @@ from bores.wells.schedule import (
     match_connection_target,
     targets_inactive_cells,
 )
-from bores.wells.segments import MAIN_BORE, WellSegments, build_well_segments
-from bores.wells.trajectory import WellLateral
 
 # NOTE: Future Self, All imports from `wells.deck` in other modules
 # (mostly in the `wells.*`) should be inline. Top-level imports will cause

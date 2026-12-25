@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.workspace`."""
+"""Tests for `bores.wells.runtime.workspace`."""
 
 import numpy as np
 import pytest
@@ -8,7 +8,7 @@ class TestPerWellVectors:
     """Per-well vectors and cumulative volumes."""
 
     def test_cumulative_well_volumes_are_double_precision(self) -> None:
-        from bores.wells.workspace import build_wells_workspace
+        from bores.wells.runtime.workspace import build_wells_workspace
 
         workspace = build_wells_workspace(n_wells=1, n_connections=1)
         assert workspace.cumulative_gas_volumes.dtype == np.float64
@@ -22,7 +22,7 @@ class TestCrossflowContinuity:
     def rates(
         self, *, drawdowns: tuple[float, float], water_gas_ratio: float = 0.0
     ) -> tuple[np.ndarray, tuple]:
-        from bores.wells.workspace import accumulate_rates
+        from bores.wells.runtime.workspace import accumulate_rates
 
         n = 2
         out_oil, out_water, out_gas = (np.zeros(n) for _ in range(3))
@@ -76,7 +76,7 @@ class TestMixtureFractions:
 
     @staticmethod
     def split(**overrides: float) -> tuple:
-        from bores.wells.workspace import get_mixture_fractions
+        from bores.wells.runtime.workspace import get_mixture_fractions
 
         values = dict(
             oil=1000.0,
@@ -149,7 +149,7 @@ class TestCrossflowReturnsTheStream:
         vaporized_oil_ratios: tuple[float, ...],
         allows_crossflow: bool = True,
     ) -> tuple[tuple, np.ndarray]:
-        from bores.wells.workspace import accumulate_rates
+        from bores.wells.runtime.workspace import accumulate_rates
 
         n = len(drawdowns)
         out_oil, out_water, out_gas = (np.zeros(n) for _ in range(3))
@@ -259,7 +259,7 @@ class TestInjectorMobility:
     """An injector pushes its fluid with the total mobility, and produces the cell's own."""
 
     def rates(self, *, reservoir_pressures: tuple[float, float]) -> tuple[tuple, np.ndarray]:
-        from bores.wells.workspace import accumulate_rates
+        from bores.wells.runtime.workspace import accumulate_rates
 
         n = 2
         out_oil, out_water, out_gas = (np.zeros(n) for _ in range(3))

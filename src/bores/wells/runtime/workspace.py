@@ -22,15 +22,15 @@ from bores.types import (
 )
 from bores.utils import none_if_nan
 from bores.wells.base import Wells
-from bores.wells.compile import UNSET_INT, CompiledWellSystem
-from bores.wells.decompile import (
+from bores.wells.hydraulics.base import BranchTree, ConnectionFluids
+from bores.wells.resolution.status import DETAIL_COLUMNS
+from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
+from bores.wells.runtime.decompile import (
     decompile_limit,
     decompile_perforations,
     decompile_well_control,
     has_decompilable_control,
 )
-from bores.wells.hydraulics.base import BranchTree, ConnectionFluids
-from bores.wells.resolution.status import DETAIL_COLUMNS
 from bores.wells.state import (
     PerforationState,
     WellState,

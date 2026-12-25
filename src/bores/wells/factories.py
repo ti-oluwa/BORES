@@ -26,9 +26,9 @@ from bores.wells.controls import (
     WellControl,
     WellControls,
 )
+from bores.wells.geometry.trajectory import WellTrajectory
 from bores.wells.groups import GroupControl, GroupInjectorControlMode
 from bores.wells.mappings import QUANTITY_GROUP_CONTROL_MODES
-from bores.wells.trajectory import WellTrajectory
 
 __all__ = [
     "make_group_control",

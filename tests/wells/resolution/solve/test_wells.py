@@ -10,10 +10,6 @@ import pytest
 from bores.errors import ValidationError, WellConvergenceError
 from bores.precision import get_compute_dtype, with_precision
 from bores.types import FluidPhase, Number
-from bores.wells.compile import (
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-)
 from bores.wells.controls import (
     BHPLimit,
     EconomicLimit,
@@ -28,7 +24,8 @@ from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import FIRST_FAILURE_CODE
 from bores.wells.resolution.system import resolve_wells
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.runtime.workspace import WellsWorkspace
 from tests.wells.factories import (
     CORRELATIONS,
     FIELDS,
@@ -1015,7 +1012,7 @@ class TestCompiledMixedTubing:
         controls.vfp_table_numbers[3] = 3
 
         def resolve() -> WellsWorkspace:
-            from bores.wells.workspace import build_wells_workspace
+            from bores.wells.runtime.workspace import build_wells_workspace
 
             fresh = build_wells_workspace(
                 n_wells=n_wells,

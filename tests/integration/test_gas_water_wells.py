@@ -8,11 +8,11 @@ import pytest
 from bores.blackoil.pvt.tables import PVTTables
 from bores.precision import with_precision
 from bores.types import FluidPhase, Number
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.hydraulics.base import PhaseValues, compile_connection_fluids
 from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.runtime.workspace import WellsWorkspace
 from bores.wells.state import ConnectionSample
-from bores.wells.workspace import WellsWorkspace
 from tests.wells.factories import CORRELATIONS, Well, make_samples, resolve_well_workspace
 
 WATER_SATURATIONS = [0.6, 0.7, 0.8]

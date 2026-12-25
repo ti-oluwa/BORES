@@ -10,8 +10,8 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.wells.base import Perforation, Well, WellType
+from bores.wells.geometry.trajectory import TrajectoryStation, WellTrajectory
 from bores.wells.indices.perforations import resolve_md_perforations_indices
-from bores.wells.trajectory import TrajectoryStation, WellTrajectory
 
 
 def get_connected_lengths(

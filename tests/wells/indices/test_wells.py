@@ -359,8 +359,8 @@ class TestWellIndexConventions:
 
         def test_the_compiled_path_applies_a_scalar_or_a_per_cell_net_to_gross(self) -> None:
             from bores.types import Orientation
-            from bores.wells.compile import compile_perforations
             from bores.wells.factories import make_producer, make_wells
+            from bores.wells.runtime.compile import compile_perforations
 
             grid = Grid.from_deck(DeckFile(DECK))
             well, _ = make_producer(

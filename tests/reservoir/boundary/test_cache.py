@@ -21,7 +21,7 @@ from bores.reservoir.boundary.types import (
 )
 from bores.reservoir.boundary.workspace import build_aquifer_workspace
 from bores.types import FluidPhase, UnitSystem
-from bores.wells.compile import FluidPhaseTag
+from bores.wells.runtime.compile import FluidPhaseTag
 
 PRODUCTIVITY_INDEX = 2.0
 BOUNDARY_PRESSURE = 3000.0

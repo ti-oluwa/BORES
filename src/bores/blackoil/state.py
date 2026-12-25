@@ -19,9 +19,9 @@ from bores.types import Boolean, CellArray, Integer, Number, UnitConversionTable
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.updates import update
 from bores.utils import scale
+from bores.wells.runtime.workspace import load_wells_states
 from bores.wells.state import WellStates
 from bores.wells.state import as_dataframe as as_wells_dataframe
-from bores.wells.workspace import load_wells_states
 
 if typing.TYPE_CHECKING:
     import pandas as pd  # type: ignore[import]

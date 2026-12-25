@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.decompile`."""
+"""Tests for `bores.wells.runtime.decompile`."""
 
 import types
 
@@ -7,18 +7,18 @@ import pytest
 
 from bores.types import UnitSystem
 from bores.wells.base import Wells, WellType
-from bores.wells.compile import CompiledWellControls, CompiledWellSystem
+from bores.wells.runtime.compile import CompiledWellControls, CompiledWellSystem
 
 
 def build_compiled_controls() -> CompiledWellControls:
     from bores.types import FluidPhase
-    from bores.wells.compile import compile_well_controls
     from bores.wells.controls import (
         InjectorControl,
         InjectorControlMode,
         ProducerControl,
         ProducerControlMode,
     )
+    from bores.wells.runtime.compile import compile_well_controls
 
     wells = {
         name: types.SimpleNamespace(well_type=well_type)
@@ -53,7 +53,6 @@ def changed_compiled_system() -> tuple[Wells, CompiledWellSystem]:
     from bores.schedule.base import ScheduleContext
     from bores.types import FluidPhase, Orientation
     from bores.wells.base import CompletionStatus
-    from bores.wells.compile import LimitKind, compile_well_system
     from bores.wells.controls import (
         BHPLimit,
         EconomicLimit,
@@ -68,6 +67,7 @@ def changed_compiled_system() -> tuple[Wells, CompiledWellSystem]:
         make_wells,
     )
     from bores.wells.groups import GroupControls, WellGroup, WellGroups
+    from bores.wells.runtime.compile import LimitKind, compile_well_system
     from bores.wells.schedule import (
         MultiplyConnectionFactors,
         SetGroupLimit,
@@ -146,7 +146,7 @@ class TestVfpDecompile:
     """Decompiled controls reflect patched VFP tables and ALQ."""
 
     def test_decompiled_controls_reflect_a_patched_vfp_table_and_alq(self) -> None:
-        from bores.wells.decompile import decompile_well_control
+        from bores.wells.runtime.decompile import decompile_well_control
 
         compiled = build_compiled_controls()
         compiled.set_artificial_lift_quantity(well_row=0, value=900.0)
@@ -164,7 +164,7 @@ class TestDecompile:
 
     def test_decompile_shows_every_change_made_to_the_controls_limits_and_groups(self) -> None:
         from bores.wells.controls import EconomicQuantity, ProducerControlMode
-        from bores.wells.decompile import decompile_group_controls, decompile_well_controls
+        from bores.wells.runtime.decompile import decompile_group_controls, decompile_well_controls
 
         _, compiled = changed_compiled_system()
         control = decompile_well_controls(compiled)["P1"]
@@ -187,7 +187,7 @@ class TestDecompile:
 
     def test_decompiled_connections_show_their_own_status_and_current_well_index(self) -> None:
         from bores.wells.base import CompletionStatus
-        from bores.wells.decompile import decompile_perforations
+        from bores.wells.runtime.decompile import decompile_perforations
 
         wells, compiled = changed_compiled_system()
         producer_rows = decompile_perforations(wells, "P1", compiled.perforations, 0)
@@ -216,14 +216,14 @@ class TestWellsWithNoControl:
         )
 
     def test_a_producer_with_no_control_has_no_entry(self) -> None:
-        from bores.wells.decompile import decompile_well_controls
+        from bores.wells.runtime.decompile import decompile_well_controls
 
         rebuilt = decompile_well_controls(self.system(build_compiled_controls()))
         assert set(rebuilt.controls) == {"P1", "I1"}
 
     def test_an_injector_with_no_injected_phase_has_no_entry(self) -> None:
-        from bores.wells.compile import UNSET_INT, InjectorControlModeTag
-        from bores.wells.decompile import decompile_well_controls, has_decompilable_control
+        from bores.wells.runtime.compile import UNSET_INT, InjectorControlModeTag
+        from bores.wells.runtime.decompile import decompile_well_controls, has_decompilable_control
 
         controls = build_compiled_controls()
         controls.injected_phases[1] = UNSET_INT
@@ -235,7 +235,7 @@ class TestWellsWithNoControl:
         assert not has_decompilable_control(controls, 1)
 
     def test_a_well_with_a_control_has_an_entry(self) -> None:
-        from bores.wells.decompile import has_decompilable_control
+        from bores.wells.runtime.decompile import has_decompilable_control
 
         controls = build_compiled_controls()
         assert [has_decompilable_control(controls, row) for row in range(3)] == [True, True, False]

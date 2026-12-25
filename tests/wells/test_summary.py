@@ -11,8 +11,12 @@ from bores.schedule.base import ScheduleContext
 from bores.simulation.case.workspace import SimulationWorkspace
 from bores.types import Number, UnitSystem
 from bores.wells import summary as well_summary
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
-from bores.wells.workspace import WellsWorkspace, accumulate_well_volumes, build_wells_workspace
+from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
+from bores.wells.runtime.workspace import (
+    WellsWorkspace,
+    accumulate_well_volumes,
+    build_wells_workspace,
+)
 
 pytestmark = pytest.mark.usefixtures("double_precision")
 

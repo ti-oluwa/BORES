@@ -22,18 +22,6 @@ from bores.types import (
     NumberArray,
     OneDimension,
 )
-from bores.wells.compile import (
-    GROUP_TO_INJECTOR_MODE_TAG,
-    GROUP_TO_PRODUCER_MODE_TAG,
-    STOPPED_WELL_TAG,
-    UNSET_INT,
-    CompiledGroupLimits,
-    CompiledWellSystem,
-    FluidPhaseTag,
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-    WellKind,
-)
 from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.resolution.solve.wells import resolve_wells_kernel
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, RESOLVED
@@ -54,7 +42,19 @@ from bores.wells.resolution.well_pass.reports import (
     raise_stop_simulation,
     report_notices,
 )
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import (
+    GROUP_TO_INJECTOR_MODE_TAG,
+    GROUP_TO_PRODUCER_MODE_TAG,
+    STOPPED_WELL_TAG,
+    UNSET_INT,
+    CompiledGroupLimits,
+    CompiledWellSystem,
+    FluidPhaseTag,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    WellKind,
+)
+from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = [
     "GroupInputs",

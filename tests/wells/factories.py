@@ -9,12 +9,6 @@ from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import get_compute_dtype
 from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues, TwoDimensions
 from bores.wells.base import FluidPhase, WellType
-from bores.wells.compile import (
-    CompiledWellSystem,
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-    compile_well_system,
-)
 from bores.wells.controls import BHPLimit
 from bores.wells.factories import make_injector, make_producer, make_well_controls, make_wells
 from bores.wells.hydraulics.base import (
@@ -40,8 +34,14 @@ from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellb
 from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.tubing.heads import build_compiled_heads, compute_heads_kernel
+from bores.wells.runtime.compile import (
+    CompiledWellSystem,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    compile_well_system,
+)
+from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 from bores.wells.state import ConnectionSample, ConnectionSampleDerivatives
-from bores.wells.workspace import WellsWorkspace, build_wells_workspace
 from tests.wells.golden import load_golden
 
 F64 = np.float64

@@ -18,7 +18,12 @@ from bores.types import (
     OneDimension,
     PhaseValues,
 )
-from bores.wells.compile import (
+from bores.wells.hydraulics.beggs_and_brill import BeggsAndBrillWellbore
+from bores.wells.hydraulics.gray import GrayWellbore
+from bores.wells.hydraulics.hagedorn_brown import HagedornBrownWellbore
+from bores.wells.hydraulics.homogeneous import HomogeneousWellbore
+from bores.wells.hydraulics.woldesemayat_ghajar import WoldesemayatGhajarWellbore
+from bores.wells.runtime.compile import (
     STOPPED_WELL_TAG,
     UNSET_INT,
     CompiledGroupLimits,
@@ -30,11 +35,6 @@ from bores.wells.compile import (
     WellKind,
     WorkoverActionTag,
 )
-from bores.wells.hydraulics.beggs_and_brill import BeggsAndBrillWellbore
-from bores.wells.hydraulics.gray import GrayWellbore
-from bores.wells.hydraulics.hagedorn_brown import HagedornBrownWellbore
-from bores.wells.hydraulics.homogeneous import HomogeneousWellbore
-from bores.wells.hydraulics.woldesemayat_ghajar import WoldesemayatGhajarWellbore
 
 HOMOGENEOUS = 0
 BEGGS_AND_BRILL = 1

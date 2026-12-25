@@ -13,7 +13,7 @@ import attrs
 
 from bores.errors import NotSupportedError, ValidationError
 from bores.types import Number
-from bores.wells.trajectory import TrajectoryStation, WellTrajectory
+from bores.wells.geometry.trajectory import TrajectoryStation, WellTrajectory
 
 __all__ = [
     "MAIN_BORE",

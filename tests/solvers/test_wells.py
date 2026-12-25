@@ -23,10 +23,10 @@ from bores.solvers.wells import (
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors
-from bores.wells.compile import UNSET_INT, WellKind
-from bores.wells.coupling import get_well_connection_fluids
 from bores.wells.hydraulics.dispatch import compute_perforation_pressures
 from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.runtime.compile import UNSET_INT, WellKind
+from bores.wells.runtime.coupling import get_well_connection_fluids
 from tests.solvers.factories import (
     make_case_with_bhp_wells,
     make_case_with_tubing_limit,

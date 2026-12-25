@@ -15,7 +15,7 @@ from bores.precision import with_precision
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.geometry.trajectory import WellTrajectory
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.vfp import (
@@ -28,9 +28,9 @@ from bores.wells.hydraulics.vfp import (
 )
 from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.tubing.heads import FlowingFluid
+from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.runtime.workspace import ConnectionRates
 from bores.wells.state import ConnectionSample
-from bores.wells.trajectory import WellTrajectory
-from bores.wells.workspace import ConnectionRates
 from tests.wells.factories import NORMAL, SURFACE, Well
 
 VFPPROD_BODY = """VFPPROD
@@ -93,7 +93,7 @@ def lookup_table(
 def tubing_stand_ins(
     tmp_path: Path, *, vfp_number: list[int]
 ) -> tuple[SimpleNamespace, VFPTables]:
-    from bores.wells.compile import UNSET_INT
+    from bores.wells.runtime.compile import UNSET_INT
 
     controls = types.SimpleNamespace(
         artificial_lift_quantities=np.array([0.0, 25.0]),
@@ -122,7 +122,7 @@ def connection_rates(
     water: tuple[Number, Number, Number] | tuple[Number, Number] = (0.0, 0.0),
     gas: tuple[Number, Number, Number] | tuple[Number, Number] = (0.0, 0.0),
 ) -> ConnectionRates:
-    from bores.wells.workspace import ConnectionRates
+    from bores.wells.runtime.workspace import ConnectionRates
 
     return ConnectionRates(oil=np.array(oil), water=np.array(water), gas=np.array(gas))
 
@@ -243,7 +243,7 @@ WELLBORE_FACTORIES = [
 
 
 def trajectory(*points: tuple[Number, Number]) -> WellTrajectory:
-    from bores.wells.trajectory import TrajectoryStation, WellTrajectory
+    from bores.wells.geometry.trajectory import TrajectoryStation, WellTrajectory
 
     return WellTrajectory(
         stations=[TrajectoryStation(measured_depth=md, x=0.0, y=0.0, z=z) for md, z in points]
@@ -383,8 +383,8 @@ class TestTubingFromControls:
     def test_tubing_is_resolved_from_the_compiled_controls_at_solve_time(
         self, tmp_path: Path
     ) -> None:
-        from bores.wells.compile import UNSET_INT
         from bores.wells.resolution.tubing.performance import resolve_well_tubing
+        from bores.wells.runtime.compile import UNSET_INT
 
         system, tables = tubing_stand_ins(tmp_path, vfp_number=[3, UNSET_INT])
         with_table = resolve_well_tubing(

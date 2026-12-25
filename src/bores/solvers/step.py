@@ -32,7 +32,7 @@ from bores.solvers.wells import (
 )
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
-from bores.wells.workspace import accumulate_well_volumes
+from bores.wells.runtime.workspace import accumulate_well_volumes
 
 __all__ = ["advance_hysteresis", "restore_step_start", "solve_timestep"]
 

@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.compile`."""
+"""Tests for `bores.wells.runtime.compile`."""
 
 import types
 
@@ -7,18 +7,18 @@ import numpy as np
 import pytest
 
 from bores.wells.base import CompletionStatus, WellType
-from bores.wells.compile import CompiledWellControls, CompiledWellSystem
+from bores.wells.runtime.compile import CompiledWellControls, CompiledWellSystem
 
 
 def build_compiled_controls() -> CompiledWellControls:
     from bores.types import FluidPhase
-    from bores.wells.compile import compile_well_controls
     from bores.wells.controls import (
         InjectorControl,
         InjectorControlMode,
         ProducerControl,
         ProducerControlMode,
     )
+    from bores.wells.runtime.compile import compile_well_controls
 
     wells = {
         name: types.SimpleNamespace(well_type=well_type)
@@ -49,7 +49,7 @@ class TestVfpControls:
     """Compiled controls carry VFP table numbers and ALQ."""
 
     def test_compiled_controls_carry_vfp_table_numbers_and_alq(self) -> None:
-        from bores.wells.compile import UNSET_INT
+        from bores.wells.runtime.compile import UNSET_INT
 
         compiled = build_compiled_controls()
         assert compiled.vfp_table_numbers.tolist() == [3, 4, UNSET_INT]
@@ -69,14 +69,14 @@ class TestLateralCompilation:
     def compile_well(*, junction: float = 255.0) -> CompiledWellSystem:
         from bores.grids.factories.cartesian import make_cartesian_grid
         from bores.types import Orientation
-        from bores.wells.compile import compile_well_system
         from bores.wells.factories import (
             make_perforation,
             make_producer,
             make_well_controls,
             make_wells,
         )
-        from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
+        from bores.wells.geometry.trajectory import TrajectoryStation, WellLateral, WellTrajectory
+        from bores.wells.runtime.compile import compile_well_system
 
         def path(*points: tuple[float, float, float, float]) -> WellTrajectory:
             return WellTrajectory(
@@ -152,7 +152,6 @@ def build_grouped_system() -> CompiledWellSystem:
     """A two-well compiled system with limits and a group control."""
     from bores.grids.factories.cartesian import make_cartesian_grid
     from bores.types import FluidPhase, Orientation
-    from bores.wells.compile import compile_well_system
     from bores.wells.controls import BHPLimit, EconomicLimit, EconomicQuantity
     from bores.wells.factories import (
         make_group_control,
@@ -162,6 +161,7 @@ def build_grouped_system() -> CompiledWellSystem:
         make_wells,
     )
     from bores.wells.groups import GroupControls, WellGroup, WellGroups
+    from bores.wells.runtime.compile import compile_well_system
 
     grid = make_cartesian_grid(nx=2, ny=1, nz=3, dx=50.0, dy=50.0, dz=50.0)
     producer, producer_control = make_producer(

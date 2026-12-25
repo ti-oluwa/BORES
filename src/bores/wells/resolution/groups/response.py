@@ -27,7 +27,6 @@ from bores.types import (
     ThreeDimensions,
     TwoDimensions,
 )
-from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.resolution.controls import (
     QUANTITY_BHP,
     QUANTITY_RESERVOIR_RATE,
@@ -43,7 +42,8 @@ from bores.wells.resolution.groups.rounds import (
     GroupInputs,
     build_group_inputs,
 )
-from bores.wells.workspace import WellsWorkspace
+from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
+from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = ["ResponseInputs", "ResponseScratch", "fill_group_partners"]
 

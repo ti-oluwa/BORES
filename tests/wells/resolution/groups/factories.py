@@ -7,7 +7,6 @@ import numpy as np
 
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.types import FluidPhase, Number, Orientation, PhaseValues
-from bores.wells.compile import CompiledWellSystem, compile_well_system
 from bores.wells.controls import EconomicLimit, InjectorControlMode, Limit, ProducerControlMode
 from bores.wells.factories import (
     make_group_control,
@@ -20,8 +19,9 @@ from bores.wells.groups import GroupControls, WellGroup, WellGroups
 from bores.wells.hydraulics.base import ConnectionFluids, compile_connection_fluids
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.runtime.compile import CompiledWellSystem, compile_well_system
+from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 from bores.wells.state import ConnectionSample
-from bores.wells.workspace import WellsWorkspace, build_wells_workspace
 
 CONNECTIONS = 4
 """Connections of every well of a deck."""

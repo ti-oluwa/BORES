@@ -17,7 +17,6 @@ from bores.types import (
     PhaseValues,
 )
 from bores.utils import parallel_chunks
-from bores.wells.compile import UNSET_INT, CompiledLimits, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionFluids,
@@ -108,7 +107,12 @@ from bores.wells.resolution.well_pass.reports import (
     raise_stop_simulation,
     report_notices,
 )
-from bores.wells.workspace import PerforationWorkspace, WellsWorkspace, sum_connection_rates
+from bores.wells.runtime.compile import UNSET_INT, CompiledLimits, CompiledWellSystem
+from bores.wells.runtime.workspace import (
+    PerforationWorkspace,
+    WellsWorkspace,
+    sum_connection_rates,
+)
 
 
 @numba.njit(cache=True, error_model="numpy")

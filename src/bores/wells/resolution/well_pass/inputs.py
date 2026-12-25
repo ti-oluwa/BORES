@@ -18,9 +18,6 @@ from bores.types import (
     TwoDimensions,
     UnitSystem,
 )
-from bores.wells.compile import (
-    CompiledWellSystem,
-)
 from bores.wells.hydraulics.base import (
     ConnectionFluids,
     SurfaceSample,
@@ -40,9 +37,8 @@ from bores.wells.resolution.controls import (
     WOLDESEMAYAT_GHAJAR,
 )
 from bores.wells.resolution.spec import WellControlSpec
-from bores.wells.workspace import (
-    WellsWorkspace,
-)
+from bores.wells.runtime.compile import CompiledWellSystem
+from bores.wells.runtime.workspace import WellsWorkspace
 
 WEIGHT_COLUMNS = 3
 """How many phases a well's surface rate weights count: oil, water and gas."""

@@ -14,8 +14,8 @@ from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
 from bores.types import Number, PhaseValues, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
-from bores.wells.compile import CompiledWellControls
 from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.runtime.compile import CompiledWellControls
 
 
 def deck_from(tmp_path: Path, text: str, unit: str = "FIELD") -> DeckFile:
@@ -26,13 +26,13 @@ def deck_from(tmp_path: Path, text: str, unit: str = "FIELD") -> DeckFile:
 
 def build_compiled_controls() -> CompiledWellControls:
     from bores.types import FluidPhase
-    from bores.wells.compile import compile_well_controls
     from bores.wells.controls import (
         InjectorControl,
         InjectorControlMode,
         ProducerControl,
         ProducerControlMode,
     )
+    from bores.wells.runtime.compile import compile_well_controls
 
     wells = {
         name: types.SimpleNamespace(well_type=well_type)
@@ -260,7 +260,7 @@ class TestLiftActionsAndEvents:
     """`WLIFT` actions, triggers and time-window events."""
 
     def test_set_well_lift_patches_only_what_it_is_given(self) -> None:
-        from bores.wells.compile import UNSET_INT
+        from bores.wells.runtime.compile import UNSET_INT
         from bores.wells.schedule import SetWellLift
 
         model = lift_model()
@@ -645,8 +645,8 @@ class TestScheduledDeckTargetsAndLimits:
         assert items["weltarg:P1"].action.value == pytest.approx(400.0)
 
     def test_a_reissued_wconprod_carries_its_rate_limits(self, tmp_path: Path) -> None:
-        from bores.wells.compile import LimitKind
         from bores.wells.controls import RateQuantity
+        from bores.wells.runtime.compile import LimitKind
 
         items = self.items(
             tmp_path,

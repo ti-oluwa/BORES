@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.segments`."""
+"""Tests for `bores.wells.geometry.segments`."""
 
 import typing
 import warnings
@@ -7,7 +7,7 @@ import pytest
 
 from bores.errors import NotSupportedError, ValidationError
 from bores.types import Number
-from bores.wells.segments import MAIN_BORE, WellSegments, build_well_segments
+from bores.wells.geometry.segments import MAIN_BORE, WellSegments, build_well_segments
 
 SegmentRecord = tuple[int, int, int, int, Number, Number]
 """First segment, last segment, branch, outlet, length and depth change of a `WELSEGS` record."""

@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.trajectory`."""
+"""Tests for `bores.wells.geometry.trajectory`."""
 
 import math
 
@@ -8,7 +8,7 @@ from bores.errors import ValidationError
 from bores.types import Number, UnitSystem
 from bores.wells.base import Well, WellType
 from bores.wells.factories import make_perforation
-from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
+from bores.wells.geometry.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 
 
 def station(measured_depth: Number, x: Number, y: Number, z: Number) -> TrajectoryStation:

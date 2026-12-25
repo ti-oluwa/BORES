@@ -31,6 +31,7 @@ from bores.wells.deck import (
     load_well_schedule,
     load_wells,
 )
+from bores.wells.geometry.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 from bores.wells.groups import (
     FIELD_GROUP,
     GroupControl,
@@ -59,7 +60,6 @@ from bores.wells.state import (
     WellState,
     WellStates,
 )
-from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 
 __all__ = [
     "FIELD_GROUP",

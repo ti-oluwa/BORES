@@ -9,7 +9,6 @@ from bores.constants import c
 from bores.errors import WellConvergenceError
 from bores.precision import with_precision
 from bores.types import FloatArray, Number, OneDimension, TwoDimensions
-from bores.wells.compile import ProducerControlModeTag
 from bores.wells.hydraulics.base import (
     compute_friction_factor,
     compute_swamee_jain_friction_factor,
@@ -20,6 +19,7 @@ from bores.wells.hydraulics.beggs_and_brill import (
 )
 from bores.wells.hydraulics.gray import gray_wellbore
 from bores.wells.hydraulics.hagedorn_brown import hagedorn_brown_wellbore
+from bores.wells.runtime.compile import ProducerControlModeTag
 from tests.wells import factories as wells
 from tests.wells.factories import DeepWell
 from tests.wells.hydraulics import sampling as module

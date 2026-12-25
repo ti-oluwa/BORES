@@ -8,13 +8,11 @@ import typing
 import numba
 
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
-from bores.wells.workspace import (
+from bores.wells.runtime.workspace import (
     PerforationWorkspace,
     apply_non_darcy_correction_to_well_indices,
 )
-from bores.wells.workspace import (
-    accumulate_rates as accumulate_phase_rates,
-)
+from bores.wells.runtime.workspace import accumulate_rates as accumulate_phase_rates
 
 
 class FixedPointResult(typing.NamedTuple):
@@ -247,9 +245,3 @@ def restore_connection_rates(
     workspace.connection_oil_rates[:] = saved[0]
     workspace.connection_water_rates[:] = saved[1]
     workspace.connection_gas_rates[:] = saved[2]
-
-
-"""Fixed-point solver for each hydraulics correlation, by the name of its `WellBoreModel`."""
-
-
-"""Rate bisection for each hydraulics correlation, by the name of its `WellBoreModel`."""

@@ -3,8 +3,8 @@
 import numpy as np
 
 from bores.types import UnitSystem
-from bores.wells.compile import LimitColumns, LimitKind
 from bores.wells.controls import BHPLimit, WellControls
+from bores.wells.runtime.compile import LimitColumns, LimitKind
 
 
 class TestReservedLimitRows:

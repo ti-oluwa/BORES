@@ -1,10 +1,11 @@
-"""Tests for `bores.wells.coupling`: layout of flowing connections, gather and depth correction."""
+"""Tests for `bores.wells.runtime.coupling`: layout of flowing connections, gather and depth correction."""
 
 import numpy as np
 import pytest
 
-from bores.wells.compile import CompiledWellSystem
-from bores.wells.coupling import (
+from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
+from bores.wells.runtime.compile import CompiledWellSystem
+from bores.wells.runtime.coupling import (
     DERIVATIVE_SHAPES,
     WellCouplingBuffers,
     build_well_coupling_buffers,
@@ -13,7 +14,6 @@ from bores.wells.coupling import (
     get_well_connection_fluids,
     refresh_flowing_layout,
 )
-from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
 from tests.wells.resolution.groups.test_allocation import build_group_system
 
 HYDROSTATIC_SCALE = 0.00694

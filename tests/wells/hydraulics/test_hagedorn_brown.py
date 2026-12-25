@@ -9,11 +9,11 @@ import pytest
 from bores.errors import WellConvergenceError
 from bores.precision import with_precision
 from bores.types import Number
-from bores.wells.compile import ProducerControlModeTag
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_secondary_correlation_factor,
     hagedorn_brown_wellbore,
 )
+from bores.wells.runtime.compile import ProducerControlModeTag
 from tests.wells import factories as wells
 from tests.wells.factories import DeepWell
 

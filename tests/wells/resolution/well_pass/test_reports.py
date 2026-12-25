@@ -6,11 +6,15 @@ import numpy as np
 import pytest
 
 from bores.types import FloatArray, Number, OneDimension, PhaseValues
-from bores.wells.compile import FluidPhaseTag, InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.well_pass.reports import (
     get_rate_target_value,
     warn_if_rate_target_missed,
+)
+from bores.wells.runtime.compile import (
+    FluidPhaseTag,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
 )
 from tests.wells.factories import Well, make_crossflow_fluids, resolve_well_workspace
 

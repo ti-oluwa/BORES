@@ -27,7 +27,6 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
-from bores.wells.compile import CompiledWellSystem
 from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionDerivatives,
@@ -79,7 +78,8 @@ from bores.wells.resolution.well_pass.plan import (
     order_wells_for_threads,
     refresh_well_targets,
 )
-from bores.wells.workspace import (
+from bores.wells.runtime.compile import CompiledWellSystem
+from bores.wells.runtime.workspace import (
     DerivativeScratch,
     PerforationWorkspace,
     WellsWorkspace,

@@ -10,7 +10,7 @@ from bores.solvers.properties import evaluate_properties
 from bores.solvers.step import advance_hysteresis, solve_timestep
 from bores.solvers.wells import WellTerms, couple_wells, refresh_well_layout
 from bores.wells.base import CompletionStatus
-from bores.wells.compile import get_well_open_status_tag
+from bores.wells.runtime.compile import get_well_open_status_tag
 from tests.solvers.factories import (
     make_case_with_wells,
     make_fresh_case,

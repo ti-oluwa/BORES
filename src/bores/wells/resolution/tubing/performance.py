@@ -10,10 +10,10 @@ import typing
 
 from bores.types import Integer, Number
 from bores.wells.base import WellType
-from bores.wells.compile import CompiledWellSystem, WellKind
 from bores.wells.hydraulics.base import WellBoreModel
 from bores.wells.hydraulics.vfp import VFPGrid, VFPTable, VFPTables
 from bores.wells.resolution.tubing.heads import FlowingFluid
+from bores.wells.runtime.compile import CompiledWellSystem, WellKind
 
 __all__ = ["WellTubing", "resolve_well_tubing"]
 

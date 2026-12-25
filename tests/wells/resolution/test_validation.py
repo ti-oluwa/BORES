@@ -5,11 +5,11 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.controls import THPLimit
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.validation import validate_well_resolution
+from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
 from tests.wells.factories import Well, make_vfp_table, make_vfp_tables, set_control
 
 
