@@ -554,6 +554,23 @@ class TestWellsStepStart:
         for name in names:
             np.testing.assert_array_equal(getattr(terms.workspace, name), before[name])
 
+    def test_every_persistent_array_comes_back_and_keeps_its_identity(self) -> None:
+        from bores.solvers.wells import PERSISTENT_ARRAYS
+
+        _, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        before = {name: getattr(terms.workspace, name).copy() for name in PERSISTENT_ARRAYS}
+        identities = {name: id(getattr(terms.workspace, name)) for name in PERSISTENT_ARRAYS}
+        record_wells_step_start(terms=terms)
+        for name in PERSISTENT_ARRAYS:
+            getattr(terms.workspace, name)[...] = 7
+        restore_wells_step_start(terms=terms)
+        for name in PERSISTENT_ARRAYS:
+            array = getattr(terms.workspace, name)
+            np.testing.assert_array_equal(array, before[name], err_msg=name)
+            assert id(array) == identities[name], name
+
     def test_the_rates_and_connection_results_of_an_attempt_are_undone_too(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells

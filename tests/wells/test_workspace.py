@@ -14,66 +14,6 @@ class TestPerWellVectors:
         assert workspace.cumulative_gas_volumes.dtype == np.float64
 
 
-class TestWellsSnapshot:
-    """A snapshot puts the wells back as they were, in place, so a rejected step can be retried."""
-
-    @staticmethod
-    def build() -> tuple:
-        from tests.wells.resolution.groups.test_allocation import build_group_system
-
-        workspace, _, _, _, system = build_group_system(
-            wells_per_group=2, groups=1, return_system=True
-        )
-        return workspace, system[0]
-
-    def test_restoring_after_everything_changed_gives_back_every_value(self) -> None:
-        from bores.wells.workspace import (
-            SNAPSHOT_WORKSPACE_FIELDS,
-            make_wells_snapshot,
-            restore_wells_workspace,
-            snapshot_wells_workspace,
-        )
-
-        workspace, compiled = self.build()
-        snapshot = make_wells_snapshot(workspace, compiled_system=compiled)
-        snapshot_wells_workspace(workspace, compiled_system=compiled, out=snapshot)
-        before = {name: getattr(workspace, name).copy() for name in SNAPSHOT_WORKSPACE_FIELDS}
-        targets = compiled.group_controls.target_rates.copy()
-
-        for name in SNAPSHOT_WORKSPACE_FIELDS:
-            getattr(workspace, name)[...] = 7
-        compiled.group_controls.target_rates[:] = 0.5 * targets
-        restore_wells_workspace(workspace, compiled_system=compiled, snapshot=snapshot)
-
-        for name in SNAPSHOT_WORKSPACE_FIELDS:
-            np.testing.assert_array_equal(getattr(workspace, name), before[name], err_msg=name)
-        np.testing.assert_array_equal(compiled.group_controls.target_rates, targets)
-
-    def test_the_arrays_keep_their_identity(self) -> None:
-        from bores.wells.workspace import (
-            SNAPSHOT_WORKSPACE_FIELDS,
-            make_wells_snapshot,
-            restore_wells_workspace,
-            snapshot_wells_workspace,
-        )
-
-        workspace, compiled = self.build()
-        snapshot = make_wells_snapshot(workspace, compiled_system=compiled)
-        identities = {name: id(getattr(workspace, name)) for name in SNAPSHOT_WORKSPACE_FIELDS} | {
-            "targets": id(compiled.group_controls.target_rates),
-            "snapshot": id(snapshot.bhps),
-        }
-
-        returned = snapshot_wells_workspace(workspace, compiled_system=compiled, out=snapshot)
-        restore_wells_workspace(workspace, compiled_system=compiled, snapshot=snapshot)
-
-        assert returned is snapshot
-        assert id(snapshot.bhps) == identities.pop("snapshot")
-        assert id(compiled.group_controls.target_rates) == identities.pop("targets")
-        for name, identity in identities.items():
-            assert id(getattr(workspace, name)) == identity, name
-
-
 class TestCrossflowContinuity:
     """A producer with crossflow keeps its rate continuous as a connection's drawdown changes sign."""
 
