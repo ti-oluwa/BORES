@@ -252,4 +252,3 @@ class TestDiagonalInverses:
             rhs,
         )
         np.testing.assert_allclose(out, expected, rtol=1e-10, atol=1e-12)
-

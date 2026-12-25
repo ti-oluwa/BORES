@@ -5,6 +5,8 @@ is the same, and made again when it changes, so a solve allocates nothing once t
 settled.
 """
 
+import typing
+
 import attrs
 import numba
 import numpy as np
@@ -14,7 +16,7 @@ from bores.errors import ValidationError
 from bores.solvers.linear.dense import build_row_ranges, get_block_tag
 from bores.types import Boolean, Integer
 
-__all__ = ["LinearWorkspace", "build_linear_workspace", "start_threads"]
+__all__ = ["LinearWorkspace", "MatrixData", "build_linear_workspace", "start_threads"]
 
 
 def start_threads() -> Integer:
@@ -28,6 +30,25 @@ def start_threads() -> Integer:
     :returns: The number of threads numba uses.
     """
     return numba.get_num_threads()
+
+
+class MatrixData(typing.NamedTuple):
+    """A block matrix as the kernels read it."""
+
+    indptr: npt.NDArray[np.int32]
+    """Row pointers of the blocks."""
+
+    indices: npt.NDArray[np.int32]
+    """Block columns, sorted within a row."""
+
+    values: npt.NDArray[np.float64]
+    """Shape `(n_blocks, b, b)`. The blocks."""
+
+    diagonal_slots: npt.NDArray[np.int32]
+    """The position of each row's diagonal block."""
+
+    ranges: npt.NDArray[np.int32]
+    """The block rows where each range of a parallel loop starts."""
 
 
 @attrs.define(slots=True, eq=False)
@@ -61,6 +82,9 @@ class LinearWorkspace:
     vectors: dict[str, npt.NDArray[np.float64]] = attrs.field(factory=dict)
     """The work vectors, `(n_rows * size,)` each, made when a name is first asked for."""
 
+    arrays: dict[str, npt.NDArray] = attrs.field(factory=dict)
+    """The other arrays the preconditioners fill, made when a name is first asked for."""
+
     @property
     def n_rows(self) -> Integer:
         """The block rows."""
@@ -85,6 +109,40 @@ class LinearWorkspace:
             and bool(np.array_equal(indptr, self.indptr))
             and bool(np.array_equal(indices, self.indices))
         )
+
+    def get_matrix(self, *, values: npt.NDArray[np.float64]) -> MatrixData:
+        """
+        The matrix of this pattern with the given blocks.
+
+        :param values: Shape `(n_blocks, size, size)` float64, C-contiguous.
+        :returns: The arrays the kernels read.
+        """
+        return MatrixData(
+            indptr=self.indptr,
+            indices=self.indices,
+            values=values,
+            diagonal_slots=self.diagonal_slots,
+            ranges=self.ranges,
+        )
+
+    def get_array(
+        self, *, name: str, shape: tuple[int, ...], dtype: npt.DTypeLike = np.float64
+    ) -> npt.NDArray:
+        """
+        An array a preconditioner fills, made on the first request and the same array every time
+        after, as long as the shape is the same.
+
+        :param name: What the array is called by the preconditioner that uses it.
+        :param shape: Its shape.
+        :param dtype: Its type.
+        :returns: A zero-filled array on the first request, with whatever the last use left in it
+            after.
+        """
+        array = self.arrays.get(name)
+        if array is None or array.shape != shape or array.dtype != np.dtype(dtype):
+            array = np.zeros(shape, dtype=dtype)
+            self.arrays[name] = array
+        return array
 
     def get_vector(self, name: str) -> npt.NDArray[np.float64]:
         """

@@ -1,0 +1,194 @@
+"""
+A low-rank term `U Λ V^T` added to the matrix of a solve, such as an aquifer's coupling between its
+faces, and the Woodbury correction that keeps a preconditioner of the matrix without the term a good
+one for the matrix with it.
+
+The term is held as the nine arrays of `Border`. A solve without a term gets the empty one
+(`build_empty_border`), so the kernels read one form.
+"""
+
+import typing
+
+import numba
+import numpy as np
+import numpy.typing as npt
+from scipy import sparse
+
+from bores.types import Integer
+
+__all__ = [
+    "Border",
+    "LowRankTerm",
+    "add_low_rank_product",
+    "build_border",
+    "build_empty_border",
+    "correct_preconditioned",
+]
+
+
+class LowRankTerm(typing.NamedTuple):
+    """A low-rank term `U Λ V^T`."""
+
+    u: sparse.csr_array
+    """Shape `(n, m)`. Where each term enters the equations."""
+
+    v: sparse.csr_array
+    """Shape `(n, m)`. What each term reads of the unknowns."""
+
+    rate_derivatives: npt.NDArray
+    """Shape `(m,)`. The `Λ` of each term."""
+
+
+class Border(typing.NamedTuple):
+    """The arrays of a low-rank term as the kernels read them. All are empty without terms."""
+
+    u_indptr: npt.NDArray[np.int32]
+    """Row pointers of `U`."""
+
+    u_indices: npt.NDArray[np.int32]
+    """Term of each entry of `U`."""
+
+    u_values: npt.NDArray[np.float64]
+    """Values of `U`."""
+
+    v_indptr: npt.NDArray[np.int32]
+    """Row pointers of `V^T`, one row for each term."""
+
+    v_indices: npt.NDArray[np.int32]
+    """Unknown of each entry of `V^T`."""
+
+    v_values: npt.NDArray[np.float64]
+    """Values of `V^T`."""
+
+    rate_derivatives: npt.NDArray[np.float64]
+    """Shape `(m,)`. The `Λ` of each term."""
+
+    y_rows: npt.NDArray[np.float64]
+    """Shape `(m, n)`. `Y = M^-1 U`, a row for each term."""
+
+    schur_inverse: npt.NDArray[np.float64]
+    """Shape `(m, m)`. The inverse of `S = Λ^-1 + V^T Y`."""
+
+
+def build_empty_border() -> Border:
+    """
+    The border of a solve with no term.
+
+    :returns: Arrays of no entries.
+    """
+    return Border(
+        u_indptr=np.zeros(1, dtype=np.int32),
+        u_indices=np.zeros(0, dtype=np.int32),
+        u_values=np.zeros(0),
+        v_indptr=np.zeros(1, dtype=np.int32),
+        v_indices=np.zeros(0, dtype=np.int32),
+        v_values=np.zeros(0),
+        rate_derivatives=np.zeros(0),
+        y_rows=np.zeros((0, 0)),
+        schur_inverse=np.zeros((0, 0)),
+    )
+
+
+def build_border(
+    *,
+    term: LowRankTerm,
+    size: Integer,
+    apply_preconditioner: typing.Callable[
+        [npt.NDArray[np.float64], npt.NDArray[np.float64]], None
+    ],
+) -> Border | None:
+    """
+    Builds the arrays the kernels read for a low-rank term: `U` and `V^T` as sparse rows, `Λ`,
+    `Y = M^-1 U` (one application of the preconditioner for each term) and the inverse of
+    `S = Λ^-1 + V^T Y`. The correction follows the preconditioner it is given.
+
+    :param term: The low-rank term.
+    :param size: The number of unknowns.
+    :param apply_preconditioner: Writes `M^-1` of its first argument into its second.
+    :returns: The border, or `None` if `S` is singular or not finite, which the caller solves
+        without the correction.
+    """
+    u = sparse.csr_array(term.u)
+    v_transpose = sparse.csr_array(term.v.T)
+    u.sort_indices()
+    v_transpose.sort_indices()
+    rates = np.ascontiguousarray(term.rate_derivatives, dtype=np.float64)
+    terms = int(rates.shape[0])
+
+    y_rows = np.zeros((terms, int(size)))
+    dense_u = u.toarray()
+    for k in range(terms):
+        apply_preconditioner(np.ascontiguousarray(dense_u[:, k]), y_rows[k])
+    schur = np.diag(1.0 / rates) + v_transpose @ y_rows.T
+    if not np.all(np.isfinite(schur)) or np.linalg.cond(schur) > 1.0 / np.finfo(float).eps:
+        return None
+
+    schur_inverse = np.linalg.inv(schur)
+    if not np.all(np.isfinite(schur_inverse)):
+        return None
+    return Border(
+        u_indptr=u.indptr.astype(np.int32),
+        u_indices=u.indices.astype(np.int32),
+        u_values=np.ascontiguousarray(u.data, dtype=np.float64),
+        v_indptr=v_transpose.indptr.astype(np.int32),
+        v_indices=v_transpose.indices.astype(np.int32),
+        v_values=np.ascontiguousarray(v_transpose.data, dtype=np.float64),
+        rate_derivatives=rates,
+        y_rows=y_rows,
+        schur_inverse=np.ascontiguousarray(schur_inverse),
+    )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def add_low_rank_product(border: Border, x: npt.NDArray, out: npt.NDArray) -> None:
+    """
+    Adds `U (Λ (V^T x))` to `out`. Nothing happens without terms.
+
+    :param border: The arrays of the term.
+    :param x: The vector.
+    :param out: The vector to add to.
+    """
+    terms = border.rate_derivatives.shape[0]
+    if terms == 0:
+        return
+
+    coefficients = np.empty(terms)
+    for k in range(terms):
+        total = 0.0
+        for entry in range(border.v_indptr[k], border.v_indptr[k + 1]):
+            total += border.v_values[entry] * x[border.v_indices[entry]]
+        coefficients[k] = border.rate_derivatives[k] * total
+
+    for row in range(border.u_indptr.shape[0] - 1):
+        total = 0.0
+        for entry in range(border.u_indptr[row], border.u_indptr[row + 1]):
+            total += border.u_values[entry] * coefficients[border.u_indices[entry]]
+        out[row] += total
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def correct_preconditioned(border: Border, out: npt.NDArray) -> None:
+    """
+    Turns `M^-1 r`, held in `out`, into `M^-1 r - Y S^-1 V^T M^-1 r`. Nothing happens without
+    terms.
+
+    :param border: The arrays of the term.
+    :param out: `M^-1 r` on entry, the corrected vector on exit.
+    """
+    terms = border.rate_derivatives.shape[0]
+    if terms == 0:
+        return
+
+    projected = np.empty(terms)
+    for k in range(terms):
+        total = 0.0
+        for entry in range(border.v_indptr[k], border.v_indptr[k + 1]):
+            total += border.v_values[entry] * out[border.v_indices[entry]]
+        projected[k] = total
+
+    for k in range(terms):
+        weight = 0.0
+        for j in range(terms):
+            weight += border.schur_inverse[k, j] * projected[j]
+        for i in range(out.shape[0]):
+            out[i] -= weight * border.y_rows[k, i]

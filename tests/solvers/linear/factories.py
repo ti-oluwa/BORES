@@ -108,3 +108,69 @@ def make_right_hand_side(*, matrix: BlockMatrix, seed: Integer = 1) -> npt.NDArr
     """A random right-hand side for a block matrix."""
     n = (matrix.indptr.shape[0] - 1) * matrix.size
     return np.random.default_rng(seed).standard_normal(n)
+
+
+def make_tridiagonal_matrix(*, rows: Integer, size: Integer, seed: Integer = 0) -> BlockMatrix:
+    """A block tridiagonal matrix with a dominant diagonal."""
+    generator = np.random.default_rng(seed)
+    indptr = [0]
+    indices: list[int] = []
+    for row in range(rows):
+        columns = [c for c in (row - 1, row, row + 1) if 0 <= c < rows]
+        indices += columns
+        indptr.append(len(indices))
+    values = generator.standard_normal((len(indices), size, size))
+    for k, column in enumerate(indices):
+        row = int(np.searchsorted(indptr, k, side="right")) - 1
+        if row == column:
+            values[k] += 4.0 * size * np.eye(size)
+    return BlockMatrix(
+        indptr=np.array(indptr, dtype=np.int32),
+        indices=np.array(indices, dtype=np.int32),
+        values=values,
+        size=int(size),
+    )
+
+
+def reference_block_ilu0(
+    *, matrix: BlockMatrix, domains: npt.NDArray | None = None
+) -> typing.Callable[[npt.NDArray], npt.NDArray]:
+    """
+    A block ILU(0) written with dense blocks and dictionaries, as a definition to compare the
+    kernels with.
+
+    :param matrix: The matrix.
+    :param domains: Where each domain of rows starts, then the row count. Couplings between
+        domains are left out. One domain for `None`.
+    :returns: A function that applies the factorization to a vector.
+    """
+    n = matrix.indptr.shape[0] - 1
+    size = matrix.size
+    bounds = domains if domains is not None else np.array([0, n])
+    domain_of = np.searchsorted(bounds, np.arange(n), side="right") - 1
+    blocks = {}
+    for row in range(n):
+        for k in range(matrix.indptr[row], matrix.indptr[row + 1]):
+            column = int(matrix.indices[k])
+            if domain_of[column] == domain_of[row]:
+                blocks[row, column] = matrix.values[k].copy()
+    columns_of = {row: sorted(c for (r, c) in blocks if r == row) for row in range(n)}
+    for row in range(n):
+        for k in [c for c in columns_of[row] if c < row]:
+            blocks[row, k] = blocks[row, k] @ np.linalg.inv(blocks[k, k])
+            for j in [c for c in columns_of[k] if c > k]:
+                if (row, j) in blocks:
+                    blocks[row, j] = blocks[row, j] - blocks[row, k] @ blocks[k, j]
+
+    def apply(rhs: npt.NDArray) -> npt.NDArray:
+        y = rhs.reshape(n, size).copy()
+        for row in range(n):
+            for k in [c for c in columns_of[row] if c < row]:
+                y[row] -= blocks[row, k] @ y[k]
+        for row in range(n - 1, -1, -1):
+            for k in [c for c in columns_of[row] if c > row]:
+                y[row] -= blocks[row, k] @ y[k]
+            y[row] = np.linalg.solve(blocks[row, row], y[row])
+        return y.ravel()
+
+    return apply
