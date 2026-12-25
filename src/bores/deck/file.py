@@ -11,7 +11,7 @@ import numpy as np
 from typing_extensions import Self, TypeVar
 
 from bores.datastructures import GridDimensions
-from bores.deck.core import Deck, DeckParseError, report, resolve_source
+from bores.deck.core import MAXIMUM_GRID_CELLS, Deck, DeckParseError, report, resolve_source
 from bores.deck.keywords.base import ArrayKeyword, Keyword, get_schedule_clock
 from bores.deck.keywords.grid import (
     ACTNUM,
@@ -700,6 +700,7 @@ class DeckFile:
         "_shared",
         "dimensions",
         "encoding",
+        "include_root",
         "path",
         "strict",
         "unit_system",
@@ -708,12 +709,15 @@ class DeckFile:
     path: Path | None
     """
     The absolute path the deck was read from, `None` for a deck made from raw text or bytes. With
-    `encoding`, `unit_system` and `strict` it is what another process needs to read the same deck
+    `encoding`, `unit_system`, `strict` and `include_root` it is what another process needs to read the same deck
     again, instead of being sent the parsed one.
     """
 
     encoding: str
     """The text encoding the deck was read with."""
+
+    include_root: Path | None
+    """The directory every `INCLUDE`d file had to be in, `None` if any file could be."""
 
     def __init__(
         self,
@@ -724,6 +728,7 @@ class DeckFile:
         unit_system: UnitSystem | None = None,
         strict: bool = False,
         load_tracer_keywords: bool = True,
+        include_root: str | os.PathLike[str] | None = None,
     ) -> None:
         """
         Initializes the deck file.
@@ -755,14 +760,24 @@ class DeckFile:
             `get` returns `None`.
         :param load_tracer_keywords: Whether to automatically register tracer concentration
             keywords (`TVDPF<name>`) found in the deck.
-        :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`).
+        :param include_root: The directory every `INCLUDE`d file has to be in, as the files are
+            found after links are followed. A deck may include any file its reader can open, by an
+            absolute path or with `..`, so pass this for a deck from someone else; and do not show
+            its parse errors to whoever sent it. The deck itself need not be in it. `None` follows
+            any path.
+        :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`),
+            or an included file is outside `include_root`.
         """
         self.strict = strict
         self.encoding = encoding
+        self.include_root = None if include_root is None else Path(include_root).absolute()
         self.path = find_source_path(source)
         with timed(logger, "Parsing the deck", level=logging.INFO):
             self._deck = Deck(
-                resolve_source(source, encoding=encoding, strict=strict), strict=strict
+                resolve_source(
+                    source, encoding=encoding, strict=strict, include_root=self.include_root
+                ),
+                strict=strict,
             )
 
         self._registry = {keyword.name: keyword for keyword in keywords}
@@ -838,6 +853,7 @@ class DeckFile:
         unit_system: UnitSystem | None = None,
         strict: bool = False,
         load_tracer_keywords: bool = True,
+        include_root: str | os.PathLike[str] | None = None,
     ) -> Self:
         """
         Parses a deck file. `INCLUDE` directives are resolved relative to the file's directory.
@@ -848,6 +864,7 @@ class DeckFile:
         :param unit_system: See `DeckFile`.
         :param strict: See `DeckFile`.
         :param load_tracer_keywords: See `DeckFile`.
+        :param include_root: See `DeckFile`.
         :raises DeckParseError: If the file does not exist or cannot be read.
         """
         return cls(
@@ -857,6 +874,7 @@ class DeckFile:
             unit_system=unit_system,
             strict=strict,
             load_tracer_keywords=load_tracer_keywords,
+            include_root=include_root,
         )
 
     from_path = from_file
@@ -929,6 +947,14 @@ class DeckFile:
 
         if not declared:
             return None
+
+        for name, dimensions in declared:
+            cells = dimensions.nx * dimensions.ny * dimensions.nz
+            if not 0 <= cells <= MAXIMUM_GRID_CELLS:
+                raise DeckParseError(
+                    f"`{name}` declares a {dimensions.nx}x{dimensions.ny}x{dimensions.nz} grid, "
+                    f"which is not between 0 and MAXIMUM_GRID_CELLS ({MAXIMUM_GRID_CELLS:,}) cells."
+                )
 
         chosen_name, chosen = declared[0]
         for name, other in declared[1:]:

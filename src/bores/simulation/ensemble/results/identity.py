@@ -41,6 +41,9 @@ OPAQUE = "cannot be told apart"
 """Mark in the text of a value that another value can have too. It is part of the files' format, so
 it is not a setting."""
 
+HASH_BLOCK_BYTES = 1 << 20
+"""Bytes of a deck file read at a time to hash it."""
+
 DIGEST_BYTES = 8
 """Length of a digest. It tells the members of one directory apart, so it can be short."""
 
@@ -256,7 +259,10 @@ def describe_source_alternatives(
     except ValueError:
         pass
     try:
-        content = hashlib.blake2b(path.read_bytes(), digest_size=DIGEST_BYTES)
+        content = hashlib.blake2b(digest_size=DIGEST_BYTES)
+        with open(path, "rb") as file:
+            while block := file.read(HASH_BLOCK_BYTES):
+                content.update(block)
         labels.append(f"deck of {path.stat().st_size} bytes {content.hexdigest()}")
     except OSError:
         pass
@@ -279,7 +285,12 @@ def _describe_source(*, member: Member, digester: Digester, deck_label: str | No
         del fields["deck"]
         if isinstance(deck, DeckFile):
             # The settings it was read with are what a pickle of the member gives it, too
-            fields.update(unit_system=deck.unit_system, strict=deck.strict, encoding=deck.encoding)
+            fields.update(
+                unit_system=deck.unit_system,
+                strict=deck.strict,
+                encoding=deck.encoding,
+                include_root=deck.include_root,
+            )
             deck = deck.path
         if deck is None:
             kind = f"a deck parsed from text, {OPAQUE},"

@@ -33,10 +33,30 @@ from bores.errors import GridExportError, GridImportError
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.io.vtu import dump_polyhedral, get_outward_face_loops, load_polyhedral
-from bores.types import PathOrStr, TextOrPath
+from bores.types import Boolean, PathOrStr, TextOrPath
 
 __all__ = ["dump_mesh", "load_mesh"]
 
+
+SELF_CONTAINED_FORMATS: frozenset[str] = frozenset({
+    "vtk",
+    "vtu",
+    "gmsh",
+    "medit",
+    "ansys",
+    "netgen",
+    "tetgen",
+    "nastran",
+    "stl",
+    "ply",
+    "obj",
+})
+"""
+`meshio` formats whose files hold the whole mesh. The others can name other files for the reader to
+open: Abaqus follows `*INCLUDE`, XDMF reads the files its items name, and the formats built on HDF5
+(MED, CGNS, H5M, HMF) can link to other files. `load_mesh` reads them only with
+`allow_external_files=True`.
+"""
 
 # `meshio` cell type names that map to 3-D volumetric elements.
 # 2-D surface elements (triangle, quad, …) are discarded during import.
@@ -63,6 +83,7 @@ def load_mesh(
     file_format: str | None = ...,
     unit_system: UnitSystem | None = ...,
     metadata: typing.Mapping[str, typing.Any] | None = ...,
+    allow_external_files: Boolean = ...,
 ) -> Grid: ...
 @typing.overload
 def load_mesh(
@@ -71,6 +92,7 @@ def load_mesh(
     file_format: str | None = ...,
     unit_system: UnitSystem | None = ...,
     metadata: typing.Mapping[str, typing.Any] | None = ...,
+    allow_external_files: Boolean = ...,
 ) -> Grid: ...
 @typing.overload
 def load_mesh(
@@ -79,6 +101,7 @@ def load_mesh(
     file_format: str | None = ...,
     unit_system: UnitSystem | None = ...,
     metadata: typing.Mapping[str, typing.Any] | None = ...,
+    allow_external_files: Boolean = ...,
 ) -> Grid: ...
 
 
@@ -88,6 +111,7 @@ def load_mesh(
     file_format: str | None = None,
     unit_system: UnitSystem | None = None,
     metadata: typing.Mapping[str, typing.Any] | None = None,
+    allow_external_files: Boolean = False,
 ) -> Grid:
     """
     Loads any mesh format supported by `meshio` from a path or bytes.
@@ -101,13 +125,23 @@ def load_mesh(
         `"abaqus"`, `"medit"`). If `None`, `meshio` auto-detects
         from the file extension.
     :param unit_system: Unit system the mesh coordinates are expressed in (default `FIELD`).
+    :param allow_external_files: Whether to read a format whose files can name other files, which
+        the reader then opens (see `SELF_CONTAINED_FORMATS`). A file from someone else can name any
+        file you can read, and what is in it goes into the mesh. Leave it `False` for such a file.
     :returns: A fully initialised `bores.grids.base.Grid`.
     :raises GridImportError: If the mesh cannot be read or contains no
-        supported 3-D cells.
+        supported 3-D cells, the format is not one of `meshio`'s, or it is one that can name other
+        files and `allow_external_files` is `False`.
     :raises UnsupportedGridFormatError: If `meshio` is not installed or
         the format is not recognised.
     """
-    return _load(source, file_format=file_format, metadata=metadata, unit_system=unit_system)
+    return _load(
+        source,
+        file_format=file_format,
+        metadata=metadata,
+        unit_system=unit_system,
+        allow_external_files=allow_external_files,
+    )
 
 
 @typing.overload
@@ -180,6 +214,7 @@ def _load(
     file_format: str | None = None,
     metadata: typing.Mapping[str, typing.Any] | None = None,
     unit_system: UnitSystem | None = None,
+    allow_external_files: Boolean = False,
 ) -> Grid:
     """
     Loads any `meshio`-supported mesh and converts to a
@@ -188,9 +223,12 @@ def _load(
     :param source: Path or bytes source.
     :param file_format: Explicit `meshio` format string or `None` for
         auto-detection.
+    :param allow_external_files: See `load_mesh`.
     :returns: A fully initialised `bores.grids.base.Grid`.
     :raises GridImportError: If the mesh contains no supported 3-D cells.
     """
+    if file_format is not None:
+        _check_format_name(file_format, error=GridImportError)
     if isinstance(source, bytes):
         if file_format is None:
             raise GridImportError(
@@ -198,6 +236,9 @@ def _load(
                 "(e.g. file_format='vtk' or 'vtu')."
             )
 
+        _check_external_files(
+            file_format=file_format, path=None, allow_external_files=allow_external_files
+        )
         if file_format == "vtu":
             polyhedral = load_polyhedral(source, metadata=metadata, unit_system=unit_system)
             if polyhedral is not None:
@@ -215,6 +256,9 @@ def _load(
         path = Path(source)  # type: ignore[arg-type]
         if not path.is_file():
             raise GridImportError(f"Mesh file not found: {path!r}")
+        _check_external_files(
+            file_format=file_format, path=path, allow_external_files=allow_external_files
+        )
         if file_format == "vtu" or (file_format is None and path.suffix.lower() == ".vtu"):
             polyhedral = load_polyhedral(
                 path.read_bytes(), metadata=metadata, unit_system=unit_system
@@ -227,6 +271,58 @@ def _load(
             raise GridImportError(f"`meshio` failed to read {path!r}: {exc}") from exc
 
     return _mesh_to_grid(mesh, metadata=metadata, unit_system=unit_system)
+
+
+def _check_format_name(
+    file_format: str, *, error: type[GridImportError] | type[GridExportError]
+) -> None:
+    """
+    :param file_format: A format the caller gave.
+    :param error: What to raise.
+    :raises GridImportError: If it is not one of the formats `meshio` has, so that it never
+        becomes part of a file name.
+    """
+    known = set(meshio._helpers.reader_map) | set(getattr(meshio._helpers, "_writer_map", {}))
+    if file_format not in known:
+        raise error(f"`file_format` {file_format!r} is not one of the formats of `meshio`.")
+
+
+def _check_external_files(
+    *, file_format: str | None, path: Path | None, allow_external_files: Boolean
+) -> None:
+    """
+    :param file_format: The format the caller gave, if any.
+    :param path: The file, if the mesh is read from one, for the format its name gives.
+    :param allow_external_files: Whether the caller allows formats that name other files.
+    :raises GridImportError: If the mesh is of a format that can name other files, and the caller
+        does not allow them.
+    """
+    if allow_external_files:
+        return
+    if file_format is not None:
+        formats: typing.Iterable[str] = (file_format,)
+    elif path is not None:
+        formats = _get_formats_of_name(path)
+    else:
+        formats = ()
+    for name in formats:
+        if name not in SELF_CONTAINED_FORMATS:
+            raise GridImportError(
+                f"The {name!r} format can name other files for the reader to open, so a file "
+                "from someone else can read any file you can. Pass `allow_external_files=True` "
+                "if you trust the file."
+            )
+
+
+def _get_formats_of_name(path: Path) -> list[str]:
+    """The formats `meshio` would try for a file with this name, as it finds them."""
+    extension = ""
+    for suffix in reversed(path.suffixes):
+        extension = (suffix + extension).lower()
+        formats = meshio._helpers.extension_to_filetypes.get(extension)
+        if formats:
+            return list(formats)
+    return []
 
 
 def _mesh_to_grid(
@@ -461,8 +557,9 @@ def _dump(
     :param file_format: `meshio` format string (`"vtk"` or `"vtu"`).
     :param cell_data: Optional per-cell data mapping.
     :returns: `bytes` if `destination` is `None`; `None` otherwise.
-    :raises GridExportError: If serialisation fails.
+    :raises GridExportError: If serialisation fails, or the format is not one of `meshio`'s.
     """
+    _check_format_name(file_format, error=GridExportError)
     if file_format == "vtu" and _has_cells_needing_polyhedra(grid):
         payload = dump_polyhedral(grid, cell_data=cell_data)
         if destination is None:

@@ -1,6 +1,8 @@
 """Eclipse / GRDECL deck core: scanning, tokenisation, and grid dimensions."""
 
+import os
 import re
+import stat
 import typing
 import warnings
 from pathlib import Path
@@ -8,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.types import FloatArray, OneDimension, TextOrPath
+from bores.types import FloatArray, Integer, OneDimension, TextOrPath
 
 __all__ = [
     "Deck",
@@ -194,7 +196,57 @@ def split_segments(body: str) -> list[str]:
 MAX_INCLUDE_DEPTH = 64
 """How deeply `INCLUDE` directives may nest before the deck is rejected."""
 
+MAXIMUM_DECK_BYTES: Integer = 4 * 1024**3
+"""Most characters the files of one deck may add up to, each file counted every time it is read. A
+deck can include a file many times, so a few short files can expand to a text no memory holds."""
+
+MAXIMUM_INCLUDE_COUNT: Integer = 10_000
+"""Most `INCLUDE` directives followed in one deck, each counted every time it is followed."""
+
+MAXIMUM_GRID_CELLS: Integer = 2**31 - 1
+"""Most cells a deck may declare in `SPECGRID` or `DIMENS`. Cell numbers are 32-bit integers."""
+
 INCLUDE_SCAN_CHUNK = 1 << 24
+
+
+class IncludeBudget:
+    """What one deck has read so far, held to `MAXIMUM_DECK_BYTES` and `MAXIMUM_INCLUDE_COUNT`."""
+
+    def __init__(self) -> None:
+        self.characters: Integer = 0
+        """Characters of the files read so far."""
+
+        self.includes: Integer = 0
+        """`INCLUDE` directives followed so far."""
+
+    def add_text(self, *, characters: Integer, source: str) -> None:
+        """
+        Counts a file that was read.
+
+        :param characters: Its length.
+        :param source: What it is called, for the message.
+        :raises DeckParseError: If the deck now has more than `MAXIMUM_DECK_BYTES`.
+        """
+        self.characters += characters
+        if self.characters > MAXIMUM_DECK_BYTES:
+            raise DeckParseError(
+                f"The files of the deck add up to more than MAXIMUM_DECK_BYTES "
+                f"({MAXIMUM_DECK_BYTES:,}) characters, at {source}."
+            )
+
+    def add_include(self, *, directive: str) -> None:
+        """
+        Counts an `INCLUDE` directive that is followed.
+
+        :param directive: The path it names, for the message.
+        :raises DeckParseError: If the deck now has more than `MAXIMUM_INCLUDE_COUNT` of them.
+        """
+        self.includes += 1
+        if self.includes > MAXIMUM_INCLUDE_COUNT:
+            raise DeckParseError(
+                f"The deck follows more than MAXIMUM_INCLUDE_COUNT ({MAXIMUM_INCLUDE_COUNT:,}) "
+                f"`INCLUDE` directives, at {directive!r}."
+            )
 
 
 def may_contain_include(text: str) -> bool:
@@ -229,6 +281,8 @@ def resolve_includes(
     encoding: str = "ascii",
     strict: bool = False,
     include_stack: tuple[Path, ...] = (),
+    include_root: Path | None = None,
+    budget: IncludeBudget | None = None,
 ) -> str:
     """
     Recursively inlines `INCLUDE 'path' /` directives.
@@ -243,11 +297,19 @@ def resolve_includes(
         instead of a warning.
     :param include_stack: Files currently being expanded, outermost first. Used to detect a file
         that includes itself, directly or through other files.
+    :param include_root: The directory every included file has to be in, as the files are found
+        after links are followed. `None` follows any path.
+    :param budget: What the deck has read so far. Made for a deck that does not pass one.
     :returns: Text with every `INCLUDE` block replaced by the referenced
         file's (recursively resolved) contents, with comments removed.
     :raises DeckParseError: If an included file cannot be found, read, or decoded with `encoding`,
-        if `INCLUDE` directives form a cycle, or if they nest deeper than `MAX_INCLUDE_DEPTH`.
+        if `INCLUDE` directives form a cycle, nest deeper than `MAX_INCLUDE_DEPTH`, are more than
+        `MAXIMUM_INCLUDE_COUNT`, add up to more than `MAXIMUM_DECK_BYTES`, or name a file outside
+        `include_root`.
     """
+    if budget is None:
+        budget = IncludeBudget()
+    root = None if include_root is None else canonical_path(include_root)
     # A commented-out `INCLUDE` must not be followed, so comments go first.
     text = strip_comments(text)
     if not may_contain_include(text):
@@ -265,12 +327,21 @@ def resolve_includes(
             )
             return ""
 
+        budget.add_include(directive=relative_path)
         include_path = source_dir / relative_path
+        if root is not None and not _is_inside(include_path, root=root):
+            # Whether the file exists is not said, nor what is in it
+            raise DeckParseError(
+                f"`INCLUDE` references {relative_path!r}, which is not inside the `include_root` "
+                f"{str(root)!r}."
+            )
         if not include_path.is_file() and "\\" in relative_path:
             # A deck written on Windows separates directories with a backslash, which is an
             # ordinary character in a POSIX file name.
             converted_path = source_dir / relative_path.replace("\\", "/")
-            if converted_path.is_file():
+            if converted_path.is_file() and (
+                root is None or _is_inside(converted_path, root=root)
+            ):
                 include_path = converted_path
         if not include_path.is_file():
             raise DeckParseError(f"`INCLUDE` references {include_path!r}, which does not exist.")
@@ -286,15 +357,23 @@ def resolve_includes(
             )
 
         included_text = read_deck_file(include_path, encoding=encoding)
+        budget.add_text(characters=len(included_text), source=repr(str(include_path)))
         return resolve_includes(
             included_text,
             include_path.parent,
             encoding=encoding,
             strict=strict,
             include_stack=(*include_stack, canonical),
+            include_root=root,
+            budget=budget,
         )
 
     return INCLUDE_RE.sub(replace, text)
+
+
+def _is_inside(path: Path, *, root: Path) -> bool:
+    """Whether `path`, with its links followed, is `root` or below it. `root` is canonical."""
+    return canonical_path(path).is_relative_to(root)
 
 
 class NumericRun(typing.NamedTuple):
@@ -449,17 +528,38 @@ def decode_deck_bytes(data: bytes, *, source: str, encoding: str) -> str:
 
 def read_deck_file(path: Path, *, encoding: str) -> str:
     """
-    Reads a deck file's text.
+    Reads a deck file's text. The file is looked at once it is open, so a pipe or a device is
+    refused without being read, and one that is larger than `MAXIMUM_DECK_BYTES` is not read.
 
     :param path: The file to read.
     :param encoding: Character encoding to read it with.
     :returns: The file's text.
-    :raises DeckParseError: If the file cannot be read, or is not valid in `encoding`.
+    :raises DeckParseError: If the file cannot be read, is not a regular file, is too large, or is
+        not valid in `encoding`.
     """
     try:
-        data = path.read_bytes()
+        descriptor = os.open(
+            path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        )
+        try:
+            status = os.fstat(descriptor)
+            if not stat.S_ISREG(status.st_mode):
+                raise DeckParseError(f"Cannot read deck file {path!r}: it is not a regular file.")
+            if status.st_size > MAXIMUM_DECK_BYTES:
+                raise DeckParseError(
+                    f"Cannot read deck file {path!r}: it has {status.st_size:,} bytes, over "
+                    f"MAXIMUM_DECK_BYTES ({MAXIMUM_DECK_BYTES:,})."
+                )
+            with os.fdopen(descriptor, "rb", closefd=False) as file:
+                data = file.read(MAXIMUM_DECK_BYTES + 1)
+        finally:
+            os.close(descriptor)
     except OSError as exc:
         raise DeckParseError(f"Cannot read deck file {path!r}: {exc}") from exc
+    if len(data) > MAXIMUM_DECK_BYTES:
+        raise DeckParseError(
+            f"Cannot read deck file {path!r}: it is over MAXIMUM_DECK_BYTES ({MAXIMUM_DECK_BYTES:,})."
+        )
     return decode_deck_bytes(data, source=f"file {str(path)!r}", encoding=encoding)
 
 
@@ -468,7 +568,13 @@ def is_lone_keyword(source: str) -> bool:
     return KEYWORD_LINE_RE.fullmatch(source) is not None
 
 
-def resolve_source(source: TextOrPath, *, encoding: str, strict: bool = False) -> str:
+def resolve_source(
+    source: TextOrPath,
+    *,
+    encoding: str,
+    strict: bool = False,
+    include_root: Path | None = None,
+) -> str:
     """
     Coerces `source` (path, raw text, or bytes) to a single fully
     `INCLUDE`-resolved, comment-stripped text blob.
@@ -479,11 +585,13 @@ def resolve_source(source: TextOrPath, *, encoding: str, strict: bool = False) -
         taken to be a path to a file that does not exist, which is an error.
     :param encoding: Character encoding for file/bytes input.
     :param strict: Treat problems that a lenient parse only warns about as errors.
+    :param include_root: The directory every included file has to be in. `None` follows any path.
     :returns: Clean text ready for `Deck` scanning.
     :raises DeckParseError: If a file cannot be read.
     """
     source_dir: Path | None = None
     include_stack: tuple[Path, ...] = ()
+    budget = IncludeBudget()
 
     if isinstance(source, bytes):
         text = decode_deck_bytes(source, source="bytes input", encoding=encoding)
@@ -513,12 +621,15 @@ def resolve_source(source: TextOrPath, *, encoding: str, strict: bool = False) -
                 "lone keyword such as `METRIC`. Use `DeckFile.from_text` for raw text."
             )
 
+    budget.add_text(characters=len(text), source="the deck")
     return resolve_includes(
         text,
         source_dir,
         encoding=encoding,
         strict=strict,
         include_stack=include_stack,
+        include_root=include_root,
+        budget=budget,
     )
 
 

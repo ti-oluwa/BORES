@@ -135,6 +135,10 @@ class DeckMember:
     title: str | None = None
     """Title of the case, the deck's own if not given."""
 
+    include_root: str | Path | None = None
+    """The directory every `INCLUDE`d file of the deck has to be in, as `DeckFile` takes it. Not for
+    a `DeckFile`, which has its own."""
+
     temperature: Temperature | Number | None = None
     """Reservoir temperature, as `SimulationCase.from_deck` takes it."""
 
@@ -156,7 +160,7 @@ class DeckMember:
         if isinstance(self.deck, DeckFile):
             given = [
                 name
-                for name in ("encoding", "unit_system", "strict")
+                for name in ("encoding", "unit_system", "strict", "include_root")
                 if getattr(self, name) is not None
             ]
             if given:
@@ -195,6 +199,7 @@ class DeckMember:
                 encoding=deck.encoding,
                 unit_system=deck.unit_system,
                 strict=deck.strict,
+                include_root=deck.include_root,
             )
         return _rebuild_deck_member, (fields,)
 
@@ -210,6 +215,7 @@ class DeckMember:
                 "encoding": self.encoding,
                 "unit_system": self.unit_system,
                 "strict": self.strict,
+                "include_root": self.include_root,
             }
             deck = LAST_DECK.load(
                 source=deck,
