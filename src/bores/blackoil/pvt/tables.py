@@ -1157,6 +1157,11 @@ class PVTTable(StoreSerializable):
         return self._stock_tank_gas_density
 
     @property
+    def stock_tank_water_density(self) -> Number | None:
+        """Returns the density of the water at stock-tank conditions, if this table was given it."""
+        return self._stock_tank_water_density
+
+    @property
     def unit_system(self) -> UnitSystem:
         """Returns unit system of the underlying table data."""
         return typing.cast(UnitSystem, self._data.unit_system)

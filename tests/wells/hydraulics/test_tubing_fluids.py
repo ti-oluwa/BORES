@@ -43,6 +43,7 @@ class TestGasDissolvedInWaterInTheTubing:
                 solution_gas_oil_ratios=np.array([0.0]),
                 vaporized_oil_gas_ratios=np.array([0.0]),
                 solution_gas_water_ratios=np.array([ratio]),
+                vaporized_water_gas_ratios=np.array([0.0]),
                 stb_to_volume_factor=1.0,
                 is_injector=is_injector,
             )
@@ -50,3 +51,69 @@ class TestGasDissolvedInWaterInTheTubing:
 
         assert surface_gas(10.0, is_injector=False) == pytest.approx(1000.0)
         assert surface_gas(10.0, is_injector=True) == 0.0
+
+
+class TestWaterVaporInTheTubing:
+    """The tubing carries the water that the gas holds as vapor."""
+
+    PRESSURE = 1500.0
+    GAS_RATE = 1.0e6
+    RATIO = 1.0e-5
+    WATER_DENSITY = 62.4
+
+    @pytest.fixture
+    def table(self, tubing_fluids: TubingFluidTable) -> TubingFluidTable:  # noqa: F811
+        zeros = np.zeros_like(tubing_fluids.pressures)
+        return tubing_fluids._replace(
+            solution_gas_water_ratios=zeros,
+            vaporized_oil_gas_ratios=zeros,
+            vaporized_water_gas_ratios=np.full_like(zeros, self.RATIO),
+            water_surface_density=self.WATER_DENSITY,
+        )
+
+    def test_a_surface_water_rate_above_the_vapor_flows_as_liquid_water(
+        self, table: TubingFluidTable
+    ) -> None:
+        state = evaluate_tubing_state(table, self.PRESSURE, 0.0, 50.0, self.GAS_RATE)
+        sample = state.sample.formation_volume_factors
+
+        liquid_water = 50.0 - self.RATIO * self.GAS_RATE
+        assert state.rates.water == pytest.approx(
+            liquid_water * sample.water * table.stb_to_volume_factor
+        )
+        assert state.rates.gas == pytest.approx(self.GAS_RATE * sample.gas)
+
+    def test_a_surface_water_rate_below_the_vapor_is_all_carried_by_a_gas_that_holds_less(
+        self, table: TubingFluidTable
+    ) -> None:
+        water_rate = 5.0
+        state = evaluate_tubing_state(table, self.PRESSURE, 0.0, water_rate, self.GAS_RATE)
+
+        carried = water_rate / self.GAS_RATE
+        vapor_volume = table.stb_to_volume_factor * self.WATER_DENSITY / table.gas_surface_density
+        scale = (1.0 + vapor_volume * carried) / (1.0 + vapor_volume * self.RATIO)
+        assert state.rates.water == 0.0
+        assert state.rates.gas == pytest.approx(
+            self.GAS_RATE * state.sample.formation_volume_factors.gas * scale
+        )
+
+    def test_a_producing_connection_brings_the_vapor_to_the_surface_as_water(self) -> None:
+        def surface_water(*, is_injector: bool) -> float:
+            _, water, _ = compute_connection_surface_rates(
+                connection_oil_rates=np.array([0.0]),
+                connection_water_rates=np.array([100.0]),
+                connection_gas_rates=np.array([10.0]),
+                oil_formation_volume_factors=np.array([1.0]),
+                water_formation_volume_factors=np.array([1.0]),
+                gas_formation_volume_factors=np.array([0.01]),
+                solution_gas_oil_ratios=np.array([0.0]),
+                vaporized_oil_gas_ratios=np.array([0.0]),
+                solution_gas_water_ratios=np.array([0.0]),
+                vaporized_water_gas_ratios=np.array([1.0e-3]),
+                stb_to_volume_factor=1.0,
+                is_injector=is_injector,
+            )
+            return float(water[0])
+
+        assert surface_water(is_injector=False) == pytest.approx(100.0 + 1.0e-3 * 10.0 / 0.01)
+        assert surface_water(is_injector=True) == pytest.approx(100.0)

@@ -127,6 +127,12 @@ class TubingFluidTable(typing.NamedTuple):
     barrel of water. Zero where the gas table has no solubility in water.
     """
 
+    vaporized_water_gas_ratios: NumberArray[OneDimension]
+    """
+    Saturated vaporized water-gas ratio at each pressure, the water the gas carries as vapor, in
+    stock-tank barrels per standard cubic foot. Zero for gas that carries none.
+    """
+
     oil_density_compressibilities: NumberArray[OneDimension]
     """
     How fast the density of oil rises with pressure above its bubble point, as a fraction of its
@@ -153,6 +159,9 @@ class TubingFluidTable(typing.NamedTuple):
 
     gas_surface_density: Number
     """Density of the gas at surface conditions."""
+
+    water_surface_density: Number
+    """Density of the water at surface conditions."""
 
     stb_to_volume_factor: Number
     """
@@ -370,21 +379,26 @@ def evaluate_tubing_state(
 
     The surface oil rate is the total, oil that flows as liquid plus the condensate the gas
     carries, and the surface gas rate is the total as well, free gas plus gas dissolved in the
-    oil and in the water. At a pressure where both phases are present, the oil is saturated with gas and the gas
-    with oil. When the oil can hold all of the gas, there is no free gas and the oil is not
-    saturated. When the gas can hold all of the oil, there is no liquid oil and the gas is not
-    saturated.
+    oil and in the water. The surface water rate is the total too, water that flows as liquid plus
+    the water the gas carries as vapor. At a pressure where both phases are present, the oil is
+    saturated with gas and the gas with oil and water. When the oil can hold all of the gas, there
+    is no free gas and the oil is not saturated. When the gas can hold all of the oil, there is no
+    liquid oil and the gas is not saturated. When the gas can hold all of the water, there is no
+    liquid water, and the gas, which holds less water than it could, takes the volume of the
+    water it carries, no more.
 
     :param table: The well's fluid properties against pressure.
     :param pressure: Pressure in the tubing.
     :param surface_oil_rate: Total oil rate at surface conditions, in stock-tank barrels per day.
-    :param surface_water_rate: Water rate at surface conditions, in stock-tank barrels per day.
+    :param surface_water_rate: Total water rate at surface conditions, in stock-tank barrels per
+        day.
     :param surface_gas_rate: Total gas rate at surface conditions, in standard cubic feet per day.
     :returns: The properties and volumes of the phases at `pressure`.
     """
     lower, fraction = locate_in_axis(table.pressures, pressure)
     saturated_solution_ratio = read_column(table.solution_gas_oil_ratios, lower, fraction)
     saturated_vaporized_ratio = read_column(table.vaporized_oil_gas_ratios, lower, fraction)
+    saturated_water_vapor_ratio = read_column(table.vaporized_water_gas_ratios, lower, fraction)
 
     # The water holds the gas it can at this pressure, which is not free
     saturated_water_ratio = read_column(table.solution_gas_water_ratios, lower, fraction)
@@ -392,12 +406,18 @@ def evaluate_tubing_state(
         surface_gas_rate
         - saturated_solution_ratio * surface_oil_rate
         - saturated_water_ratio * surface_water_rate
-    ) / (1.0 - saturated_solution_ratio * saturated_vaporized_ratio)
+    ) / (
+        1.0
+        - saturated_solution_ratio * saturated_vaporized_ratio
+        - saturated_water_ratio * saturated_water_vapor_ratio
+    )
     liquid_oil_rate = surface_oil_rate - saturated_vaporized_ratio * free_gas_rate
+    liquid_water_rate = surface_water_rate - saturated_water_vapor_ratio * free_gas_rate
     gas_density_override = math.nan
     if free_gas_rate < 0.0:
         free_gas_rate = 0.0
         liquid_oil_rate = surface_oil_rate
+        liquid_water_rate = surface_water_rate
         sample = get_tubing_fluid_sample(
             table=table,
             pressure=pressure,
@@ -416,6 +436,23 @@ def evaluate_tubing_state(
                     table.gas_surface_density
                     + vaporized_ratio * table.oil_surface_density * table.stb_to_volume_factor
                 ) / sample.formation_volume_factors.gas
+        if liquid_water_rate < 0.0:
+            # The gas holds all the water, so nothing of it flows as liquid and nothing holds gas
+            liquid_water_rate = 0.0
+            free_gas_rate = surface_gas_rate - saturated_solution_ratio * liquid_oil_rate
+
+    # The gas volume factor of the table is that of gas saturated with its vapor. Gas that holds
+    # less takes the volume of the vapor it holds, which is a mass `k` times the ratio
+    # of the gas's own mass
+    gas_volume_scale = 1.0
+    if free_gas_rate > 0.0 and saturated_water_vapor_ratio > 0.0:
+        vapor_volume = (
+            table.stb_to_volume_factor * table.water_surface_density / table.gas_surface_density
+        )
+        carried_ratio = (surface_water_rate - liquid_water_rate) / free_gas_rate
+        gas_volume_scale = (1.0 + vapor_volume * carried_ratio) / (
+            1.0 + vapor_volume * saturated_water_vapor_ratio
+        )
 
     if not math.isnan(gas_density_override):
         sample = TubingFluidSample(
@@ -434,10 +471,10 @@ def evaluate_tubing_state(
         sample=sample,
         rates=PhaseValues(
             oil=liquid_oil_rate * sample.formation_volume_factors.oil * table.stb_to_volume_factor,
-            water=surface_water_rate
+            water=liquid_water_rate
             * sample.formation_volume_factors.water
             * table.stb_to_volume_factor,
-            gas=free_gas_rate * sample.formation_volume_factors.gas,
+            gas=free_gas_rate * sample.formation_volume_factors.gas * gas_volume_scale,
         ),
     )
 
@@ -595,15 +632,17 @@ def compute_connection_surface_rates(
     solution_gas_oil_ratios: NumberArray[OneDimension],
     vaporized_oil_gas_ratios: NumberArray[OneDimension],
     solution_gas_water_ratios: NumberArray[OneDimension],
+    vaporized_water_gas_ratios: NumberArray[OneDimension],
     stb_to_volume_factor: Number,
     is_injector: Boolean,
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
     Turns each connection's rates at reservoir conditions into rates at surface conditions.
 
-    The oil and gas rates of a producing connection are totals. The gas is the gas that flows
-    free plus the gas that its oil carries in solution, and the oil is the oil that flows as
-    liquid plus the condensate that its gas carries.
+    The oil, water and gas rates of a producing connection are totals. The gas is the gas that
+    flows free plus the gas that its oil and water carry in solution, the oil is the oil that flows
+    as liquid plus the condensate that its gas carries, and the water is the water that flows as
+    liquid plus the vapor that its gas carries.
 
     :param connection_oil_rates: Each connection's oil rate at reservoir conditions.
     :param connection_water_rates: Each connection's water rate at reservoir conditions.
@@ -617,6 +656,8 @@ def compute_connection_surface_rates(
         stock-tank barrels per standard cubic foot.
     :param solution_gas_water_ratios: Gas the water holds in solution at each connection, per
         stock-tank barrel of water.
+    :param vaporized_water_gas_ratios: Water the gas carries as vapor at each connection, in
+        stock-tank barrels per standard cubic foot.
     :param stb_to_volume_factor: `TubingFluidTable.stb_to_volume_factor`.
     :param is_injector: Whether the well is an injector, whose fluids carry nothing out.
     :returns: Oil and water rates in stock-tank barrels per day and gas rate in standard cubic
@@ -640,7 +681,28 @@ def compute_connection_surface_rates(
             oil_rate[idx] += free_gas_rate * vaporized_oil_gas_ratios[idx]
             gas_rate[idx] += liquid_oil_rate * solution_gas_oil_ratios[idx]
             gas_rate[idx] += water_rate[idx] * solution_gas_water_ratios[idx]
+            water_rate[idx] += free_gas_rate * vaporized_water_gas_ratios[idx]
     return oil_rate, water_rate, gas_rate  # type: ignore[return-value]
+
+
+def get_water_surface_density(*, water_table: "PVTTable", gas_table: "PVTTable") -> Number:
+    """
+    Gives the stock-tank density of the water, which the volume of the vapor in gas is found from.
+
+    :param water_table: The water PVT table.
+    :param gas_table: The gas PVT table.
+    :returns: The density, zero for a gas that carries no water and so needs none.
+    :raises ValidationError: If the gas carries water and the water table has no density.
+    """
+    density = water_table.stock_tank_water_density
+    if density is not None:
+        return density
+    if gas_table.has_vaporized_water:
+        raise ValidationError(
+            "The water PVT table needs a stock-tank density to build tubing fluids for a gas "
+            "that carries water."
+        )
+    return 0.0
 
 
 def get_pressure_axis(
@@ -711,8 +773,11 @@ def build_tubing_fluid_table_without_oil(
             raise ValidationError(f"The PVT table of {table.phase.value} has no {name}.")
         return np.asarray(result, dtype=np.float64)
 
+    water_surface_density = get_water_surface_density(water_table=water_table, gas_table=gas_table)
+
     vaporized_ratios = gas_table.vaporized_oil_gas_ratio(pressures, temperature)
     water_ratios = gas_table.solubility_in_water(pressures, temperature, salinity)
+    water_vapor_ratios = gas_table.vaporized_water_gas_ratio(pressures, temperature)
     columns = {
         "water_formation_volume_factors": read_table(water_table, "formation_volume_factor"),
         "gas_formation_volume_factors": read_table(gas_table, "formation_volume_factor"),
@@ -729,6 +794,11 @@ def build_tubing_fluid_table_without_oil(
             np.zeros_like(pressures)
             if water_ratios is None
             else np.maximum(np.asarray(water_ratios, dtype=np.float64), 0.0)
+        ),
+        "vaporized_water_gas_ratios": (
+            np.zeros_like(pressures)
+            if water_vapor_ratios is None
+            else np.maximum(np.asarray(water_vapor_ratios, dtype=np.float64), 0.0)
         ),
     }
     for name, column in columns.items():
@@ -753,6 +823,7 @@ def build_tubing_fluid_table_without_oil(
         stb_to_volume_factor=get_stb_to_volume_factor(target),
         oil_surface_density=0.0,
         gas_surface_density=gas_surface_density,
+        water_surface_density=water_surface_density,
         highest_bubble_point_pressure=0.0,
         segment_count=segment_count if segment_count is not None else int(c.TUBING_SEGMENT_COUNT),
         unit_system_tag=UNIT_SYSTEM_TAGS[target],
@@ -905,8 +976,15 @@ def build_tubing_fluid_table(
         if water_ratios is None
         else np.maximum(np.asarray(water_ratios, dtype=np.float64), 0.0)
     )
+    water_vapor_ratios = gas_table.vaporized_water_gas_ratio(pressures, temperature)
+    columns["vaporized_water_gas_ratios"] = (
+        np.zeros_like(pressures)
+        if water_vapor_ratios is None
+        else np.maximum(np.asarray(water_vapor_ratios, dtype=np.float64), 0.0)
+    )
     oil_surface_density = oil_table.stock_tank_oil_density
     gas_surface_density = oil_table.stock_tank_gas_density
+    water_surface_density = get_water_surface_density(water_table=water_table, gas_table=gas_table)
     if oil_surface_density is None or gas_surface_density is None:
         raise ValidationError(
             "The PVT tables need stock-tank oil and gas densities to build tubing fluids."
@@ -959,6 +1037,7 @@ def build_tubing_fluid_table(
         stb_to_volume_factor=get_stb_to_volume_factor(target),
         oil_surface_density=oil_surface_density,
         gas_surface_density=gas_surface_density,
+        water_surface_density=water_surface_density,
         highest_bubble_point_pressure=min(highest_bubble_point, max_pressure),
         segment_count=segment_count if segment_count is not None else int(c.TUBING_SEGMENT_COUNT),
         unit_system_tag=UNIT_SYSTEM_TAGS[target],

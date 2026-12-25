@@ -178,6 +178,7 @@ def get_tubing_fluid_table(tables: CompiledTubingFluidTables, index: Integer) ->
         gas_liquid_surface_tensions=tables.gas_liquid_surface_tensions[start:stop],  # type: ignore[arg-type]
         vaporized_oil_gas_ratios=tables.vaporized_oil_gas_ratios[start:stop],  # type: ignore[arg-type]
         solution_gas_water_ratios=tables.solution_gas_water_ratios[start:stop],  # type: ignore[arg-type]
+        vaporized_water_gas_ratios=tables.vaporized_water_gas_ratios[start:stop],  # type: ignore[arg-type]
         oil_density_compressibilities=tables.oil_density_compressibilities[start:stop],  # type: ignore[arg-type]
         oil_formation_volume_factor_compressibilities=(
             tables.oil_formation_volume_factor_compressibilities[start:stop]
@@ -186,6 +187,7 @@ def get_tubing_fluid_table(tables: CompiledTubingFluidTables, index: Integer) ->
         highest_bubble_point_pressure=tables.highest_bubble_point_pressures[index],
         oil_surface_density=tables.oil_surface_densities[index],
         gas_surface_density=tables.gas_surface_densities[index],
+        water_surface_density=tables.water_surface_densities[index],
         stb_to_volume_factor=tables.stb_to_volume_factors[index],
         segment_count=tables.segment_counts[index],
         unit_system_tag=tables.unit_system_tags[index],

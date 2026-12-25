@@ -180,6 +180,9 @@ class CompiledTubingFluidTables(typing.NamedTuple):
     solution_gas_water_ratios: NumberArray[OneDimension]
     """The gas solubilities in water of the tables, joined."""
 
+    vaporized_water_gas_ratios: NumberArray[OneDimension]
+    """The saturated vaporized water-gas ratios of the tables, joined."""
+
     oil_density_compressibilities: NumberArray[OneDimension]
     """The oil density compressibilities of the tables, joined."""
 
@@ -197,6 +200,9 @@ class CompiledTubingFluidTables(typing.NamedTuple):
 
     gas_surface_densities: NumberArray[OneDimension]
     """Per table, the density of the gas at surface conditions."""
+
+    water_surface_densities: NumberArray[OneDimension]
+    """Per table, the density of the water at surface conditions."""
 
     stb_to_volume_factors: NumberArray[OneDimension]
     """Per table, the volume of one stock-tank barrel in the volume unit of wellbore rates."""
@@ -604,6 +610,7 @@ def build_compiled_fluid_tables(
         gas_liquid_surface_tensions=join("gas_liquid_surface_tensions"),
         vaporized_oil_gas_ratios=join("vaporized_oil_gas_ratios"),
         solution_gas_water_ratios=join("solution_gas_water_ratios"),
+        vaporized_water_gas_ratios=join("vaporized_water_gas_ratios"),
         oil_density_compressibilities=join("oil_density_compressibilities"),
         oil_formation_volume_factor_compressibilities=join(
             "oil_formation_volume_factor_compressibilities"
@@ -612,6 +619,7 @@ def build_compiled_fluid_tables(
         highest_bubble_point_pressures=column("highest_bubble_point_pressure", np.float64),
         oil_surface_densities=column("oil_surface_density", np.float64),
         gas_surface_densities=column("gas_surface_density", np.float64),
+        water_surface_densities=column("water_surface_density", np.float64),
         stb_to_volume_factors=column("stb_to_volume_factor", np.float64),
         segment_counts=column("segment_count", np.int64),  # type: ignore[arg-type]
         unit_system_tags=column("unit_system_tag", np.int64),  # type: ignore[arg-type]
