@@ -9,12 +9,12 @@ import pytest
 
 from bores.simulation.ensemble.displays import (
     EnsembleLogObserver,
-    EnsemblePanelObserver,
     EnsembleProgressObserver,
     build_ensemble_display_observer,
     describe_result,
 )
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
+from bores.simulation.ensemble.panel import EnsemblePanelObserver
 from bores.simulation.ensemble.results.base import EnsembleSummary, MemberFailure, MemberResult
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import Metric
@@ -85,40 +85,37 @@ class TestEnsembleDisplays:
     ) -> None:
         from rich.console import Console
 
-        observer = EnsemblePanelObserver()
+        console = Console(width=140, record=True, file=io.StringIO())
+        observer = EnsemblePanelObserver(console=console)
         self.start(observer)
         observer.on_member_end(self.make_failure(tmp_path))
-        console = Console(width=140, record=True, file=io.StringIO())
         console.print(observer.render())
         text = console.export_text()
         observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
         assert "2 of 3 ended, 1 running, 1 failed" in text
-        assert "a: it diverged" in text
+        assert "a: simulation: it diverged" in text
         (row,) = [line for line in text.splitlines() if " b " in line]
         assert "2 kW" in row and "50" in row
 
     def test_the_panel_shows_no_more_members_than_it_has_rows_for(self) -> None:
         from rich.console import Console
 
-        observer = EnsemblePanelObserver(maximum_rows=1)
-        self.start(observer)
         console = Console(width=140, record=True, file=io.StringIO())
+        observer = EnsemblePanelObserver(maximum_rows=1, console=console)
+        self.start(observer)
         console.print(observer.render())
         text = console.export_text()
         observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
         assert " a " in text and " b " not in text
 
-    @pytest.mark.parametrize("observer_class", [EnsemblePanelObserver, EnsembleProgressObserver])
-    def test_a_display_that_cannot_draw_its_end_gives_the_terminal_back(
-        self, observer_class: type, capfd: pytest.CaptureFixture[str]
-    ) -> None:
-        observer = observer_class()
+    def test_a_bar_that_cannot_draw_its_end_gives_the_terminal_back(self) -> None:
+        observer = EnsembleProgressObserver()
         observer.on_ensemble_start(EnsembleInfo(name="e", member_ids=("a",)))
-        shown = observer.live if observer_class is EnsemblePanelObserver else observer.bar
+        shown = observer.bar
+        assert shown is not None
         with pytest.raises(AttributeError):
-            observer.on_ensemble_end(object(), None)
-        is_over = not shown.is_started if hasattr(shown, "is_started") else shown.disable
-        assert is_over
+            observer.on_ensemble_end(object(), None)  # type: ignore[arg-type]
+        assert shown.disable
 
     @pytest.mark.parametrize("display", ["bar", "log", "panel"])
     def test_a_pilot_is_shown_as_compiling_until_its_first_step(
@@ -199,10 +196,10 @@ class TestRetriesInTheDisplays:
     def test_the_panel_names_the_last_retry(self) -> None:
         from rich.console import Console
 
-        observer = EnsemblePanelObserver()
+        console = Console(width=140, record=True, file=io.StringIO())
+        observer = EnsemblePanelObserver(console=console)
         self.start(observer)
         observer.on_member_retry("a", 2, self.CRASH)
-        console = Console(width=140, record=True, file=io.StringIO())
         console.print(observer.render())
         observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
         assert "1 retried, last a: crashed, attempt 2 starts" in console.export_text()

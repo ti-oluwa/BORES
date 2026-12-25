@@ -32,13 +32,10 @@ How the parts fit together:
 """
 
 from bores.simulation.ensemble.base import Ensemble
-from bores.simulation.ensemble.displays import (
-    EnsembleLogObserver,
-    EnsemblePanelObserver,
-    EnsembleProgressObserver,
-)
+from bores.simulation.ensemble.displays import EnsembleLogObserver, EnsembleProgressObserver
 from bores.simulation.ensemble.members import DeckMember, Member, MemberSource
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
+from bores.simulation.ensemble.panel import EnsemblePanelObserver
 from bores.simulation.ensemble.results.base import (
     EnsembleEvent,
     EnsembleSummary,
