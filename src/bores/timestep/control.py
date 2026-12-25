@@ -73,7 +73,10 @@ MAXIMUM_GROWTH_PER_STEP: Number = 1.3
 POST_FAILURE_GROWTH_LIMIT: Number = 1.1
 """Largest growth factor of the step size per accepted step during the cooldown after a rejection."""
 STEP_SIZE_SMOOTHING: Number = 0.5
-"""Share of an allowed increase in step size that is taken at once."""
+"""
+Share of an allowed increase in step size that is taken at once: 1.0 takes all of it (no
+smoothing), and the smaller it is the more slowly the size grows. Zero is refused.
+"""
 TARGET_UTILIZATION: Number = 0.8
 """Fraction of a saturation, pressure or material balance limit the step size aims for."""
 COMFORTABLE_UTILIZATION: Number = 0.5
@@ -420,7 +423,11 @@ class Timer:
 
     step_size_smoothing: Number = STEP_SIZE_SMOOTHING
     """
-    How much of an allowed increase in step size is taken at once, from 0 (exclusive) to 1.
+    How much of an allowed increase in step size is taken at once, from 0 (exclusive) to 1. The
+    default is `STEP_SIZE_SMOOTHING` (0.5): half of every allowed increase is taken.
+
+    A larger value smooths less: 1.0 means no smoothing, and a value near 0 makes the size grow
+    very slowly. Zero is refused. To make growth steadier, lower it; raising it does the opposite.
 
     Only growth is smoothed. A reduction is always applied in full, so that the timer never
     delays a cut the solver needs. Set to 1.0 to take every allowed increase immediately.
