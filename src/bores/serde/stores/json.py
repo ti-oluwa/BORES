@@ -6,10 +6,10 @@ from os import PathLike
 import orjson
 
 from bores.errors import StorageError
-from bores.filesystem.files import exists_now, read_file_bytes
+from bores.filesystem.files import atomic_write, exists_now, read_file_bytes
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
-from bores.serde.stores.base import DEFAULT_WRITER_WAIT, atomic_write
+from bores.serde.stores.base import DEFAULT_WRITER_WAIT
 from bores.serde.utils import safe_json_dumps
 from bores.types import Number
 

@@ -10,11 +10,11 @@ import numpy.typing as npt
 import yaml
 
 from bores.errors import StorageError, UnsafeDataError
-from bores.filesystem.files import exists_now, read_file_bytes
+from bores.filesystem.files import atomic_write, exists_now, read_file_bytes
 from bores.serde.base import SerializableT
 from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
-from bores.serde.stores.base import DEFAULT_WRITER_WAIT, atomic_write
+from bores.serde.stores.base import DEFAULT_WRITER_WAIT
 from bores.types import Number
 
 __all__ = ["YAMLStore"]

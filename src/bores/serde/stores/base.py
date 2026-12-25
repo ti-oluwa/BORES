@@ -1,21 +1,25 @@
-import errno
 import functools
 import inspect
 import logging
 import os
-import shutil
 import sys
 import typing
 import uuid
 from abc import ABC, abstractmethod
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from os import PathLike
 from pathlib import Path
 
 from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, FileLockError, StorageError
-from bores.filesystem.files import exists_now, retry_while_open, sync_directory, sync_file
+from bores.filesystem.files import (
+    exists_now,
+    keep_mode,
+    retry_while_open,
+    sync_directory,
+    sync_file,
+)
 from bores.filesystem.locks import FileLock
 from bores.filesystem.names import get_path_length_problem, is_reserved_name
 from bores.serde.base import Serializable, SerializableT
@@ -498,77 +502,6 @@ def resolve_indices(requested: typing.Iterable[int], available: typing.Mapping[i
     return resolved
 
 
-@contextmanager
-def atomic_write(
-    path: Path,
-    *,
-    mode: str = "wb",
-    encoding: str | None = None,
-    platform: str = sys.platform,
-) -> typing.Generator[typing.IO[typing.Any], None, None]:
-    """
-    Writes to `path` so that readers see either the complete old file or the complete new one.
-
-    The content goes to a temporary file in the same directory, is flushed to disk and then
-    moved over `path` in one atomic step. If the body raises, `path` is left untouched and the
-    temporary file is removed. A crash halfway through a write therefore never destroys the
-    previous contents, which a plain `open(path, "wb")` would. The directory is created if it does
-    not exist. After the move the directory is synced as well (not on Windows), so that a power cut
-    cannot undo the rename and bring back the old file. Windows refuses to replace a file that a
-    reader has open, so there the move is tried again for about a second.
-
-    :param path: Destination file.
-    :param mode: Open mode of the temporary file (`"wb"` or `"w"`).
-    :param encoding: Text encoding, for text modes.
-    :param platform: `sys.platform` of the machine.
-    :raises PermissionError: If, on Windows, the file stays open by another program.
-    """
-    # A symbolic link stays a link: the file it points to is the one that is replaced
-    path = Path(os.path.realpath(path))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_name = str(path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp"))
-    # Created like any file, so the umask of the process decides who may read it
-    descriptor = os.open(
-        temporary_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666
-    )
-    try:
-        with os.fdopen(descriptor, mode, encoding=encoding) as handle:
-            yield handle
-            handle.flush()
-            os.fsync(handle.fileno())
-
-        _keep_mode(source=Path(temporary_name), destination=path, platform=platform)
-        retry_while_open(lambda: os.replace(temporary_name, path), platform=platform)
-        sync_directory(path.parent, platform=platform)
-    except BaseException:
-        with suppress(OSError):
-            os.unlink(temporary_name)
-        raise
-
-
-def _keep_mode(*, source: Path, destination: Path, platform: str) -> None:
-    """
-    Gives a file that is about to replace `destination` the permissions of it. Windows cannot
-    replace a read-only file, and a copy of that flag would make the temporary file read-only as
-    well, so it could not be removed after the failed replace: there a read-only destination is
-    refused at once, without the second of retries, and nothing is copied.
-
-    :param source: The file that replaces `destination`.
-    :param destination: The file that is replaced, if it exists.
-    :param platform: `sys.platform` of the machine.
-    :raises PermissionError: If, on Windows, `destination` is read-only.
-    """
-    if not destination.exists():
-        return
-    if platform == "win32":
-        if not os.access(destination, os.W_OK):
-            raise PermissionError(
-                errno.EACCES, f"{destination} is read-only. Clear its read-only flag to write it"
-            )
-        return
-    shutil.copymode(destination, source)
-
-
 def get_partial_path(path: Path) -> Path:
     """
     A path next to `path` for the new content of a file or directory that replaces it, under a
@@ -592,7 +525,7 @@ def replace_file(*, source: Path, destination: Path, platform: str = sys.platfor
     :raises PermissionError: If, on Windows, the destination stays open by another program.
     """
     sync_file(source)
-    _keep_mode(source=source, destination=destination, platform=platform)
+    keep_mode(source=source, destination=destination, platform=platform)
     retry_while_open(lambda: os.replace(source, destination), platform=platform)
     sync_directory(destination.parent, platform=platform)
 

@@ -178,6 +178,14 @@ class UnsafeDataError(StorageError):
     """
 
 
+class UnsafePathError(StorageError):
+    """
+    Raised when a path leads out of the directory it belongs to, or through a symbolic link where
+    none is expected. It is not a `ValueError` or an `OSError`, so no handler takes it for a damaged
+    file and runs the member again, which deletes files.
+    """
+
+
 class FileLockError(BORESError, TimeoutError):
     """
     Raised when a `FileLock` is still held by another holder after the time it may wait. It is a
