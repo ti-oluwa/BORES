@@ -80,20 +80,29 @@ class HistoryObserver(RunObserver):
         metrics += sorted({name for report in steps for name in report.metrics} - set(metrics))
 
         def floats(name: str) -> NumberArray[OneDimension]:
-            return np.fromiter((getattr(report, name) for report in steps), dtype=np.float64)
+            return typing.cast(
+                "NumberArray[OneDimension]",
+                np.fromiter((getattr(report, name) for report in steps), dtype=np.float64),
+            )
 
         def integers(name: str) -> NumberArray[OneDimension]:
-            return np.fromiter((getattr(report, name) for report in steps), dtype=np.int64)
+            return typing.cast(
+                "NumberArray[OneDimension]",
+                np.fromiter((getattr(report, name) for report in steps), dtype=np.int64),
+            )
 
         def per_component(name: str, position: int) -> NumberArray[OneDimension]:
-            return np.array(
-                [
-                    getattr(report, name)[position]
-                    if position < len(getattr(report, name))
-                    else np.nan
-                    for report in steps
-                ],
-                dtype=np.float64,
+            return typing.cast(
+                "NumberArray[OneDimension]",
+                np.array(
+                    [
+                        getattr(report, name)[position]
+                        if position < len(getattr(report, name))
+                        else np.nan
+                        for report in steps
+                    ],
+                    dtype=np.float64,
+                ),
             )
 
         columns = [
@@ -185,7 +194,10 @@ class HistoryObserver(RunObserver):
         rows = [(report, well) for report in self.steps for well in report.wells]
 
         def floats(name: str) -> NumberArray[OneDimension]:
-            return np.fromiter((getattr(well, name) for _, well in rows), dtype=np.float64)
+            return typing.cast(
+                "NumberArray[OneDimension]",
+                np.fromiter((getattr(well, name) for _, well in rows), dtype=np.float64),
+            )
 
         columns = [
             Column(name="step", values=[report.step for report, _ in rows], kind="int"),
