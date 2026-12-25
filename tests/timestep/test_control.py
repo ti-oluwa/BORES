@@ -1629,3 +1629,19 @@ class TestState:
         accept_steps(timer, [1.0] * 6)
         restored = Timer.load_state(timer.dump_state())
         assert [metrics.step for metrics in restored.recent_metrics] == [4, 5, 6]
+
+
+class TestRefusedStepBelowTheMinimum:
+    """A step shortened to land on a target may be below the minimum, and can be cut again."""
+
+    def test_a_step_below_the_minimum_can_be_cut(self) -> None:
+        timer = make_timer(minimum_step_size=0.5, initial_step_size=1.0)
+        assert timer.reject_step(0.2) < 0.2
+
+    def test_a_retry_is_not_cut_below_the_minimum_from_a_larger_step(self) -> None:
+        timer = make_timer(minimum_step_size=0.5, initial_step_size=1.0)
+        assert timer.get_retry_size(failed_size=0.6, proposed_size=0.3) == 0.5
+
+    def test_a_retry_of_a_step_below_the_minimum_is_not_made_longer(self) -> None:
+        timer = make_timer(minimum_step_size=0.5, initial_step_size=1.0)
+        assert timer.get_retry_size(failed_size=0.2, proposed_size=0.1) == 0.1

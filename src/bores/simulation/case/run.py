@@ -659,7 +659,10 @@ def _run(
                     + (f": {result.detail}" if result.detail else ".")
                 ) from exc
 
-            step_size = min(cut_size, step_size * timer.backoff_factor)
+            step_size = timer.get_retry_size(
+                failed_size=failed_size,
+                proposed_size=min(cut_size, step_size * timer.backoff_factor),
+            )
             cut_handled = tick()
             accepted_totals[CONTROL] += cut_handled - solved
             if observers:

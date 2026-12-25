@@ -970,7 +970,11 @@ class Timer:
         if self.rejection_count >= self.maximum_rejections:
             raise TimingError("Maximum number of consecutive time step rejections exceeded")
 
-        if step_size <= self.minimum_step_size * (1.0 + 1e-9):
+        if (
+            self.minimum_step_size * (1.0 - 1e-9)
+            <= step_size
+            <= self.minimum_step_size * (1.0 + 1e-9)
+        ):
             raise TimingError(
                 f"The step of size {step_size} was rejected, but it is already at the minimum "
                 f"step size {self.minimum_step_size}. Retrying it would fail the same way."
@@ -1023,7 +1027,8 @@ class Timer:
         ):
             new_step_size = max(new_step_size, self.last_successful_step_size * 0.90)
 
-        if new_step_size < self.minimum_step_size:
+        # A step below the minimum was shortened to land on a target and can be cut further
+        if step_size >= self.minimum_step_size and new_step_size < self.minimum_step_size:
             logger.warning(
                 "Step size %.6e would be below minimum %.6e. Clamping to minimum.",
                 new_step_size,
@@ -1051,6 +1056,20 @@ class Timer:
             self.next_step_size,
         )
         return self.next_step_size
+
+    def get_retry_size(self, *, failed_size: Number, proposed_size: Number) -> Number:
+        """
+        Returns the size to retry a refused step with: the proposal, but not below the minimum
+        step size unless the step that failed was already below it (a step shortened to land on
+        a time target), in which case it is cut from that step.
+
+        :param failed_size: The step size that was refused.
+        :param proposed_size: The smaller size the caller proposes for the retry.
+        :returns: The size to retry with.
+        """
+        if failed_size <= self.minimum_step_size:
+            return proposed_size
+        return max(proposed_size, self.minimum_step_size)
 
     def compute_backoff_factor(
         self,
