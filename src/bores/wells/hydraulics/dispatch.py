@@ -1,4 +1,22 @@
-"""Dispatch wellbore pressure calculations to the configured correlation."""
+"""
+Dispatch wellbore pressure calculations to the configured correlation.
+
+References:
+    Beggs, H. D. and Brill, J. P. (1973). A study of two-phase flow in inclined pipes. Journal of
+        Petroleum Technology 25(5), 607-617.
+    Hagedorn, A. R. and Brown, K. E. (1965). Experimental study of pressure gradients occurring
+        during continuous two-phase flow in small-diameter vertical conduits. Journal of Petroleum
+        Technology 17(4), 475-484.
+    Gray, H. E. (1974). Vertical flow correlation in gas wells. In: User Manual for API 14B,
+        Subsurface Controlled Safety Valve Sizing Computer Program, Appendix B. American Petroleum
+        Institute, Dallas.
+    Woldesemayat, M. A. and Ghajar, A. J. (2007). Comparison of void fraction correlations for
+        different flow patterns in upward vertical two-phase flow in pipes. International Journal
+        of Multiphase Flow 33(4), 347-370 (to verify volume and pages).
+
+Each correlation is cited where it is implemented, in the module of its name under
+`bores.wells.hydraulics`; `homogeneous` is the no-slip mixture model.
+"""
 
 import math
 import typing

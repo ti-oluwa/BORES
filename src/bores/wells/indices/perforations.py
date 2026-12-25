@@ -1,4 +1,16 @@
-"""Resolve well perforations to grid cells."""
+"""
+Resolve well perforations to grid cells.
+
+References:
+    Peaceman, D. W. (1978). Interpretation of well-block pressures in numerical reservoir
+        simulation. SPE Journal 18(3), 183-194.
+    Peaceman, D. W. (1983). Interpretation of well-block pressures in numerical reservoir
+        simulation with nonsquare grid blocks and anisotropic permeability. SPE Journal 23(3),
+        531-543.
+
+The Peaceman numerator `k h N / G` that this module isolates is from the equivalent-radius form of
+Peaceman (1983); see `wells/indices/wells.py` for the well index itself.
+"""
 
 import itertools
 import math

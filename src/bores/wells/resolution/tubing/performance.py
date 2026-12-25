@@ -4,6 +4,10 @@ What relates a well's bottom-hole pressure to its tubing head pressure, as the r
 A well's tubing performance is either a hydraulics correlation (`WellBoreModel`) or the deck's
 vertical flow performance tables (`VFPTables`). `WellTubing` is the single object the resolver
 passes around for one well.
+
+Behaviour followed: `VFP` tables give the bottom-hole pressure at the datum as a function of the
+flow rate, tubing head pressure, water fraction, gas fraction and artificial lift quantity, as the
+`VFPPROD` and `VFPINJ` keywords document. No paper is cited.
 """
 
 import typing

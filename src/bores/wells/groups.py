@@ -1,4 +1,10 @@
-"""Well-group hierarchy and group-level control targets."""
+"""
+Well-group hierarchy and group-level control targets.
+
+Method: a tree of groups, each with a control mode, a target and limits, whose members share the
+target by guide rate. The behaviour follows the documented group keywords of the deck (`GCONPROD`,
+`GCONINJE`, `GUIDERAT`, `GRUPTREE`). No paper is cited.
+"""
 
 import enum
 import typing
