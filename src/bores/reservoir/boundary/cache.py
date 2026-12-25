@@ -293,7 +293,7 @@ def apply_aquifer_rates(
             )
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True)
 def advance_aquifer_workspace(
     aquifers: CompiledAquifers,
     workspace: AquiferWorkspace,
@@ -304,7 +304,8 @@ def advance_aquifer_workspace(
 ) -> None:
     """
     Advances every aquifer row of `workspace` to `time`, in place, from
-    `pressure`. This is the commit step.
+    `pressure`. This is the commit step. It runs on one thread: there are few aquifers, and
+    numba drops a write to an array held in a named tuple from the body of a `prange`.
 
     :param aquifers: Every aquifer's static parameters, whole.
     :param workspace: Updated in place.
@@ -314,7 +315,7 @@ def advance_aquifer_workspace(
     :param time: Time being committed to.
     """
     n_aquifers = aquifers.region_offsets.shape[0] - 1
-    for row in numba.prange(n_aquifers):
+    for row in range(n_aquifers):
         if time - workspace.previous_time[row] <= 0.0:
             continue
         boundary_pressure = compute_aquifer_boundary_pressure(

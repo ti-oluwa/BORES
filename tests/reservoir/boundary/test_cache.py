@@ -6,8 +6,13 @@ import numpy as np
 import pytest
 
 from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.reservoir.boundary.aquifers.carter_tracy import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
-from bores.reservoir.boundary.cache import compute_boundary_cache
+from bores.reservoir.boundary.cache import (
+    commit_boundary_conditions,
+    compute_boundary_cache,
+    evaluate_aquifer_step,
+)
 from bores.reservoir.boundary.compile import (
     NO_PHASE_TAG,
     PHASE_TAGS,
@@ -221,3 +226,72 @@ class TestPhasePressuresDefault:
         every_phase = flux(phase_pressures=np.column_stack([pressure, pressure, pressure]))
         np.testing.assert_array_equal(default[0], every_phase[0])
         np.testing.assert_array_equal(default[1], every_phase[1])
+
+
+class TestCommit:
+    """An accepted step moves every aquifer's committed state to the step's end."""
+
+    FETKOVICH = FetkovichAquifer(
+        initial_pressure=BOUNDARY_PRESSURE,
+        aquifer_productivity_index=50.0,
+        initial_aquifer_water_volume=1e9,
+        aquifer_compressibility=3e-6,
+    )
+    CARTER_TRACY = CarterTracyAquifer(
+        initial_pressure=BOUNDARY_PRESSURE, aquifer_constant=300.0, dimensionless_time_scale=0.05
+    )
+    PRESSURE = np.array([2800.0, 2700.0])
+
+    def compile_aquifers(self):
+        grid = make_cartesian_grid(nx=2, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
+        reservoir = types.SimpleNamespace(grid=grid, unit_system=UnitSystem.FIELD)
+        conditions = make_boundary_conditions(
+            grid,
+            sides={"west": self.FETKOVICH, "east": self.CARTER_TRACY},  # type: ignore[dict-item]
+            unit_system=UnitSystem.FIELD,
+        )
+        compiled = compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+        assert compiled.aquifers.kinds.shape[0] == 2
+        return compiled
+
+    def test_every_aquifer_row_takes_what_the_step_evaluates(self) -> None:
+        compiled = self.compile_aquifers()
+        workspace = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        expected = []
+        for row in range(2):
+            boundary_pressure = self.PRESSURE[compiled.aquifers.owner_cells[row]]
+            expected.append(
+                evaluate_aquifer_step(
+                    compiled.aquifers, workspace, row, boundary_pressure, 4.0
+                )
+            )
+        commit_boundary_conditions(
+            compiled=compiled, aquifer_workspace=workspace, pressure=self.PRESSURE, time=4.0
+        )
+        for row, (influx, aquifer_pressure, dimensionless_time, _) in enumerate(expected):
+            assert influx > 0.0
+            assert workspace.previous_time[row] == 4.0
+            assert workspace.previous_cumulative_influx[row] == influx
+            assert workspace.previous_aquifer_pressure[row] == aquifer_pressure
+            assert workspace.previous_dimensionless_time[row] == dimensionless_time
+
+    def test_a_fetkovich_aquifer_at_a_steady_pressure_gives_the_same_in_three_steps_as_in_one(
+        self,
+    ) -> None:
+        compiled = self.compile_aquifers()
+        stepped = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        for time in (1.0, 2.0, 3.0):
+            commit_boundary_conditions(
+                compiled=compiled, aquifer_workspace=stepped, pressure=self.PRESSURE, time=time
+            )
+        whole = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        commit_boundary_conditions(
+            compiled=compiled, aquifer_workspace=whole, pressure=self.PRESSURE, time=3.0
+        )
+        fetkovich = int(np.flatnonzero(compiled.aquifers.kinds == 1)[0])
+        assert stepped.previous_time[fetkovich] == 3.0
+        np.testing.assert_allclose(
+            stepped.previous_cumulative_influx[fetkovich],
+            whole.previous_cumulative_influx[fetkovich],
+            rtol=1e-12,
+        )
