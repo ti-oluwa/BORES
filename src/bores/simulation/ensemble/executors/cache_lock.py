@@ -13,6 +13,11 @@ The lock covers saves, not loads. A load that meets a half-made save finds no da
 compiles again, except just after the source of a kernel was edited, when a stale file may still
 have the name. Do not edit the kernels while an ensemble runs.
 
+Numba's cache holds compiled code, and numba loads it with `pickle`. A directory that another
+account can write to is a way to run code as the user, so point `NUMBA_CACHE_DIR` only at a
+directory that nobody else can write to. Sharing one between accounts lets each run code as the
+others. `install_numba_cache_lock` logs a warning for a directory that is open to others.
+
 On Windows the lock covers loads too. A file that another process reads cannot be replaced there.
 Numba writes the index first and drops the error of the data file, so the index would go on pointing
 at the stale file for good.
@@ -25,7 +30,9 @@ import hashlib
 import importlib
 import inspect
 import logging
+import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -35,9 +42,13 @@ from pathlib import Path
 
 import numba
 
-from bores.types import Boolean
+from bores.types import Boolean, Integer
 
-__all__ = ["install_numba_cache_lock", "lock_cache_directory"]
+__all__ = [
+    "find_cache_directory_problem",
+    "install_numba_cache_lock",
+    "lock_cache_directory",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +64,24 @@ OLDEST_NUMBA_VERSION = (0, 63)
 UNSUPPORTED_NUMBA_VERSION = (1, 0)
 """First numba version the patch is not applied to, since its private classes may differ."""
 
-WINDOWS_LOCK_INTERVAL = 0.01
-"""Seconds between two tries for the lock on Windows, which has no call here that waits for it. The
-one that looks as if it did tries once a second, ten times. A save takes milliseconds."""
+LOCK_INTERVAL = 0.01
+"""Seconds between two tries for the lock. Windows has no call that waits for it (the one that
+looks as if it did tries once a second, ten times), and a lock that is never given up would hang
+every worker for good. A save takes milliseconds."""
 
-WINDOWS_LOCK_TIMEOUT = 60.0
-"""Seconds to try for the lock on Windows, where a file that may not be locked at all gives the same
-error as one that is locked. Far longer than all workers take to save one after another."""
+LOCK_TIMEOUT = 60.0
+"""Seconds to try for the lock before a kernel is left out of the cache. Far longer than all workers
+take to save one after another. On Windows a file that may not be locked at all gives the same error
+as one that is locked."""
+
+LOCK_FILE_MODE = 0o600
+"""Permissions of a lock file made in the temporary directory."""
+
+PRIVATE_DIRECTORY_MODE = 0o700
+"""Permissions of the directory in the temporary directory that holds the lock files."""
+
+MAXIMUM_LOCK_FILE_BYTES = 1024
+"""Most bytes a file may hold to be taken for a lock file, which holds none."""
 
 _INSTALLED_MARK = "_bores_cache_lock"
 """Attribute that marks numba's save method as already wrapped."""
@@ -69,10 +91,14 @@ _held = threading.local()
 
 
 def _lock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
-    """Waits for the exclusive lock of an open file. Closing the file releases it."""
+    """
+    Takes the exclusive lock of an open file. Closing the file releases it.
+
+    :raises TimeoutError: If another process still holds it after `LOCK_TIMEOUT`.
+    """
+    deadline = clock.monotonic() + LOCK_TIMEOUT
     if platform == "win32":
         msvcrt: typing.Any = importlib.import_module("msvcrt")
-        deadline = clock.monotonic() + WINDOWS_LOCK_TIMEOUT
         # The lock is on the byte at the file's position, which may be past the end of the file
         file.seek(0)
         while True:
@@ -84,13 +110,22 @@ def _lock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
                     raise
                 if clock.monotonic() >= deadline:
                     raise TimeoutError(
-                        f"no lock on {file.name} within {WINDOWS_LOCK_TIMEOUT:g} s"
+                        f"no lock on {file.name} within {LOCK_TIMEOUT:g} s"
                     ) from error
-            clock.sleep(WINDOWS_LOCK_INTERVAL)
+            clock.sleep(LOCK_INTERVAL)
     else:
         import fcntl
 
-        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        while True:
+            try:
+                fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError as error:
+                if clock.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"no lock on {file.name} within {LOCK_TIMEOUT:g} s"
+                    ) from error
+            clock.sleep(LOCK_INTERVAL)
 
 
 def _unlock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
@@ -105,16 +140,66 @@ def _unlock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> Non
         fcntl.flock(file.fileno(), fcntl.LOCK_UN)
 
 
+def _open_lock_file_safely(path: Path) -> typing.IO[bytes]:
+    """
+    Opens a lock file of this module, which is a regular file with one name and no content to speak
+    of. A link, a hard link, a directory or a large file is not one, and is not opened for locking.
+
+    :param path: The file, made if it is missing.
+    :returns: The open file.
+    :raises OSError: If it cannot be opened, or is not a lock file.
+    """
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+    flags |= (
+        getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    )
+    flags |= getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags, LOCK_FILE_MODE)
+    try:
+        status = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(status.st_mode)
+            or status.st_nlink != 1
+            or status.st_size > MAXIMUM_LOCK_FILE_BYTES
+        ):
+            raise OSError(errno.EPERM, f"{path} is not a lock file of BORES")
+        return os.fdopen(descriptor, "ab")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _make_private_directory() -> Path:
+    """
+    Makes, or finds, the directory in the temporary directory that holds the lock files of this user.
+
+    :returns: The directory, which only this user can write to.
+    :raises OSError: If it exists and is a link, belongs to another user or is open to others.
+    """
+    user = os.getuid() if hasattr(os, "getuid") else None
+    name = f"bores-{user}" if user is not None else "bores"
+    directory = Path(tempfile.gettempdir()) / name
+    with contextlib.suppress(FileExistsError):
+        directory.mkdir(mode=PRIVATE_DIRECTORY_MODE)
+    status = directory.lstat()
+    if not stat.S_ISDIR(status.st_mode):
+        raise OSError(errno.ENOTDIR, f"{directory} is not a directory")
+    if user is not None and (status.st_uid != user or status.st_mode & 0o022):
+        raise OSError(errno.EPERM, f"{directory} is not private to this user")
+    return directory
+
+
 def _open_lock_file(*, directory: Path) -> typing.IO[bytes]:
     """
-    Opens the lock file of a cache directory, in the system's temporary directory (named by the
-    cache directory's path) if the cache directory cannot be written.
+    Opens the lock file of a cache directory, in a directory of the system's temporary directory
+    that is private to this user (named by the cache directory's path) if the cache directory
+    cannot be written.
     """
     try:
-        return open(directory / LOCK_FILE_NAME, "ab")
+        return _open_lock_file_safely(directory / LOCK_FILE_NAME)
     except OSError:
         key = hashlib.sha256(str(directory.resolve()).encode()).hexdigest()[:16]
-        return open(Path(tempfile.gettempdir()) / f"bores-numba-cache-{key}.lock", "ab")
+        return _open_lock_file_safely(_make_private_directory() / f"numba-cache-{key}.lock")
 
 
 @contextlib.contextmanager
@@ -131,8 +216,8 @@ def lock_cache_directory(
     :param directory: The cache directory.
     :param platform: `sys.platform` of the machine.
     :returns: A context manager.
-    :raises OSError: If no lock file can be opened, in the directory or the temporary one, or on
-        Windows if the lock is not to be had within `WINDOWS_LOCK_TIMEOUT`.
+    :raises OSError: If no lock file can be opened, in the directory or the temporary one, or if
+        the lock is not to be had within `LOCK_TIMEOUT`.
     """
     with _open_lock_file(directory=directory) as file:
         _lock_file(file, platform=platform)
@@ -156,6 +241,64 @@ def _enter_lock(*, directory: Path, platform: str) -> typing.Iterator[None]:
             yield
         finally:
             _held.directories = held
+
+
+def find_cache_directory_problem(
+    *,
+    directory: Path,
+    user_id: Integer | None = None,
+    group_ids: typing.Collection[Integer] | None = None,
+    platform: str = sys.platform,
+) -> str | None:
+    """
+    Says why a cache directory cannot be trusted with compiled code, if it cannot.
+
+    :param directory: The cache directory. One that does not exist yet is not a problem.
+    :param user_id: The user, this process's if not given.
+    :param group_ids: The groups of the user, this process's if not given. A directory another of
+        those groups can write to is the user's own business.
+    :param platform: `sys.platform` of the machine. Windows has no owner or mode to look at.
+    :returns: What is wrong with it, or `None` if it is owned by this user or root and nobody else
+        can write to it.
+    """
+    if platform == "win32" or not hasattr(os, "getuid"):
+        return None
+    try:
+        status = directory.stat()
+    except OSError:
+        return None
+    user = os.getuid() if user_id is None else user_id
+    groups = frozenset(os.getgroups() if group_ids is None else group_ids) | {os.getgid()}
+    if status.st_uid not in (user, 0):
+        return f"it belongs to the user {status.st_uid}, not to this one ({user}) or root"
+    if status.st_mode & stat.S_IWOTH:
+        return "everybody can write to it"
+    if status.st_mode & stat.S_IWGRP and status.st_gid not in groups:
+        return f"the group {status.st_gid}, which this user is not in, can write to it"
+    return None
+
+
+_warned_directories: set[Path] = set()
+"""The cache directories that `install_numba_cache_lock` has warned about."""
+
+
+def _warn_about_cache_directory() -> None:
+    """Logs, once for each directory, that the cache directory named by the environment is open."""
+    configured = numba.config.CACHE_DIR
+    if not configured:
+        return
+    directory = Path(configured)
+    problem = find_cache_directory_problem(directory=directory)
+    if problem is None or directory in _warned_directories:
+        return
+    _warned_directories.add(directory)
+    logger.warning(
+        "The numba cache directory %s cannot be trusted: %s. Numba loads compiled code from it, "
+        "so whoever can write to it can run code as this user. Point NUMBA_CACHE_DIR at a "
+        "directory only you can write to.",
+        directory,
+        problem,
+    )
 
 
 def _get_numba_version() -> tuple[int, int] | None:
@@ -200,6 +343,7 @@ def install_numba_cache_lock(*, platform: str = sys.platform) -> Boolean:
     :param platform: `sys.platform` of the machine.
     :returns: Whether the lock is in place.
     """
+    _warn_about_cache_directory()
     version = _get_numba_version()
     if version is None or not OLDEST_NUMBA_VERSION <= version < UNSUPPORTED_NUMBA_VERSION:
         logger.warning(

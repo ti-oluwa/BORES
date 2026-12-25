@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import typing
@@ -26,10 +27,13 @@ from bores.simulation.ensemble.results.base import MemberResult
 from bores.simulation.ensemble.results.files import (
     LOCK_FILE,
     LOCKS_DIRECTORY,
+    MAXIMUM_RESULT_BYTES,
     MEMBERS_DIRECTORY,
+    PRIVATE_DIRECTORY_MODE,
     TEMPORARY_SUFFIX_LENGTH,
     EnsembleOutput,
     ResultFiles,
+    read_json,
     to_plain,
     to_tuples,
     write_file,
@@ -107,7 +111,7 @@ class ResultsDirectory:
         self.path = output.directory
         self._check_path_length(ensemble=ensemble)
         self._check_unused(resume=output.resume)
-        self.path.mkdir(parents=True, exist_ok=True)
+        self._make_directory(private=output.private)
         try:
             self.lock = FileLock(path=self.path / LOCK_FILE, refuse_local_locks=True).acquire()
         except TimeoutError as error:
@@ -137,6 +141,27 @@ class ResultsDirectory:
         except BaseException:
             self.release()
             raise
+
+    def _make_directory(self, *, private: Boolean) -> None:
+        """
+        Makes the directory, readable by its owner only if `private`.
+
+        :param private: Whether others may not open it.
+        :raises ValidationError: If it is there already, `private` is set and others can open it.
+        """
+        if not private or sys.platform == "win32":
+            self.path.mkdir(parents=True, exist_ok=True)
+            return
+        try:
+            self.path.mkdir(mode=PRIVATE_DIRECTORY_MODE, parents=True)
+        except FileExistsError:
+            mode = stat.S_IMODE(self.path.stat().st_mode)
+            if mode & 0o077:
+                raise ValidationError(
+                    f"{self.path} is open to others (mode {mode:04o}), and `private=True` asks for "
+                    "a directory only its owner can open. Change its mode with `chmod 700`, or "
+                    "choose another directory."
+                ) from None
 
     def _check_path_length(self, *, ensemble: Ensemble, platform: str = sys.platform) -> None:
         """
@@ -229,7 +254,9 @@ class ResultsDirectory:
             as written. The `default` if there is no manifest or it names none.
         """
         try:
-            names = json.loads((self.path / default.manifest).read_bytes())["files"]
+            names = read_json(
+                path=self.path / default.manifest, maximum_bytes=MAXIMUM_RESULT_BYTES
+            )["files"]
             return ResultFiles(
                 manifest=default.manifest,
                 result=names["result"],
@@ -304,21 +331,22 @@ class ResultsDirectory:
             content=json.dumps(content, default=to_plain, indent=2).encode(),
         )
 
-    def _read_result_file(self, *, directory: Path) -> bytes:
+    def _read_result_file(self, *, directory: Path) -> typing.Any:
         """
         Reads the result file of a member. If it is missing, the directories that hold it are
         refreshed and it is read once more, since on NFS a file another host wrote may not be
         seen for 30 seconds, and a finished member would be run again.
 
         :raises FileNotFoundError: If the member has no result file.
+        :raises ValueError: If it is not a regular file, is too large or is not JSON.
         """
         path = directory / self.files.result
         try:
-            return path.read_bytes()
+            return read_json(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
         except FileNotFoundError:
             refresh_directory(directory)
             refresh_directory(directory.parent)
-            return path.read_bytes()
+            return read_json(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
 
     def read_finished(self, *, member: Member, metrics: tuple[Metric, ...]) -> MemberResult | None:
         """
@@ -334,7 +362,7 @@ class ResultsDirectory:
         member_id = str(member.id)
         directory = self.get_member_directory(member_id)
         try:
-            content = json.loads(self._read_result_file(directory=directory))
+            content = self._read_result_file(directory=directory)
             if content["format"] != RESULTS_FORMAT:
                 raise ValueError(f"format {content['format']!r} is not {RESULTS_FORMAT}")
             if content["status"] != MemberState.FINISHED.value:
@@ -343,11 +371,13 @@ class ResultsDirectory:
             summary = _load_run_summary(content["summary"])
             stored = dump_parameters(content["parameters"])
             fields = {
-                "reason": content["reason"],
-                "attempts": content["attempts"],
-                "wall_time": content["wall_time"],
-                "peak_memory": content["peak_memory"],
-                "warnings": tuple(content.get("warnings", ())),
+                "reason": _check_type(content["reason"], str, allow_none=True, name="reason"),
+                "attempts": _check_type(content["attempts"], int, name="attempts"),
+                "wall_time": _check_type(content["wall_time"], (int, float), name="wall_time"),
+                "peak_memory": _check_type(
+                    content["peak_memory"], (int, float), allow_none=True, name="peak_memory"
+                ),
+                "warnings": _check_strings(content.get("warnings", ()), name="warnings"),
             }
             if content.get("has_report", False) and not (directory / self.files.report).exists():
                 raise ValueError(f"its summary vectors, {self.files.report}, are missing")
@@ -430,8 +460,59 @@ class ResultsDirectory:
         )
 
 
+_SUMMARY_TYPES: dict[str, tuple[typing.Any, Boolean]] = {
+    "steps": (int, False),
+    "rejections": (int, False),
+    "newton_iterations": (int, False),
+    "time": ((int, float), False),
+    "wall_time": ((int, float), False),
+    "stopped_by_schedule": (bool, False),
+    "stop_reason": (str, True),
+    "maximum_mass_balance_error": ((int, float), False),
+}
+"""Types of the fields of a `RunSummary` that a result file holds, and whether each may be `None`."""
+
+
+def _check_type(
+    value: typing.Any, kind: typing.Any, *, name: str, allow_none: Boolean = False
+) -> typing.Any:
+    """
+    :param value: What a result file holds.
+    :param kind: The type or types it must have. A `bool` is not an `int` here.
+    :param name: What it is called, for the message.
+    :param allow_none: Whether `None` is accepted.
+    :returns: The value.
+    :raises ValueError: If it has another type.
+    """
+    if value is None and allow_none:
+        return value
+    allowed = kind if isinstance(kind, tuple) else (kind,)
+    if (isinstance(value, bool) and bool not in allowed) or not isinstance(value, allowed):
+        raise ValueError(
+            f"{name!r} holds {value!r}, not a {' or '.join(t.__name__ for t in allowed)}"
+        )
+    return value
+
+
+def _check_strings(value: typing.Any, *, name: str) -> tuple[str, ...]:
+    """
+    :returns: The strings of a list a result file holds.
+    :raises ValueError: If it is not a list of strings.
+    """
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"{name!r} does not hold a list of strings")
+    return tuple(value)
+
+
 def _load_run_summary(fields: typing.Mapping[str, typing.Any]) -> RunSummary:
-    """Makes a `RunSummary` from its JSON object."""
+    """
+    Makes a `RunSummary` from its JSON object.
+
+    :raises ValueError: If a field has the wrong type.
+    """
+    for name, (kind, allow_none) in _SUMMARY_TYPES.items():
+        if name in fields:
+            _check_type(fields[name], kind, allow_none=allow_none, name=name)
     rest = {name: value for name, value in fields.items() if name != "profile"}
     summary = RunSummary(**to_tuples(rest))
     profile = fields.get("profile")

@@ -2,17 +2,16 @@
 
 import bisect
 import enum
-import json
 import typing
 from pathlib import Path
 
 import attrs
 
 from bores.errors import EnsembleError, SimulationError, ValidationError
-from bores.filesystem.files import read_file_bytes
+from bores.logs.utils import escape_control_characters
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.results import RunSummary
-from bores.simulation.ensemble.results.files import ResultFiles
+from bores.simulation.ensemble.results.files import MAXIMUM_REPORT_BYTES, ResultFiles, read_json
 from bores.simulation.ensemble.results.history import read_history
 from bores.simulation.ensemble.results.states import MemberStates
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
@@ -128,7 +127,7 @@ class MemberResult:
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
             )
-        return SummaryReport.load(json.loads(read_file_bytes(path)))
+        return SummaryReport.load(read_json(path=path, maximum_bytes=MAXIMUM_REPORT_BYTES))
 
     def load_states(self) -> MemberStates:
         """
@@ -326,7 +325,8 @@ class EnsembleSummary:
         :returns: One line for each failed member under a heading.
         """
         lines = [
-            f"{id}: {result.failure.kind.value}: {result.failure.message}"
+            f"{id}: {result.failure.kind.value}: "
+            f"{escape_control_characters(result.failure.message)}"
             for id, result in self.results.items()
             if result.failure is not None
         ]

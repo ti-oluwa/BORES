@@ -294,7 +294,7 @@ class LivePanelObserver(RunObserver):
 
         for one, evaluated, value in known:
             shown = Text(one.render(value), style="dim" if evaluated != step else "")
-            table.add_row(one.name, shown, *([f"{evaluated}"] if stale else []))
+            table.add_row(Text(one.name), shown, *([f"{evaluated}"] if stale else []))
         return table
 
     def build_time_table(self) -> typing.Any | None:
@@ -509,7 +509,7 @@ class LivePanelObserver(RunObserver):
 
                 for well in group:
                     wells.add_row(
-                        well.name,
+                        Text(well.name),
                         format_or_dash(well.bottom_hole_pressure, ".1f"),
                         *(
                             format_well_volume(value, spec)

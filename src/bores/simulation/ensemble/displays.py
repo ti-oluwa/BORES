@@ -7,7 +7,7 @@ import time as clock
 import typing
 
 from bores.errors import ValidationError
-from bores.logs.utils import format_duration
+from bores.logs.utils import escape_control_characters, format_duration
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.monitoring.displays import Display, progress_logger
 from bores.simulation.monitoring.metrics import render_metrics
@@ -68,9 +68,11 @@ def describe_result(result: MemberResult) -> str:
     """
     text = result.status.value
     if result.failure is not None:
-        text += f" ({result.failure.kind.value}: {result.failure.message})"
+        text += (
+            f" ({result.failure.kind.value}: {escape_control_characters(result.failure.message)})"
+        )
     elif result.reason:
-        text += f" ({result.reason})"
+        text += f" ({escape_control_characters(result.reason)})"
     if result.summary is not None:
         text += (
             f", {result.summary.steps} steps, {result.summary.rejections} cuts, "

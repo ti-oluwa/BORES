@@ -6,8 +6,13 @@ from pathlib import Path
 
 import attrs
 
+from bores.filesystem.safety import open_new_text_file
 from bores.simulation.case.results import RunSummary
-from bores.simulation.ensemble.results.files import to_plain, to_tuples
+from bores.simulation.ensemble.results.files import (
+    MAXIMUM_HISTORY_LINE_BYTES,
+    to_plain,
+    to_tuples,
+)
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
@@ -75,7 +80,7 @@ class HistoryWriter(RunObserver):
     def on_run_start(self, info: RunInfo) -> None:
         try:
             # Line buffered, so what was written survives the process
-            self.file = open(self.path, "w", buffering=1, encoding="utf-8")
+            self.file = open_new_text_file(self.path, encoding="utf-8", buffering=1)
         except OSError as error:
             self.error = error
         self.write(kind="info", report=attrs.evolve(info, metrics=()))
@@ -93,13 +98,30 @@ class HistoryWriter(RunObserver):
 
 
 def read_history(*, path: Path, metrics: tuple[Metric, ...]) -> HistoryObserver:
-    """Rebuilds the history a `HistoryWriter` wrote. A last line cut short is left out."""
+    """
+    Rebuilds the history a `HistoryWriter` wrote. A last line cut short is left out.
+
+    :param path: The file.
+    :param metrics: The metrics of the run.
+    :returns: An observer as if it had watched the run.
+    :raises ValueError: If a line is longer than `MAXIMUM_HISTORY_LINE_BYTES`, is not JSON or is
+        nested too deeply to be read.
+    """
     history = HistoryObserver()
     with open(path, encoding="utf-8") as file:
-        for line in file:
+        while line := file.readline(MAXIMUM_HISTORY_LINE_BYTES + 1):
+            if len(line) > MAXIMUM_HISTORY_LINE_BYTES:
+                raise ValueError(
+                    f"{path} has a line over {MAXIMUM_HISTORY_LINE_BYTES:,} characters"
+                )
+
             if not line.endswith("\n"):
                 break
-            fields = to_tuples(json.loads(line))
+            try:
+                fields = to_tuples(json.loads(line))
+            except RecursionError as error:
+                raise ValueError(f"{path} has a line nested too deeply to be read") from error
+
             kind = fields.pop("kind")
             if kind == "info":
                 fields["metrics"] = metrics

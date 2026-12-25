@@ -7,6 +7,7 @@ import enum
 import json
 import os
 import re
+import stat
 import typing
 from pathlib import Path
 from uuid import uuid4
@@ -15,12 +16,20 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.filesystem.files import retry_while_open, sync_directory
+from bores.filesystem.files import read_file_bytes, retry_while_open, sync_directory
 from bores.filesystem.names import is_reserved_name
+from bores.filesystem.safety import check_name, open_new_binary_file
 from bores.simulation.ensemble.results.states import STATES_FILE, StateOutput, as_state_output
-from bores.types import Boolean
+from bores.types import Boolean, Integer
 
-__all__ = ["EnsembleOutput", "ResultFiles"]
+__all__ = [
+    "MAXIMUM_HISTORY_LINE_BYTES",
+    "MAXIMUM_REPORT_BYTES",
+    "MAXIMUM_RESULT_BYTES",
+    "EnsembleOutput",
+    "ResultFiles",
+    "read_json",
+]
 
 T = typing.TypeVar("T")
 
@@ -52,6 +61,20 @@ MEMBERS_DIRECTORY = "members"
 LOCKS_DIRECTORY = "locks"
 """The directory with a lock file for each member. It is fixed for the same reason as `LOCK_FILE`."""
 
+MAXIMUM_RESULT_BYTES: Integer = 64 * 1024**2
+"""Most bytes of a manifest or of a member's `summary.json` that are read. Both hold a few kilobytes,
+so a larger one is damaged, and the member is run again."""
+
+MAXIMUM_REPORT_BYTES: Integer = 4 * 1024**3
+"""Most bytes of a member's `report.json` that are read. It holds every summary vector of the run,
+so it grows with the steps and the wells."""
+
+MAXIMUM_HISTORY_LINE_BYTES: Integer = 16 * 1024**2
+"""Most bytes of one line of a member's `history.jsonl` that are read: the report of one step."""
+
+PRIVATE_DIRECTORY_MODE = 0o700
+"""Permissions of a results directory with `EnsembleOutput.private`."""
+
 TEMPORARY_SUFFIX_LENGTH = len(f".{2**22}-{'0' * 8}.partial")
 """Most characters `write_file` adds to a name: a dot, a process id of up to seven digits, a dash,
 eight hexadecimal digits and `.partial`."""
@@ -62,11 +85,13 @@ left can be found."""
 
 
 def _check_file_name(*, name: str, setting: str) -> None:
-    """Checks that a setting is the name of a file on every platform, not a path."""
-    if not isinstance(name, str) or not name or name in (".", "..") or "\0" in name:
-        raise ValidationError(f"`{setting}` must be a file name, but is {name!r}.")
-    if "/" in name or "\\" in name:
-        raise ValidationError(f"`{setting}` must be a file name without a path, but is {name!r}.")
+    """Checks that a setting is the name of a file on every platform, not a path, and not hidden."""
+    check_name(name, what=setting)
+    if name.startswith("."):
+        raise ValidationError(
+            f"`{setting}` must not start with a dot, which the directory keeps for its own "
+            f"files, but is {name!r}."
+        )
     if RESERVED_CHARACTERS.search(name) or name[-1] in ". " or is_reserved_name(name):
         raise ValidationError(f"`{setting}` must be a file name Windows allows, but is {name!r}.")
 
@@ -133,6 +158,15 @@ class EnsembleOutput:
     is refused. A change inside a deck's files or a function is not noticed.
     """
 
+    private: Boolean = False
+    """
+    Make the results directory readable by its owner only (`0o700`), which covers every file below
+    it. Files otherwise get the permissions of the process's umask, which is what projects that
+    share their results rely on. A directory that is there already and that others can open is
+    refused, not changed. Not applied on Windows, whose permissions are not read this way. Needs a
+    `directory`, since a temporary one is private already.
+    """
+
     history: Boolean = False
     """Whether to write every step of every member, for `MemberResult.load_history`."""
 
@@ -178,6 +212,10 @@ class EnsembleOutput:
         self.files  # noqa: B018 - checks the names
         if self.resume and self.directory is None:
             raise ValidationError("`resume` needs the `directory` of the earlier run.")
+        if self.private and self.directory is None:
+            raise ValidationError(
+                "`private` needs the `directory`: a temporary one is private already."
+            )
         if self.states is not None and self.directory is None:
             raise ValidationError(
                 "`states` needs the `directory` to write them to: a temporary directory may be "
@@ -216,7 +254,7 @@ def write_file(*, path: Path, content: bytes) -> None:
     """
     temporary = path.with_name(f"{path.name}.{os.getpid()}-{uuid4().hex[:8]}{PARTIAL_SUFFIX}")
     try:
-        with open(temporary, "wb") as file:
+        with open_new_binary_file(temporary) as file:
             file.write(content)
             file.flush()
             # Without it a power cut can leave the renamed file empty
@@ -228,6 +266,32 @@ def write_file(*, path: Path, content: bytes) -> None:
         with contextlib.suppress(OSError):
             temporary.unlink()
         raise
+
+
+def read_json(*, path: Path, maximum_bytes: Integer) -> typing.Any:
+    """
+    Reads a JSON file of a results directory, which may be damaged or written by someone else.
+
+    :param path: The file.
+    :param maximum_bytes: The most bytes it may hold.
+    :returns: What it holds.
+    :raises FileNotFoundError: If it is missing.
+    :raises ValueError: If it is not a regular file, is larger than `maximum_bytes`, is not JSON
+        or is nested too deeply to be read.
+    """
+    status = path.stat()
+    if not stat.S_ISREG(status.st_mode):
+        raise ValueError(f"{path} is not a regular file")
+    if status.st_size > maximum_bytes:
+        raise ValueError(f"{path} holds {status.st_size:,} bytes, over the {maximum_bytes:,} read")
+
+    content = read_file_bytes(path)
+    if len(content) > maximum_bytes:
+        raise ValueError(f"{path} holds {len(content):,} bytes, over the {maximum_bytes:,} read")
+    try:
+        return json.loads(content)
+    except RecursionError as error:
+        raise ValueError(f"{path} is nested too deeply to be read") from error
 
 
 def to_tuples(fields: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:
