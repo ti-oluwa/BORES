@@ -146,6 +146,10 @@ def get_weltarg_limit(
     if deck_mode in ("BHP", "THP"):
         return deck_mode.lower(), None, "max" if is_injector else "min"
     if is_injector:
+        # A rate limit (`RateLimit`) is a ceiling on a produced surface rate, checked against the
+        # producer's rates, and the compiled limit table has no kind for a cap on an injected
+        # rate. The record's only meaning for an injector is then to hold that rate, so the
+        # caller switches the mode: the one place a WELTARG still changes the control mode.
         return None
     quantity = WELTARG_RATE_QUANTITY.get(deck_mode)
     return None if quantity is None else ("rate", quantity, "max")

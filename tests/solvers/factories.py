@@ -158,6 +158,33 @@ def with_group_shortfall(text: str, *, group: str, oil_rate: float) -> str:
     )
 
 
+def with_imbibition_capillary_pressure(text: str, *, factor: float) -> str:
+    """
+    Scales the capillary pressure of the second `SWOF` and `SGOF` tables of a deck with saturation
+    hysteresis, which are the imbibition curves, so that a cell that turns round changes phase
+    pressures.
+
+    :param text: A deck from `with_hysteresis`, whose tables carry a capillary pressure.
+    :param factor: What the imbibition capillary pressure is multiplied by.
+    :returns: The deck text.
+    """
+    lines = text.split("\n")
+    for keyword in ("SWOF", "SGOF"):
+        start = next(i for i, line in enumerate(lines) if line.strip() == keyword)
+        tables_ended = 0
+        for index in range(start + 1, len(lines)):
+            content = lines[index].split("--")[0].strip().rstrip("/").split()
+            ends = lines[index].split("--")[0].rstrip().endswith("/")
+            if content and tables_ended == 1:
+                content[3] = repr(float(content[3]) * factor)
+                lines[index] = " ".join(content) + (" /" if ends else "")
+            if ends:
+                tables_ended += 1
+            if tables_ended == 2:
+                break
+    return "\n".join(lines)
+
+
 def with_capillary_pressure(text: str) -> str:
     """
     A deck whose `SWOF` and `SGOF` tables carry a capillary pressure, falling from 10 psi at the
@@ -240,6 +267,10 @@ DECKS = {
         without_drsdt(SPE1_DECK.read_text()), minimum_oil_rate=1e9
     ),
     "three_phase_hysteresis": lambda: with_hysteresis(without_drsdt(SPE1_DECK.read_text())),
+    "three_phase_capillary_hysteresis": lambda: with_imbibition_capillary_pressure(
+        with_hysteresis(with_capillary_pressure(without_drsdt(SPE1_DECK.read_text()))),
+        factor=0.3,
+    ),
     "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "buckley_leverett": build_buckley_leverett_text,
     "five_spot": build_five_spot_text,

@@ -1174,6 +1174,20 @@ class TestVaporizedWaterRun:
         assert summary.steps > 0
         assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
 
+    @pytest.mark.slow
+    def test_the_direct_solver_gives_the_steps_the_sparse_lu_path_always_did(self) -> None:
+        """
+        The iterative solvers take other iterates than the sparse LU, so the timer picks other
+        steps (119 steps and 297 Newton iterations). With `linear_solver="direct"` the run is the
+        one recorded before the compiled linear solver was wired in: 109 steps, 267 iterations.
+        """
+        deck = DeckFile(CO2STORE_GAS_WATER_DECK, encoding="latin-1")
+        wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
+        case = SimulationCase.from_deck(deck, tubing_performance=wellbore, temperature=200.0)
+        options = attrs.evolve(case.runspec.newton_options, linear_solver="direct")
+        summary = list(case.run(yield_states=False, newton_options=options))[-1]
+        assert (summary.steps, summary.newton_iterations) == (109, 267)
+
     @staticmethod
     def run_with_gas_rate(*, rate: float) -> typing.Any:
         """The summary of the CO2 deck run with its producer held to a rate of gas."""

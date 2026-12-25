@@ -257,3 +257,31 @@ class TestDetailedRows:
         few = self.evaluate(workspace, mask)
         for name in DETAIL_ONLY:
             np.testing.assert_array_equal(few[name][mask], every[name][mask], err_msg=name)
+
+
+@pytest.mark.integration
+class TestDryGasDensity:
+    """
+    A dry gas row has the density of the saturated gas at its pressure, which is what its own
+    volume factor and vapor ratio give (`rho_dry = rho_gs * wetness / Bg_dry` with
+    `Bg_dry = Bg_sat * wetness / saturated_wetness`), so the identity is exact. REV-14 pins it, so
+    a change of either density cannot break it silently.
+    """
+
+    @pytest.fixture
+    def workspace(self) -> SolverWorkspace:
+        scenario = next(
+            s for s in SCENARIOS if s.case == "vaporized_water" and s.tag is VariableTag.DRY_GAS
+        )
+        built, saved = prepare_workspace(scenario)
+        yield built
+        restore_workspace(built, saved)
+
+    def test_a_dry_gas_row_has_the_saturated_gas_density(self, workspace: SolverWorkspace) -> None:
+        dry = workspace.state.tag == VariableTag.DRY_GAS
+        assert dry.any()
+        row_to_cell = workspace.topology.active.row_to_cell
+        saturated = workspace.pvt_cache.gas_density[row_to_cell]
+        np.testing.assert_allclose(
+            workspace.properties.densities[dry, 2], saturated[dry], rtol=1e-6
+        )

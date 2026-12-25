@@ -550,3 +550,24 @@ class TestStartMassWithHysteresis:
         begin_step(workspace=workspace)
         np.testing.assert_array_equal(state.step_start_mass, workspace.properties.mass)
         assert not np.array_equal(state.step_start_mass, state.accepted_mass)
+
+    def test_the_mass_the_history_moves_to_is_not_the_mass_a_step_starts_from(self) -> None:
+        """
+        With a capillary pressure that differs on imbibition the evaluation after the history
+        moved gives another mass than the step ended with (1.5e-5 of the largest after one day of
+        SPE1): without the carry that difference would be made or lost between two steps.
+        """
+        workspace = make_hysteresis_workspace(name="three_phase_capillary_hysteresis")
+        result = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        state = workspace.state
+        accepted = state.accepted_mass.copy()
+        state.evaluated[0] = False
+        state.properties_current[0] = False
+        evaluate_properties(workspace=workspace, clip_saturations=True)
+        reevaluated = workspace.properties.mass.copy()
+        assert np.abs(reevaluated - accepted).max() > 1e-7 * np.abs(accepted).max()
+        begin_step(workspace=workspace)
+        np.testing.assert_array_equal(state.step_start_mass, accepted)
