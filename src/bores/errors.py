@@ -28,6 +28,7 @@ __all__ = [
     "StreamError",
     "SummaryError",
     "TimingError",
+    "UnsafeDataError",
     "ValidationError",
     "WellConvergenceError",
 ]
@@ -167,6 +168,14 @@ class StorageError(BORESError):
     """Raised when there is an error related to data storage operations."""
 
     pass
+
+
+class UnsafeDataError(StorageError):
+    """
+    Raised when a file asks for something BORES does not do for a file: a codec that runs code, a
+    reference to another file, or more memory than the limits allow. It is not a `ValueError` or an
+    `OSError`, so no handler takes it for a damaged file.
+    """
 
 
 class FileLockError(BORESError, TimeoutError):

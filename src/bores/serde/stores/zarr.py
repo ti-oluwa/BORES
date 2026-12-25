@@ -25,7 +25,7 @@ from numcodecs import Blosc, blosc  # type: ignore[attr-defined]
 from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
-from bores.errors import StorageError, ValidationError
+from bores.errors import StorageError, UnsafeDataError, ValidationError
 from bores.filesystem.files import (
     OPEN_FILE_DELAYS,
     refresh_directory,
@@ -34,6 +34,12 @@ from bores.filesystem.files import (
 )
 from bores.filesystem.mounts import is_on_smb
 from bores.serde.base import SerializableT
+from bores.serde.limits import EntryBudget
+from bores.serde.stores._zarr_metadata import (
+    FORBIDDEN_CODECS,
+    SAFE_CODECS,
+    CheckedStore,
+)
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,
     DataStore,
@@ -300,7 +306,13 @@ def _is_committed(group: zarr.Group | None) -> Boolean:
         return False
 
 
-def _read_complete_array(array: zarr.Array, *, name: str, selection: typing.Any = ()) -> AnyArray:
+def _read_complete_array(
+    array: zarr.Array,
+    *,
+    name: str,
+    selection: typing.Any = (),
+    budget: EntryBudget | None = None,
+) -> AnyArray:
     """
     Reads a Zarr array, refusing one with chunks missing from the store.
 
@@ -310,9 +322,14 @@ def _read_complete_array(array: zarr.Array, *, name: str, selection: typing.Any 
     :param array: The array to read.
     :param name: Its name, for the error message.
     :param selection: The cells to read. All of them by default.
+    :param budget: The bytes the entry has declared so far, which this array is added to before it
+        is read.
     :returns: The array's data.
     :raises StorageError: If any chunk is missing.
+    :raises UnsafeDataError: If the entry declares more than `MAXIMUM_ENTRY_BYTES`.
     """
+    if budget is not None:
+        budget.spend(array.nbytes, name=name)
     initialized = _count_chunks(array)
     if initialized != array.nchunks:
         raise StorageError(
@@ -323,7 +340,11 @@ def _read_complete_array(array: zarr.Array, *, name: str, selection: typing.Any 
 
 
 def _read_verified_array(
-    group: zarr.Group, name: str, *, checksums: typing.Mapping[str, int]
+    group: zarr.Group,
+    name: str,
+    *,
+    checksums: typing.Mapping[str, int],
+    budget: EntryBudget | None = None,
 ) -> AnyArray:
     """
     Reads a whole array of an entry and compares it with the checksum written with the entry.
@@ -332,11 +353,16 @@ def _read_verified_array(
     :param name: Name of the array in the entry.
     :param checksums: Checksums by array name. An entry written before they existed has none, and
         its arrays are read as they are.
+    :param budget: The bytes the entry has declared so far.
     :returns: The array's data.
     :raises StorageError: If a chunk is missing or the data does not match its checksum.
+    :raises UnsafeDataError: If the array names a codec the store does not run, or the entry
+        declares more than the limits allow.
     """
     try:
-        array = _read_complete_array(group[name], name=name)  # type: ignore[arg-type]
+        array = _read_complete_array(group[name], name=name, budget=budget)  # type: ignore[arg-type]
+    except UnsafeDataError:
+        raise
     except StorageError as exc:
         raise StorageError(f"Entry {group.name!r} is damaged: {exc}") from exc
     except Exception as exc:
@@ -430,7 +456,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param store: Zarr store (file path, directory, or `Store` object).
         :param compressor: Compression algorithm: `"zstd"`, `"lz4"`, `"lz4hc"`, `"zlib"` or
             `"blosclz"`, all lossless and all run by Blosc, or `None` for no compression. Any
-            `numcodecs` codec is taken too, as it is; whether it is lossless is up to you.
+            `numcodecs` codec is taken too, as it is; whether it is lossless is up to you. A store
+            may only name the codecs BORES writes and this one, so a store written with another
+            codec is read by giving the same `compressor`.
         :param compression_level: Compression level (1-9).
         :param chunks: Optional explicit chunk shape. Only used for arrays of the same rank;
             every other array gets a chunk shape that keeps within `chunk_bytes`.
@@ -449,8 +477,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             from one place only.
         :raises StorageError: If the path is invalid or has an incompatible
             extension.
-        :raises ValidationError: If `chunk_bytes` or `compression_threads` is less than one, or
-            `shuffle` is none of the choices.
+        :raises ValidationError: If `chunk_bytes` or `compression_threads` is less than one,
+            `shuffle` is none of the choices, or `compressor` is a codec that runs code.
         """
         if chunk_bytes < 1 or compression_threads < 1:
             raise ValidationError(
@@ -480,6 +508,13 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             Blosc(cname=compressor, clevel=compression_level, shuffle=_BLOSC_SHUFFLES[shuffle])
             if isinstance(compressor, str)
             else compressor
+        )
+        codec_id = getattr(self.compressor, "codec_id", None)
+        if codec_id in FORBIDDEN_CODECS:
+            raise ValidationError(f"`compressor` {codec_id!r} runs code on the data it reads.")
+        # Codecs the store may name: those BORES writes, and the one it was given
+        self._allowed_codecs: frozenset[str] = (
+            SAFE_CODECS | {codec_id} if isinstance(codec_id, str) else SAFE_CODECS
         )
 
     @contextmanager
@@ -529,7 +564,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         claim = None if mode == "r" else self._take_claim(timeout=0)
         try:
             handle = zarr.open_group(
-                store=self.store,
+                store=self._open_zarr_store(target=self.store, mode=mode),
                 mode=mode,  # type: ignore[arg-type]
                 zarr_version=2,
             )
@@ -567,7 +602,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
         if consolidate and isinstance(self.store, Path) and self.store.exists():
             try:
-                zarr.consolidate_metadata(self.store)  # type: ignore[arg-type]
+                zarr.consolidate_metadata(  # type: ignore[arg-type]
+                    self._open_zarr_store(target=self.store, mode="a")
+                )
             except Exception as exc:
                 logger.error(
                     f"An error occurred while consolidating metadata: {exc}",
@@ -609,6 +646,34 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             fill_value=None,
         )
 
+    def _open_zarr_store(self, *, target: typing.Any, mode: str) -> CheckedStore:
+        """
+        Builds the Zarr store for a path, or wraps the `Store` object given, so that every array
+        description is checked before Zarr acts on it.
+
+        The class of a path's store is chosen here and not by Zarr, which would open a string with
+        `://` or `::` in it through `fsspec`.
+
+        :param target: A path, or a Zarr store.
+        :param mode: The mode the group is opened in.
+        :returns: The store, which refuses an array that names a codec the store may not run.
+        """
+        if isinstance(target, (str, PathLike)):
+            path = os.fspath(target)
+            if path.endswith(".zip"):
+                inner: typing.Any = zarr.storage.ZipStore(path, mode=mode)
+            elif path.endswith(".n5"):
+                from zarr.n5 import N5Store  # type: ignore[import-untyped]
+
+                inner = N5Store(path)
+            else:
+                inner = zarr.storage.DirectoryStore(path)
+        elif isinstance(target, CheckedStore):
+            return target
+        else:
+            inner = zarr.storage.normalize_store_arg(target, mode=mode, zarr_version=2)
+        return CheckedStore(inner, allowed_codecs=self._allowed_codecs)
+
     def _open_root(self, mode: str) -> zarr.Group:
         """
         Returns the active root group.
@@ -618,7 +683,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """
         if self._handle is not None:
             return self._handle
-        return zarr.open_group(store=self.store, mode=mode, zarr_version=2)  # type: ignore[arg-type]
+        return zarr.open_group(
+            store=self._open_zarr_store(target=self.store, mode=mode),
+            mode=mode,  # type: ignore[arg-type]
+            zarr_version=2,
+        )
 
     def _existing_root(self) -> zarr.Group | None:
         """The root group for reading, or None if nothing has been written to the store yet."""
@@ -664,9 +733,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         if not isinstance(self.store, Path):
             return None
         try:
-            generation = zarr.open_group(store=self.store, mode="r", zarr_version=2).attrs.get(
-                _GENERATION_ATTRIBUTE
-            )
+            generation = zarr.open_group(
+                store=self._open_zarr_store(target=self.store, mode="r"),
+                mode="r",
+                zarr_version=2,
+            ).attrs.get(_GENERATION_ATTRIBUTE)
         except Exception:
             return _GONE
         return generation if isinstance(generation, str) else None
@@ -734,10 +805,13 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
                 checksums = typing.cast(
                     typing.Mapping[str, int], item_group.attrs.get("_checksums", {})
                 )
+                budget = EntryBudget()
                 return load_document(
-                    _read_verified_array(item_group, DOCUMENT_NAME, checksums=checksums),
+                    _read_verified_array(
+                        item_group, DOCUMENT_NAME, checksums=checksums, budget=budget
+                    ),
                     read_array=lambda name: _read_verified_array(
-                        item_group, name, checksums=checksums
+                        item_group, name, checksums=checksums, budget=budget
                     ),
                 )
             return self._read_flat_entry(item_group=item_group, layout=layout)
@@ -751,8 +825,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             source, internal = item_group, _LEGACY_INTERNAL
 
         # Collect flat arrays
+        budget = EntryBudget()
         arrays = {
-            key: _read_complete_array(source[key], name=key)  # type: ignore[index]
+            key: _read_complete_array(source[key], name=key, budget=budget)  # type: ignore[index]
             for key in source.array_keys()  # type: ignore[attr-defined]
         }
 
@@ -790,7 +865,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None,
     ) -> Integer:
         """Writes every item into a new, empty Zarr group at `target` and returns the count."""
-        root = zarr.open_group(store=target, mode="w", zarr_version=2)
+        root = zarr.open_group(
+            store=self._open_zarr_store(target=target, mode="w"), mode="w", zarr_version=2
+        )
         root.attrs[_GENERATION_ATTRIBUTE] = uuid.uuid4().hex
         count = 0
         for index, item in enumerate(data):

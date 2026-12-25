@@ -14,9 +14,10 @@ import h5py  # type: ignore[import-untyped]
 import numpy as np
 import orjson
 
-from bores.errors import StorageError, ValidationError
+from bores.errors import StorageError, UnsafeDataError, ValidationError
 from bores.filesystem.files import OPEN_FILE_DELAYS, exists_now
 from bores.serde.base import SerializableT
+from bores.serde.limits import EntryBudget, check_array_size
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,
     DataStore,
@@ -108,16 +109,75 @@ _COMPRESSION_MIN_BYTES = 1024
 """Smaller datasets stay contiguous and uncompressed; filters would only add overhead."""
 
 
-def _read_dataset(group: h5py.Group, name: str, *, selection: typing.Any = ()) -> AnyArray:
+def _has_member(group: h5py.Group, name: str) -> Boolean:
+    """
+    Whether a group has a link of this name, without following it: `name in group` opens an
+    external link, which reads the file it names.
+
+    :param group: The group to look in.
+    :param name: The name of one member.
+    """
+    return group.get(name, getlink=True) is not None
+
+
+def _get_member(group: h5py.Group, name: str) -> h5py.Group | h5py.Dataset:
+    """
+    Opens a member of a group, only if it is stored in this file.
+
+    HDF5 lets a group member be a link to another file (external or soft link), and a dataset take
+    its bytes from any file (external storage) or from other HDF5 files (virtual dataset). BORES
+    writes none of them, so a file that has one is not read.
+
+    :param group: The group that holds the member.
+    :param name: The name of the member, or a path of names separated by `/`.
+    :returns: The group or dataset.
+    :raises UnsafeDataError: If a part of the name is empty, `.` or `..`, or the member is not an
+        ordinary link or is a dataset that reads other files.
+    :raises KeyError: If there is no such member.
+    """
+    member: h5py.Group | h5py.Dataset = group
+    for part in name.split("/"):
+        if part in ("", ".", "..") or not isinstance(member, h5py.Group):
+            raise UnsafeDataError(f"{name!r} is not a name of a member of the file.")
+        link = member.get(part, getlink=True)
+        if link is None:
+            raise KeyError(name)
+        if not isinstance(link, h5py.HardLink):
+            raise UnsafeDataError(
+                f"{part!r} of {group.name!r} is a {type(link).__name__}, a reference to "
+                "somewhere else, which BORES does not follow."
+            )
+        member = member[part]
+    if isinstance(member, h5py.Dataset) and (member.external or member.is_virtual):
+        raise UnsafeDataError(
+            f"Dataset {member.name!r} takes its data from other files, which BORES does not read."
+        )
+    return member
+
+
+def _read_dataset(
+    group: h5py.Group,
+    name: str,
+    *,
+    selection: typing.Any = (),
+    budget: EntryBudget | None = None,
+) -> AnyArray:
     """
     Reads a dataset of a group, or part of it, straight into a new array.
 
     :param group: The group that holds the dataset.
     :param name: Name of the dataset, relative to the group.
     :param selection: The cells to read. All of them by default.
+    :param budget: The bytes the entry has declared so far, which this dataset is added to.
     :returns: The selected cells.
+    :raises UnsafeDataError: If the dataset is a reference to another file, or declares more than
+        the limits allow.
     """
-    return np.asarray(typing.cast(h5py.Dataset, group[name])[selection])
+    dataset = typing.cast(h5py.Dataset, _get_member(group, name))
+    size = check_array_size(shape=dataset.shape, itemsize=dataset.dtype.itemsize, name=name)
+    if budget is not None:
+        budget.spend(size, name=name)
+    return np.asarray(dataset[selection])
 
 
 def _normalize_loaded_mapping_sequence(value: typing.Any) -> typing.Any:
@@ -317,9 +377,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         that was never committed (no `_index` attribute) is reused so it gets rewritten.
         """
         index = int(file.attrs.get("count", 0))
-        while _get_group_name(index) in file:
+        while _has_member(file, _get_group_name(index)):
             index += 1
-        if index > 0 and "_index" not in file[_get_group_name(index - 1)].attrs:
+        if index > 0 and "_index" not in _get_member(file, _get_group_name(index - 1)).attrs:
             index -= 1
         return index
 
@@ -492,7 +552,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
         group_name = _get_group_name(index)
-        if group_name in f:
+        if _has_member(f, group_name):
             del f[group_name]  # Left over from a crashed write; never merge with new data
         document, arrays = build_document(
             self._dump_item(item),
@@ -515,8 +575,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         """Reads a group of an entry written with layout 1 or 2, one object for each value."""
         data: dict[str, typing.Any] = {}
         for key in group:
-            item = group[key]
+            item = _get_member(group, key)
             if isinstance(item, h5py.Dataset):
+                check_array_size(shape=item.shape, itemsize=item.dtype.itemsize, name=key)
                 # h5py reads strings as bytes, which only decode as ASCII downstream
                 values = (
                     item.asstr()[()]
@@ -551,9 +612,10 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
     def _read_entry(self, group: h5py.Group) -> dict[str, typing.Any]:
         layout = check_layout(int(group.attrs.get("_layout", 1)))
         if layout > SEQUENCE_LAYOUT:
+            budget = EntryBudget()
             return load_document(
-                _read_dataset(group, DOCUMENT_NAME),
-                read_array=lambda name: _read_dataset(group, name),
+                _read_dataset(group, DOCUMENT_NAME, budget=budget),
+                read_array=lambda name: _read_dataset(group, name, budget=budget),
             )
         data = self._read_group(group=group, layout=layout, is_entry=True)
         for name in _ENTRY_ATTRS:
@@ -655,7 +717,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         metas = []
         with self._get_file("r") as f:
             for name in sorted(f.keys()):
-                entry_meta = self._entry_meta(group=f[name], name=name)  # type: ignore[arg-type]
+                entry_meta = self._entry_meta(group=_get_member(f, name), name=name)  # type: ignore[arg-type]
                 if entry_meta is not None:
                     metas.append(entry_meta)
         return metas
@@ -680,13 +742,17 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                 names = []
                 for index in indices:
                     name = _get_group_name(index)
-                    if index < 0 or name not in f or "_index" not in f[name].attrs:
+                    if (
+                        index < 0
+                        or not _has_member(f, name)
+                        or "_index" not in _get_member(f, name).attrs
+                    ):
                         raise IndexError(f"Entry index {index} is out of range")
                     names.append(name)
             else:
                 names = []
                 for name in sorted(f.keys()):
-                    entry_meta = self._entry_meta(group=f[name], name=name)  # type: ignore[arg-type]
+                    entry_meta = self._entry_meta(group=_get_member(f, name), name=name)  # type: ignore[arg-type]
                     if entry_meta is None:
                         continue
                     if predicate is None or predicate(entry_meta):
@@ -695,7 +761,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         for name in names:
             logger.debug(f"{self.__class__.__name__}: loading entry {name}")
             with self._get_file("r") as f:
-                loaded = typ.load(self._read_entry(typing.cast(h5py.Group, f[name])))
+                loaded = typ.load(self._read_entry(typing.cast(h5py.Group, _get_member(f, name))))
             yield validator(loaded) if validator is not None else loaded
 
     def _get_committed_names(self) -> list[str]:
@@ -709,7 +775,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             return []
         with self._get_file("r") as f:
             names = sorted(name for name in f if _get_index_from_group_name(name) is not None)  # type: ignore[arg-type]
-            while names and "_index" not in f[names[-1]].attrs:
+            while names and "_index" not in _get_member(f, names[-1]).attrs:
                 names.pop()
         return names
 
@@ -747,9 +813,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         if self._handle is None and self._is_blank_file():
             raise IndexError(f"Entry index {index} is out of range")
         with self._get_file("r") as f:
-            if index < 0 or name not in f or "_index" not in f[name].attrs:
+            if index < 0 or not _has_member(f, name) or "_index" not in _get_member(f, name).attrs:
                 raise IndexError(f"Entry index {index} is out of range")
-            group = typing.cast(h5py.Group, f[name])
+            group = typing.cast(h5py.Group, _get_member(f, name))
             if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:
                 value = follow_path(self._read_entry(group), path=path)
             else:
