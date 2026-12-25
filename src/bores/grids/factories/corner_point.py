@@ -184,10 +184,11 @@ def make_corner_point_grid(
     :param positive_z_transmissibility_multipliers: Per-cell MULTZ. `None` if absent.
     :param negative_z_transmissibility_multipliers: Per-cell MULTZ-. `None` if absent.
     :returns: Fully initialised `Grid`.
-    :raises ValidationError: On array shape mismatches, inconsistent NNC lengths, or `MAPAXES`
-        axes that are not perpendicular.
-    :raises InvalidGridError: If no active cells are found, or if active cells are inverted
-        and `on_inverted_cells` is `"raise"`.
+    :raises ValidationError: On array shape mismatches, non-finite coordinates, inconsistent
+        NNC lengths, or `MAPAXES` axes that are not perpendicular.
+    :raises InvalidGridError: If no active cells are found, if active cells are inverted
+        and `on_inverted_cells` is `"raise"`, or if the faces hold more vertex entries than a
+        32-bit offset can address.
     """
     if vertex_tolerance is None:
         vertex_tolerance = c.CORNER_POINT_VERTEX_TOLERANCE
@@ -241,6 +242,9 @@ def make_corner_point_grid(
             f"`zcorn` shape {zcorn_array.shape!r} is inconsistent with "
             f"`coord`-derived grid dimensions ({nx} x {ny} x {nz})."
         )
+
+    if not np.isfinite(coord_array).all() or not np.isfinite(zcorn_array).all():
+        raise ValidationError("`coord` and `zcorn` must hold finite numbers only.")
 
     if actnum is None:
         actnum_array = typing.cast(ActNumArray, np.ones((nz, ny, nx), dtype=np.int32))
@@ -984,6 +988,12 @@ INITIAL_POLYGON_PIECES = 256
 MAX_POLYGON_CAPACITY = 8192
 """Polygon rows beyond which an overlap is considered too intricate to resolve."""
 
+MAXIMUM_POLYGON_BUFFER_BYTES = 1024**3
+"""Bytes the two piece buffers of the overlap kernel may reserve before a lateral face is refused."""
+
+MAXIMUM_FACE_VERTEX_ENTRIES = 2**31 - 1
+"""Vertex entries the faces of a corner-point grid may hold, the most that a 32-bit offset can address."""
+
 
 @numba.njit(cache=True, inline="always")
 def _kernel_failure(
@@ -1253,8 +1263,12 @@ def polygon_to_pillar_points(
     :param coord: Shape `(NY+1, NX+1, 6)` pillar array.
     :param pillars: Shape `(4,)` `(j, i)` of the first pillar followed by `(j, i)` of the second.
     :param points: Shape `(>= n, 3)` output buffer.
-    :returns: Number of points written, `n`.
+    :returns: Number of points written, `n`, or `-1` when `points` has fewer than `n` rows, in
+        which case nothing is written.
     """
+    if polygon.shape[0] > points.shape[0]:
+        return -1
+
     pillar_1 = coord[pillars[0], pillars[1]]
     pillar_2 = coord[pillars[2], pillars[3]]
     for row in range(polygon.shape[0]):
@@ -1476,7 +1490,8 @@ def connect_unmatched_faces_kernel(
         facing face are ignored.
     :param max_new_faces: Capacity of the new-face buffers.
     :param max_new_points: Capacity of the new-point buffer.
-    :param polygon_capacity: Rows of each polygon scratch buffer.
+    :param polygon_capacity: Rows of each polygon scratch buffer, and of the buffer that holds
+        the points of one polygon.
     :param max_polygon_pieces: Number of pieces one lateral face may be split into.
     :returns: `(status, n_faces, n_points, points, point_offsets, owners, neighbours, replaced)`.
         `status` is `0` on success, `1` when a face buffer was too small and `2` when a polygon
@@ -1546,7 +1561,7 @@ def connect_unmatched_faces_kernel(
     n_covers = 0
     n_overlap_points = 0
 
-    scratch = np.empty((32, 3), dtype=np.float64)
+    scratch = np.empty((polygon_capacity, 3), dtype=np.float64)
     pillars = np.empty(4, dtype=np.int64)
     face_pillars = np.empty(4, dtype=np.int64)
     polygon_a = np.empty((4, 2), dtype=np.float64)
@@ -1649,10 +1664,20 @@ def connect_unmatched_faces_kernel(
                     polygon=overlap,  # type: ignore[arg-type]
                     coord=coord,
                     pillars=face_pillars,
-                    points=scratch,
+                    points=scratch,  # type: ignore[arg-type]
                 )
+                if n_points < 0:
+                    return _kernel_failure(
+                        2,
+                        new_points,  # type: ignore[arg-type]
+                        new_point_offsets,
+                        new_owners,
+                        new_neighbours,
+                        replaced,
+                    )
+
                 n_new_faces, n_new_points = append_face(  # type: ignore
-                    points=scratch,
+                    points=scratch,  # type: ignore[arg-type]
                     n_points=n_points,
                     owner=cell_a,
                     neighbour=cell_b,
@@ -1787,10 +1812,20 @@ def connect_unmatched_faces_kernel(
                     polygon=piece_polygon,  # type: ignore[arg-type]
                     coord=coord,
                     pillars=cover_pillars[cover],
-                    points=scratch,
+                    points=scratch,  # type: ignore[arg-type]
                 )
+                if n_points < 0:
+                    return _kernel_failure(
+                        2,
+                        new_points,  # type: ignore[arg-type]
+                        new_point_offsets,
+                        new_owners,
+                        new_neighbours,
+                        replaced,
+                    )
+
                 n_new_faces, n_new_points = append_face(  # type: ignore
-                    points=scratch,
+                    points=scratch,  # type: ignore[arg-type]
                     n_points=n_points,
                     owner=cell,
                     neighbour=-1,
@@ -2042,7 +2077,12 @@ def connect_unmatched_faces(
             )
 
         if status == 2:
-            if polygon_capacity >= MAX_POLYGON_CAPACITY:
+            # Two buffers of `(pieces, capacity, 2)` float64 values are reserved by the kernel.
+            doubled_bytes = 2 * (2 * max_polygon_pieces) * (2 * polygon_capacity) * 2 * 8
+            if (
+                polygon_capacity >= MAX_POLYGON_CAPACITY
+                or doubled_bytes > MAXIMUM_POLYGON_BUFFER_BYTES
+            ):
                 raise InvalidGridError(
                     "A lateral face of the corner-point grid is overlapped too intricately to resolve."
                 )
@@ -2369,8 +2409,9 @@ def compute_corner_point_geometry(
         `face_side_offsets` is `Grid.face_side_offsets`. Cells are
         numbered by their full-grid flat index `i + j * nx + k * nx * ny`. Inactive cells
         keep their index, have status `INACTIVE`, zero volume and no faces.
-    :raises InvalidGridError: If no active cells are found, or if active cells are inverted
-        and `on_inverted_cells` is `RAISE`.
+    :raises InvalidGridError: If no active cells are found, if active cells are inverted
+        and `on_inverted_cells` is `RAISE`, or if the faces hold more vertex entries than a
+        32-bit offset can address.
     """
     if vertex_tolerance is None:
         vertex_tolerance = c.CORNER_POINT_VERTEX_TOLERANCE
@@ -2474,14 +2515,23 @@ def compute_corner_point_geometry(
 
     kept = ~new_faces.replaced
     kept_vertices = registry.vertices[kept]
-    flat_face_vertex_indices = np.concatenate([
-        kept_vertices.ravel(),
-        first_new_vertex + np.arange(len(new_faces.points)),
-    ]).astype(np.int32)
     face_lengths = np.concatenate([
         np.full(len(kept_vertices), 4, dtype=np.int64),
         np.diff(new_faces.point_offsets),
     ])
+    n_vertex_entries = int(face_lengths.sum())
+    if n_vertex_entries > MAXIMUM_FACE_VERTEX_ENTRIES or (
+        len(vertex_coordinates) > MAXIMUM_FACE_VERTEX_ENTRIES
+    ):
+        raise InvalidGridError(
+            f"The corner-point grid has {n_vertex_entries} face-vertex entries, more than the "
+            f"{MAXIMUM_FACE_VERTEX_ENTRIES} that a 32-bit offset can address."
+        )
+
+    flat_face_vertex_indices = np.concatenate([
+        kept_vertices.ravel(),
+        first_new_vertex + np.arange(len(new_faces.points)),
+    ]).astype(np.int32)
     face_vertex_offsets = np.concatenate([[0], np.cumsum(face_lengths)]).astype(np.int32)
     face_cell_pairs = np.concatenate([
         np.column_stack([registry.owner_cells[kept], registry.neighbour_cells[kept]]),
@@ -2572,7 +2622,8 @@ def resolve_fault_face_indices(
     :param dimensions: Grid extents `(nx, ny, nz)`.
     :param actnum: Shape `(nz, ny, nx)` activation mask.
     :param face_cell_indices: Shape `(n_faces, 2)`.
-    :returns: Mapping from fault name to the indices of its faces.
+    :returns: Mapping from fault name to the indices of its faces. A record whose box reaches
+        past the grid is clamped to it, with one warning for each fault name.
     """
     nx, ny, nz = dimensions
     layer_size = nx * ny
@@ -2610,6 +2661,7 @@ def resolve_fault_face_indices(
         return np.where(found, unique_faces[position] if len(unique_keys) else -1, -1)
 
     result: dict[str, list[IntArray[OneDimension]]] = {}
+    warned_names: set[str] = set()
 
     for record in fault_records:
         face_direction = record.face_direction.upper()
@@ -2630,9 +2682,28 @@ def resolve_fault_face_indices(
         else:
             di, dj, dk = 0, 0, step
 
-        k_range = np.arange(record.k1 - 1, record.k2, dtype=np.int64)
-        j_range = np.arange(record.j1 - 1, record.j2, dtype=np.int64)
-        i_range = np.arange(record.i1 - 1, record.i2, dtype=np.int64)
+        # The box is clamped to the grid, so a record cannot ask for more cells than there are.
+        i_first, i_last = max(record.i1 - 1, 0), min(record.i2, nx)
+        j_first, j_last = max(record.j1 - 1, 0), min(record.j2, ny)
+        k_first, k_last = max(record.k1 - 1, 0), min(record.k2, nz)
+        if (i_first, i_last, j_first, j_last, k_first, k_last) != (
+            record.i1 - 1,
+            record.i2,
+            record.j1 - 1,
+            record.j2,
+            record.k1 - 1,
+            record.k2,
+        ) and record.name not in warned_names:
+            warned_names.add(record.name)
+            warnings.warn(
+                f"Fault {record.name!r}: a record reaches past the grid ({nx} x {ny} x {nz}) "
+                "and is clamped to it.",
+                stacklevel=4,
+            )
+
+        k_range = np.arange(k_first, k_last, dtype=np.int64)
+        j_range = np.arange(j_first, j_last, dtype=np.int64)
+        i_range = np.arange(i_first, i_last, dtype=np.int64)
         if k_range.size == 0 or j_range.size == 0 or i_range.size == 0:
             continue
 
