@@ -430,6 +430,29 @@ class TestEconomicLimitsGate:
         assert not has_economic_limits(terms=plain.wells)
         assert has_economic_limits(terms=limited.wells)
 
+    @pytest.mark.parametrize("with_limit", [False, True], ids=["none", "group_limit_only"])
+    def test_a_group_limit_alone_is_judged_at_acceptance(self, with_limit: bool) -> None:
+        from types import SimpleNamespace
+
+        from bores.solvers.wells import has_economic_limits
+        from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        limits = (
+            (
+                EconomicLimit(
+                    quantity=EconomicQuantity.GOR,
+                    max_value=2000.0,
+                    workover_action=WorkoverAction.WELL,
+                ),
+            )
+            if with_limit
+            else ()
+        )
+        deck = make_group_deck(group_limits=limits)
+        terms = SimpleNamespace(compiled=deck.compiled, plan_cache={})
+        assert has_economic_limits(terms=terms) is with_limit  # type: ignore[arg-type]
+
 
 class TestStepStartEvaluationReuse:
     """The first assembly of a step reuses what `begin_step` evaluated, and answers the same."""

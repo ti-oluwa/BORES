@@ -416,3 +416,90 @@ class TestOrderRowsForThreads:
             ordered_rows=ordered,
         )
         assert ordered.tolist() == expected
+
+
+class TestGroupWithoutAnAllocatableMode:
+    """A group whose own mode has no target is skipped, and its members under it are refused."""
+
+    def test_a_member_left_without_an_allocation_is_refused_naming_it(self) -> None:
+        from bores.errors import ValidationError
+        from bores.wells.compile import GroupProducerControlModeTag
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck()
+        deck.compiled.group_controls.control_modes[:] = int(GroupProducerControlModeTag.NONE)
+        with pytest.raises(ValidationError, match=r"Well 'W0'.*GRUP"):
+            resolve_deck(deck)
+
+
+class TestFinalSolveIsReportedOnce:
+    """Only the last solve of a well is a result, so each well is warned about once per call."""
+
+    def test_a_well_is_warned_about_at_most_once_however_many_rounds_it_was_solved_in(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck(weak_wells=(0, 2), target_per_well=2000.0)
+        with caplog.at_level("WARNING"):
+            resolve_deck(deck)
+        names = [f"W{row}" for row in range(len(deck.compiled.names))]
+        for name in names:
+            mentions = [record for record in caplog.records if f"'{name}'" in record.getMessage()]
+            assert len(mentions) <= 1, name
+
+
+class TestInjectorGroups:
+    """A group of injectors is allocated its target of the phase it injects."""
+
+    def make_deck(self, **options: typing.Any) -> typing.Any:
+        from bores.types import FluidPhase
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        return make_group_deck(injected_phase=FluidPhase.WATER, target_per_well=200.0, **options)
+
+    def test_the_injection_of_each_group_meets_its_target_and_the_target_is_kept(self) -> None:
+        deck = self.make_deck()
+        before = deck.compiled.group_controls.target_rates.copy()
+        resolve_deck(deck)
+        count = len(deck.compiled.names)
+        rates = np.abs(deck.workspace.surface_water_rates)
+        for group in range(2):
+            assert rates[group:count:2].sum() == pytest.approx(deck.group_target, rel=1e-3)
+        assert (deck.compiled.group_controls.target_rates == before).all()
+
+    def test_an_injector_held_by_its_own_limit_has_its_share_taken_up_by_the_others(self) -> None:
+        from bores.wells.controls import BHPLimit
+
+        deck = self.make_deck(well_limits={0: (BHPLimit(max_value=3001.0),)})
+        resolve_deck(deck)
+        count = len(deck.compiled.names)
+        rates = np.abs(deck.workspace.surface_water_rates)
+        assert rates[0] < 0.5 * rates[2]
+        assert rates[0:count:2].sum() == pytest.approx(deck.group_target, rel=1e-3)
+
+
+class TestMemberShutByItsOwnLimit:
+    """A member that an economic limit shuts while its group is redistributed leaves its share."""
+
+    def test_the_share_moves_to_the_remaining_members_and_nothing_raises(self) -> None:
+        from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        limit = EconomicLimit(
+            quantity=EconomicQuantity.OIL_RATE,
+            min_value=300.0,
+            workover_action=WorkoverAction.WELL,
+        )
+        deck = make_group_deck(
+            weak_wells=(0,), well_limits={0: (limit,)}, enforce_economic_limits=True
+        )
+        resolve_deck(deck)
+        count = len(deck.compiled.names)
+        workspace = deck.workspace
+        assert workspace.economic_shutins[0] == 1
+        assert workspace.surface_oil_rates[0] == 0.0
+        assert np.isfinite(workspace.surface_oil_rates).all()
+        assert workspace.surface_oil_rates[0:count:2].sum() == pytest.approx(
+            deck.group_target, rel=1e-3
+        )

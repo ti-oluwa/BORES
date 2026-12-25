@@ -6,11 +6,12 @@ import attrs
 import numpy as np
 
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.types import Number, Orientation, PhaseValues
+from bores.types import FluidPhase, Number, Orientation, PhaseValues
 from bores.wells.compile import CompiledWellSystem, compile_well_system
-from bores.wells.controls import EconomicLimit, ProducerControlMode
+from bores.wells.controls import EconomicLimit, InjectorControlMode, Limit, ProducerControlMode
 from bores.wells.factories import (
     make_group_control,
+    make_injector,
     make_producer,
     make_well_controls,
     make_wells,
@@ -27,6 +28,9 @@ CONNECTIONS = 4
 
 GAS_HEAVY_MOBILITY = 25.0
 """Gas mobility of a well made gas heavy, fifty times the others'."""
+
+INJECTOR_BHP = 6000.0
+"""Bottom-hole pressure an injector of a deck is held to if its group does not control it."""
 
 WEAK_FACTOR = 1e-4
 """What a weak well's connection factors are multiplied by."""
@@ -76,6 +80,8 @@ def make_group_deck(
     group_limits: tuple[EconomicLimit, ...] = (),
     guide_rates: typing.Sequence[Number | None] | None = None,
     target_per_well: Number = 400.0,
+    injected_phase: FluidPhase | None = None,
+    well_limits: typing.Mapping[int, typing.Sequence[Limit]] | None = None,
     **spec_options: typing.Any,
 ) -> GroupDeck:
     """
@@ -92,6 +98,9 @@ def make_group_deck(
     :param guide_rates: The guide rate of each well, `None` for none, repeating from the start.
         `1.0 + (row % 3) * 0.5` if not given.
     :param target_per_well: The oil rate target of a group, for each well in it.
+    :param injected_phase: If given, the wells are injectors of this phase, in groups with a rate
+        target of it, and `weak_wells` and `gas_heavy_wells` are not used.
+    :param well_limits: The limits of each well, by row.
     :param spec_options: Further fields of the `WellControlSpec`.
     :returns: The deck, not yet resolved.
     """
@@ -101,26 +110,42 @@ def make_group_deck(
     parent = "A" if nested else "FIELD"
     wells, controls = [], {}
     for i in range(count):
-        well, control = make_producer(
-            f"W{i}",
-            surface_location=(25.0 + 50.0 * i, 25.0),
-            perforation_depths=(0.0, 10.0 * CONNECTIONS),
-            target_bhp=1000.0,
-            reference_depth=5.0,
-            group=names[i % groups],
-        )
+        if injected_phase is None:
+            well, control = make_producer(
+                f"W{i}",
+                surface_location=(25.0 + 50.0 * i, 25.0),
+                perforation_depths=(0.0, 10.0 * CONNECTIONS),
+                target_bhp=1000.0,
+                reference_depth=5.0,
+                group=names[i % groups],
+                limits=(well_limits or {}).get(i),
+            )
+            group_mode = ProducerControlMode.GROUP
+        else:
+            well, control = make_injector(
+                f"W{i}",
+                injected_phase=injected_phase,
+                surface_location=(25.0 + 50.0 * i, 25.0),
+                perforation_depths=(0.0, 10.0 * CONNECTIONS),
+                target_bhp=INJECTOR_BHP,
+                reference_depth=5.0,
+                group=names[i % groups],
+                limits=(well_limits or {}).get(i),
+            )
+            group_mode = InjectorControlMode.GROUP
         if guide_rates is None:
             guide_rate = 1.0 + (i % 3) * 0.5
         else:
             guide_rate = guide_rates[i % len(guide_rates)]
         wells.append(well)
-        controls[f"W{i}"] = attrs.evolve(
-            control, mode=ProducerControlMode.GROUP, guide_rate=guide_rate
-        )
+        controls[f"W{i}"] = attrs.evolve(control, mode=group_mode, guide_rate=guide_rate)
 
     group_target = wells_per_group * target_per_well
     group_controls = {
-        name: make_group_control(target_rate=group_target, limits=group_limits) for name in names
+        name: make_group_control(
+            target_rate=group_target, limits=group_limits, injected_phase=injected_phase
+        )
+        for name in names
     }
     hierarchy = {name: WellGroup(name=name, parent=parent) for name in names}
     if nested:

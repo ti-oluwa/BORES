@@ -484,6 +484,10 @@ def redistribute_groups(
     to the members that reached theirs, by guide rate, until it clears, no member has headroom, or
     `spec.maximum_well_iterations` rounds are used.
 
+    Only the last solve of each well is reported: the targets a well missed in a round are trial
+    states of the redistribution, not results, so a well is warned about once per call, after the
+    rounds, and no round logs.
+
     :param compiled_system: The compiled well system, with group controls.
     :param workspace: This run's `WellsWorkspace`, updated in place.
     :param spec: Supplies `maximum_well_iterations`, `well_convergence_tolerance` and
