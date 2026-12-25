@@ -1,0 +1,152 @@
+"""
+The memory of the linear solves of a run: the matrix pattern in the form the kernels read, the work
+vectors and every array the preconditioners fill. It is made for a pattern, kept while the pattern
+is the same, and made again when it changes, so a solve allocates nothing once the pattern is
+settled.
+"""
+
+import attrs
+import numba
+import numpy as np
+import numpy.typing as npt
+
+from bores.errors import ValidationError
+from bores.solvers.linear.dense import build_row_ranges, get_block_tag
+from bores.types import Boolean, Integer
+
+__all__ = ["LinearWorkspace", "build_linear_workspace", "start_threads"]
+
+
+def start_threads() -> Integer:
+    """
+    Starts the numba threading layer, if it is not started yet.
+
+    A compiled serial kernel that is loaded from the cache before any parallel kernel has run can
+    crash the process when it is the first thing that uses the threads, so a workspace starts them
+    when it is made.
+
+    :returns: The number of threads numba uses.
+    """
+    return numba.get_num_threads()
+
+
+@attrs.define(slots=True, eq=False)
+class LinearWorkspace:
+    """The arrays of the linear solves of one block pattern."""
+
+    size: Integer
+    """The unknowns per cell, which is the size of a block."""
+
+    block: tuple[float, ...]
+    """The tag that makes the kernels for `size` (`get_block_tag`)."""
+
+    indptr: npt.NDArray[np.int32]
+    """Shape `(n_rows + 1,)`. The row pointers of the blocks."""
+
+    indices: npt.NDArray[np.int32]
+    """Shape `(n_blocks,)`. The block columns, sorted within a row."""
+
+    diagonal_slots: npt.NDArray[np.int32]
+    """Shape `(n_rows,)`. The position of each row's diagonal block."""
+
+    ranges: npt.NDArray[np.int32]
+    """Shape `(n_ranges + 1,)`. The block rows where each range of a parallel loop starts."""
+
+    inverses: npt.NDArray[np.float64]
+    """Shape `(n_rows, size, size)`. The inverted diagonal blocks."""
+
+    failures: npt.NDArray[np.int32]
+    """Shape `(n_ranges,)`. The first row of each range whose diagonal block was singular."""
+
+    vectors: dict[str, npt.NDArray[np.float64]] = attrs.field(factory=dict)
+    """The work vectors, `(n_rows * size,)` each, made when a name is first asked for."""
+
+    @property
+    def n_rows(self) -> Integer:
+        """The block rows."""
+        return int(self.indptr.shape[0]) - 1
+
+    @property
+    def n_unknowns(self) -> Integer:
+        """The unknowns: `size` for each block row."""
+        return self.n_rows * self.size
+
+    def matches(self, *, indptr: npt.NDArray, indices: npt.NDArray) -> Boolean:
+        """
+        Whether a matrix has the pattern this workspace was made for.
+
+        :param indptr: The row pointers of the matrix.
+        :param indices: The block columns of the matrix.
+        :returns: `True` if the pattern is the same.
+        """
+        return (
+            indptr.shape == self.indptr.shape
+            and indices.shape == self.indices.shape
+            and bool(np.array_equal(indptr, self.indptr))
+            and bool(np.array_equal(indices, self.indices))
+        )
+
+    def get_vector(self, name: str) -> npt.NDArray[np.float64]:
+        """
+        A work vector, made on the first request and the same array every time after.
+
+        :param name: What the vector is called by the solver that uses it.
+        :returns: A float64 array of `n_unknowns` values, with whatever the last use left in it.
+        """
+        vector = self.vectors.get(name)
+        if vector is None:
+            vector = np.zeros(self.n_unknowns, dtype=np.float64)
+            self.vectors[name] = vector
+        return vector
+
+
+def find_diagonal_slots(
+    *, indptr: npt.NDArray[np.int32], indices: npt.NDArray[np.int32]
+) -> npt.NDArray[np.int32]:
+    """
+    Finds the diagonal block of every row.
+
+    :param indptr: The row pointers.
+    :param indices: The block columns.
+    :returns: The position of each row's diagonal block.
+    :raises ValidationError: If a row has no diagonal block.
+    """
+    n_rows = int(indptr.shape[0]) - 1
+    rows = np.repeat(np.arange(n_rows, dtype=np.int32), np.diff(indptr))
+    slots = np.flatnonzero(indices == rows).astype(np.int32)
+    if slots.shape[0] != n_rows:
+        raise ValidationError(
+            f"The block pattern of the linear system has {slots.shape[0]} diagonal blocks for "
+            f"{n_rows} rows: every row needs exactly one."
+        )
+    return slots
+
+
+def build_linear_workspace(
+    *, indptr: npt.NDArray, indices: npt.NDArray, size: Integer
+) -> LinearWorkspace:
+    """
+    Makes the workspace of a block pattern.
+
+    :param indptr: The row pointers of the blocks.
+    :param indices: The block columns, sorted within a row.
+    :param size: The unknowns per cell.
+    :returns: The workspace, with its arrays allocated.
+    :raises ValidationError: If the size is not supported or a row has no diagonal block.
+    """
+    start_threads()
+    block = get_block_tag(size=size)
+    kept_indptr = np.ascontiguousarray(indptr, dtype=np.int32).copy()
+    kept_indices = np.ascontiguousarray(indices, dtype=np.int32).copy()
+    n_rows = int(kept_indptr.shape[0]) - 1
+    ranges = build_row_ranges(indptr=kept_indptr)
+    return LinearWorkspace(
+        size=int(size),
+        block=block,
+        indptr=kept_indptr,
+        indices=kept_indices,
+        diagonal_slots=find_diagonal_slots(indptr=kept_indptr, indices=kept_indices),
+        ranges=ranges,
+        inverses=np.zeros((n_rows, int(size), int(size)), dtype=np.float64),
+        failures=np.full(ranges.shape[0] - 1, -1, dtype=np.int32),
+    )
