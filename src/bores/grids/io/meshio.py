@@ -30,6 +30,7 @@ except ImportError as exc:
 
 
 from bores.errors import GridExportError, GridImportError
+from bores.filesystem.files import atomic_write
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.io.vtu import dump_polyhedral, get_outward_face_loops, load_polyhedral
@@ -564,7 +565,8 @@ def _dump(
         payload = dump_polyhedral(grid, cell_data=cell_data)
         if destination is None:
             return payload
-        Path(destination).write_bytes(payload)
+        with atomic_write(Path(destination)) as file:
+            file.write(payload)
         return None
 
     try:
@@ -574,7 +576,7 @@ def _dump(
     except Exception as exc:
         raise GridExportError(f"Failed to convert grid to `meshio.Mesh`: {exc}") from exc
 
-    if destination is None:
+    if destination is None or file_format in SELF_CONTAINED_FORMATS:
         # `meshio` writers need a real path; they cannot write to an in-memory buffer.
         with tempfile.TemporaryDirectory() as directory:
             temporary_path = Path(directory) / f"grid.{file_format}"
@@ -582,8 +584,15 @@ def _dump(
                 meshio.write(str(temporary_path), mesh, file_format=file_format)
             except Exception as exc:
                 raise GridExportError(f"`meshio` failed to write {file_format!r}: {exc}") from exc
-            return temporary_path.read_bytes()
+            payload = temporary_path.read_bytes()
+        if destination is None:
+            return payload
+        # A file that holds the whole mesh is replaced whole or not at all
+        with atomic_write(Path(destination)) as file:
+            file.write(payload)
+        return None
 
+    # The other formats write files beside this one, which are written where they are named
     path = Path(destination)
     try:
         meshio.write(str(path), mesh, file_format=file_format)
