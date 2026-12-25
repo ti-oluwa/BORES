@@ -8,16 +8,18 @@ tests check is the boundary kernel and not the tables.
 
 import typing
 
+import attrs
 import numpy as np
 import pytest
 
 from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.reservoir.boundary.types import ConstantPressureBoundary, ProductivityIndexBoundary
 from bores.solvers.assembly.assembly import assemble_rows, assemble_system, begin_step
-from bores.solvers.assembly.boundary import assemble_boundary_faces
+from bores.solvers.assembly.boundary import assemble_boundary_faces, get_aquifer_low_rank
 from bores.solvers.assembly.topology import build_block_pattern, build_row_connections
 from bores.solvers.workspace import CellProperties, SolverWorkspace
 from bores.types import FluidPhase
+from tests.solvers.assembly.test_assembly import dense_jacobian
 from tests.solvers.assembly.test_assembly_kernel import PAIRS, make_chain
 from tests.solvers.factories import make_bounded_case, make_tiny_case
 
@@ -560,3 +562,75 @@ class TestAquiferBorder:
         monkeypatch.setattr(linear_system, "get_aquifer_low_rank", lambda **_: None)
         linear_system.solve_linear_system(workspace=workspace, newton_options=options)
         np.testing.assert_allclose(bordered, workspace.system.update, rtol=1e-8, atol=1e-10)
+
+
+class TestAquiferLowRankJacobian:
+    """The low-rank terms, with the block Jacobian, are the derivatives of the residual."""
+
+    STRONG = attrs.evolve(TestAquiferCoupling.AQUIFER, aquifer_productivity_index=5000.0)
+
+    @staticmethod
+    def get_operator(workspace: SolverWorkspace) -> np.ndarray:
+        """The block Jacobian with the aquifers' coupling written from its low-rank terms."""
+        from bores.solvers.linear.system import build_aquifer_border
+
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+        operator = dense_jacobian(workspace)
+        terms = get_aquifer_low_rank(workspace=workspace)
+        if terms is not None:
+            border = build_aquifer_border(terms=terms, size=operator.shape[0])
+            operator = (
+                operator
+                - border.diagonal.toarray()
+                + border.u.toarray() @ np.diag(border.rate_derivatives) @ border.v.toarray().T
+            )
+        return operator
+
+    @pytest.mark.parametrize(
+        ("name", "unknowns_with_a_dependence"),
+        [("three_phase_capillary", 2), ("dead_oil_water", 1)],
+        ids=["capillary", "no-capillary"],
+    )
+    def test_every_unknown_of_a_face_matches_finite_differences(
+        self, name: str, unknowns_with_a_dependence: int
+    ) -> None:
+        sides = {
+            "west": self.STRONG,
+            "east": attrs.evolve(self.STRONG, initial_pressure=9100.0),
+        }
+        _, with_aquifers = make_bounded_case(name=name, sides=sides)
+        _, closed = make_bounded_case(name=name, sides={})
+        operator = self.get_operator(with_aquifers) - self.get_operator(closed)
+        base = {}
+        for key, workspace in (("with", with_aquifers), ("closed", closed)):
+            begin_step(workspace=workspace)
+            assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+            base[key] = workspace.system.residual.ravel().copy()
+
+        n_variables = with_aquifers.state.x.shape[1]
+        x = with_aquifers.state.x
+        terms = get_aquifer_low_rank(workspace=with_aquifers)
+        assert terms is not None
+        face_rows = np.unique(terms.v_rows // n_variables)
+        compared = 0
+        for row in face_rows:
+            for column in range(n_variables):
+                if abs(x[row, column]) < 1e-3:
+                    continue
+                step = 1e-3 * abs(x[row, column])
+                numeric = []
+                for key, workspace in (("with", with_aquifers), ("closed", closed)):
+                    workspace.state.x[row, column] += step
+                    begin_step(workspace=workspace)
+                    assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+                    numeric.append((workspace.system.residual.ravel() - base[key]) / step)
+                    workspace.state.x[row, column] -= step
+                expected = numeric[0] - numeric[1]
+                actual = operator[:, row * n_variables + column]
+                scale = max(
+                    np.abs(expected).max(), np.abs(actual).max(), 1e-6 * np.abs(operator).max()
+                )
+                np.testing.assert_allclose(actual, expected, atol=2e-3 * scale, rtol=2e-3)
+                compared += int(np.abs(actual).max() > 1e-6 * np.abs(operator).max())
+        assert compared >= unknowns_with_a_dependence * len(face_rows)
