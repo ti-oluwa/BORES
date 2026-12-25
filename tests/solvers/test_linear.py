@@ -21,7 +21,7 @@ from bores.solvers.linear.blocks import (
     solve_block_ilu0,
     solve_block_ilu0_3x3,
 )
-from bores.solvers.linear.preconditioners import (
+from bores.solvers.linear.legacy_preconditioners import (
     make_amg_preconditioner,
     make_block_ilu_preconditioner,
     make_cpr_preconditioner,
@@ -140,7 +140,7 @@ class TestSolverDispatch:
 
     def test_a_solver_that_is_not_one_is_refused(self) -> None:
         from bores.errors import ValidationError
-        from bores.solvers.linear.solvers import solve_system
+        from bores.solvers.linear.legacy_solvers import solve_system
 
         matrix = sparse.identity(6, format="csr")
         with pytest.raises(ValidationError, match="Unknown solver"):
@@ -156,7 +156,7 @@ class TestSolverDispatch:
 
     def test_a_preconditioner_that_is_not_one_is_refused(self) -> None:
         from bores.errors import ValidationError
-        from bores.solvers.linear.solvers import solve_system
+        from bores.solvers.linear.legacy_solvers import solve_system
 
         matrix = sparse.identity(6, format="csr")
         with pytest.raises(ValidationError, match="Unknown preconditioner"):
@@ -637,7 +637,7 @@ class TestCompiledSolvers:
     def test_a_preconditioner_that_cannot_be_built_is_a_failed_solve(
         self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace, fallback: bool
     ) -> None:
-        import bores.solvers.linear.preconditioners as preconditioners
+        import bores.solvers.linear.legacy_preconditioners as preconditioners
         from bores.errors import PreconditionerError, SimulationError
 
         def broken(*args: object, **kwargs: object) -> None:
@@ -959,7 +959,7 @@ class TestWellsInThePreconditioner:
     def test_the_preconditioner_is_built_from_the_matrix_with_the_wells_coupling(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import bores.solvers.linear.preconditioners as preconditioners
+        import bores.solvers.linear.legacy_preconditioners as preconditioners
         from tests.factories import build_five_spot_text
         from tests.solvers.factories import DECKS, make_case_with_wells
 
@@ -1524,8 +1524,8 @@ class TestCompiledSolveOfALargeSystemWithAquifer:
 
         from bores.solvers.linear.krylov import LowRankUpdate
         from bores.solvers.linear.krylov import solve_system as solve_compiled
-        from bores.solvers.linear.preconditioners import build_preconditioner
-        from bores.solvers.linear.solvers import solve_system as solve_scipy
+        from bores.solvers.linear.legacy_preconditioners import build_preconditioner
+        from bores.solvers.linear.legacy_solvers import solve_system as solve_scipy
         from bores.solvers.linear.system import make_bordered_preconditioner
 
         system, bordered, extended, direct = large

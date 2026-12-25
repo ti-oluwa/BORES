@@ -6,6 +6,12 @@ import numpy as np
 import numpy.typing as npt
 from scipy import sparse
 
+from bores.solvers.linear import status
+from bores.solvers.linear.border import build_empty_border
+from bores.solvers.linear.preconditioners.dispatch import (
+    apply_preconditioner_to,
+    setup_preconditioner,
+)
 from bores.solvers.linear.workspace import LinearWorkspace, build_linear_workspace
 from bores.types import Integer, Number
 
@@ -174,3 +180,36 @@ def reference_block_ilu0(
         return y.ravel()
 
     return apply
+
+
+def make_operator(*, matrix: BlockMatrix, name: str, **options: typing.Any) -> typing.Any:
+    """The workspace, matrix and setup of a preconditioner, and a function that applies it."""
+    workspace = matrix.make_workspace()
+    data_matrix = workspace.get_matrix(values=matrix.values)
+    result = setup_preconditioner(
+        workspace=workspace,
+        matrix=data_matrix,
+        name=name,
+        **options,  # type: ignore[arg-type]
+    )
+    assert result.code == status.CONVERGED
+
+    def apply(vector: np.ndarray) -> np.ndarray:
+        out = np.zeros_like(vector)
+        apply_preconditioner_to(
+            workspace=workspace,
+            matrix=data_matrix,
+            data=result.data,
+            border=build_empty_border(),
+            rhs=vector,
+            out=out,
+        )
+        return out
+
+    return workspace, data_matrix, result, apply
+
+
+def random_blocks(*, count: int, size: int, seed: int = 0) -> npt.NDArray[np.float64]:
+    """Well-conditioned random blocks."""
+    generator = np.random.default_rng(seed)
+    return generator.standard_normal((count, size, size)) + 3.0 * np.eye(size)

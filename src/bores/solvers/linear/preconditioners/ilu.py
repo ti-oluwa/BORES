@@ -151,7 +151,11 @@ def factorize_range(
                 if target < row_start or target >= row_stop or indices[target] != j:
                     continue
                 subtract_product(
-                    block=block, factors=factors, target=target, left=entry, right=upper
+                    block=block,
+                    factors=factors,
+                    target=target,  # type: ignore[arg-type]
+                    left=entry,
+                    right=upper,
                 )
 
         failed = invert_block(

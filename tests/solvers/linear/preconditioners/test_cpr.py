@@ -1,0 +1,120 @@
+"""Tests for `bores.solvers.linear.preconditioners.cpr`."""
+
+import numba
+import numpy as np
+import pytest
+
+from bores.solvers.linear import status
+from bores.solvers.linear.border import build_empty_border
+from bores.solvers.linear.preconditioners.data import KINDS
+from bores.solvers.linear.preconditioners.dispatch import setup_preconditioner
+from bores.solvers.linear.solvers.krylov import solve_with_krylov
+from tests.solvers.linear.factories import make_grid_matrix, make_operator, make_right_hand_side
+
+NAMES = pytest.mark.parametrize("name", sorted(KINDS))
+
+
+class TestCpr:
+    """The constrained pressure residual preconditioner."""
+
+    def test_it_takes_fewer_iterations_than_ilu_on_a_layered_system(self) -> None:
+        matrix = make_grid_matrix(
+            shape=(16, 16, 8), size=3, seed=2, heterogeneity=1.5, vertical=0.05
+        )
+        rhs = make_right_hand_side(matrix=matrix)
+        counts = {}
+        for name in ("block_ilu0", "cpr"):
+            workspace, data_matrix, result, _ = make_operator(matrix=matrix, name=name)
+            solved = solve_with_krylov(
+                workspace=workspace,
+                matrix=data_matrix,
+                data=result.data,
+                border=build_empty_border(),
+                rhs=rhs,
+                solver="bicgstab",
+                tolerance=1e-8,
+                maximum_iterations=300,
+            )
+            assert solved.code == status.CONVERGED
+            counts[name] = solved.iterations
+
+        assert counts["cpr"] < counts["block_ilu0"]
+
+    def test_with_one_unknown_the_multigrid_preconditioner_is_the_pressure_stage_of_cpr(
+        self,
+    ) -> None:
+        matrix = make_grid_matrix(shape=(10, 10, 4), size=1, seed=3)
+        _, _, cpr, apply_cpr = make_operator(matrix=matrix, name="cpr")
+        _, _, _, apply_amg = make_operator(matrix=matrix, name="amg")
+        rhs = make_right_hand_side(matrix=matrix)
+
+        apply_cpr(rhs)
+
+        np.testing.assert_allclose(
+            apply_amg(rhs), cpr.data.amg.solution[: rhs.shape[0]], rtol=1e-12, atol=1e-14
+        )
+
+    @pytest.mark.parametrize("smoother", ["gauss_seidel", "jacobi"])
+    @NAMES
+    def test_each_preconditioner_solves_a_three_unknown_system(
+        self, name: str, smoother: str
+    ) -> None:
+        matrix = make_grid_matrix(shape=(10, 10, 4), size=3, seed=4, heterogeneity=0.5)
+        rhs = make_right_hand_side(matrix=matrix)
+        workspace, data_matrix, result, _ = make_operator(
+            matrix=matrix, name=name, smoother=smoother
+        )
+
+        solved = solve_with_krylov(
+            workspace=workspace,
+            matrix=data_matrix,
+            data=result.data,
+            border=build_empty_border(),
+            rhs=rhs,
+            solver="gmres",
+            tolerance=1e-8,
+            maximum_iterations=400,
+        )
+
+        assert solved.code == status.CONVERGED
+        residual = np.linalg.norm(matrix.to_scipy() @ solved.solution - rhs)
+        assert residual <= 1e-7 * np.linalg.norm(rhs)
+
+    def test_a_cell_whose_block_cannot_be_inverted_gets_unit_weights_and_a_notice(self) -> None:
+        matrix = make_grid_matrix(shape=(6, 6, 2), size=3, seed=5)
+        workspace = matrix.make_workspace()
+        values = matrix.values.copy()
+        values[workspace.diagonal_slots[10]] = 0.0
+        data_matrix = workspace.get_matrix(values=values)
+
+        result = setup_preconditioner(workspace=workspace, matrix=data_matrix, name="cpr")
+
+        assert result.notices & status.NOTICE_PRESSURE_WEIGHT_REPLACED
+        np.testing.assert_array_equal(result.data.weights[10], np.ones(3))
+
+    def test_the_solve_is_the_same_bits_on_any_number_of_threads(self) -> None:
+        matrix = make_grid_matrix(shape=(24, 24, 8), size=3, seed=6, heterogeneity=1.0)
+        rhs = make_right_hand_side(matrix=matrix)
+        solutions = []
+        kept = numba.get_num_threads()
+        try:
+            for threads in (1, min(4, numba.config.NUMBA_NUM_THREADS)):
+                numba.set_num_threads(threads)
+                workspace, data_matrix, result, _ = make_operator(
+                    matrix=matrix, name="cpr", smoother="jacobi"
+                )
+                solved = solve_with_krylov(
+                    workspace=workspace,
+                    matrix=data_matrix,
+                    data=result.data,
+                    border=build_empty_border(),
+                    rhs=rhs,
+                    solver="bicgstab",
+                    tolerance=1e-8,
+                    maximum_iterations=100,
+                )
+                solutions.append(solved.solution.copy())
+        finally:
+            numba.set_num_threads(kept)
+
+        assert solutions[0].tobytes() == solutions[1].tobytes()

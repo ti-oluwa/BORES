@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.linear.iterative`."""
+"""Tests for `bores.solvers.linear.solvers.krylov`."""
 
 import numpy as np
 import pytest
@@ -7,12 +7,12 @@ from scipy.sparse.linalg import spsolve
 
 from bores.solvers.linear import dense, status
 from bores.solvers.linear.border import LowRankTerm, build_border, build_empty_border
-from bores.solvers.linear.iterative import KrylovResult, solve_with_krylov
-from bores.solvers.linear.preconditioning import (
-    PreconditionerData,
+from bores.solvers.linear.preconditioners.data import PreconditionerData
+from bores.solvers.linear.preconditioners.dispatch import (
     apply_preconditioner_to,
     setup_preconditioner,
 )
+from bores.solvers.linear.solvers.krylov import KrylovResult, solve_with_krylov
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from tests.solvers.linear.factories import (
     BlockMatrix,

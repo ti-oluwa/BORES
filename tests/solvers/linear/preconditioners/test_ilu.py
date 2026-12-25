@@ -1,9 +1,10 @@
-"""Tests for `bores.solvers.linear.ilu`."""
+"""Tests for `bores.solvers.linear.preconditioners.ilu`."""
 
 import numpy as np
 import pytest
 
-from bores.solvers.linear import dense, ilu
+from bores.solvers.linear import dense
+from bores.solvers.linear.preconditioners import ilu
 from bores.solvers.linear.workspace import LinearWorkspace
 from tests.solvers.linear.factories import (
     BlockMatrix,

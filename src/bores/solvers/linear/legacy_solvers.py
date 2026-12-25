@@ -23,7 +23,10 @@ from scipy.sparse.linalg import (  # type: ignore[import-untyped]
 )
 
 from bores.errors import PreconditionerError, SolverError, ValidationError
-from bores.solvers.linear.preconditioners import build_preconditioner, get_square_matrix_shape
+from bores.solvers.linear.legacy_preconditioners import (
+    build_preconditioner,
+    get_square_matrix_shape,
+)
 from bores.types import Integer, Number, PreconditionerStr, SolverStr
 
 logger = logging.getLogger(__name__)

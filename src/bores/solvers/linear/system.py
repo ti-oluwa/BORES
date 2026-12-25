@@ -4,7 +4,7 @@ The linear system of a Newton iteration, `J dx = -R`, and its solve.
 `J` is the block Jacobian in `LinearSystem.block_values` on the pattern of `Topology.pattern`. This
 module builds it as a scipy sparse matrix, with the entries the block pattern has no place for
 (how a well's cells depend on each other through its bottom-hole pressure and its rates), and
-solves it with a solver of `bores.solvers.linear.solvers`. `"direct"` is a sparse
+solves it with a solver of `bores.solvers.linear.legacy_solvers`. `"direct"` is a sparse
 LU: exact, and what every iterative solver is compared with. It fills in badly on large
 three-dimensional models. An aquifer's coupling between its cells is still left out.
 """
@@ -30,10 +30,10 @@ from bores.solvers.linear.krylov import (
 from bores.solvers.linear.krylov import (
     solve_system as krylov_solver,
 )
+from bores.solvers.linear.legacy_preconditioners import build_preconditioner
+from bores.solvers.linear.legacy_solvers import solve_system
 from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_matrix
-from bores.solvers.linear.preconditioners import build_preconditioner
 from bores.solvers.linear.scaling import scale_system
-from bores.solvers.linear.solvers import solve_system
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number

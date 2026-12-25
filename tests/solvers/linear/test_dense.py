@@ -2,20 +2,13 @@
 
 import numba
 import numpy as np
-import numpy.typing as npt
 import pytest
 
 from bores.errors import ValidationError
 from bores.solvers.linear import dense
-from tests.solvers.linear.factories import make_grid_matrix, make_right_hand_side
+from tests.solvers.linear.factories import make_grid_matrix, make_right_hand_side, random_blocks
 
 SIZES = pytest.mark.parametrize("size", dense.BLOCK_SIZES)
-
-
-def random_blocks(*, count: int, size: int, seed: int = 0) -> npt.NDArray[np.float64]:
-    """Well-conditioned random blocks."""
-    generator = np.random.default_rng(seed)
-    return generator.standard_normal((count, size, size)) + 3.0 * np.eye(size)
 
 
 class TestBlockTag:
@@ -185,70 +178,3 @@ class TestMultiplyBlocks:
         )
 
         np.testing.assert_allclose(out, rhs - matrix.to_scipy() @ x, rtol=1e-12, atol=1e-12)
-
-
-class TestDiagonalInverses:
-    """The inverted diagonal blocks and the block Jacobi product."""
-
-    @SIZES
-    def test_the_inverted_diagonal_times_the_diagonal_is_the_identity(self, size: int) -> None:
-        matrix = make_grid_matrix(shape=(5, 4, 3), size=size, seed=6)
-        workspace = matrix.make_workspace()
-
-        dense.invert_diagonals(
-            block=workspace.block,
-            values=matrix.values,
-            diagonal_slots=workspace.diagonal_slots,
-            inverses=workspace.inverses,
-            ranges=workspace.ranges,
-            failures=workspace.failures,
-        )
-
-        product = workspace.inverses @ matrix.values[workspace.diagonal_slots]
-        np.testing.assert_allclose(
-            product, np.broadcast_to(np.eye(size), product.shape), atol=1e-10
-        )
-        assert np.all(workspace.failures == -1)
-
-    def test_a_singular_diagonal_block_is_reported_by_its_row(self) -> None:
-        matrix = make_grid_matrix(shape=(4, 4, 2), size=3, seed=7)
-        workspace = matrix.make_workspace()
-        values = matrix.values.copy()
-        values[workspace.diagonal_slots[5]] = 0.0
-
-        dense.invert_diagonals(
-            block=workspace.block,
-            values=values,
-            diagonal_slots=workspace.diagonal_slots,
-            inverses=workspace.inverses,
-            ranges=workspace.ranges,
-            failures=workspace.failures,
-        )
-
-        assert workspace.failures[0] == 5
-        np.testing.assert_array_equal(workspace.inverses[5], np.eye(3))
-
-    @SIZES
-    def test_block_jacobi_solves_a_block_diagonal_system(self, size: int) -> None:
-        count = 40
-        blocks = random_blocks(count=count, size=size, seed=8)
-        inverses = np.linalg.inv(blocks)
-        rhs = np.random.default_rng(9).standard_normal(count * size)
-        out = np.zeros_like(rhs)
-
-        dense.multiply_by_inverse_diagonals(
-            block=dense.get_block_tag(size=size),
-            inverses=inverses,
-            rhs=rhs,
-            out=out,
-            ranges=np.array([0, count], dtype=np.int32),
-        )
-
-        expected = np.linalg.solve(
-            np.block([
-                [blocks[i] if i == j else np.zeros((size, size)) for j in range(count)]
-                for i in range(count)
-            ]),
-            rhs,
-        )
-        np.testing.assert_allclose(out, expected, rtol=1e-10, atol=1e-12)

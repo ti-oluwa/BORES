@@ -14,6 +14,7 @@ import numpy.typing as npt
 
 from bores.errors import ValidationError
 from bores.solvers.linear.dense import build_row_ranges, get_block_tag
+from bores.solvers.linear.preconditioners.amg import AmgData, build_empty_amg_data
 from bores.types import Boolean, Integer
 
 __all__ = ["LinearWorkspace", "MatrixData", "build_linear_workspace", "start_threads"]
@@ -84,6 +85,13 @@ class LinearWorkspace:
 
     arrays: dict[str, npt.NDArray] = attrs.field(factory=dict)
     """The other arrays the preconditioners fill, made when a name is first asked for."""
+
+    hierarchies: dict[str, AmgData] = attrs.field(factory=dict)
+    """The multigrid hierarchies, by the preconditioner that keeps each. They are made for the
+    pattern and kept with it."""
+
+    empty_amg: AmgData = attrs.field(factory=build_empty_amg_data)
+    """The hierarchy of a preconditioner that has none."""
 
     @property
     def n_rows(self) -> Integer:

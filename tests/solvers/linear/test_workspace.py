@@ -66,14 +66,14 @@ class TestThreadsStartedByTheWorkspace:
         script = textwrap.dedent(
             """
             import numpy as np
-            from bores.solvers.linear import dense
+            from bores.solvers.linear.preconditioners import jacobi
             from bores.solvers.linear.workspace import build_linear_workspace
 
             indptr = np.arange(0, 5, dtype=np.int32)
             indices = np.arange(4, dtype=np.int32)
             workspace = build_linear_workspace(indptr=indptr, indices=indices, size=3)
             values = np.tile(2.0 * np.eye(3), (4, 1, 1))
-            first = dense.invert_range(
+            first = jacobi.invert_range(
                 block=workspace.block,
                 values=values,
                 diagonal_slots=workspace.diagonal_slots,
