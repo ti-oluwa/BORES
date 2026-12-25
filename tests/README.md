@@ -2,8 +2,8 @@
 
 ## Layout
 
-`tests/` mirrors `src/bores/`. The tests for `src/bores/wells/resolution/tubing.py` live in
-`tests/wells/resolution/test_tubing.py`. A test module tests the one source module it is named
+`tests/` mirrors `src/bores/`. The tests for `src/bores/wells/resolution/tubing/performance.py` live in
+`tests/wells/resolution/tubing/test_performance.py`. A test module tests the one source module it is named
 after. Before adding a file, look for the module's test file and add to it.
 
 - `tests/integration/` holds scenarios that cross modules (a deck loaded into a case, a gas-water
