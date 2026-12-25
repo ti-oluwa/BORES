@@ -12,6 +12,8 @@ import numpy as np
 from scipy import sparse
 
 from bores.deck import DeckFile
+from bores.reservoir.boundary.aquifers import CarterTracyAquifer, FetkovichAquifer
+from bores.reservoir.boundary.aquifers.carter_tracy import AquiferInfluenceTable
 from bores.reservoir.boundary.base import BoundaryCondition
 from bores.reservoir.boundary.compile import compile_boundary_conditions
 from bores.reservoir.boundary.factories import make_boundary_conditions
@@ -19,7 +21,7 @@ from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.solvers.linear.system import AquiferBorder
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
-from bores.types import UnitSystem
+from bores.types import Boolean, Number, UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
 from tests.factories import (
@@ -346,8 +348,73 @@ def make_case_with_nnc(
     return case
 
 
+AQUIFER_MODELS = (
+    "fetkovich",
+    "carter_tracy_infinite",
+    "carter_tracy_bounded",
+    "carter_tracy_table",
+    "carter_tracy_physical",
+)
+"""Every analytic aquifer model `make_aquifer` builds."""
+
+
+def make_aquifer(
+    *, model: str, initial_pressure: Number, strength: Number = 1.0
+) -> BoundaryCondition:
+    """
+    Builds an analytic aquifer of one of the models, each of about the same strength: at a
+    `strength` of one, a pressure drop of a psi brings in some thousands of reservoir cubic feet a
+    day over the first days.
+
+    :param model: One of `AQUIFER_MODELS`.
+    :param initial_pressure: The pressure the aquifer starts at.
+    :param strength: What the aquifer's productivity or constant is multiplied by.
+    :returns: The aquifer.
+    """
+    if model == "fetkovich":
+        return FetkovichAquifer(
+            initial_pressure=initial_pressure,
+            aquifer_productivity_index=5000.0 * strength,
+            initial_aquifer_water_volume=1e9,
+            aquifer_compressibility=3e-6,
+        )
+    calibrated = {
+        "initial_pressure": initial_pressure,
+        "aquifer_constant": 5000.0 * strength,
+        "dimensionless_time_scale": 1.0,
+    }
+    if model == "carter_tracy_infinite":
+        return CarterTracyAquifer(**calibrated)
+    if model == "carter_tracy_bounded":
+        return CarterTracyAquifer(
+            **calibrated, bounded_aquifer=True, dimensionless_radius_ratio=5.0
+        )
+    if model == "carter_tracy_table":
+        table = AquiferInfluenceTable(
+            times=np.array([0.0, 0.5, 1.0, 5.0, 20.0, 100.0]),
+            pressures=np.array([0.0, 0.45, 0.8, 1.9, 2.9, 4.2]),
+        )
+        return CarterTracyAquifer(**calibrated, influence_table=table)
+    if model == "carter_tracy_physical":
+        return CarterTracyAquifer(
+            initial_pressure=initial_pressure,
+            aquifer_permeability=1000.0,
+            aquifer_porosity=0.2,
+            aquifer_compressibility=3e-6,
+            water_viscosity=0.5,
+            inner_radius=12000.0,
+            aquifer_thickness=9.2 * strength,
+        )
+    raise ValueError(f"Unknown aquifer model {model!r}")
+
+
 def make_bounded_case(
-    *, name: str, sides: dict[str, BoundaryCondition]
+    *,
+    name: str,
+    sides: dict[str, BoundaryCondition],
+    with_wells: Boolean = False,
+    producer_rate: Number | None = None,
+    injector_bhp: Number | None = None,
 ) -> tuple[SimulationCase, SolverWorkspace]:
     """
     Builds the tiny case `name` with boundary conditions on some sides of its grid. Not cached,
@@ -355,6 +422,12 @@ def make_bounded_case(
 
     :param name: A name `make_tiny_case` knows.
     :param sides: The condition on each side, by side name (`"west"` and so on).
+    :param with_wells: Whether the case keeps the wells of its deck. Without them the grid has
+        none.
+    :param producer_rate: A liquid rate (surface volume per day) that holds every producer, in
+        place of the control of the deck. Needs `with_wells`.
+    :param injector_bhp: A bottom-hole pressure that holds every injector, in place of the control
+        of the deck. Needs `with_wells`.
     :returns: The case and its solver workspace.
     """
     case, _, _ = make_tiny_case(name=name)
@@ -364,20 +437,47 @@ def make_bounded_case(
         reservoir=reservoir,
         dtype=np.float64,
     )
-    bounded = attrs.evolve(case, model=case.model._replace(boundary_conditions=compiled))
+    model = case.model._replace(boundary_conditions=compiled)
+    wells = model.wells
+    if (
+        with_wells
+        and wells is not None
+        and (producer_rate is not None or injector_bhp is not None)
+    ):
+        controls = wells.controls
+        is_producer = controls.well_kinds == WellKind.PRODUCER
+        modes = controls.control_modes.copy()
+        target_rates = controls.target_rates.copy()
+        target_bhps = controls.target_bhps.copy()
+        if producer_rate is not None:
+            modes[is_producer] = ProducerControlModeTag.LIQUID_RATE
+            target_rates[is_producer] = producer_rate
+        if injector_bhp is not None:
+            modes[~is_producer] = InjectorControlModeTag.BHP
+            target_bhps[~is_producer] = injector_bhp
+        wells = wells._replace(
+            controls=controls._replace(
+                control_modes=modes, target_rates=target_rates, target_bhps=target_bhps
+            )
+        )
+        model = model._replace(wells=wells)
+    bounded = attrs.evolve(case, model=model)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        simulation_workspace = build_simulation_workspace(
-            reservoir=reservoir,
-            regions=reservoir.regions,
-            fluid=bounded.model.fluid,
-            initial_state=bounded.initial_state,
-            n_wells=0,
-            n_connections=0,
-            runspec=bounded.runspec,
-            boundary_conditions=compiled,
-            dtype=np.float64,
-        )
+        if with_wells:
+            simulation_workspace = bounded.build_workspace(dtype=np.float64)
+        else:
+            simulation_workspace = build_simulation_workspace(
+                reservoir=reservoir,
+                regions=reservoir.regions,
+                fluid=bounded.model.fluid,
+                initial_state=bounded.initial_state,
+                n_wells=0,
+                n_connections=0,
+                runspec=bounded.runspec,
+                boundary_conditions=compiled,
+                dtype=np.float64,
+            )
         return bounded, build_solver_workspace(
             case=bounded, simulation_workspace=simulation_workspace
         )
