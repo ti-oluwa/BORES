@@ -10,7 +10,7 @@ from bores.errors import UnsafeDataError
 from bores.serde.limits import check_array_size
 from bores.types import Boolean
 
-__all__ = ["SAFE_CODECS", "TEXT_CODEC", "CheckedStore", "check_array_metadata"]
+__all__ = ["N5_CODEC", "SAFE_CODECS", "TEXT_CODEC", "CheckedStore", "check_array_metadata"]
 
 SAFE_CODECS: frozenset[str] = frozenset({"blosc", "zlib", "gzip", "bz2", "lzma", "zstd", "lz4"})
 """
@@ -21,6 +21,15 @@ from the store that holds it.
 
 TEXT_CODEC = "vlen-utf8"
 """The one filter a store may name: variable-length text, which older entries hold as `|O` arrays."""
+
+N5_CODEC = "n5_wrapper"
+"""
+The id Zarr gives the compressor of an N5 array. It wraps the codec N5 names, which is checked in
+its place; "raw" names no compression.
+"""
+
+N5_UNCOMPRESSED = "raw"
+"""The id N5 gives an array it does not compress."""
 
 FORBIDDEN_CODECS: frozenset[str] = frozenset({"pickle"})
 """Ids that are refused even when the user passes a codec of that id."""
@@ -65,6 +74,8 @@ def check_array_metadata(content: bytes, *, key: str, allowed_codecs: frozenset[
 
     allowed = allowed_codecs - FORBIDDEN_CODECS
     compressor = metadata.get("compressor")
+    if isinstance(compressor, dict) and compressor.get("id") == N5_CODEC:
+        compressor = _unwrap_n5_compressor(compressor, key=key)
     if compressor is not None:
         codec = compressor.get("id") if isinstance(compressor, dict) else None
         if codec not in allowed:
@@ -100,6 +111,17 @@ def check_array_metadata(content: bytes, *, key: str, allowed_codecs: frozenset[
     itemsize = _get_itemsize(dtype, key=key)
     check_array_size(shape=shape, itemsize=itemsize, name=key)
     check_array_size(shape=chunks, itemsize=itemsize, name=f"a chunk of {key}")
+
+
+def _unwrap_n5_compressor(compressor: dict[str, typing.Any], *, key: str) -> typing.Any:
+    """The compressor an N5 wrapper holds, which Zarr builds with `get_codec`, or `None` for none."""
+    unknown = set(compressor) - {"id", "compressor_config", "dtype", "chunk_shape"}
+    inner = compressor.get("compressor_config")
+    if unknown or not (inner is None or isinstance(inner, dict)):
+        raise UnsafeDataError(f"{key!r} declares the N5 compressor {compressor!r}.")
+    if inner is None or inner.get("id") == N5_UNCOMPRESSED:
+        return None
+    return inner
 
 
 def _get_itemsize(dtype: typing.Any, *, key: str) -> int:
@@ -141,8 +163,8 @@ class CheckedStore(zarr.storage.Store):
     def __delitem__(self, key: str) -> None:
         del self._store[key]
 
-    def __contains__(self, key: object) -> Boolean:
-        return key in self._store
+    def __contains__(self, key: object) -> bool:
+        return bool(key in self._store)
 
     def __iter__(self) -> typing.Iterator[str]:
         return iter(self._store)
