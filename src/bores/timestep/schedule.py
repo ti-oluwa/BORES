@@ -25,6 +25,9 @@ class RetuneTimer(Action[ModelT]):
     in `ScheduleContext.extra` under `TIMER_CONTEXT_KEY`. The model is returned unchanged.
     """
 
+    edits_model: typing.ClassVar[bool] = False
+    """The timer is not part of the model, which this returns unchanged."""
+
     settings: typing.Mapping[str, Number]
     """New timer settings by name (see `bores.timestep.control.RETUNABLE_SETTINGS`)."""
 

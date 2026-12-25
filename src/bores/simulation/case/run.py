@@ -485,6 +485,7 @@ def _run(
     def advance_schedule(at: Number) -> Boolean:
         nonlocal previous_time, previous_time_step, end_reason
         applied_before = firings.applied
+        stop = False
         try:
             model = case.schedule.advance(
                 case.model,
@@ -505,7 +506,9 @@ def _run(
             )
         except StopSimulation as ending:
             end_reason = str(ending) or None
-            return True
+            stop = True
+            # Items that fired at the same moment before the stop did edit the model
+            model = case.model
         if model is not case.model:
             raise ValidationError(
                 f"An action of the schedule returned a {type(model).__name__} that is not the "
@@ -529,7 +532,7 @@ def _run(
                 workspace=workspace,
                 cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
             )
-        return False
+        return stop
 
     recorder = MetricRecorder(metrics)
     run_info = RunInfo(
@@ -600,7 +603,11 @@ def _run(
             saturation_limit = runspec.step_limit_options.maximum_saturation_change
             # The timer's relative balance limits can be retuned by the schedule, so they are read
             # for every step
-            options = with_timer_balance_limits(options=base_options, timer=timer)
+            options = with_timer_balance_limits(
+                options=base_options,
+                timer=timer,
+                pore_volume=float(workspace.static.reference_pore_volumes.sum()),
+            )
             result = solve_timestep(
                 workspace=workspace,
                 time_step_size=step_size,
@@ -926,9 +933,12 @@ def build_step_profile(
     )
 
 
-def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> NewtonOptions:
+def with_timer_balance_limits(
+    *, options: NewtonOptions, timer: Timer, pore_volume: Number
+) -> NewtonOptions:
     """
-    Tightens Newton's balance tolerance to the timer's relative balance limits.
+    Tightens Newton's balance tolerance to the timer's balance limits, the absolute ones taken as
+    a fraction of the pore volume of the model.
 
     Newton does not accept a step above its balance tolerance, so a step the timer would refuse
     for its balance never gets as far as the timer. The tolerance is therefore the smallest of
@@ -936,6 +946,8 @@ def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> Newton
 
     :param options: The Newton options of the run.
     :param timer: The run's timer.
+    :param pore_volume: The total pore volume of the model, which turns an absolute limit into the
+        fraction Newton judges.
     :returns: `options`, or a copy with the tighter `mass_balance_tolerance`.
     """
     limits = [
@@ -948,6 +960,16 @@ def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> Newton
         )
         if limit is not None and limit > 0.0
     ]
+    limits.extend(
+        limit / pore_volume
+        for limit in (
+            timer.maximum_total_absolute_mbe,
+            timer.maximum_absolute_oil_mbe,
+            timer.maximum_absolute_water_mbe,
+            timer.maximum_absolute_gas_mbe,
+        )
+        if limit is not None and limit > 0.0 and pore_volume > 0.0
+    )
     current = options.mass_balance_tolerance or options.newton_tolerance
     if not limits or min(limits) >= current:
         return options
@@ -963,19 +985,25 @@ def get_relative_balances(
     :param result: The converged step's result.
     :param workspace: The solver workspace, for which components the system has.
     :returns: `total_relative_mbe` (the norm Newton judges) and the relative balance of each
-        component the system has, as keyword arguments of `Timer.accept_step`. Empty without a
+        component the system has, each with its absolute form (times the pore volume), as keyword arguments of `Timer.accept_step`. Empty without a
         report.
     """
     if result.report is None:
         return {}
     balance = result.report.mass_balance
-    balances: dict[str, Number] = {"total_relative_mbe": balance.max()}
+    pore_volume = float(workspace.static.reference_pore_volumes.sum())
+    balances: dict[str, Number] = {
+        "total_relative_mbe": balance.max(),
+        "total_absolute_mbe": balance.max() * pore_volume,
+    }
     components = workspace.phase_system.components
     for phase, name in (
-        (FluidPhase.OIL, "relative_oil_mbe"),
-        (FluidPhase.WATER, "relative_water_mbe"),
-        (FluidPhase.GAS, "relative_gas_mbe"),
+        (FluidPhase.OIL, "oil"),
+        (FluidPhase.WATER, "water"),
+        (FluidPhase.GAS, "gas"),
     ):
         if phase in components:
-            balances[name] = balance[components.index(phase)]
+            relative = balance[components.index(phase)]
+            balances[f"relative_{name}_mbe"] = relative
+            balances[f"absolute_{name}_mbe"] = relative * pore_volume
     return balances

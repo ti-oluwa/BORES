@@ -1,5 +1,7 @@
 """Builtin `Action` implementations."""
 
+import typing
+
 import attrs
 
 from bores.errors import StopSimulation
@@ -16,6 +18,9 @@ class EndRun(Action[ModelT]):
     The `END` keyword, separate from the automatic end-run an
     economic limit's own `end_run` flag can already raise.
     """
+
+    edits_model: typing.ClassVar[bool] = False
+    """Ending the run changes nothing in the model."""
 
     reason: str = "Schedule requested an end to the run."
     """Carried on the `StopSimulation` this action raises."""
@@ -34,6 +39,9 @@ class EndRun(Action[ModelT]):
 @attrs.frozen(kw_only=True, slots=True)
 class NoOp(Action[ModelT]):
     """Does nothing. Useful as a placeholder, or to pair with an event you only want logged."""
+
+    edits_model: typing.ClassVar[bool] = False
+    """A no-op changes nothing in the model."""
 
     label: str | None = None
     """Optional note on what this no-op stands in for."""

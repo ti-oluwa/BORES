@@ -475,16 +475,16 @@ class Timer:
 
     # MBE-based step control
     maximum_absolute_oil_mbe: Number | None = None
-    """Absolute oil MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+    """Absolute oil MBE threshold, in `unit_system`'s native volume unit. `run` takes it as a fraction of the total pore volume of the model."""
 
     maximum_absolute_water_mbe: Number | None = None
-    """Absolute water MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+    """Absolute water MBE threshold, in `unit_system`'s native volume unit. `run` takes it as a fraction of the total pore volume of the model."""
 
     maximum_absolute_gas_mbe: Number | None = None
-    """Absolute gas MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+    """Absolute gas MBE threshold, in `unit_system`'s native volume unit. `run` takes it as a fraction of the total pore volume of the model."""
 
     maximum_total_absolute_mbe: Number | None = None
-    """Total absolute MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+    """Total absolute MBE threshold, in `unit_system`'s native volume unit. `run` takes it as a fraction of the total pore volume of the model."""
 
     maximum_relative_oil_mbe: Number | None = None
     """Relative oil MBE threshold (fraction, e.g. 0.01 = 1%). Reject step if exceeded."""

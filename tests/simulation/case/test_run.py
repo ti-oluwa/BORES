@@ -1425,3 +1425,41 @@ class TestWallTime:
         total = clock.perf_counter() - started
         assert summary is not None and updates >= 3
         assert summary.wall_time <= total - 0.8 * pause * updates
+
+
+class TestTimerBalanceLimits:
+    """The timer's balance limits tighten what Newton accepts, an absolute one as a fraction of the pore volume."""
+
+    @staticmethod
+    def make_timer(**limits: float):
+        from bores.timestep.control import Timer
+
+        return Timer(
+            initial_step_size=1.0,
+            maximum_step_size=10.0,
+            minimum_step_size=0.1,
+            simulation_time=100.0,
+            **limits,
+        )
+
+    def test_an_absolute_limit_is_a_fraction_of_the_pore_volume(self) -> None:
+        from bores.simulation.case.run import with_timer_balance_limits
+
+        options = NewtonOptions()
+        tightened = with_timer_balance_limits(
+            options=options,
+            timer=self.make_timer(maximum_absolute_oil_mbe=1e-9 * 1e6),
+            pore_volume=1e6,
+        )
+        assert tightened.mass_balance_tolerance == pytest.approx(1e-9)
+
+    def test_a_limit_looser_than_newtons_own_changes_nothing(self) -> None:
+        from bores.simulation.case.run import with_timer_balance_limits
+
+        options = NewtonOptions()
+        same = with_timer_balance_limits(
+            options=options,
+            timer=self.make_timer(maximum_absolute_oil_mbe=1e9),
+            pore_volume=1e6,
+        )
+        assert same is options
