@@ -132,6 +132,8 @@ STOPPED_WELL = int(STOPPED_WELL_TAG)
 PHASE_OIL = int(FluidPhaseTag.OIL)
 PHASE_WATER = int(FluidPhaseTag.WATER)
 INJECTOR_RATE = int(InjectorControlModeTag.RATE)
+INJECTOR_RESERVOIR_VOLUME_RATE = int(InjectorControlModeTag.RESERVOIR_VOLUME_RATE)
+PRODUCER_RESERVOIR_VOLUME_RATE = int(ProducerControlModeTag.RESERVOIR_VOLUME_RATE)
 PRODUCER_OIL_RATE = int(ProducerControlModeTag.OIL_RATE)
 PRODUCER_WATER_RATE = int(ProducerControlModeTag.WATER_RATE)
 PRODUCER_GAS_RATE = int(ProducerControlModeTag.GAS_RATE)
@@ -457,7 +459,7 @@ def get_group_controlled_rate(
             if phase == PHASE_WATER:
                 return outputs.surface_water_rates[well_row]
             return outputs.surface_gas_rates[well_row]
-        if mode == int(InjectorControlModeTag.RESERVOIR_VOLUME_RATE):
+        if mode == INJECTOR_RESERVOIR_VOLUME_RATE:
             return reservoir
         return np.nan
 
@@ -469,7 +471,7 @@ def get_group_controlled_rate(
         return outputs.surface_gas_rates[well_row]
     if mode == PRODUCER_LIQUID_RATE:
         return outputs.surface_oil_rates[well_row] + outputs.surface_water_rates[well_row]
-    if mode == int(ProducerControlModeTag.RESERVOIR_VOLUME_RATE):
+    if mode == PRODUCER_RESERVOIR_VOLUME_RATE:
         return reservoir
     return np.nan
 
