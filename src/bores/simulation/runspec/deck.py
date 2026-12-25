@@ -9,6 +9,7 @@ import numpy as np
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
+from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.options.model import (
     EquilibrationOptions,
     ModelDimensions,
@@ -17,7 +18,6 @@ from bores.simulation.runspec.options.model import (
 from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
 from bores.simulation.runspec.options.output import MessageLimits, OutputOptions, ReportRequest
 from bores.simulation.runspec.options.physics import PhysicsOptions
-from bores.simulation.runspec.spec import RunSpec
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
 from bores.types import Number, UnitSystem
 from bores.units import get_conversion_factors

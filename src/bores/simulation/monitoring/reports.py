@@ -6,7 +6,7 @@ import typing
 
 import attrs
 
-from bores.simulation.runspec.spec import RunSpec
+from bores.simulation.runspec.base import RunSpec
 from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:

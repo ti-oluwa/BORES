@@ -29,7 +29,7 @@ from bores.reservoir.temperature import Temperature
 from bores.schedule.base import Schedule
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
-from bores.simulation.runspec.spec import RunSpec
+from bores.simulation.runspec.base import RunSpec
 from bores.timestep import TimeTargets, TimeTargetSource
 from bores.types import (
     Boolean,

@@ -335,7 +335,7 @@ class TestPanelLimits:
         from rich.console import Console
 
         from bores.simulation.monitoring.reports import StepReport
-        from bores.simulation.runspec.spec import RunSpec
+        from bores.simulation.runspec.base import RunSpec
         from bores.timestep.control import Timer
 
         timer = Timer(

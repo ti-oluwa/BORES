@@ -5,10 +5,10 @@ import typing
 import pytest
 
 from bores.errors import CaseValidationError, ValidationError
+from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.options.newton import StepLimitOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
 from bores.simulation.runspec.options.wells import WellSolveOptions
-from bores.simulation.runspec.spec import RunSpec
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors, get_minimum_valid_pressure
 from bores.validation import ValidationReport

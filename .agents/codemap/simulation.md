@@ -5,7 +5,7 @@
 simulation/
   run.py            the entry: `run` (overloads, dispatch to `run_case` or `run_ensemble`), `states_of`
   control.py        RunHandle, RunGroup, stop, is_running, active_runs
-  runspec/          how a run is configured: spec.py (RunSpec), deck.py (load_run_spec and every load_* of options)
+  runspec/          how a run is configured: base.py (RunSpec), deck.py (load_run_spec and every load_* of options)
     options/        wells.py (WellSolveOptions, ConnectionPressureMode, UnitFactors), model.py (SaturationOptions, EquilibrationOptions, ModelDimensions), newton.py (NewtonOptions,
                     StepLimitOptions), physics.py (PhysicsOptions, PhaseOptions), output.py (MessageLimits, ReportRequest, OutputOptions)
   case/             what is simulated, and its run: base.py (SimulationCase, check_output_dtype), deck.py (load_case,
@@ -40,7 +40,7 @@ Inside the package import from the defining module, not a package `__init__`. `c
 - `runspec/deck.py` `load_run_spec(deck_file) -> RunSpec`.
 **Failure**: `run_case` wraps what breaks a run as `SimulationCaseError(message, summary=)` `from` the original. Left as they are: a `SimulationCaseError` (load, validation), `StopSimulation`, interrupts, wrong arguments and what the caller throws in. The log and observers get the original error, and so does an ensemble's `MemberFailure` (`execute_member` unwraps it).
 
-## runspec/spec.py — `RunSpec`
+## runspec/base.py — `RunSpec`
 `unit_system, constants, timer: Timer, start_date, phases: Phases|None, saturation_options, equilibration_options, dimensions: ModelDimensions, newton_options, step_limit_options, physics_options, phase_options, output_options, well_solve: WellSolveOptions, data_check_only,`; `validate` (checks the timer, the step limits, physics and phase options, and `well_solve.validate`), `convert`. Passed to schedule actions via `ScheduleContext`.
 
 ## runspec/options/ — grouped run configs (attrs; each has `validate`, many `convert`)

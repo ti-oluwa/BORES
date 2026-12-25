@@ -24,7 +24,7 @@ from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, Regions, group_cells_by_region
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
-from bores.simulation.runspec.spec import RunSpec
+from bores.simulation.runspec.base import RunSpec
 from bores.types import (
     Boolean,
     CellArray,

@@ -1,5 +1,6 @@
 """How a run is configured: `RunSpec`, its groups of options, and reading them from a deck."""
 
+from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.deck import load_run_spec
 from bores.simulation.runspec.options import (
     EquilibrationOptions,
@@ -13,7 +14,6 @@ from bores.simulation.runspec.options import (
     SaturationOptions,
     StepLimitOptions,
 )
-from bores.simulation.runspec.spec import RunSpec
 
 __all__ = [
     "EquilibrationOptions",

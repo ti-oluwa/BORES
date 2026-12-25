@@ -14,9 +14,9 @@ from bores.grids.containment import cell_contains_point
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import make_corner_point_grid
 from bores.grids.io.grdecl import load_grdecl
+from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.deck import load_run_spec
 from bores.simulation.runspec.options.physics import PhysicsOptions
-from bores.simulation.runspec.spec import RunSpec
 from bores.types import FloatArray, Number, OneDimension, Orientation, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.factories import make_producer

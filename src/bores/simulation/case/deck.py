@@ -47,8 +47,8 @@ from bores.reservoir.temperature import TEMPERATURE_KEYWORDS, Temperature
 from bores.schedule.base import Schedule
 from bores.schedule.summary import Summary, SummaryReport, build_summary_schedule
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.deck import load_run_spec
-from bores.simulation.runspec.spec import RunSpec
 from bores.timestep import TimeTargetSource, build_time_targets
 from bores.timestep.deck import load_summary_quantities as load_timestep_summary_quantities
 from bores.types import (

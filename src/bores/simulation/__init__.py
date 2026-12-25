@@ -1,5 +1,5 @@
 """Simulation run configuration and orchestration."""
 
-from bores.simulation.runspec.spec import RunSpec
+from bores.simulation.runspec.base import RunSpec
 
 __all__ = ["RunSpec"]
