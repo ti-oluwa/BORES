@@ -108,3 +108,102 @@ class TestPolyhedralVtu:
         )
         with pytest.raises(GridImportError):
             load_polyhedral(payload)
+
+
+TETRAHEDRON_POINTS = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+TETRAHEDRON_FACES = [4, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3]
+
+
+def polyhedron_document(
+    *,
+    points: list[float] | None = None,
+    faces: list[int] | None = None,
+    face_offsets: list[int] | None = None,
+    stored: bool = False,
+) -> bytes:
+    """A VTK XML document with polyhedron cells whose arrays are the given numbers."""
+
+    def array(name: str, values: list[float] | list[int], dtype: str) -> str:
+        text = " ".join(str(value) for value in values)
+        return f'<DataArray type="{dtype}" Name="{name}" format="ascii">{text}</DataArray>'
+
+    points = TETRAHEDRON_POINTS if points is None else points
+    faces = TETRAHEDRON_FACES if faces is None else faces
+    face_offsets = [len(faces)] if face_offsets is None else face_offsets
+    stored_arrays = (
+        array("bores_cell_volume", [123.0], "Float64")
+        + array("bores_cell_centroid", [0.25, 0.25, 0.25], "Float64")
+        + array("bores_cell_min", [0.0, 0.0, 0.0], "Float64")
+        + array("bores_cell_max", [1.0, 1.0, 1.0], "Float64")
+        if stored
+        else ""
+    )
+    return (
+        '<VTKFile type="UnstructuredGrid"><UnstructuredGrid><Piece>'
+        f"<Points>{array('Points', points, 'Float64')}</Points>"
+        f"<Cells>{array('types', [42] * len(face_offsets), 'UInt8')}"
+        f"{array('faces', faces, 'Int64')}{array('faceoffsets', face_offsets, 'Int64')}</Cells>"
+        f"<CellData>{stored_arrays}</CellData>"
+        "</Piece></UnstructuredGrid></VTKFile>"
+    ).encode()
+
+
+class TestLoadPolyhedral:
+    """Polyhedron arrays that do not fit their cells are refused, not looped over."""
+
+    def test_a_well_formed_document_is_read(self) -> None:
+        grid = load_polyhedral(polyhedron_document())
+        assert grid is not None
+        assert grid.cell_volumes[0] == pytest.approx(1 / 6)
+
+    @pytest.mark.parametrize(
+        "faces",
+        [
+            [4, 3, 0, 2, 1, -1, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3],
+            [4, 10**18, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3],
+            [4, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 2**32 + 1],
+            [4, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, -1],
+            [4, 3, 0, 2, 4, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3],
+            [10**18, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3],
+            [0, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3],
+            [-4, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3],
+            [4, 2, 0, 2, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0, 3, 3],
+            [4, 3, 0, 2, 1, 3, 0, 1, 3, 3, 1, 2, 3, 3, 2, 0],
+        ],
+    )
+    def test_faces_that_do_not_fit_their_cell_are_refused(self, faces: list[int]) -> None:
+        with pytest.raises(GridImportError):
+            load_polyhedral(polyhedron_document(faces=faces, face_offsets=[len(faces)]))
+
+    @pytest.mark.parametrize(
+        "face_offsets",
+        [[0], [-5], [18], [16], [17, 17], [10, 17]],
+    )
+    def test_offsets_that_do_not_increase_to_the_end_are_refused(
+        self, face_offsets: list[int]
+    ) -> None:
+        with pytest.raises(GridImportError):
+            load_polyhedral(polyhedron_document(face_offsets=face_offsets))
+
+    def test_text_that_is_not_a_number_is_refused(self) -> None:
+        payload = polyhedron_document().replace(b" 1 0 0", b" x 0 0", 1)
+        with pytest.raises(GridImportError):
+            load_polyhedral(payload)
+
+    def test_a_short_array_of_faces_does_not_raise_an_index_error(self) -> None:
+        with pytest.raises(GridImportError):
+            load_polyhedral(polyhedron_document(faces=[4], face_offsets=[1]))
+
+
+class TestReadStoredGeometry:
+    """The geometry that a document stores is used unless the reader is told not to."""
+
+    def test_stored_volumes_are_used_by_default(self) -> None:
+        grid = load_polyhedral(polyhedron_document(stored=True))
+        assert grid is not None
+        assert grid.cell_volumes[0] == pytest.approx(123.0)
+
+    def test_volumes_come_from_the_faces_when_stored_geometry_is_not_used(self) -> None:
+        grid = load_polyhedral(polyhedron_document(stored=True), use_stored_geometry=False)
+        assert grid is not None
+        assert grid.cell_volumes[0] == pytest.approx(1 / 6)
