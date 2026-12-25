@@ -37,18 +37,18 @@ from bores.wells.resolution.status import (
     OUTSIDE_VFP_TABLE,
     RESOLVED,
 )
-from bores.wells.resolution.tubing.heads import (
-    classify_thp_failure,
-    compute_thp,
-    get_vfp_grid,
-)
-from bores.wells.resolution.well_pass.inputs import (
+from bores.wells.resolution.sweep.inputs import (
     CompiledSettings,
     CompiledSurfaceSamples,
     CompiledTubingFluidTables,
     CompiledVFPTables,
     CompiledWellbores,
     CompiledWellOutputs,
+)
+from bores.wells.resolution.tubing.heads import (
+    classify_thp_failure,
+    compute_thp,
+    get_vfp_grid,
 )
 from bores.wells.runtime.workspace import PerforationWorkspace
 

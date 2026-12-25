@@ -80,12 +80,7 @@ from bores.wells.resolution.status import (
     UNEXPECTED_FAILURE,
     UNKNOWN_CONTROL_MODE,
 )
-from bores.wells.resolution.tubing.heads import (
-    classify_thp_failure,
-    compute_thp,
-    compute_well_zero_flow_density,
-)
-from bores.wells.resolution.well_pass.inputs import (
+from bores.wells.resolution.sweep.inputs import (
     CompiledScratch,
     CompiledSettings,
     CompiledSurfaceSamples,
@@ -96,16 +91,21 @@ from bores.wells.resolution.well_pass.inputs import (
     CompiledWellOutputs,
     slice_connection_fluids,
 )
-from bores.wells.resolution.well_pass.plan import (
+from bores.wells.resolution.sweep.plan import (
     WellPass,
     build_well_pass,
     order_wells_for_threads,
 )
-from bores.wells.resolution.well_pass.reports import (
+from bores.wells.resolution.sweep.reports import (
     describe_well_failure,
     raise_failures,
     raise_stop_simulation,
     report_notices,
+)
+from bores.wells.resolution.tubing.heads import (
+    classify_thp_failure,
+    compute_thp,
+    compute_well_zero_flow_density,
 )
 from bores.wells.runtime.compile import UNSET_INT, CompiledLimits, CompiledWellSystem
 from bores.wells.runtime.workspace import (

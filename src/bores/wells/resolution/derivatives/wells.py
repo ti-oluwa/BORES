@@ -59,10 +59,7 @@ from bores.wells.resolution.status import (
     UNEXPECTED_FAILURE,
     raise_well_failures,
 )
-from bores.wells.resolution.tubing.heads import (
-    compute_well_zero_flow_density,
-)
-from bores.wells.resolution.well_pass.inputs import (
+from bores.wells.resolution.sweep.inputs import (
     CompiledSettings,
     CompiledSurfaceSamples,
     CompiledTubingFluidTables,
@@ -72,11 +69,14 @@ from bores.wells.resolution.well_pass.inputs import (
     CompiledWellOutputs,
     slice_connection_fluids,
 )
-from bores.wells.resolution.well_pass.plan import (
+from bores.wells.resolution.sweep.plan import (
     WellPass,
     WellPlan,
     order_wells_for_threads,
     refresh_well_targets,
+)
+from bores.wells.resolution.tubing.heads import (
+    compute_well_zero_flow_density,
 )
 from bores.wells.runtime.compile import CompiledWellSystem
 from bores.wells.runtime.workspace import (

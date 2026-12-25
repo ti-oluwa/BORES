@@ -98,7 +98,7 @@ from bores.wells.resolution.status import (
     NOT_ATTEMPTED,
     RESOLVED,
 )
-from bores.wells.resolution.well_pass.inputs import (
+from bores.wells.resolution.sweep.inputs import (
     CompiledSurfaceSamples,
     CompiledTubingFluidTables,
     CompiledVFPTables,

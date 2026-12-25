@@ -22,15 +22,15 @@ from bores.wells.hydraulics.base import (
 from bores.wells.resolution.derivatives.connections import (
     get_step,
 )
-from bores.wells.resolution.tubing.heads import (
-    DATUM_TOLERANCE,
-    compute_thp,
-)
-from bores.wells.resolution.well_pass.inputs import (
+from bores.wells.resolution.sweep.inputs import (
     CompiledSurfaceSamples,
     CompiledTubingFluidTables,
     CompiledVFPTables,
     CompiledWellbores,
+)
+from bores.wells.resolution.tubing.heads import (
+    DATUM_TOLERANCE,
+    compute_thp,
 )
 
 

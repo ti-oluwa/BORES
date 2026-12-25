@@ -32,9 +32,7 @@ from bores.wells.resolution.controls import (
     PRODUCER_THP,
     is_mode_in,
 )
-from bores.wells.resolution.tubing.performance import resolve_well_tubing
-from bores.wells.resolution.validation import validate_well_resolution
-from bores.wells.resolution.well_pass.inputs import (
+from bores.wells.resolution.sweep.inputs import (
     CompiledScratch,
     CompiledSettings,
     CompiledSurfaceSamples,
@@ -52,6 +50,8 @@ from bores.wells.resolution.well_pass.inputs import (
     build_well_outputs,
     stack_connection_fluids,
 )
+from bores.wells.resolution.tubing.performance import resolve_well_tubing
+from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.runtime.compile import (
     STOPPED_WELL_TAG,
     UNSET_INT,

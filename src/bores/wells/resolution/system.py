@@ -35,7 +35,7 @@ from bores.wells.resolution.groups.limits import (
 )
 from bores.wells.resolution.groups.rounds import get_group_scratch
 from bores.wells.resolution.solve import wells as solve_wells
-from bores.wells.resolution.well_pass.inputs import CompiledSurfaceSamples
+from bores.wells.resolution.sweep.inputs import CompiledSurfaceSamples
 from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.runtime.workspace import WellsWorkspace
 

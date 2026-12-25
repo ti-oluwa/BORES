@@ -32,7 +32,7 @@ from bores.wells.resolution.status import (
     TOO_FEW_THPS,
     raise_well_failures,
 )
-from bores.wells.resolution.well_pass.plan import (
+from bores.wells.resolution.sweep.plan import (
     WellPass,
 )
 from bores.wells.runtime.compile import (

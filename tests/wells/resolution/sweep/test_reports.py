@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.well_pass.reports`."""
+"""Tests for `bores.wells.resolution.sweep.reports`."""
 
 import logging
 
@@ -7,7 +7,7 @@ import pytest
 
 from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import FloatArray, Number, OneDimension, PhaseValues
-from bores.wells.resolution.well_pass.reports import (
+from bores.wells.resolution.sweep.reports import (
     get_rate_target_value,
     warn_if_rate_target_missed,
 )
@@ -18,7 +18,7 @@ from bores.wells.runtime.compile import (
 )
 from tests.wells.factories import Well, make_crossflow_fluids, resolve_well_workspace
 
-LOGGER = "bores.wells.resolution.well_pass.reports"
+LOGGER = "bores.wells.resolution.sweep.reports"
 
 
 class TestRateTargetValue:

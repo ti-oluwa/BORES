@@ -25,8 +25,8 @@ from bores.wells.hydraulics.base import (
     compile_connection_derivatives,
     compile_connection_fluids,
 )
+from bores.wells.resolution.sweep.inputs import stack_connection_fluids
 from bores.wells.resolution.system import resolve_wells
-from bores.wells.resolution.well_pass.inputs import stack_connection_fluids
 from bores.wells.runtime.compile import (
     CompiledWellSystem,
     InjectorControlModeTag,

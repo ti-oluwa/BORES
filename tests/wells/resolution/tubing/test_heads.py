@@ -18,6 +18,12 @@ from bores.wells.resolution.status import (
     MISSING_SURFACE_VISCOSITY,
     NON_FINITE_PRESSURE,
 )
+from bores.wells.resolution.sweep.inputs import (
+    build_compiled_fluid_tables,
+    build_compiled_surface_samples,
+    build_compiled_vfp_tables,
+    build_compiled_wellbores,
+)
 from bores.wells.resolution.tubing.heads import (
     classify_thp_failure,
     compute_datum_shift,
@@ -25,12 +31,6 @@ from bores.wells.resolution.tubing.heads import (
     compute_zero_flow_density,
     get_tubing_fluid_table,
     get_vfp_grid,
-)
-from bores.wells.resolution.well_pass.inputs import (
-    build_compiled_fluid_tables,
-    build_compiled_surface_samples,
-    build_compiled_vfp_tables,
-    build_compiled_wellbores,
 )
 from bores.wells.runtime.workspace import ConnectionRates
 from tests.wells.factories import (

@@ -43,7 +43,7 @@ from bores.wells.resolution.groups.rounds import (
     solve_group_rows,
 )
 from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
-from bores.wells.resolution.well_pass.plan import WellPass
+from bores.wells.resolution.sweep.plan import WellPass
 from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.runtime.workspace import WellsWorkspace
 

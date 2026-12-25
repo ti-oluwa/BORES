@@ -60,6 +60,10 @@ from bores.wells.hydraulics.hydrostatic import (
 )
 from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
+from bores.wells.resolution.sweep.inputs import (
+    CompiledSurfaceSamples,
+    build_compiled_surface_samples,
+)
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.tubing.heads import (
     CompiledHeads,
@@ -68,10 +72,6 @@ from bores.wells.resolution.tubing.heads import (
     pairwise_mean,
 )
 from bores.wells.resolution.validation import validate_well_resolution
-from bores.wells.resolution.well_pass.inputs import (
-    CompiledSurfaceSamples,
-    build_compiled_surface_samples,
-)
 from bores.wells.runtime.compile import (
     INJECTOR_KIND,
     UNSET_INT,

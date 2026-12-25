@@ -911,7 +911,7 @@ class TestThpControlSolution:
         self, caplog: pytest.LogCaptureFixture, target_thp: Number, warns: bool
     ) -> None:
         well = make_thp_well(kind="producer", target_thp=target_thp)
-        with caplog.at_level(logging.WARNING, logger="bores.wells.resolution.well_pass.reports"):
+        with caplog.at_level(logging.WARNING, logger="bores.wells.resolution.sweep.reports"):
             well.resolve(*NORMAL)
         assert ("did not reach its THP target" in caplog.text) is warns
         if warns:
