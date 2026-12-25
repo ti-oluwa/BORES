@@ -8,7 +8,6 @@ from typing_extensions import Self
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import UnitConversionTable, UnitSystem
 from bores.units import resolve_unit_conversion_table
 from bores.updates import update
@@ -47,9 +46,9 @@ class WellSystem:
       of its control.
     - A mapping assigns per well. Its keys are well names, and the key `"*"` is the fallback for
       wells not named. A well mapped to `None` has none, even when `"*"` is set.
-    - `None` means no well in this system needs one. Every well is then subject to
-      `options.connection_pressure_mode` for connection-pressure distribution, and can't
-      use THP control, a `THPLimit`, or THP reporting.
+    - `None` means no well in this system needs one. Every well is then subject to the
+      connection pressure mode of `RunSpec.well_solve` for connection-pressure distribution, and
+      can't use THP control, a `THPLimit`, or THP reporting.
     """
 
     groups: WellGroups | None = None
@@ -57,9 +56,6 @@ class WellSystem:
 
     group_controls: GroupControls | None = None
     """Current control target for each group, if the deck defined any."""
-
-    options: WellSolveOptions = attrs.field(factory=WellSolveOptions)
-    """Configuration for how well controls are resolved during simulation."""
 
     def __attrs_post_init__(self) -> None:
         if isinstance(self.tubing_performance, typing.Mapping):
@@ -161,7 +157,7 @@ class WellSystem:
             `WellSystem.tubing_performance`). If omitted and the deck defines `VFPPROD` or
             `VFPINJ` tables, those are used. Omit it entirely if nothing in this deck needs one,
             e.g, no well under THP control, no `THPLimit`, and
-            `options.connection_pressure_mode` set to cover connection distribution
+            the connection pressure mode of `RunSpec.well_solve` set to cover connection distribution
             without one.
         :returns: `WellSystem` built from every well/control/group keyword
             in the deck. `groups`/`group_controls` are `None` if the deck
@@ -215,7 +211,6 @@ class WellSystem:
         return attrs.evolve(
             self,
             wells=self.wells.convert(target, table=table),
-            options=self.options.convert(target, table=table),
             well_controls=self.well_controls.convert(target, table=table),
             tubing_performance=convert_tubing_performance(
                 self.tubing_performance, target, table=table
