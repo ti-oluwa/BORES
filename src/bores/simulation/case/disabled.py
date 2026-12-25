@@ -3,6 +3,7 @@
 import typing
 
 import attrs
+import numpy as np
 
 from bores.errors import ValidationError
 from bores.reservoir.boundary.compile import drop_boundaries
@@ -31,11 +32,31 @@ def check_disabled(*, case: "SimulationCase") -> list[str]:
     """
     wells = case.model.wells
     boundaries = case.model.boundary_conditions
-    return case.runspec.disabled.check_names(
+    disabled = case.runspec.disabled
+    problems = disabled.check_names(
         wells=wells.names if wells is not None else (),
         schedule=tuple(dict.fromkeys(item.name for item in case.schedule)),
         aquifers=boundaries.aquifer_names if boundaries is not None else (),
     )
+    grid = case.model.reservoir.grid
+    if (
+        wells is not None
+        and isinstance(disabled.connections, tuple)
+        and grid.dimensions is not None
+    ):
+        plane = grid.dimensions.nx * grid.dimensions.ny
+        for name, shut in disabled.connections:
+            if shut is True or name not in wells.names:
+                continue
+            rows = wells.perforations.connection_rows(well_row=wells.well_row(name=name))
+            cells = wells.perforations.get_cell_index(row=np.arange(rows.start, rows.stop))
+            valid = sorted({int(cell) // plane + 1 for cell in cells})
+            problems.extend(
+                f"Well {name!r} has no connection in layer {layer}. Its layers are {valid}."
+                for layer in shut
+                if layer not in valid
+            )
+    return problems
 
 
 def describe_disabled(*, case: "SimulationCase") -> str:
@@ -166,8 +187,8 @@ def apply_disabled(*, case: "SimulationCase") -> "SimulationCase":
         else:
             off_names = typing.cast("tuple[str, ...]", disabled.wells)
         if off_names:
-            rows = [wells.well_row(name=name) for name in off_names]
-            wells.set_schedule_status(well_row=rows, status=WellStatus.PENDING)  # type: ignore[arg-type]
+            rows = np.asarray(wells.well_row(name=list(off_names)), dtype=np.intp)
+            wells.set_schedule_status(well_row=rows, status=WellStatus.PENDING)
 
         layers: dict[str, Boolean | tuple[int, ...]] = {}
         if disabled.connections is True:

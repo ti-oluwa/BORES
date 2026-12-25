@@ -497,6 +497,11 @@ class SimulationCase:
             aquifers=aquifers,
             boundaries=boundaries,
         )
+        if addition.is_empty:
+            raise ValidationError(
+                "Choose what to disable: `wells`, `connections`, `schedule`, `aquifers` or "
+                "`boundaries`."
+            )
         changed = self.update(
             runspec=lambda runspec: runspec.update(
                 disabled=lambda current: current.merge(addition)

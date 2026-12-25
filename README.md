@@ -286,6 +286,8 @@ no_injection = case.disable(wells="INJ")
 
 Each argument takes `True` for all of it, or a name (or a list of names). You can switch off `wells`, `schedule` (the items by name, and the report times stay), `aquifers`, `boundaries` (every boundary condition, or only the kinds you list) and `connections` (a well and the layers to shut, such as `{"PROD": [1, 2]}`). A disabled well stays in the case but flows nothing, and the schedule can't bring it back. The run then gives what you'd get from a case built without that part.
 
+The case itself is never changed. `disable` returns a copy whose run spec lists what to leave out, and the run switches those parts off once, when it starts. That means it costs nothing per step, and the case you started from stays valid for other runs.
+
 If you mistype a name, BORES refuses it and lists the names the case has, so `case.disable(wells="INJECTOR")` tells you the wells are `PROD` and `INJ`.
 
 ### Tune the solver

@@ -26,7 +26,7 @@ from bores.wells.schedule import (
     SetWellTargets,
 )
 from tests.simulation.factories import build_disabled_case, drain
-from tests.solvers.factories import make_aquifer, make_bounded_case
+from tests.solvers.factories import make_aquifer, make_bounded_case, make_fresh_case
 
 pytestmark = pytest.mark.integration
 
@@ -286,3 +286,61 @@ class TestEnsemble:
             Ensemble([build_disabled_case], executor="process", worker_count=1, thread_count=1)
         )
         assert len(summary.finished) == 1
+
+
+def build_group_case() -> SimulationCase:
+    """SPE1 with a group `G1` of the producer held to an oil rate, short."""
+    case, _, _ = make_fresh_case(name="three_phase_group_target")
+    return case.update(
+        runspec=lambda runspec: runspec.update(
+            timer=attrs.evolve(runspec.timer, simulation_time=3.0)
+        )
+    )
+
+
+class TestGroupControls:
+    def test_a_group_whose_wells_are_all_disabled_runs_and_flows_nothing(self) -> None:
+        result = finish(build_group_case().disable(wells=True))
+        assert result["closure"] < 1e-6
+        assert all(
+            flows_nothing(well_rates)
+            for rates in result["rates"]  # type: ignore[attr-defined]
+            for well_rates in rates.values()
+        )
+
+    def test_a_group_with_some_wells_disabled_is_held_by_the_others(self) -> None:
+        plain = finish(build_group_case())
+        result = finish(build_group_case().disable(wells="INJ"))
+        assert result["closure"] < 1e-6
+        assert all(flows_nothing(rates["INJ"]) for rates in result["rates"])  # type: ignore[attr-defined]
+        first = result["rates"][0]["PROD"][0]  # type: ignore[index]
+        assert first == pytest.approx(plain["rates"][0]["PROD"][0], rel=1e-6)  # type: ignore[index]
+
+
+class TestResilience:
+    def test_the_case_it_was_made_from_is_left_as_it_was(self) -> None:
+        item = at(time=3.0, action=ActivateWells(well_names=("INJ",)))
+        case = build(sides={"west": WEST}, schedule=Schedule(items=(item,)))
+        statuses = case.model.wells.schedule_statuses.copy()  # type: ignore[union-attr]
+        disabled = case.disable(wells="INJ", aquifers="west", schedule=True)
+        finish(disabled)
+        np.testing.assert_array_equal(case.model.wells.schedule_statuses, statuses)  # type: ignore[union-attr]
+        assert case.model.boundary_conditions.aquifer_names == ("west",)  # type: ignore[union-attr]
+        assert len(case.schedule) == 1
+
+    def test_every_connection_of_a_well_shut_flows_nothing_from_it(self) -> None:
+        result = finish(build().disable(connections={"INJ": True}))
+        assert all(flows_nothing(rates["INJ"]) for rates in result["rates"])  # type: ignore[attr-defined]
+
+    def test_a_layer_the_well_does_not_have_is_refused_with_its_layers(self) -> None:
+        with pytest.raises(ValidationError, match=r"Its layers are \[1, 2, 3\]"):
+            build().disable(connections={"PROD": 99})
+
+    def test_the_same_thing_twice_is_once(self) -> None:
+        once = build(sides={"west": WEST}).disable(wells="INJ", aquifers="west")
+        twice = once.disable(wells="INJ", aquifers="west")
+        assert twice.runspec.disabled == once.runspec.disabled
+
+    def test_choosing_nothing_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="Choose"):
+            build().disable()
