@@ -180,6 +180,7 @@ class WellStatesBuilder:
             self.controls[well_row] = UNBUILT
         for row in np.flatnonzero(self.connection_changed).tolist():
             self.connections[row] = UNBUILT
+
         limit_rows = np.flatnonzero(self.limit_changed)
         if limit_rows.shape[0]:
             offsets = self.compiled_system.controls.limits.well_offsets
