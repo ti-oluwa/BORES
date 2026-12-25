@@ -24,8 +24,11 @@ from bores.grids.factories.corner_point import (
     compute_hex_volumes_and_centroids,
     compute_polygon_signed_area,
     connect_unmatched_faces_kernel,
+    find_distinct_points,
     make_corner_point_grid,
     merge_coincident_points,
+    mix_hash,
+    new_hash_seed,
     polygon_to_pillar_points,
     register_cell_faces,
     resolve_fault_face_indices,
@@ -333,6 +336,7 @@ class TestFaceRegistry:
             mirrored=False,
             face_corner_table=FACE_CORNER_TABLE,
             vtk_to_corner=VTK_TO_CORNER_ORDER,
+            seed=1,
         )
         interior = (nx - 1) * ny * nz + nx * (ny - 1) * nz + nx * ny * (nz - 1)
         boundary = 2 * (ny * nz + nx * nz + nx * ny)
@@ -354,6 +358,7 @@ class TestFaceRegistry:
                 mirrored=False,
                 face_corner_table=FACE_CORNER_TABLE,
                 vtk_to_corner=VTK_TO_CORNER_ORDER,
+                seed=1,
             )
         )
         arguments = {
@@ -1121,3 +1126,55 @@ class TestFaultBoxClamping:
         _, messages = _resolve_recording_warnings(records, actnum, pairs, dimensions)
 
         assert messages == []
+
+
+def _fixed_hash_slots(lattice: np.ndarray, mask: int) -> np.ndarray:
+    """Slots of lattice points under the fixed FNV-style hash the kernels used before seeding."""
+    with np.errstate(over="ignore"):
+        h = np.full(len(lattice), 1469598103934665603, dtype=np.uint64)
+        for column in range(3):
+            h = (h ^ lattice[:, column].astype(np.uint64)) * np.uint64(1099511628211)
+        h = h ^ (h >> np.uint64(29))
+    return (h & np.uint64(mask)).astype(np.int64)
+
+
+class TestPointHashSeeding:
+    """Merging points cannot be slowed down by choosing coordinates."""
+
+    def test_points_that_collide_under_the_fixed_hash_spread_under_a_seeded_one(self) -> None:
+        capacity = 2048
+        mask = capacity - 1
+        candidates = np.zeros((400_000, 3), dtype=np.int64)
+        candidates[:, 0] = np.arange(400_000)
+        slots = _fixed_hash_slots(candidates, mask)
+        crowded = candidates[slots == slots[0]]
+        assert len(crowded) > 100
+        assert len(np.unique(_fixed_hash_slots(crowded, mask))) == 1
+
+        for _ in range(5):
+            seed = new_hash_seed()
+            seeded = []
+            for point in crowded:
+                h = np.uint64(seed)
+                with np.errstate(over="ignore"):
+                    for coordinate in point:
+                        h = mix_hash.py_func(h, coordinate)
+                seeded.append(int(h) & mask)
+            assert np.bincount(seeded).max() <= 12
+
+    def test_numbering_of_groups_does_not_depend_on_the_seed(self) -> None:
+        rng = np.random.default_rng(3)
+        points = rng.integers(0, 6, size=(500, 3)).astype(np.float64)
+
+        results = [
+            find_distinct_points(points=points, tolerance=1.0, seed=seed)
+            for seed in (0, 1, 2**62, new_hash_seed())
+        ]
+
+        for result in results[1:]:
+            assert result[0] == results[0][0]
+            for got, expected in zip(result[1:], results[0][1:], strict=True):
+                np.testing.assert_array_equal(got, expected)
+
+    def test_seeds_are_drawn_afresh(self) -> None:
+        assert len({new_hash_seed() for _ in range(20)}) == 20

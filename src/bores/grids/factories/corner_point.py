@@ -17,6 +17,7 @@ face are not connected and are skipped.
 
 import enum
 import logging
+import secrets
 import typing
 import warnings
 
@@ -821,6 +822,44 @@ class NewFaces(typing.NamedTuple):
     """Shape `(registry.n_faces,)` flag of the registered faces that the new faces supersede."""
 
 
+HASH_GOLDEN: np.uint64 = np.uint64(0x9E3779B97F4A7C15)
+"""Odd 64-bit constant (the golden ratio) added to the hash state before each value is mixed in."""
+
+HASH_MULTIPLIER_A: np.uint64 = np.uint64(0xBF58476D1CE4E5B9)
+"""First multiplier of the 64-bit finaliser (splitmix64) used by `mix_hash`."""
+
+HASH_MULTIPLIER_B: np.uint64 = np.uint64(0x94D049BB133111EB)
+"""Second multiplier of the 64-bit finaliser (splitmix64) used by `mix_hash`."""
+
+
+@numba.njit(cache=True, inline="always")
+def mix_hash(state: np.uint64, value: Integer) -> np.uint64:
+    """
+    Mixes an integer into a 64-bit hash state with the splitmix64 finaliser.
+
+    Every output bit depends on every input bit, so integers chosen to share the low bits of a
+    simple hash do not share the low bits of this one. The hash seeds from a per-call random
+    value, so no input can be prepared to collide.
+
+    :param state: Hash state so far, initially the per-call seed.
+    :param value: Integer to mix in.
+    :returns: The new hash state.
+    """
+    h = (state + HASH_GOLDEN) ^ np.uint64(value)
+    h = (h ^ (h >> np.uint64(30))) * HASH_MULTIPLIER_A
+    h = (h ^ (h >> np.uint64(27))) * HASH_MULTIPLIER_B
+    return h ^ (h >> np.uint64(31))
+
+
+def new_hash_seed() -> Integer:
+    """
+    Draws the random seed of one hash-table build.
+
+    :returns: A non-negative 63-bit integer from the operating system's random source.
+    """
+    return secrets.randbits(63)
+
+
 @numba.njit(cache=True)
 def register_cell_faces(
     corner_global: IntArray[TwoDimensions],
@@ -830,6 +869,7 @@ def register_cell_faces(
     mirrored: Boolean,
     face_corner_table: IntArray[TwoDimensions],
     vtk_to_corner: IntArray[OneDimension],
+    seed: Integer,
 ) -> tuple[
     Integer,
     IntArray[TwoDimensions],
@@ -857,6 +897,8 @@ def register_cell_faces(
     :param mirrored: Whether to reverse face winding for a mirrored coordinate frame.
     :param face_corner_table: Shape `(6, 4)` local corners of each hexahedron face.
     :param vtk_to_corner: Shape `(8,)` map from VTK corner order to `corner_global` order.
+    :param seed: Seed of the face hash (see `new_hash_seed`). It changes the table layout only,
+        never the numbering of faces.
     :returns: `(n_faces, vertices, owners, neighbours, local_indices, degenerate_cells,
         degenerate_local_indices, pinched, n_ignored_third_claims)`, the first five trimmed
         to the registered faces.
@@ -935,11 +977,10 @@ def register_cell_faces(
                     p -= 1
                 key[p + 1] = value
 
-            h = np.int64(1469598103934665603)
+            h = np.uint64(seed)
             for q in range(4):
-                h = (h ^ key[q]) * np.int64(1099511628211)
-            h = h ^ (h >> 29)
-            slot = h & mask
+                h = mix_hash(h, key[q])
+            slot = np.int64(h & np.uint64(mask))
             while True:
                 existing = table[slot]
                 if existing < 0:
@@ -2098,6 +2139,7 @@ def connect_unmatched_faces(
 def find_distinct_points(
     points: NumberArray[TwoDimensions],
     tolerance: Number,
+    seed: Integer,
 ) -> tuple[
     Integer,
     IntArray[OneDimension],
@@ -2112,6 +2154,8 @@ def find_distinct_points(
 
     :param points: Shape `(n_points, 3)` coordinates.
     :param tolerance: Lattice spacing.
+    :param seed: Seed of the point hash (see `new_hash_seed`). It changes the table layout only,
+        never the numbering of groups.
     :returns: `(n_groups, first_index, lattice, group_of_point)`. Groups are numbered in the
         order of their first point; `first_index[g]` is that point and `lattice[g]` its
         quantised coordinates, both of length `n_groups`.
@@ -2131,12 +2175,11 @@ def find_distinct_points(
         q0 = np.int64(np.rint(points[point, 0] / tolerance))
         q1 = np.int64(np.rint(points[point, 1] / tolerance))
         q2 = np.int64(np.rint(points[point, 2] / tolerance))
-        h = np.int64(1469598103934665603)
-        h = (h ^ q0) * np.int64(1099511628211)
-        h = (h ^ q1) * np.int64(1099511628211)
-        h = (h ^ q2) * np.int64(1099511628211)
-        h = h ^ (h >> 29)
-        slot = h & mask
+        h = np.uint64(seed)
+        h = mix_hash(h, q0)
+        h = mix_hash(h, q1)
+        h = mix_hash(h, q2)
+        slot = np.int64(h & np.uint64(mask))
         while True:
             group = table[slot]
             if group < 0:
@@ -2179,6 +2222,7 @@ def merge_coincident_points(
             "NumberArray[TwoDimensions]", np.ascontiguousarray(points, dtype=np.float64)
         ),
         tolerance=float(tolerance),
+        seed=new_hash_seed(),
     )
     order = np.lexsort((lattice[:, 2], lattice[:, 1], lattice[:, 0]))
     rank = np.empty(len(order), dtype=np.intp)
@@ -2477,6 +2521,7 @@ def compute_corner_point_geometry(
         mirrored=mirrored,
         face_corner_table=FACE_CORNER_TABLE,
         vtk_to_corner=VTK_TO_CORNER_ORDER,
+        seed=new_hash_seed(),
     )
     registry = FaceRegistry(
         n_faces=registry_arrays[0],
