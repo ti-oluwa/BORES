@@ -14,6 +14,9 @@ pytestmark = pytest.mark.integration
 
 DAYS = (1.0, 2.0, 5.0, 10.0)
 
+STEP_TARGETS = tuple(float(day) for day in np.arange(0.5, max(DAYS) + 0.25, 0.5))
+"""The days the run is stopped at, every half day, so each of `DAYS` is one of them."""
+
 REFERENCE_FILE = Path(__file__).parent / "data" / "spe1_opm_flow.csv"
 """The summary vectors OPM Flow wrote for SPE1, by day."""
 
@@ -27,7 +30,9 @@ def reference() -> pd.DataFrame:
 def run():
     # The deck keeps its `DRSDT 0`, which OPM honours: no gas may dissolve into the oil
     case, _, _ = make_tiny_case.__wrapped__(name="three_phase_drsdt")
-    case = case.update(time_targets=TimeTargets(times=DAYS))
+    # The timer grows its steps fast, and a fully implicit step of five days is a first-order
+    # error larger than the tolerances, so the run is held to steps of half a day at most
+    case = case.update(time_targets=TimeTargets(times=STEP_TARGETS))
     history = HistoryObserver()
     updates = list(case.run(yield_states=True, observers=[history]))
     wells = history.wells_table().set_index(["name", "time"])

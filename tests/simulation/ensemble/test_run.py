@@ -845,18 +845,26 @@ class TestStatesOfMembers:
     @pytest.mark.parametrize(
         ("states", "expected"),
         [
-            pytest.param(StateOutput(select=is_step_four), (4, 14), id="selected"),
             pytest.param(
-                StateOutput(save=keep_even_steps), (0, 2, 4, 6, 8, 10, 12, 14), id="saved"
+                StateOutput(select=is_step_four), lambda steps: (4, steps[-1]), id="selected"
             ),
-            pytest.param({0, 3}, (0, 3, 14), id="steps"),
+            pytest.param(
+                StateOutput(save=keep_even_steps),
+                lambda steps: tuple(step for step in steps if step % 2 == 0 or step == steps[-1]),
+                id="saved",
+            ),
+            pytest.param({0, 3}, lambda steps: (0, 3, steps[-1]), id="steps"),
         ],
     )
     def test_the_states_asked_for_are_the_states_written(
-        self, tmp_path: Path, states: typing.Any, expected: tuple[int, ...]
+        self,
+        tmp_path: Path,
+        states: typing.Any,
+        expected: typing.Callable[[tuple[int, ...]], tuple[int, ...]],
     ) -> None:
+        steps = tuple(update.state.step for update in run_case(build_case(), yield_states=True))
         _, summary = drain(make_state_ensemble("a", directory=tmp_path, states=states))
-        assert read_steps(summary.results["a"]) == expected
+        assert read_steps(summary.results["a"]) == expected(steps)
 
     @pytest.mark.parametrize(
         ("builder", "output_dtype", "expected"),

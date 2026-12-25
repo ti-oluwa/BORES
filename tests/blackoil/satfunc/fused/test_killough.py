@@ -1,5 +1,7 @@
 """Tests for the fused pass over Killough hysteresis tables."""
 
+import typing
+
 import attrs
 import numpy as np
 import pytest
@@ -106,14 +108,26 @@ class TestKilloughEvaluation:
         )
         rock = make_rock(extra)
         assert rock.drainage_endpoints is not None
+        # Every end-point the deck gave is one value per cell, as many as the rock has cells, so
+        # each is repeated to the cells of the test: a shorter one is read past its end
+
+        def resize_arrays(owner: typing.Any) -> typing.Any:
+            if owner is None:
+                return None
+            resized = {
+                field.name: np.resize(value, size)
+                for field in attrs.fields(type(owner))
+                if isinstance(value := getattr(owner, field.name), np.ndarray)
+                and value.ndim == 1
+                and value.shape[0] > 1
+            }
+            return attrs.evolve(owner, **resized)
+
+        rock = resize_arrays(rock)
         rock = attrs.evolve(
             rock,
-            drainage_endpoints=attrs.evolve(
-                rock.drainage_endpoints,
-                maximum_water_relative_permeability=np.resize(
-                    np.asarray(rock.drainage_endpoints.maximum_water_relative_permeability), size
-                ),
-            ),
+            drainage_endpoints=resize_arrays(rock.drainage_endpoints),
+            imbibition_endpoints=resize_arrays(rock.imbibition_endpoints),
         )
         scaling = build_endpoint_scaling(rock=rock, satfunc=satfunc, saturation_region=regions)
         assert scaling is not None

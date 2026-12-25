@@ -178,7 +178,9 @@ class TestWritingStates:
         output = StateOutput(checkpoint_interval=4, background_io=False)
         writer = write_all(directory=tmp_path, output=output, states=states)
         stored = MemberStates(path=writer.path, checkpoints=tmp_path / "states.checkpoints.zarr")
-        assert [state.step for state in stored.stream().checkpoints()] == [3, 7, 11]
+        assert [state.step for state in stored.stream().checkpoints()] == [
+            state.step for state in states if (state.step + 1) % 4 == 0
+        ]
 
 
 def describe_step(state: BlackOilModelState) -> dict[str, typing.Any]:
@@ -297,8 +299,9 @@ class TestReadingStates:
         assert stored.load(step=5).step == 5
 
     def test_a_state_is_found_by_the_time_nearest_to_it(self, stored: MemberStates) -> None:
-        wanted = stored.times[7]
-        assert stored.load(time=wanted + 1e-6).step == 7
+        last = stored.steps[-1]
+        wanted = stored.times[-1]
+        assert stored.load(time=wanted + 1e-6).step == last
 
     def test_a_time_farther_than_the_tolerance_finds_nothing(self, stored: MemberStates) -> None:
         with pytest.raises(ValidationError, match="within"):
@@ -335,11 +338,11 @@ class TestReadingStates:
         stored = MemberStates(path=writer.path)
         reader = iter(stored)
         more = StateWriter(output=StateOutput(), directory=tmp_path)
-        for state in states[4:8]:
+        for state in states[4:]:
             more.write(state=state)
         assert more.close() is None
         assert [state.step for state in reader] == [0, 1, 2, 3]
-        assert stored.count == 8
+        assert stored.count == len(states)
 
     def test_a_damaged_state_is_an_error_when_the_pass_reaches_it(
         self, tmp_path: Path, states: list[BlackOilModelState]
