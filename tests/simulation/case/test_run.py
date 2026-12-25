@@ -114,6 +114,33 @@ class TestRunStops:
 
 
 @pytest.mark.integration
+class TestEditsAtTheMomentOfAStop:
+    """An item that edits the model at the moment the run is stopped still shows in the last state."""
+
+    def test_a_well_shut_at_the_same_time_as_the_end_of_the_run_is_shut_in_the_last_state(
+        self,
+    ) -> None:
+        from bores.wells.schedule import ShutInWells
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        stopping = attrs.evolve(
+            case,
+            schedule=Schedule(
+                items=(
+                    *case.schedule.items,
+                    at(time=3.0, action=ShutInWells(well_names=("PROD",))),
+                    at(time=3.0, action=EndRun(reason="test")),
+                )
+            ),
+        )
+        states, summary = drain(stopping)
+        assert summary.stopped_by_schedule
+        wells = states[-1].wells
+        assert wells is not None
+        assert not wells["PROD"].is_open
+
+
+@pytest.mark.integration
 class TestFailedRun:
     """A run that breaks says how far it came, and what broke it."""
 

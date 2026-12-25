@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import array
 import typing
 
+import attrs
 import numpy as np
 
 from bores.dataframes import Column, build_dataframe
@@ -19,6 +21,17 @@ if typing.TYPE_CHECKING:
 
 __all__ = ["HistoryObserver"]
 
+WELL_COLUMNS = (
+    "bottom_hole_pressure",
+    "oil_rate",
+    "water_rate",
+    "gas_rate",
+    "cumulative_oil",
+    "cumulative_water",
+    "cumulative_gas",
+)
+"""The numeric `WellReport` fields the history keeps, in the order of its table's columns."""
+
 
 class HistoryObserver(RunObserver):
     """Stores a run's reports and exposes its progress as tables and a short description.
@@ -30,6 +43,15 @@ class HistoryObserver(RunObserver):
     def __init__(self) -> None:
         self.info: RunInfo | None = None
         self.steps: list[StepReport] = []
+        """The accepted steps' reports, with `wells` emptied: the wells are kept as columns."""
+
+        self._well_names: list[str] = []
+        self._well_name_index: dict[str, int] = {}
+        self._well_step = array.array("q")
+        self._well_time = array.array("d")
+        self._well_name = array.array("l")
+        self._well_values = [array.array("d") for _ in WELL_COLUMNS]
+        self._well_is_injector = array.array("b")
         self.rejections: list[RejectionReport] = []
         self.summary: RunSummary | None = None
         self.error: BaseException | None = None
@@ -38,7 +60,20 @@ class HistoryObserver(RunObserver):
         self.info = info
 
     def on_step_accepted(self, report: StepReport) -> None:
-        self.steps.append(report)
+        # One Python object per well and step costs hundreds of bytes each, and a long run with
+        # many wells keeps all of them, so the wells go into growing arrays of numbers instead
+        for well in report.wells:
+            index = self._well_name_index.get(well.name)
+            if index is None:
+                index = self._well_name_index[well.name] = len(self._well_names)
+                self._well_names.append(well.name)
+            self._well_step.append(report.step)  # type: ignore[arg-type]
+            self._well_time.append(report.time)  # type: ignore[arg-type]
+            self._well_name.append(index)
+            for column, name in zip(self._well_values, WELL_COLUMNS, strict=True):
+                column.append(getattr(well, name))
+            self._well_is_injector.append(1 if well.is_injector else 0)
+        self.steps.append(attrs.evolve(report, wells=()) if report.wells else report)
 
     def on_step_rejected(self, report: RejectionReport) -> None:
         self.rejections.append(report)
@@ -191,29 +226,23 @@ class HistoryObserver(RunObserver):
 
         :returns: The data frame.
         """
-        rows = [(report, well) for report in self.steps for well in report.wells]
-
-        def floats(name: str) -> NumberArray[OneDimension]:
-            return typing.cast(
-                "NumberArray[OneDimension]",
-                np.fromiter((getattr(well, name) for _, well in rows), dtype=np.float64),
-            )
-
         columns = [
-            Column(name="step", values=[report.step for report, _ in rows], kind="int"),
+            Column(name="step", values=np.array(self._well_step, dtype=np.int64), kind="int"),
+            Column(name="time", values=np.array(self._well_time, dtype=np.float64)),
             Column(
-                name="time",
-                values=np.fromiter((report.time for report, _ in rows), dtype=np.float64),
+                name="name",
+                values=[self._well_names[index] for index in self._well_name],
+                kind="str",
             ),
-            Column(name="name", values=[well.name for _, well in rows], kind="str"),
-            Column(name="bottom_hole_pressure", values=floats("bottom_hole_pressure")),
-            Column(name="oil_rate", values=floats("oil_rate")),
-            Column(name="water_rate", values=floats("water_rate")),
-            Column(name="gas_rate", values=floats("gas_rate")),
-            Column(name="cumulative_oil", values=floats("cumulative_oil")),
-            Column(name="cumulative_water", values=floats("cumulative_water")),
-            Column(name="cumulative_gas", values=floats("cumulative_gas")),
-            Column(name="is_injector", values=[well.is_injector for _, well in rows], kind="bool"),
+            *(
+                Column(name=name, values=np.array(values, dtype=np.float64))
+                for name, values in zip(WELL_COLUMNS, self._well_values, strict=True)
+            ),
+            Column(
+                name="is_injector",
+                values=[bool(flag) for flag in self._well_is_injector],
+                kind="bool",
+            ),
         ]
         return typing.cast("pd.DataFrame", build_dataframe(columns, backend="pandas"))
 

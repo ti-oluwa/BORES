@@ -9,6 +9,7 @@ import numpy as np
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import ValidationError
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.run import run_case
 from bores.simulation.control import RunGroup, RunHandle
@@ -55,6 +56,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -69,6 +71,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -83,6 +86,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -112,6 +116,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
     member_observers: MemberObserverFactory | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary | EnsembleUpdate, None, None]:
@@ -169,6 +174,9 @@ def run(
     :param handle: For one case only: the `RunHandle` of the run, to stop it from another thread or
         by its id. It serves one run, and its id must differ from that of every run going. `None`
         (the default) makes one.
+    :param restart: For one case only: a `RunCheckpoint` of an earlier run of the case
+        (`summary.capture_checkpoint()` while that run is between two items). The run continues
+        from it instead of from the start.
     :param group: For an ensemble only: the `RunGroup` to add a handle to for each member, to stop
         them together or one by one. Its name takes the place of the ensemble's in the run ids.
         `None` (the default) makes one with the ensemble's name for the time of the run.
@@ -208,6 +216,7 @@ def run(
             validate=validate,
             profile=profile,
             handle=handle,
+            restart=restart,
         )
 
     if not isinstance(yield_states, (bool, np.bool_)) or yield_states:
@@ -217,6 +226,8 @@ def run(
             "`MemberResult.load_states()`. To use the states as the member makes them, pass "
             "`member_observers`, or a metric that reads `context.state()`."
         )
+    if restart is not None:
+        raise ValidationError("`restart` is for one case. An ensemble starts each member afresh.")
     if handle is not None:
         raise ValidationError(
             "A `RunHandle` serves one run. Pass `group=RunGroup(...)` to control an ensemble."

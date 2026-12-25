@@ -49,10 +49,12 @@ class TestHistoryObserver:
         assert {"FOPR", "WBHP:PROD"} <= set(table.columns)
         assert len(table) > 0
         # SPE1 holds its producer at 20000 STB/day, which the last step's well report agrees with
-        last = history.steps[-1].wells
-        producer = next(well for well in last if well.name == "PROD")
-        assert producer.oil_rate == pytest.approx(table["FOPR"].iloc[-1], rel=1e-3)
-        assert producer.cumulative_oil > 0.0
+        wells = history.wells_table()
+        producer = wells[(wells["name"] == "PROD") & (wells["step"] == wells["step"].max())].iloc[
+            0
+        ]
+        assert producer["oil_rate"] == pytest.approx(table["FOPR"].iloc[-1], rel=1e-3)
+        assert producer["cumulative_oil"] > 0.0
 
     def test_the_summary_is_not_ready_before_the_run_ends(self) -> None:
         with pytest.raises(ValueError, match="not ended"):
@@ -261,3 +263,39 @@ class TestWellsTableColumns:
             "cumulative_gas",
             "is_injector",
         ]
+
+
+class TestWellsKeptAsColumns:
+    """The wells of every step are numbers in arrays, not an object for each well and step."""
+
+    def test_a_long_run_of_many_wells_costs_a_fraction_of_the_reports(self) -> None:
+        import tracemalloc
+
+        from bores.simulation.monitoring.reports import WellReport
+
+        names = [f"W{index}" for index in range(100)]
+        wells = tuple(
+            WellReport(
+                name=name,
+                bottom_hole_pressure=2000.0 + index,
+                oil_rate=1.5 * index,
+                water_rate=2.0,
+                gas_rate=3.0,
+                cumulative_oil=4.0 * index,
+                cumulative_water=5.0,
+                cumulative_gas=6.0,
+            )
+            for index, name in enumerate(names)
+        )
+        history = make_history()
+        tracemalloc.start()
+        before = tracemalloc.get_traced_memory()[0]
+        for step in range(1, 301):
+            history.on_step_accepted(make_step(step=step, worst_cell=1, wells=wells))
+        kept = tracemalloc.get_traced_memory()[0] - before
+        tracemalloc.stop()
+        per_well_and_step = kept / (300 * len(names))
+        # A frozen report of eight fields held by a tuple costs about 250 bytes
+        assert per_well_and_step < 120
+        assert len(history.wells_table()) == 300 * len(names)
+        assert all(not report.wells for report in history.steps)

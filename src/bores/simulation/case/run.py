@@ -44,6 +44,11 @@ from bores.profile import (
 )
 from bores.schedule.base import Firings
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.checkpoint import (
+    RunCheckpoint,
+    apply_workspace_arrays,
+    collect_workspace_arrays,
+)
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
@@ -105,6 +110,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -120,6 +126,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -135,6 +142,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -150,6 +158,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -165,6 +174,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -181,6 +191,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs one case to the end of its timer with the fully implicit solver, yielding progress.
@@ -224,6 +235,10 @@ def run_case(
     :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
         serves one run, and its id must differ from that of every run going. `None` (the default)
         makes one.
+    :param restart: A checkpoint of an earlier run of this case (`summary.capture_checkpoint()`)
+        to continue from. The run goes on from its time, step count and timer, with the schedule
+        not replayed and the initial state not yielded again. It gives the results the
+        uninterrupted run would have given.
     :returns: A generator that runs the case as it is iterated over. What it yields follows from
         `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for a
         collection or a predicate, and one or the other for a `bool` known only at run time. The
@@ -263,7 +278,11 @@ def run_case(
         all_observers.insert(0, display_observer)
 
     # The schedule can change its settings on the way, which are for this run only
-    timer = attrs.evolve(case.runspec.timer)
+    timer = (
+        attrs.evolve(case.runspec.timer)
+        if restart is None
+        else Timer.load_state(restart.timer, time_targets=case.runspec.timer.time_targets)
+    )
     summary = RunSummary()
     handle.start(summary=summary)
     constants = ConstantsContext(case.runspec.constants)
@@ -282,6 +301,7 @@ def run_case(
         metrics=tuple(metrics),
         validate=validate,
         profile=profile,
+        restart=restart,
     )
     failure: BaseException | None = None
     warned = logs.new_warn_once_scope()
@@ -392,6 +412,7 @@ def _run(
     metrics: tuple[Metric, ...] = (),
     validate: Boolean = True,
     profile: Boolean | None = None,
+    restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Main simulation run loop. `run_case` drives it one item at a time and holds the constants and
@@ -410,6 +431,7 @@ def _run(
     :param metrics: Metrics to evaluate at accepted steps.
     :param validate: Whether to validate the case first.
     :param profile: Whether to profile the run, `None` for what the run spec says.
+    :param restart: The checkpoint to continue from, or `None` to start at the beginning.
     :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
@@ -450,11 +472,49 @@ def _run(
     firings = Firings()
     compute_quiescent_source(workspace=workspace)
     initial_volumes = compute_in_place_volumes(workspace=workspace)
+    if restart is not None:
+        apply_workspace_arrays(workspace=workspace, arrays=restart.arrays)
+        # The caches the checkpoint leaves out are empty, so the first step evaluates in full
+        workspace.state.evaluated[0] = False
+        workspace.state.properties_current[0] = False
+        firings = Firings(
+            counts=dict(restart.firings_counts),
+            last_times=dict(restart.firings_last_times),
+            applied=restart.firings_applied,
+        )
+        summary.steps = restart.steps
+        summary.rejections = restart.rejections
+        summary.newton_iterations = restart.newton_iterations
+        summary.cumulative_mass_balance_error = restart.cumulative_mass_balance_error
+        summary.maximum_mass_balance_error = restart.maximum_mass_balance_error
+        summary.time = restart.time
+
+    def capture_checkpoint() -> RunCheckpoint:
+        return RunCheckpoint(
+            arrays={
+                path: array.copy()
+                for path, array in collect_workspace_arrays(workspace=workspace).items()
+            },
+            timer=timer.dump_state(),
+            firings_counts=dict(firings.counts),
+            firings_last_times=dict(firings.last_times),
+            firings_applied=firings.applied,
+            previous_time=previous_time,
+            previous_time_step=previous_time_step,
+            steps=summary.steps,
+            rejections=summary.rejections,
+            newton_iterations=summary.newton_iterations,
+            cumulative_mass_balance_error=summary.cumulative_mass_balance_error,
+            maximum_mass_balance_error=summary.maximum_mass_balance_error,
+            time=summary.time,
+        )
+
+    summary.capture_checkpoint = capture_checkpoint
     started = clock.perf_counter()
     # Seconds the caller kept the run between two updates, which are not the run's own
     held = 0.0
-    previous_time: Number | None = None
-    previous_time_step: Integer | None = None
+    previous_time: Number | None = None if restart is None else restart.previous_time
+    previous_time_step: Integer | None = None if restart is None else restart.previous_time_step
     end_reason: str | None = None
     yielded_step = -1
     # Without a profile every reading is 0, the totals are written to a list nobody reads and the
@@ -523,6 +583,7 @@ def _run(
         if edited:
             # An item may have edited what the cached properties were evaluated from
             workspace.state.evaluated[0] = False
+            workspace.state.accepted_mass_valid[0] = False
             if state_builder is not None:
                 state_builder.mark_edited()
 
@@ -573,7 +634,9 @@ def _run(
         output_dtype=np.dtype(case.output_dtype).name,
     )
 
-    if yield_states is False:
+    if restart is not None:
+        pass
+    elif yield_states is False:
         yield summary
     elif yield_states is True or (
         not callable(yield_states) and 0 in yield_states  # type: ignore[operator]
@@ -583,7 +646,15 @@ def _run(
     elif yield_steps:
         yield summary
 
-    stopped = advance_schedule(0.0)
+    if restart is not None:
+        # The schedule is not replayed: what it did is in the arrays of the checkpoint
+        refresh_well_layout(
+            workspace=workspace,
+            cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
+        )
+        stopped = False
+    else:
+        stopped = advance_schedule(0.0)
     scheduled_stop = stopped
     interrupted = False
     loop_mark = tick()

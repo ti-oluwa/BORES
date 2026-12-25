@@ -12,6 +12,7 @@ import attrs
 from bores.blackoil.state import BlackOilModelState
 from bores.profile import RunProfile
 from bores.schedule.summary import SummaryReport
+from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.monitoring.reports import StepReport
 from bores.solvers.newton.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number
@@ -73,6 +74,14 @@ class RunSummary:
     """Where the run's time went and how much work it did, summed over its attempts: the time of
     each phase and the counters, for the accepted steps and for the attempts that were cut. `None`
     for a run that was not profiled."""
+
+    capture_checkpoint: typing.Callable[[], RunCheckpoint] | None = attrs.field(
+        default=None, repr=False, eq=False
+    )
+    """
+    Takes a `RunCheckpoint` of the run as it stands, which is after the last accepted step when the
+    run is between two items it yielded. Set by the run; `None` before it starts.
+    """
 
     def describe_profile(self) -> str:
         """
