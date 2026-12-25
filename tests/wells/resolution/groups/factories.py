@@ -1,0 +1,172 @@
+"""Builders of small group decks for the tests of `bores.wells.resolution.groups`."""
+
+import typing
+
+import attrs
+import numpy as np
+
+from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.types import Number, Orientation, PhaseValues
+from bores.wells.compile import CompiledWellSystem, compile_well_system
+from bores.wells.controls import EconomicLimit, ProducerControlMode
+from bores.wells.factories import (
+    make_group_control,
+    make_producer,
+    make_well_controls,
+    make_wells,
+)
+from bores.wells.groups import GroupControls, WellGroup, WellGroups
+from bores.wells.hydraulics.base import ConnectionFluids, compile_connection_fluids
+from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.state import ConnectionSample
+from bores.wells.workspace import WellsWorkspace, build_wells_workspace
+
+CONNECTIONS = 4
+"""Connections of every well of a deck."""
+
+GAS_HEAVY_MOBILITY = 25.0
+"""Gas mobility of a well made gas heavy, fifty times the others'."""
+
+WEAK_FACTOR = 1e-4
+"""What a weak well's connection factors are multiplied by."""
+
+
+@attrs.define(slots=False)
+class GroupDeck:
+    """A compiled system of producers under group control, with what resolves it."""
+
+    compiled: CompiledWellSystem
+    """The compiled wells, with their groups."""
+
+    workspace: WellsWorkspace
+    """Where the wells are resolved into."""
+
+    spec: WellControlSpec
+    """The solver tunables."""
+
+    fluids: ConnectionFluids
+    """The conditions at the connections of an ordinary well."""
+
+    heavy_fluids: ConnectionFluids
+    """The conditions at the connections of a gas heavy well."""
+
+    gas_heavy_wells: tuple[int, ...]
+    """Rows of the wells given `heavy_fluids`."""
+
+    group_target: Number
+    """What each top-level group's target was set to."""
+
+    def get_fluids(self, row: typing.Any) -> ConnectionFluids:
+        """The conditions at the connections of one well."""
+        return self.heavy_fluids if int(row) in self.gas_heavy_wells else self.fluids
+
+    def get_tubing(self, row: typing.Any) -> typing.Any:
+        """The wellbore of every well."""
+        return homogeneous_wellbore(tubing_inner_diameter=0.25)
+
+
+def make_group_deck(
+    *,
+    wells_per_group: int = 4,
+    groups: int = 2,
+    nested: bool = False,
+    weak_wells: typing.Sequence[int] = (),
+    gas_heavy_wells: typing.Sequence[int] = (),
+    group_limits: tuple[EconomicLimit, ...] = (),
+    guide_rates: typing.Sequence[Number | None] | None = None,
+    target_per_well: Number = 400.0,
+    **spec_options: typing.Any,
+) -> GroupDeck:
+    """
+    Builds producers under group control, each group with an oil rate target and the wells of
+    its own.
+
+    :param wells_per_group: Wells in each group.
+    :param groups: How many groups. With `nested` the groups are the children of one more.
+    :param nested: Whether the groups sit under a group `A` that has a target of its own, which
+        makes every well a member of two groups.
+    :param weak_wells: Rows of wells given too little productivity to reach their share.
+    :param gas_heavy_wells: Rows of wells given fifty times the gas mobility of the others.
+    :param group_limits: Economic limits of every group.
+    :param guide_rates: The guide rate of each well, `None` for none, repeating from the start.
+        `1.0 + (row % 3) * 0.5` if not given.
+    :param target_per_well: The oil rate target of a group, for each well in it.
+    :param spec_options: Further fields of the `WellControlSpec`.
+    :returns: The deck, not yet resolved.
+    """
+    count = wells_per_group * groups
+    grid = make_cartesian_grid(nx=count, ny=1, nz=CONNECTIONS, dx=50.0, dy=50.0, dz=10.0)
+    names = [f"G{g}" for g in range(groups)]
+    parent = "A" if nested else "FIELD"
+    wells, controls = [], {}
+    for i in range(count):
+        well, control = make_producer(
+            f"W{i}",
+            surface_location=(25.0 + 50.0 * i, 25.0),
+            perforation_depths=(0.0, 10.0 * CONNECTIONS),
+            target_bhp=1000.0,
+            reference_depth=5.0,
+            group=names[i % groups],
+        )
+        if guide_rates is None:
+            guide_rate = 1.0 + (i % 3) * 0.5
+        else:
+            guide_rate = guide_rates[i % len(guide_rates)]
+        wells.append(well)
+        controls[f"W{i}"] = attrs.evolve(
+            control, mode=ProducerControlMode.GROUP, guide_rate=guide_rate
+        )
+
+    group_target = wells_per_group * target_per_well
+    group_controls = {
+        name: make_group_control(target_rate=group_target, limits=group_limits) for name in names
+    }
+    hierarchy = {name: WellGroup(name=name, parent=parent) for name in names}
+    if nested:
+        group_controls["A"] = make_group_control(target_rate=groups * group_target)
+        hierarchy["A"] = WellGroup(name="A", parent="FIELD")
+    compiled = compile_well_system(
+        make_wells(*wells),
+        make_well_controls(**controls),
+        grid,
+        permeabilities={
+            orientation: np.full(count * CONNECTIONS, 100.0) for orientation in Orientation
+        },
+        group_controls=GroupControls(group_controls),
+        groups=WellGroups(hierarchy),
+    )
+    offsets = compiled.perforations.well_offsets
+    for row in weak_wells:
+        compiled.perforations.well_indices[offsets[row] : offsets[row + 1]] *= WEAK_FACTOR
+
+    samples = [
+        ConnectionSample(
+            cell_index=k,
+            pressure=3000.0 + 2.0 * k,
+            temperature=200.0,
+            saturations=PhaseValues(0.6, 0.3, 0.1),
+            mobilities=PhaseValues(0.2, 0.1, 0.5),
+            densities=PhaseValues(50.0, 62.4, 5.0),
+            viscosities=PhaseValues(1.0, 0.5, 0.02),
+            gas_liquid_surface_tension=20.0,
+            formation_volume_factors=PhaseValues(1.2, 1.0, 0.01),
+        )
+        for k in range(CONNECTIONS)
+    ]
+    heavy = [
+        sample._replace(mobilities=PhaseValues(0.2, 0.1, GAS_HEAVY_MOBILITY)) for sample in samples
+    ]
+    return GroupDeck(
+        compiled=compiled,
+        workspace=build_wells_workspace(
+            n_wells=count, n_connections=int(compiled.perforations.well_indices.shape[0])
+        ),
+        spec=WellControlSpec(
+            connection_pressure_mode=ConnectionPressureMode.HYDRAULIC, **spec_options
+        ),
+        fluids=compile_connection_fluids(connection_samples=samples),
+        heavy_fluids=compile_connection_fluids(connection_samples=heavy),
+        gas_heavy_wells=tuple(gas_heavy_wells),
+        group_target=group_target,
+    )

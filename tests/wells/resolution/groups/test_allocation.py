@@ -238,3 +238,181 @@ class TestGroupAllocation:
         assert not workspace.economic_shutins[members[1:]].any()
         assert workspace.surface_oil_rates[members].sum() == pytest.approx(target, rel=1e-3)
         assert (compiled.controls.control_modes == compiled.controls.control_modes[0]).all()
+
+
+def resolve_deck(deck: typing.Any, *, plan_cache: dict | None = None) -> dict:
+    """Resolves a group deck through the compiled groups."""
+    from bores.wells.resolution.system import resolve_wells
+
+    return resolve_wells(
+        compiled_system=deck.compiled,
+        workspace=deck.workspace,
+        spec=deck.spec,
+        get_tubing_performance=deck.get_tubing,
+        get_connection_fluids=deck.get_fluids,
+        plan_cache=plan_cache,
+    )
+
+
+class TestCompiledGroupsMatchReference:
+    """Allocation and redistribution give what the loop over members in Python gave."""
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {},
+            {"nested": True},
+            {"weak_wells": (0,)},
+            {"weak_wells": (0, 2)},
+            {"weak_wells": (0, 1, 2, 3, 4, 5, 6, 7), "target_per_well": 4000.0},
+            {"guide_rates": (None,)},
+            {"guide_rates": (None, 2.0, 0.5)},
+            {"nested": True, "weak_wells": (0, 3), "groups": 3, "wells_per_group": 3},
+        ],
+        ids=[
+            "flat",
+            "nested",
+            "one_member_short",
+            "some_members_short",
+            "every_member_short",
+            "no_guide_rates",
+            "mixed_guide_rates",
+            "nested_with_short_members",
+        ],
+    )
+    def test_every_array_the_groups_write_agrees(self, options: dict) -> None:
+        from tests.wells.resolution.groups.factories import make_group_deck
+        from tests.wells.resolution.groups.reference import compare_with_reference
+
+        compare_with_reference(lambda: make_group_deck(**options))
+
+
+class TestRedistributionRetiresShortMembers:
+    """With the option on, a member that fell short is not given a share again."""
+
+    def test_the_rounds_do_not_grow_and_the_group_delivers_the_same(self) -> None:
+        import attrs
+
+        from bores.wells.resolution.groups.compiled import STATE_ROUNDS
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        results = {}
+        for retire in (False, True):
+            deck = make_group_deck(weak_wells=(0, 2), target_per_well=3000.0)
+            deck.spec = attrs.evolve(deck.spec, retire_short_group_members=retire)
+            cache: dict = {}
+            resolve_deck(deck, plan_cache=cache)
+            rounds = int(cache["group_scratch"][1].state[STATE_ROUNDS])
+            results[retire] = (rounds, deck.workspace.surface_oil_rates.copy())
+        assert results[True][0] <= results[False][0]
+        np.testing.assert_allclose(results[True][1], results[False][1], rtol=1e-3)
+
+
+class TestGuideRates:
+    """A group's target is shared by weights that can be shared by."""
+
+    @pytest.mark.parametrize("guide_rates", [(-1.0, 2.0), (0.0,), (float("inf"),)])
+    def test_a_system_with_unusable_guide_rates_is_refused_naming_the_group(
+        self, guide_rates: tuple
+    ) -> None:
+        from bores.errors import ValidationError
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        with pytest.raises(ValidationError, match="Group 'G0'"):
+            make_group_deck(guide_rates=guide_rates)
+
+    def test_weights_that_became_unusable_after_the_build_stop_the_solve_naming_the_group(
+        self,
+    ) -> None:
+        from bores.errors import ValidationError
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck()
+        deck.compiled.controls.guide_rates[:] = 0.0
+        with pytest.raises(ValidationError, match=r"Group 'G0'.*guide rate"):
+            resolve_deck(deck)
+
+
+class TestRedistributionFailure:
+    """A member that fails when it is solved again is named with its group."""
+
+    def test_the_failed_member_is_named_and_the_others_of_its_round_are_written(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.errors import BORESError
+        from bores.wells.resolution import compiled, system
+        from bores.wells.resolution.status import RESOLVED
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck(weak_wells=(0,))
+        solve_first = compiled.resolve_wells
+
+        def poison_after_first_pass(**kwargs: typing.Any) -> typing.Any:
+            wells_pass = solve_first(**kwargs)
+            start = int(wells_pass.inputs.fluid_starts[2])
+            wells_pass.fluids.pressures[start : start + 4] = np.nan
+            return wells_pass
+
+        monkeypatch.setattr(system.compiled, "resolve_wells", poison_after_first_pass)
+        with pytest.raises(BORESError, match=r"Group 'G0', Well 'W2'"):
+            resolve_deck(deck)
+        assert deck.workspace.statuses[4] == RESOLVED
+        assert deck.workspace.statuses[2] != RESOLVED
+
+
+class TestGroupBuffers:
+    """The group loops reuse their buffers and give the same bits on any number of threads."""
+
+    def test_the_buffers_are_the_same_arrays_over_repeated_calls(self) -> None:
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck(weak_wells=(0,))
+        cache: dict = {}
+        resolve_deck(deck, plan_cache=cache)
+        scratch = cache["group_scratch"][1]
+        identities = [id(array) for array in scratch]
+        for _ in range(5):
+            resolve_deck(deck, plan_cache=cache)
+        assert [id(array) for array in cache["group_scratch"][1]] == identities
+
+    def test_one_thread_and_all_of_them_give_identical_results(self) -> None:
+        import numba
+
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        results = []
+        previous = numba.get_num_threads()
+        try:
+            for threads in (1, previous):
+                numba.set_num_threads(threads)
+                deck = make_group_deck(weak_wells=(0, 2), nested=True)
+                resolve_deck(deck)
+                results.append(deck.workspace.surface_oil_rates.copy())
+        finally:
+            numba.set_num_threads(previous)
+        np.testing.assert_array_equal(results[0], results[1])
+
+
+class TestOrderRowsForThreads:
+    """The wells of a round are ordered costliest first, dealt out to blocks when asked."""
+
+    @pytest.mark.parametrize(
+        ("chunk_size", "expected"),
+        [(1, [2, 0, 3, 1]), (0, [2, 3, 0, 1])],
+        ids=["chunks", "blocks"],
+    )
+    def test_the_order(self, chunk_size: int, expected: list[int]) -> None:
+        from bores.wells.resolution.groups.compiled import order_rows_for_threads
+
+        rows = np.array([0, 1, 2, 3], dtype=np.int64)
+        ordered = np.zeros(4, dtype=np.int64)
+        order_rows_for_threads(
+            rows=rows,
+            count=4,
+            relative_costs=np.array([3, 1, 5, 2], dtype=np.int64),
+            thread_count=2,
+            chunk_size=chunk_size,
+            sorted_rows=np.zeros(4, dtype=np.int64),
+            ordered_rows=ordered,
+        )
+        assert ordered.tolist() == expected

@@ -2532,6 +2532,48 @@ def compile_group_controls(
     )
 
 
+def check_group_guide_rates(
+    *,
+    group_controls: CompiledGroupControls,
+    well_controls: CompiledWellControls,
+    names: typing.Sequence[str],
+) -> None:
+    """
+    Checks that the members of each group have guide rates its target can be shared by: none
+    negative or not finite, and at least one positive, an unset one counting as 1.
+
+    :param group_controls: The compiled groups.
+    :param well_controls: The compiled controls of the wells, whose guide rates are read.
+    :param names: Well names in the order of `well_controls`.
+    :raises ValidationError: Naming the group, and the well if a guide rate is negative or not
+        finite, if a group's members cannot share its target.
+    """
+    guide_rates = well_controls.guide_rates
+    for group_row, group_name in enumerate(group_controls.names):
+        start = group_controls.member_offsets[group_row]
+        stop = group_controls.member_offsets[group_row + 1]
+        members = group_controls.member_well_indices[start:stop]
+        members = members[
+            well_controls.well_kinds[members] == group_controls.group_kinds[group_row]
+        ]
+        if members.size == 0:
+            continue
+
+        weights = np.where(np.isnan(guide_rates[members]), 1.0, guide_rates[members])
+        invalid = ~np.isfinite(weights) | (weights < 0.0)
+        if invalid.any():
+            first = int(members[np.argmax(invalid)])
+            raise ValidationError(
+                f"Group {group_name!r}: the guide rate of well {names[first]!r} is "
+                f"{guide_rates[first]}. Guide rates must be finite and not negative."
+            )
+        if not (weights > 0.0).any():
+            raise ValidationError(
+                f"Group {group_name!r}: no member has a positive guide rate, so its target "
+                "cannot be shared between them."
+            )
+
+
 def check_laterals_leave_below_reference(*, well: Well) -> None:
     """
     Checks that every lateral of a well leaves the main bore at or beyond the well's reference
@@ -2627,6 +2669,18 @@ def compile_well_system(
         dtype=dtype,
     )
 
+    compiled_group_controls = compile_group_controls(
+        group_controls=group_controls,
+        wells=wells,
+        names=names,
+        groups=groups,
+        dtype=dtype,
+    )
+    if compiled_group_controls is not None:
+        check_group_guide_rates(
+            group_controls=compiled_group_controls, well_controls=well_controls, names=names,
+        )
+
     roster = [wells[name] for name in names]
     for well in roster:
         check_laterals_leave_below_reference(well=well)
@@ -2681,12 +2735,6 @@ def compile_well_system(
         crossflow_flags=to_int_array(1 if well.allows_crossflow else 0 for well in roster),
         perforations=perforations,
         controls=well_controls,
-        group_controls=compile_group_controls(
-            group_controls=group_controls,
-            wells=wells,
-            names=names,
-            groups=groups,
-            dtype=dtype,
-        ),
+        group_controls=compiled_group_controls,
         unit_system=wells.unit_system,
     )

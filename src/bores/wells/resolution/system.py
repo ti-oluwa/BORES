@@ -6,7 +6,6 @@ import typing
 import attrs
 import numpy as np
 
-from bores.errors import ValidationError
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -27,13 +26,12 @@ from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution import compiled
 from bores.wells.resolution.compiled import compute_wells_derivatives
 from bores.wells.resolution.compiled.derivatives import stack_connection_derivatives
-from bores.wells.resolution.groups.allocation import (
-    allocate_group_targets,
-    redistribute_group_shortfall,
-)
+from bores.wells.resolution.groups.allocation import allocate_groups, redistribute_groups
+from bores.wells.resolution.groups.compiled import get_group_scratch
 from bores.wells.resolution.groups.limits import (
     GroupEconomicLimitOutcome,
-    enforce_group_economic_limits,
+    enforce_groups,
+    get_limit_scratch,
 )
 from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 from bores.wells.workspace import WellsWorkspace
@@ -63,7 +61,7 @@ def resolve_wells(
     order a `GRUP`-mode well and a group economic limit both need:
 
     1. Allocates every group's own target across its `GRUP`-mode members
-       (`allocate_group_targets`), giving each a concrete mode and target for this pass.
+       (`allocate_groups`), giving each a concrete mode and target for this pass.
        A group whose own control mode has no directly allocatable target
        (`FLD`/`NONE`/`VREP`/`REIN`) is skipped. Its members are
        controlled some other way, not this group's own target.
@@ -73,9 +71,9 @@ def resolve_wells(
        A well that fails is raised once every well is written.
     3. Redistributes any shortfall left in a group's own target across
        whichever of its members have headroom
-       (`redistribute_group_shortfall`), re-resolving the ones boosted in one pass.
+       (`redistribute_groups`), re-resolving the ones boosted in one pass a round.
     4. Enforces every group's own `GECON` limits
-       (`enforce_group_economic_limits`), which may shut a member well,
+       (`enforce_groups`), which may shut a member well,
        cut a group's target, or both with each followed by its own
        reallocation and re-resolution of the wells it affects, so the
        workspace is fully consistent before this function returns.
@@ -113,7 +111,7 @@ def resolve_wells(
         `select_wells`.
     :param response_done: Shape `(n_wells,)`, written. Whether `bhp_response` has the row of
         each well. A pending well has none.
-    :returns: Each group's own `enforce_group_economic_limits` outcome,
+    :returns: Each group's own `enforce_groups` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
     # One copy of the spec per call, with the unit constants worked out afresh for it
@@ -130,21 +128,16 @@ def resolve_wells(
         spec = attrs.evolve(spec, unit_factors=UnitFactors())
 
     group_controls = compiled_system.group_controls
-    workspace.group_control_modes[:] = UNSET_INT
-    workspace.group_target_rates[:] = math.nan
-    allocated_wells_by_group: dict[str, tuple[str, ...]] = {}
-
-    if group_controls is not None:
-        for group_name in group_controls.names:
-            try:
-                allocated_wells_by_group[group_name] = allocate_group_targets(
-                    group_name, well_system=compiled_system, workspace=workspace
-                )
-            except ValidationError:
-                # This group's own control mode has no directly
-                # allocatable rate target. Its members are controlled
-                # some other way, not this group's own target.
-                continue
+    scratch = None
+    allocated = False
+    if group_controls is None:
+        workspace.group_control_modes[:] = UNSET_INT
+        workspace.group_target_rates[:] = math.nan
+    else:
+        scratch = get_group_scratch(compiled_system=compiled_system, plan_cache=plan_cache)
+        allocated = allocate_groups(
+            compiled_system=compiled_system, workspace=workspace, scratch=scratch
+        )
 
     wells_pass = compiled.resolve_wells(
         compiled_system=compiled_system,
@@ -158,32 +151,27 @@ def resolve_wells(
     )
 
     outcomes: dict[str, GroupEconomicLimitOutcome] = {}
-    if group_controls is not None:
-        for group_name, allocated_wells in allocated_wells_by_group.items():
-            if not allocated_wells:
-                continue
-            redistribute_group_shortfall(
-                group_name=group_name,
-                allocated_wells=allocated_wells,
-                well_system=compiled_system,
+    if scratch is not None and group_controls is not None:
+        if allocated:
+            redistribute_groups(
+                compiled_system=compiled_system,
                 workspace=workspace,
                 spec=spec,
                 wells_pass=wells_pass,
+                scratch=scratch,
             )
 
-        group_limits = group_controls.limits
-        for group_row, group_name in enumerate(group_controls.names):
-            has_limits = (
-                group_limits.group_offsets[group_row] != group_limits.group_offsets[group_row + 1]
-            )
-            if not has_limits or not spec.enforce_economic_limits:
-                continue
-            outcomes[group_name] = enforce_group_economic_limits(
-                group_name=group_name,
-                well_system=compiled_system,
+        group_offsets = group_controls.limits.group_offsets
+        if spec.enforce_economic_limits and group_offsets[-1] != group_offsets[0]:
+            outcomes = enforce_groups(
+                compiled_system=compiled_system,
                 workspace=workspace,
                 spec=spec,
                 wells_pass=wells_pass,
+                scratch=scratch,
+                limit_scratch=get_limit_scratch(
+                    compiled_system=compiled_system, plan_cache=plan_cache
+                ),
             )
 
     if get_connection_derivatives is not None:

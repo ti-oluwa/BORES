@@ -219,6 +219,12 @@ class WellControlSpec:
     `GECON` limit with `WorkoverAction.RATE` is breached.
     """
 
+    retire_short_group_members: Boolean = attrs.field(default=False)
+    """
+    Whether a group member that delivers less than its target stops being given a share of the
+    group's shortfall for the rest of that redistribution, and keeps the target it delivers.
+    """
+
     connection_pressure_mode: ConnectionPressureMode = ConnectionPressureMode.HYDRAULIC
     """How to distribute pressure across the connections of a well with no `WellBoreModel`."""
 
@@ -313,6 +319,15 @@ class WellControlSpec:
                 source=self,
                 message=f"`{name}` must be strictly between 0 and 1; got {value!r}.",
             )
+
+        report.require(
+            isinstance(self.retire_short_group_members, (bool, np.bool_)),
+            source=self,
+            message=(
+                "`retire_short_group_members` must be a boolean; got "
+                f"{self.retire_short_group_members!r}."
+            ),
+        )
 
         for name in ("producer_bhp_floor", "injector_bhp_bracket_multiplier"):
             value = getattr(self, name)

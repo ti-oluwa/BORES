@@ -1,8 +1,12 @@
 """
-Group control target allocation. Splits a group's target rate
-across its eligible member wells by guide rate, writing concrete per-well
-`target_rates`/`control_modes` directly into `CompiledWellControls` in
-place for wells whose mode is `GRUP`.
+Group control target allocation and redistribution, compiled.
+
+A group's target rate is split across its members that are under group control by guide rate
+(`allocate_groups`), each member then switching to the rate control the group's own mode names. A
+member that cannot reach its share leaves the group short of its target. `redistribute_groups`
+lowers its target to what it delivers and gives the shortfall to the members that still have
+headroom, solving them again, until the shortfall clears. Both run over every group in one compiled
+call, in the order of the groups.
 """
 
 import math
@@ -13,36 +17,48 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.types import Integer, Number
-from bores.wells.compile import (
-    GROUP_TO_INJECTOR_MODE_TAG,
-    GROUP_TO_PRODUCER_MODE_TAG,
-    UNSET_INT,
-    CompiledWellSystem,
-    FluidPhaseTag,
-    GroupKind,
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-    WellKind,
-)
+from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension
+from bores.utils import parallel_chunks
+from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.resolution.compiled.plan import WellPass
-from bores.wells.resolution.compiled.resolve import resolve_group_members
+from bores.wells.resolution.groups.compiled import (
+    INJECTOR_GROUP_MODE,
+    INJECTOR_KIND,
+    INJECTOR_TARGET_MODES,
+    INTERRUPT_GUIDE_RATES,
+    INTERRUPT_WELL,
+    PRODUCER_GROUP_MODE,
+    PRODUCER_TARGET_MODES,
+    STATE_ALLOCATED_GROUPS,
+    STATE_GROUP,
+    STATE_INTERRUPT,
+    GroupInputs,
+    GroupPass,
+    GroupScratch,
+    build_group_inputs,
+    build_group_pass,
+    get_group_controlled_rate,
+    is_flowing_well,
+    raise_interruption,
+    report_resolved_again,
+    solve_group_rows,
+)
 from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
 from bores.wells.workspace import WellsWorkspace
 
-__all__ = ["allocate_group_targets", "get_group_controlled_rate", "redistribute_group_shortfall"]
+__all__ = ["allocate_groups", "redistribute_groups"]
 
 
 @numba.njit(cache=True, error_model="numpy")
 def assign_group_shares(
-    *,
     target_rates: npt.NDArray,
     control_modes: npt.NDArray,
     guide_rates: npt.NDArray,
     members: npt.NDArray,
     group_target_rate: Number,
     target_mode_tag: Integer,
-) -> None:
+) -> Integer:
     """
     Splits a group's target rate across its members by guide rate, and switches each member to
     the concrete rate control mode that target is in.
@@ -56,175 +72,148 @@ def assign_group_shares(
     :param members: Well rows to allocate to. Must not be empty.
     :param group_target_rate: The group's target rate to split.
     :param target_mode_tag: The control mode tag each member is switched to.
+    :returns: `0`, or `INVALID_GUIDE_RATES` if a weight is negative or the weights do not add up
+        to a positive number, in which case nothing is written.
     """
     total_weight = 0.0
     for position in range(members.shape[0]):
         weight = guide_rates[members[position]]
-        total_weight += 1.0 if math.isnan(weight) else weight
+        weight = 1.0 if math.isnan(weight) else weight
+        if weight < 0.0:
+            return INVALID_GUIDE_RATES
+        total_weight += weight
+    if not (total_weight > 0.0 and math.isfinite(total_weight)):
+        return INVALID_GUIDE_RATES
+
     for position in range(members.shape[0]):
         well_row = members[position]
         weight = guide_rates[well_row]
         weight = 1.0 if math.isnan(weight) else weight
         target_rates[well_row] = group_target_rate * (weight / total_weight)
         control_modes[well_row] = target_mode_tag
+    return 0
 
 
-def allocate_group_targets(
-    group_name: str, well_system: CompiledWellSystem, workspace: WellsWorkspace
-) -> tuple[str, ...]:
+@numba.njit(cache=True, error_model="numpy")
+def allocate_group(
+    group_row: Integer,
+    groups: GroupInputs,
+    economic_shutins: IntArray[OneDimension],
+    group_control_modes: IntArray[OneDimension],
+    group_target_rates: NumberArray[OneDimension],
+    rows: IntArray[OneDimension],
+) -> tuple[Integer, Integer]:
     """
-    Allocates `group_name`'s current target rate across its member wells
-    whose control mode is `GRUP`, by guide rate.
+    Allocates one group's current target rate across its members that are under group control,
+    by guide rate. A member that is shut in by an economic limit, or has no connection that flows,
+    is left out of both the weighting and the allocation, whatever its own control mode says.
 
-    Writes each member's concrete rate control mode and its share of the target into
-    `workspace.group_control_modes`/`workspace.group_target_rates`, leaving the well's configured
-    control mode in `well_system.controls` as group control, so the next call allocates it again.
-
-    Member wells were resolved once at compile time (`compile_group_controls`);
-    this only re-evaluates which of them currently sit in `GRUP` mode,
-    since that's dynamic. A member currently shut in (`workspace.economic_shutins`)
-    is excluded from both the weighting and the allocation, whatever its
-    own `control_mode` still says, since it isn't actually available to
-    take a share of the group's target right now. The same goes for a member
-    that cannot flow: one not yet in effect, one that is shut, or one with no
-    open connection in effect.
-
-    :param group_name: Group to allocate. A row in  `well_system.group_controls.names`.
-    :param well_system: Supplies `.group_controls` (target and compiled
-        membership) and `.controls`/`.well_kinds` (written to in place).
-    :param workspace: This run's `WellsWorkspace`. Read only, for each
-        member's current `economic_shutins` flag.
-    :returns: Names of the wells actually allocated, for the eligible_member_indices
-        member wells (empty if none are eligible_member_indices).
-    :raises ValidationError: If `well_system.group_controls` is `None`, or
-        `group_name` isn't one of its rows, or its `mode` has no
-        allocatable target (`FLD`/`NONE`/`VREP`/`REIN`).
+    :param group_row: The group.
+    :param groups: The system's arrays.
+    :param economic_shutins: Per well, whether an economic limit has shut it in.
+    :param group_control_modes: Per well, written with the mode its group gives it.
+    :param group_target_rates: Per well, written with its share of the target.
+    :param rows: Written, from the start, with the members that were given a share. At least as
+        long as the group's members.
+    :returns: How many members were given a share, `-1` for a group whose mode has no allocatable
+        target or that has no target, and the code of the failure, `0` for none.
     """
-    group_controls = well_system.group_controls
-    if group_controls is None:
-        raise ValidationError("`well_system.group_controls` is not set.")
+    if groups.group_kinds[group_row] == INJECTOR_KIND:
+        target_mode = INJECTOR_TARGET_MODES[groups.group_modes[group_row]]
+        group_tag = INJECTOR_GROUP_MODE
+    else:
+        target_mode = PRODUCER_TARGET_MODES[groups.group_modes[group_row]]
+        group_tag = PRODUCER_GROUP_MODE
+    if target_mode == UNSET_INT:
+        return -1, 0
 
-    group_row = group_controls.group_row(name=group_name)
+    target_rate = groups.group_targets[group_row]
+    if math.isnan(target_rate):
+        return -1, 0
 
-    group_kind = group_controls.group_kinds[group_row]
-    group_mode = group_controls.control_modes[group_row]
-    is_injection = group_kind == GroupKind.INJECTOR
-    target_mode_tag = (
-        GROUP_TO_INJECTOR_MODE_TAG.get(group_mode)
-        if is_injection
-        else GROUP_TO_PRODUCER_MODE_TAG.get(group_mode)
-    )
-    if target_mode_tag is None:
-        raise ValidationError(
-            f"Group {group_name!r}'s control mode has no directly allocatable rate target."
-        )
+    expected_kind = groups.group_kinds[group_row]
+    count = 0
+    for position in range(groups.member_offsets[group_row], groups.member_offsets[group_row + 1]):
+        well_row = groups.member_wells[position]
+        if (
+            groups.well_kinds[well_row] == expected_kind
+            and groups.control_modes[well_row] == group_tag
+            and economic_shutins[well_row] == 0
+            and is_flowing_well(well_row=well_row, groups=groups)
+        ):
+            rows[count] = well_row
+            count += 1
+    if count == 0:
+        return 0, 0
 
-    target_rate = group_controls.target_rates[group_row]
-    if np.isnan(target_rate):
-        raise ValidationError(f"Group {group_name!r}'s control has no `target_rate`.")
-
-    member_start = group_controls.member_offsets[group_row]
-    member_end = group_controls.member_offsets[group_row + 1]
-    member_indices = group_controls.member_well_indices[member_start:member_end]
-
-    group_mode_tag = InjectorControlModeTag.GROUP if is_injection else ProducerControlModeTag.GROUP
-    expected_well_kind = WellKind.INJECTOR if is_injection else WellKind.PRODUCER
-    controls = well_system.controls
-    eligible_member_indices = [
-        idx
-        for idx in member_indices
-        if well_system.well_kinds[idx] == expected_well_kind
-        and controls.control_modes[idx] == group_mode_tag
-        and workspace.economic_shutins[idx] == 0
-        and len(well_system.get_flowing_connection_rows(well_row=idx)) > 0
-    ]
-    if not eligible_member_indices:
-        return ()
-
-    assign_group_shares(
-        target_rates=workspace.group_target_rates,
-        control_modes=workspace.group_control_modes,
-        guide_rates=controls.guide_rates,
-        members=np.asarray(eligible_member_indices, dtype=np.int64),
+    code = assign_group_shares(
+        target_rates=group_target_rates,
+        control_modes=group_control_modes,
+        guide_rates=groups.guide_rates,
+        members=rows[:count],
         group_target_rate=target_rate,
-        target_mode_tag=target_mode_tag,
+        target_mode_tag=target_mode,  # type: ignore[arg-type]
     )
-    return tuple(well_system.names[idx] for idx in eligible_member_indices)
+    if code != 0:
+        return count, code
+    return count, 0
 
 
-def get_group_controlled_rate(
-    *, well_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
-) -> Number:
+@numba.njit(cache=True, error_model="numpy")
+def allocate_groups_kernel(
+    groups: GroupInputs,
+    economic_shutins: IntArray[OneDimension],
+    group_control_modes: IntArray[OneDimension],
+    group_target_rates: NumberArray[OneDimension],
+    scratch: GroupScratch,
+) -> None:
     """
-    Returns a member well's own resolved rate, in whatever quantity and
-    condition (surface or reservoir) its current concrete control mode
-    actually targets. This is the one value directly comparable against
-    `CompiledWellControls.target_rates[well_row]` once
-    `allocate_group_targets` has converted it from `GRUP`.
+    Allocates every group's target across its members, one group after the other, in the order
+    of the groups. A well that is in two groups, one under the other, takes the share of the later
+    one. The counters of `scratch` are cleared first. A group whose members have no positive
+    weight to share by stops the loop, naming the group in `scratch.state`.
 
-    `LIQUID_RATE` is `surface_oil_rates + surface_water_rates`.
-    `RESERVOIR_VOLUME_RATE` is the reservoir-condition total across all
-    three phases. Both are plain sums of already-resolved rates, not a
-    separately tracked quantity.
-
-    :param well_system: Supplies `.controls`/`.well_kinds`.
-    :param workspace: Supplies each well's own resolved rates.
-    :param well_row: The well to read. Must already be resolved.
-    :returns: The resolved rate, in the same quantity and condition as
-        this well's own `target_rates` entry.
-    :raises ValidationError: If this well's current control mode has no
-        rate target (`BHP`/`THP`/`GROUP`/`UNSET`).
+    :param groups: The system's arrays.
+    :param economic_shutins: Per well, whether an economic limit has shut it in.
+    :param group_control_modes: Per well, cleared and then written with the mode its group gives it.
+    :param group_target_rates: Per well, cleared and then written with its share of the target.
+    :param scratch: The group buffers, which keep for each group how many members were allocated.
     """
-    controls = well_system.controls
-    mode = controls.control_modes[well_row]
-    if workspace.group_control_modes[well_row] != UNSET_INT:
-        mode = workspace.group_control_modes[well_row]
+    for index in range(scratch.state.shape[0]):
+        scratch.state[index] = 0
+    for well_row in range(group_control_modes.shape[0]):
+        group_control_modes[well_row] = UNSET_INT
+        group_target_rates[well_row] = np.nan
+        scratch.resolved_again[well_row] = 0
 
-    if well_system.well_kinds[well_row] == WellKind.INJECTOR:
-        if mode == InjectorControlModeTag.RATE:
-            injected_phase = controls.injected_phases[well_row]
-            if injected_phase == FluidPhaseTag.OIL:
-                return workspace.surface_oil_rates[well_row]
-            elif injected_phase == FluidPhaseTag.WATER:
-                return workspace.surface_water_rates[well_row]
-            return workspace.surface_gas_rates[well_row]
-        if mode == InjectorControlModeTag.RESERVOIR_VOLUME_RATE:
-            return (
-                workspace.oil_rates[well_row]
-                + workspace.water_rates[well_row]
-                + workspace.gas_rates[well_row]
-            )
-        raise ValidationError(
-            f"Well row {well_row} has no rate target under its current control mode."
+    for group_row in range(groups.group_kinds.shape[0]):
+        start = groups.member_offsets[group_row]
+        count, code = allocate_group(
+            group_row=group_row,
+            groups=groups,
+            economic_shutins=economic_shutins,
+            group_control_modes=group_control_modes,
+            group_target_rates=group_target_rates,
+            rows=scratch.allocated_rows[start : groups.member_offsets[group_row + 1]],  # type: ignore[arg-type]
         )
-
-    if mode == ProducerControlModeTag.OIL_RATE:
-        return workspace.surface_oil_rates[well_row]
-    if mode == ProducerControlModeTag.WATER_RATE:
-        return workspace.surface_water_rates[well_row]
-    if mode == ProducerControlModeTag.GAS_RATE:
-        return workspace.surface_gas_rates[well_row]
-    if mode == ProducerControlModeTag.LIQUID_RATE:
-        return workspace.surface_oil_rates[well_row] + workspace.surface_water_rates[well_row]
-    if mode == ProducerControlModeTag.RESERVOIR_VOLUME_RATE:
-        return (
-            workspace.oil_rates[well_row]
-            + workspace.water_rates[well_row]
-            + workspace.gas_rates[well_row]
-        )
-    raise ValidationError(
-        f"Well row {well_row} has no rate target under its current control mode."
-    )
+        scratch.allocated_counts[group_row] = count
+        if code != 0:
+            scratch.state[STATE_INTERRUPT] = INTERRUPT_GUIDE_RATES
+            scratch.state[STATE_GROUP] = group_row
+            return
+        if count > 0:
+            scratch.state[STATE_ALLOCATED_GROUPS] += 1
 
 
 @numba.njit(cache=True, error_model="numpy")
 def cap_unmet_targets(
-    *,
     target_rates: npt.NDArray,
     actual_rates: npt.NDArray,
     members: npt.NDArray,
     rate_tolerance: Number,
     headroom_members: npt.NDArray,
+    retired: npt.NDArray,
+    retire_short: Boolean,
 ) -> tuple[Number, Integer]:
     """
     Finds which group members fell short of their own target rate and which did not.
@@ -232,7 +221,8 @@ def cap_unmet_targets(
     A member that delivered less than its target, by more than the tolerance, is bound below it
     (its BHP floor, say). Its target is lowered to what it delivered, so the same gap is not counted
     again on the next pass, and the gap is added to the group's shortfall. Every other member with
-    a target has headroom. A member with no target (`NaN`) is skipped.
+    a target has headroom. A member with no target (`NaN`) is skipped. With `retire_short` a member
+    that fell short is retired, and has no headroom for the rest of the redistribution.
 
     :param target_rates: Every well's target rate, indexed by well row. Lowered in place for
         members that fell short.
@@ -243,6 +233,9 @@ def cap_unmet_targets(
         tolerance for a target of exactly zero.
     :param headroom_members: Buffer the well rows of members with headroom are written to, from
         the start. Must hold at least `len(members)` entries.
+    :param retired: Per position in `members`, whether the member fell short in an earlier round.
+        Set in place when `retire_short` is on.
+    :param retire_short: Whether a member that falls short is retired.
     :returns: The group's total shortfall, and how many leading entries of `headroom_members`
         were written.
     """
@@ -259,7 +252,9 @@ def cap_unmet_targets(
         if gap > tolerance:
             total_shortfall += gap
             target_rates[well_row] = actual_rate
-        elif gap <= tolerance:
+            if retire_short:
+                retired[position] = 1
+        elif gap <= tolerance and retired[position] == 0:
             headroom_members[n_headroom] = well_row
             n_headroom += 1
     return total_shortfall, n_headroom
@@ -267,13 +262,12 @@ def cap_unmet_targets(
 
 @numba.njit(cache=True, error_model="numpy")
 def boost_headroom_targets(
-    *,
     target_rates: npt.NDArray,
     guide_rates: npt.NDArray,
     headroom_members: npt.NDArray,
     n_headroom: Integer,
     total_shortfall: Number,
-) -> None:
+) -> Integer:
     """
     Adds a group's shortfall to the targets of the members with headroom, by guide rate.
 
@@ -283,122 +277,245 @@ def boost_headroom_targets(
     :param headroom_members: Well rows of the members with headroom, from the start.
     :param n_headroom: How many leading entries of `headroom_members` to use.
     :param total_shortfall: The shortfall to share out.
+    :returns: `0`, or `INVALID_GUIDE_RATES` if the members with headroom have no positive weight
+        to share it by, in which case nothing is written.
     """
     total_weight = 0.0
     for position in range(n_headroom):
         weight = guide_rates[headroom_members[position]]
-        total_weight += 1.0 if math.isnan(weight) else weight
+        weight = 1.0 if math.isnan(weight) else weight
+        if weight < 0.0:
+            return INVALID_GUIDE_RATES
+        total_weight += weight
+    if not (total_weight > 0.0 and math.isfinite(total_weight)):
+        return INVALID_GUIDE_RATES
+
     for position in range(n_headroom):
         well_row = headroom_members[position]
         weight = guide_rates[well_row]
         weight = 1.0 if math.isnan(weight) else weight
         target_rates[well_row] += total_shortfall * (weight / total_weight)
+    return 0
 
 
-def redistribute_group_shortfall(
-    *,
-    group_name: str,
-    allocated_wells: typing.Sequence[str],
-    well_system: CompiledWellSystem,
-    workspace: WellsWorkspace,
-    spec: WellControlSpec,
-    wells_pass: WellPass,
-) -> tuple[str, ...]:
+@numba.njit(cache=True, error_model="numpy")
+def redistribute_group(
+    group_row: Integer,
+    group_pass: GroupPass,
+    scratch: GroupScratch,
+    members: IntArray[OneDimension],
+    actual_rates: NumberArray[OneDimension],
+    headroom_rows: IntArray[OneDimension],
+    retired: IntArray[OneDimension],
+    maximum_iterations: Integer,
+    tolerance: Number,
+    retire_short: Boolean,
+    thread_count: Integer,
+    chunk_size: Integer,
+) -> Boolean:
     """
-    Redistributes a group's shortfall across members with headroom.
+    Redistributes a group's shortfall across its members with headroom, and solves the members
+    that were given more again, in one parallel call a round. A member bound below its target has
+    its target lowered to what it delivers, and the shortfall is shared out by guide rate among
+    the members that reached theirs. This repeats until the shortfall clears, no member has
+    headroom, the headroom has no positive weight, or `maximum_iterations` rounds are used.
 
-    `allocate_group_targets` only does a first-pass proportional split.
-    A member that can't actually reach its own share (its own BHP floor
-    binds it first, say) leaves the group short of its real target, with
-    nothing correcting for it. This looks for exactly that; a bound
-    member has its own target capped down to what it actually delivered
-    (so the same gap isn't counted again next pass), and its unmet share
-    is added to this pass's total shortfall. Any member already sitting
-    at or above its own target has headroom (nothing bound it below what
-    it was asked for), so its target grows by its guide-rate share of
-    that shortfall, and it's re-resolved. Repeats, rechecking every
-    member each pass, until the shortfall clears, no member has headroom
-    left, or `spec.maximum_well_iterations` passes are used.
-
-    Requires `allocate_group_targets` and an initial resolve of every
-    member in `allocated_wells` to have already run this timestep. Reads
-    their current resolved rates via `get_group_controlled_rate`, it
-    doesn't resolve anything itself before its own first pass.
-
-    :param group_name: Group to redistribute.
-    :param allocated_wells: Exactly the names `allocate_group_targets`
-        returned for this group this pass. Deliberately not re-derived
-        here by inspecting each member's current control mode, since a
-        well on `BHP`/`THP` control for a reason unrelated to this
-        group's own allocation would otherwise be wrongly swept in.
-    :param well_system: Supplies `.group_controls`/`.controls`/`.well_kinds`.
-    :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Supplies `maximum_well_iterations` and `well_convergence_tolerance`.
-    :param wells_pass: The pass the wells were resolved in, which the members that are boosted are
-        resolved again through.
-    :returns: Names of the members actually re-resolved with a boosted
-        target, in the order they were last touched (a member re-resolved
-        more than once appears only at its most recent position).
-    :raises ValidationError: If `well_system.group_controls` is `None`,
-        `group_name` isn't one of its rows, or a member has a control
-        mode `get_group_controlled_rate` can't read a rate from.
+    :param group_row: The group, recorded if a round stops the loops.
+    :param group_pass: The pass.
+    :param scratch: The group buffers.
+    :param members: The members to redistribute between. The wells must have been solved.
+    :param actual_rates: Work buffer, as long as `members`.
+    :param headroom_rows: Work buffer, as long as `members`.
+    :param retired: Work buffer, as long as `members`.
+    :param maximum_iterations: How many rounds at most.
+    :param tolerance: Relative tolerance on a member reaching its target.
+    :param retire_short: Whether a member that falls short stops being given more.
+    :param thread_count: How many threads solve a round.
+    :param chunk_size: Wells a thread takes at a time, `0` for one block of wells per thread.
+    :returns: `True` if a round left a well failed or shut by a limit that ends the run.
     """
-    group_controls = well_system.group_controls
-    if group_controls is None:
-        raise ValidationError("`well_system.group_controls` is not set.")
+    groups = group_pass.groups
+    for position in range(members.shape[0]):
+        retired[position] = 0
 
-    # Resolve `group_name` up front, purely to validate it.
-    group_controls.group_row(name=group_name)
-
-    if not allocated_wells:
-        return ()
-
-    controls = well_system.controls
-    group_derived = [well_system.well_row(name=name) for name in allocated_wells]
-
-    reresolved: list[str] = []
-
-    members = np.asarray(group_derived, dtype=np.int64)
-    actual_rates = np.empty(len(members), dtype=np.float64)
-    headroom_members = np.empty(len(members), dtype=np.int64)
-    for _ in range(spec.maximum_well_iterations):
-        for position, idx in enumerate(group_derived):
-            actual_rates[position] = (
-                math.nan
-                if math.isnan(workspace.group_target_rates[idx])
-                else get_group_controlled_rate(
-                    well_system=well_system, workspace=workspace, well_row=idx
+    for _ in range(maximum_iterations):
+        for position in range(members.shape[0]):
+            well_row = members[position]
+            if math.isnan(group_pass.group_target_rates[well_row]):
+                actual_rates[position] = np.nan
+            else:
+                actual_rates[position] = get_group_controlled_rate(
+                    well_row=well_row,
+                    groups=groups,
+                    outputs=group_pass.outputs,
+                    group_control_modes=group_pass.group_control_modes,
                 )
-            )
 
         total_shortfall, n_headroom = cap_unmet_targets(
-            target_rates=workspace.group_target_rates,
+            target_rates=group_pass.group_target_rates,
             actual_rates=actual_rates,
             members=members,
-            rate_tolerance=spec.well_convergence_tolerance,
-            headroom_members=headroom_members,
+            rate_tolerance=tolerance,
+            headroom_members=headroom_rows,
+            retired=retired,
+            retire_short=retire_short,
         )
         if total_shortfall <= 0 or n_headroom == 0:
             break
 
-        boost_headroom_targets(
-            target_rates=workspace.group_target_rates,
-            guide_rates=controls.guide_rates,
-            headroom_members=headroom_members,
+        code = boost_headroom_targets(
+            target_rates=group_pass.group_target_rates,
+            guide_rates=groups.guide_rates,
+            headroom_members=headroom_rows,
             n_headroom=n_headroom,
             total_shortfall=total_shortfall,
         )
-        boosted = headroom_members[:n_headroom]
-        resolve_group_members(
-            compiled_system=well_system,
+        if code != 0:
+            break
+
+        if solve_group_rows(
+            group_row=group_row,
+            group_pass=group_pass,
+            scratch=scratch,
+            rows=headroom_rows,
+            count=n_headroom,
+            thread_count=thread_count,
+            chunk_size=chunk_size,
+        ):
+            return True
+    return False
+
+
+@numba.njit(cache=True, error_model="numpy")
+def redistribute_groups_kernel(
+    group_pass: GroupPass,
+    scratch: GroupScratch,
+    maximum_iterations: Integer,
+    tolerance: Number,
+    retire_short: Boolean,
+    thread_count: Integer,
+    chunk_size: Integer,
+) -> None:
+    """
+    Redistributes the shortfall of every group that was allocated, one group after the other, in
+    the order of the groups. The first round that leaves a well failed or shut by a limit that ends
+    the run stops the loop, after every well of that round was written.
+
+    :param group_pass: The pass, after the wells were solved once.
+    :param scratch: The group buffers, as `allocate_groups_kernel` left them.
+    :param maximum_iterations: How many rounds at most for each group.
+    :param tolerance: Relative tolerance on a member reaching its target.
+    :param retire_short: Whether a member that falls short stops being given more.
+    :param thread_count: How many threads solve a round.
+    :param chunk_size: Wells a thread takes at a time, `0` for one block of wells per thread.
+    """
+    offsets = group_pass.groups.member_offsets
+    for group_row in range(offsets.shape[0] - 1):
+        count = scratch.allocated_counts[group_row]
+        if count <= 0:
+            continue
+        start = offsets[group_row]
+        end = start + count
+        if redistribute_group(
+            group_row=group_row,
+            group_pass=group_pass,
+            scratch=scratch,
+            members=scratch.allocated_rows[start:end],  # type: ignore[arg-type]
+            actual_rates=scratch.actual_rates[start:end],  # type: ignore[arg-type]
+            headroom_rows=scratch.headroom_rows[start:end],  # type: ignore[arg-type]
+            retired=scratch.retired[start:end],  # type: ignore[arg-type]
+            maximum_iterations=maximum_iterations,
+            tolerance=tolerance,
+            retire_short=retire_short,
+            thread_count=thread_count,
+            chunk_size=chunk_size,
+        ):
+            return
+
+
+def allocate_groups(
+    *,
+    compiled_system: CompiledWellSystem,
+    workspace: WellsWorkspace,
+    scratch: GroupScratch,
+) -> Boolean:
+    """
+    Gives every group's members their share of its target, in the order of the groups, writing
+    each member's concrete rate control mode and target into `workspace.group_control_modes` and
+    `workspace.group_target_rates`. The well's own mode in the system stays group control, so the
+    next call allocates it again. A group whose own mode has no directly allocatable target
+    (field, none, voidage replacement, reinjection) or has no target is skipped: its members are
+    controlled some other way.
+
+    :param compiled_system: The compiled well system, with group controls.
+    :param workspace: This run's `WellsWorkspace`, whose group allocation is rewritten and whose
+        economic shut-ins are read.
+    :param scratch: The group buffers.
+    :returns: Whether any group gave a member a share.
+    :raises ValidationError: Naming the group, if its members have no positive guide rate to share
+        its target by.
+    """
+    allocate_groups_kernel(
+        groups=build_group_inputs(compiled_system=compiled_system),
+        economic_shutins=workspace.economic_shutins,
+        group_control_modes=workspace.group_control_modes,
+        group_target_rates=workspace.group_target_rates,
+        scratch=scratch,
+    )
+    if scratch.state[STATE_INTERRUPT] == INTERRUPT_GUIDE_RATES:
+        group_controls = typing.cast("typing.Any", compiled_system.group_controls)
+        name = group_controls.names[scratch.state[STATE_GROUP]]
+        raise ValidationError(f"Group {name!r}: " + format_failure(code=INVALID_GUIDE_RATES))
+    return bool(scratch.state[STATE_ALLOCATED_GROUPS] > 0)
+
+
+def redistribute_groups(
+    *,
+    compiled_system: CompiledWellSystem,
+    workspace: WellsWorkspace,
+    spec: WellControlSpec,
+    wells_pass: WellPass,
+    scratch: GroupScratch,
+) -> None:
+    """
+    Redistributes what members of a group could not deliver to the members that can, for every
+    group `allocate_groups` gave members to, solving the members that were given more again.
+    A member that falls short has its target lowered to what it delivers, and the shortfall goes
+    to the members that reached theirs, by guide rate, until it clears, no member has headroom, or
+    `spec.maximum_well_iterations` rounds are used.
+
+    :param compiled_system: The compiled well system, with group controls.
+    :param workspace: This run's `WellsWorkspace`, updated in place.
+    :param spec: Supplies `maximum_well_iterations`, `well_convergence_tolerance` and
+        `parallel_chunk_size` and `retire_short_group_members`.
+    :param wells_pass: The pass the wells were solved in, which the members are solved again in.
+    :param scratch: The group buffers, as `allocate_groups` left them.
+    :raises StopSimulation: If a member breached an economic limit flagged to end the run.
+    :raises BORESError: The exception of the first member that failed, naming it and its group.
+    """
+    group_pass = build_group_pass(
+        compiled_system=compiled_system, workspace=workspace, wells_pass=wells_pass
+    )
+    with parallel_chunks(chunk_size=spec.parallel_chunk_size):
+        redistribute_groups_kernel(
+            group_pass=group_pass,
+            scratch=scratch,
+            maximum_iterations=spec.maximum_well_iterations,
+            tolerance=spec.well_convergence_tolerance,
+            retire_short=spec.retire_short_group_members,
+            thread_count=numba.get_num_threads(),
+            chunk_size=spec.parallel_chunk_size,
+        )
+    if scratch.state[STATE_INTERRUPT] == INTERRUPT_WELL:
+        raise_interruption(
+            compiled_system=compiled_system,
             workspace=workspace,
             wells_pass=wells_pass,
-            rows=boosted,  # type: ignore[arg-type]
+            scratch=scratch,
         )
-        for idx in boosted:
-            name = well_system.names[idx]
-            if name in reresolved:
-                reresolved.remove(name)
-            reresolved.append(name)
-
-    return tuple(reresolved)
+    report_resolved_again(
+        compiled_system=compiled_system,
+        workspace=workspace,
+        wells_pass=wells_pass,
+        scratch=scratch,
+    )
