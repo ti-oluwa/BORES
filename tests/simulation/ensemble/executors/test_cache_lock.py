@@ -37,9 +37,20 @@ def scale(value):
 
 @pytest.fixture
 def unpatched_save(monkeypatch: pytest.MonkeyPatch) -> typing.Callable[..., None]:
-    """Numba's own save method, put back after the test, as is its load method."""
-    save = caching.IndexDataCacheFile.save
-    monkeypatch.setattr(caching.IndexDataCacheFile, "load", caching.IndexDataCacheFile.load)
+    """
+    Numba's own save and load methods, put back after the test. A process executor that an
+    earlier test started has already wrapped them, so the wrappers are taken off first.
+    """
+
+    def unwrap(function: typing.Callable[..., typing.Any]) -> typing.Callable[..., typing.Any]:
+        while getattr(function, cache_lock._INSTALLED_MARK, False):
+            function = function.__wrapped__  # type: ignore[attr-defined]
+        return function
+
+    save = unwrap(caching.IndexDataCacheFile.save)
+    monkeypatch.setattr(
+        caching.IndexDataCacheFile, "load", unwrap(caching.IndexDataCacheFile.load)
+    )
     monkeypatch.setattr(caching.IndexDataCacheFile, "save", save)
     return save
 
