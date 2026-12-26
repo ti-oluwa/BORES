@@ -333,7 +333,14 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 - Deck keywords `TRANX`, `TRANY`, `TRANZ`, `MULTPV`, `EDITNNC`, `MINPORV`, `MINPVV` and `THPRES` are not read (you get a warning). `PPCWMAX`, `DIRECT`, and plain Killough and Carlson hysteresis on parametric curves aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results are **not** validated against other proven simulators. Use them to learn, to explore, and to compare cases with each other, not as the final answer.
-- Planned: miscible flooding (Todd-Longstaff), plotting, and post-run analysis such as recovery factor and sweep efficiency.
+
+**Planned**, in no fixed order:
+
+- **Eclipse output files.** Writing and reading the usual result files (summary, restart, grid and initial-state files, plus a run report), so other tools can open what BORES produces.
+- **A standard visualization suite.** Time series, maps and 3D views of a run, with the same look everywhere.
+- **A results analysis suite.** Recovery factor, sweep efficiency, material balance checks and comparisons between runs and ensemble members.
+- **A command-line interface.** `bores` on the command line for most of what the Python API does, such as validating a deck, running it, and looking at the results.
+- **Miscible flooding.** The Todd-Longstaff model.
 
 ## Development
 
