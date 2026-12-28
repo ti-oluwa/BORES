@@ -86,6 +86,7 @@ def load_limits(
             isinstance(value, bool) or not isinstance(value, int) or value < 1
         ):
             raise ValidationError(f"`{name}` must be a positive integer; got {value!r}.")
+
     array_token = _array_limit.set(array_bytes if array_bytes is not None else _array_limit.get())
     entry_token = _entry_limit.set(entry_bytes if entry_bytes is not None else _entry_limit.get())
     try:
@@ -190,6 +191,7 @@ def entry_budget() -> typing.Generator[EntryBudget, None, None]:
     if active is not None:
         yield active
         return
+
     budget = EntryBudget()
     token = _active_budget.set(budget)
     try:

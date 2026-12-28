@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SPE1 = ROOT / "data" / "SPE1CASE1.DATA"
 SPE3 = ROOT / "data" / "SPE3CASE1.DATA"
 SPE9 = ROOT / "data" / "spe9" / "SPE9_CP.DATA"
-RESULTS = ROOT / "results" / "ensemble_demo"
+RESULTS = ROOT / "results" / "ENSEMBLE-DEMO"
 
 STATE_STEP_INTERVAL = 25
 """A model state is stored every this many steps."""
@@ -191,7 +191,7 @@ def main(arguments: list[str] | None = None) -> None:
 
     ensemble = bores.Ensemble(
         build_members(),
-        name="ensemble_demo",
+        name="ENSEMBLE-DEMO",
         executor="process",
         worker_count=2,
         thread_count=4,
@@ -217,7 +217,6 @@ def main(arguments: list[str] | None = None) -> None:
         ensemble,
         display="panel",
         observers=[EnsembleNotes()],
-        metrics=[bores.peak_rss, bores.process_rss],
         newton_options=bores.NewtonOptions(linear_tolerance=1e-7, relaxed_newton_tolerance=1e-2),
         # member_observers=lambda member_id: [bores.LogObserver(every=50)],  # in each worker
     ):

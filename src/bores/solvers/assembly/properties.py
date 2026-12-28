@@ -631,6 +631,7 @@ def build_cell_properties(
                         )
                 else:
                     ratios[row, GAS] = 0.0
+
                 for j in range(n_variables):
                     d_pressure = phase_pressure_derivatives[row, GAS, j]
                     scratch_volume_factor_derivatives[0, GAS, j] = pvt.dbg_dp[cell] * d_pressure
@@ -752,6 +753,7 @@ def build_cell_properties(
                         mass_derivatives[row, row_of_component, j] += (
                             pore_volume_derivatives[cell] * xi * saturation
                         )
+
             if detailed[row]:
                 for phase in range(3):
                     relative_permeabilities[row, phase] = scratch_relative_permeabilities[0, phase]
@@ -786,6 +788,7 @@ def build_cell_properties(
                         partial_density_derivatives[row, pair, j] = (
                             scratch_partial_density_derivatives[0, pair, j]
                         )
+
             if packed.shape[0] > 0:
                 for phase in range(3):
                     packed[row, 8 * phase] = phase_pressures[row, phase]

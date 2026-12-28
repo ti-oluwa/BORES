@@ -44,7 +44,7 @@ from bores.wells.runtime.workspace import (
     get_mixture_fractions,
 )
 
-RELATIVE_STEP = 1e-5
+RELATIVE_STEP = 1e-5  # TODO: pass through the `constants` API
 """Relative size of the step finite differences take through the wellbore correlation."""
 
 
@@ -71,15 +71,6 @@ def get_step(value: Number, scale: Number) -> Number:
     :returns: The step.
     """
     return RELATIVE_STEP * max(abs(value), 1e-3 * scale, 1e-12)
-
-
-"""Number of fields of `ConnectionFluids`, the rows of `DerivativeScratch.fluids`."""
-
-"""Row of the cell pressure in `DerivativeScratch.fluids`."""
-
-"""Row of the water saturation in `DerivativeScratch.fluids`."""
-
-"""Row of the gas saturation in `DerivativeScratch.fluids`."""
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -564,6 +555,7 @@ def add_phase_fraction_partials(
         dq_dstream[1, 0] = 0.0
         dq_dstream[1, 1] = water_volume_factor * volume_factor
         dq_dstream[1, 2] = 0.0
+
     dq_dstream[2, 0] = -solution_ratio * gas_scale
     dq_dstream[2, 1] = -water_solution_ratio * gas_scale
     dq_dstream[2, 2] = gas_scale
@@ -889,6 +881,7 @@ def solve_stream_pressures(
                             dpc_dq[row, 3 * other + phase] * dq_dstream[other, phase, component]
                         )
                 stream_total[component, size] = through
+
             for column in range(count):
                 total = 0.0
                 for phase in range(3):
@@ -896,6 +889,7 @@ def solve_stream_pressures(
                 for component in range(STREAM_COMPONENTS):
                     total += stream_total[component, size] * stream_dpc[component, column]
                 system[row, column] = -total
+
             system[row, row] += 1.0
             for column in range(count):
                 for unknown in range(3):
@@ -911,10 +905,12 @@ def solve_stream_pressures(
                         )
                     right_hand_side[row, 3 * column + unknown] = total
             right_hand_side[row, size] = dpc_dbhp[row]
+
         solved = solve_system(system=system, right_hand_side=right_hand_side)
         for row in range(count):
             for column in range(size + 1):
                 right_hand_side[row, column] = solved[row, column]
+
     solution = right_hand_side
 
     for component in range(STREAM_COMPONENTS):
@@ -923,6 +919,7 @@ def solve_stream_pressures(
             for index in range(count):
                 total += stream_dpc[component, index] * solution[index, column]
             stream_total[component, column] = total
+
         total = 0.0
         for index in range(count):
             total += stream_dpc[component, index] * solution[index, size]
@@ -936,8 +933,10 @@ def solve_stream_pressures(
                 for component in range(STREAM_COMPONENTS):
                     value += dq_dstream[index, phase, component] * stream_total[component, column]
                 dq_dx[row, column] = value
+
             for unknown in range(3):
                 dq_dx[row, 3 * index + unknown] += dq_dx_direct[index, phase, unknown]
+
             value = dq_dpc[index, phase] * solution[index, size]
             for component in range(STREAM_COMPONENTS):
                 value += dq_dstream[index, phase, component] * stream_total[component, size]

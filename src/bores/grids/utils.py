@@ -216,8 +216,8 @@ def resolve_boundary_faces_for_box(
     dims = grid.dimensions
     if dims is None:
         raise ValidationError(f"{label}: `grid` has no `dimensions`; cannot resolve an IJK box.")
-    nx, ny, nz = dims
 
+    nx, ny, nz = dims
     # Every cell of the box, in the order the records list them: `i` fastest, `k` slowest.
     # Decoded from one running index instead of building three full meshgrids.
     n_i = max(int(i2) - int(i1) + 1, 0)
@@ -232,7 +232,6 @@ def resolve_boundary_faces_for_box(
 
     # Why a cell is skipped, per cell of the box. `None` means it is used.
     skip_reason: list[str | None] = [None] * n_box
-
     inside = (
         (box_i >= 1) & (box_i <= nx) & (box_j >= 1) & (box_j <= ny) & (box_k >= 1) & (box_k <= nz)
     )
@@ -283,6 +282,7 @@ def resolve_boundary_faces_for_box(
             f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]}) has no "
             f"{face_direction!r} face. Skipping."
         )
+
     for row in candidate_rows[(matched_face >= 0) & (position < 0)]:
         skip_reason[row] = (
             f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]})'s {face_direction!r} "
@@ -419,6 +419,7 @@ def get_side_top_vertices(
         face = cell_face_indices[slot]
         if face == top:
             continue
+
         if not face_has_vertex(
             face=face,
             vertex=corner,
@@ -426,6 +427,7 @@ def get_side_top_vertices(
             face_vertex_indices=face_vertex_indices,
         ):
             continue
+
         if not face_has_vertex(
             face=face,
             vertex=next_corner,
@@ -433,6 +435,7 @@ def get_side_top_vertices(
             face_vertex_indices=face_vertex_indices,
         ):
             continue
+
         first = np.int64(-1)
         second = np.int64(-1)
         count = 0
@@ -445,6 +448,7 @@ def get_side_top_vertices(
                 else:
                     second = vertex
                 count += 1
+
         if count == 2:
             return True, first, second
         return False, np.int64(-1), np.int64(-1)
@@ -461,6 +465,7 @@ def get_common_vertex(
     if first_a == second_a or first_a == second_b:
         found = np.int64(first_a)
         matches += 1
+
     if first_b == second_a or first_b == second_b:
         found = np.int64(first_b)
         matches += 1
@@ -498,6 +503,7 @@ def compute_hexahedron_corners(
     first_slot = cell_face_offsets[cell]
     if cell_face_offsets[cell + 1] - first_slot != 6:
         return none
+
     for slot in range(first_slot, first_slot + 6):
         face = cell_face_indices[slot]
         if face_vertex_offsets[face + 1] - face_vertex_offsets[face] != 4:
@@ -554,6 +560,7 @@ def compute_hexahedron_corners(
             if top >= 0:
                 return none
             top = face
+
     if top < 0:
         return none
 
@@ -613,12 +620,14 @@ def compute_hexahedron_corners(
     )
     if not (ok0 and ok1 and ok2 and ok3):
         return none
+
     found0, top0 = get_common_vertex(first_a=s3a, first_b=s3b, second_a=s0a, second_b=s0b)
     found1, top1 = get_common_vertex(first_a=s0a, first_b=s0b, second_a=s1a, second_b=s1b)
     found2, top2 = get_common_vertex(first_a=s1a, first_b=s1b, second_a=s2a, second_b=s2b)
     found3, top3 = get_common_vertex(first_a=s2a, first_b=s2b, second_a=s3a, second_b=s3b)
     if not (found0 and found1 and found2 and found3):
         return none
+
     if (
         top0 == top1
         or top0 == top2
@@ -690,6 +699,7 @@ def find_exposed_cells(
     for cell in numba.prange(n_cells):  # type: ignore[attr-defined]
         if not rendered[cell]:
             continue
+
         sum_x = 0.0
         sum_y = 0.0
         sum_z = 0.0
@@ -705,14 +715,17 @@ def find_exposed_cells(
             else:
                 other = owner
                 outward = -1.0
+
             if other < 0 or not rendered[other]:
                 is_exposed = True
                 break
+
             area = face_areas[face]
             sum_x += outward * face_unit_normals[face, 0] * area
             sum_y += outward * face_unit_normals[face, 1] * area
             sum_z += outward * face_unit_normals[face, 2] * area
             total_area += area
+
         if not is_exposed:
             gap = math.sqrt(sum_x * sum_x + sum_y * sum_y + sum_z * sum_z)
             is_exposed = gap > CLOSED_CELL_TOLERANCE * total_area
@@ -756,11 +769,13 @@ def count_cell_entries(
     for cell in numba.prange(n_cells):  # type: ignore[attr-defined]
         if not render[cell]:
             continue
+
         face_start = cell_face_offsets[cell]
         face_end = cell_face_offsets[cell + 1]
         n_faces = face_end - face_start
         if n_faces == 0:
             continue
+
         if use_hexahedra:
             is_hexahedron, _, _, _, _, _, _, _, _ = compute_hexahedron_corners(
                 cell=cell,
@@ -773,6 +788,7 @@ def count_cell_entries(
             if is_hexahedron:
                 counts[cell] = 9
                 continue
+
         n_verts_total = np.int64(0)
         for face_slot in range(face_start, face_end):
             face = cell_face_indices[face_slot]
@@ -820,6 +836,7 @@ def fill_cell_entries(
     for cell in numba.prange(n_cells):  # type: ignore[attr-defined]
         if counts[cell] == 0:
             continue
+        
         position = cell_starts[cell]
         if use_hexahedra:
             is_hexahedron, c0, c1, c2, c3, c4, c5, c6, c7 = compute_hexahedron_corners(

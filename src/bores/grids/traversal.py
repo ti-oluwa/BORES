@@ -25,6 +25,8 @@ __all__ = [
     "walk_segment_cells",
 ]
 
+# TODO: Make these part of the `constants` API, and pass them to function that need them as args.
+# Makes things a lot more configurable per run, rather than hard-coding.
 PARALLEL_TOLERANCE = 1e-12
 """
 A segment is parallel to a triangle, and never crosses it, if the sine of the angle between them is
@@ -110,6 +112,7 @@ def check_point_in_indexed_polygon(
         yj = vertex_coordinates[vertex_indices[previous], v_axis]
         if check_point_on_segment(x, y, xi, yi, xj, yj, tolerance):
             return True
+
         if (yi > y) != (yj > y):
             x_intersect = xi + (y - yi) * (xj - xi) / (yj - yi)
             if x < x_intersect:
@@ -592,12 +595,12 @@ def walk_segment_cells(
         comes back to is there once for each time. Empty if the segment has no length.
     """
     return walk_cells(
-        sx=float(start[0]),
-        sy=float(start[1]),
-        sz=float(start[2]),
-        dx=float(end[0]) - float(start[0]),
-        dy=float(end[1]) - float(start[1]),
-        dz=float(end[2]) - float(start[2]),
+        sx=start[0],
+        sy=start[1],
+        sz=start[2],
+        dx=end[0] - start[0],
+        dy=end[1] - start[1],
+        dz=end[2] - start[2],
         tolerance=c.CELL_CONTAINMENT_TOLERANCE,
         **geometry_arrays(grid),  # type: ignore[arg-type]
     )

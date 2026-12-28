@@ -161,6 +161,7 @@ class RunHandle:
                 self._on_stop = None if self._status in _ENDED else callback
                 return
             kept = self._reason
+
         if callback is not None:
             _notify(callback, kept)
 
@@ -224,8 +225,10 @@ def _notify(callback: StopCallback, reason: str | None) -> None:
 
 
 _registry: "weakref.WeakValueDictionary[str, RunHandle]" = weakref.WeakValueDictionary()
-"""The runs going, by id. It holds them weakly, so a run that is dropped without ending leaves
-no entry behind. The run's own frame keeps its handle alive while it goes."""
+"""
+The runs going, by id. It holds them weakly, so a run that is dropped without ending leaves
+no entry behind. The run's own frame keeps its handle alive while it goes.
+"""
 _registry_lock = threading.RLock()
 _current: contextvars.ContextVar[tuple["RunOwner", ...]] = contextvars.ContextVar(
     "bores_current_runs", default=()
@@ -271,6 +274,7 @@ def _split(target: "RunTarget") -> tuple[list["RunGroup"], list[RunHandle]]:
         items = (target,)
     else:
         items = target
+        
     groups: list[RunGroup] = []
     handles: list[RunHandle] = []
     for item in items:

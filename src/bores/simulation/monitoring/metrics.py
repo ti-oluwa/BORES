@@ -199,7 +199,7 @@ _process: tuple[int, typing.Any] | None = None
 three times what a reading does. A forked child has another id and gets its own."""
 
 
-def read_process_rss() -> Number | None:
+def read_process_rss() -> Number | None:  # TODO: Ensure this works on all system platforms
     """Resident memory of this process in MiB, `None` where it cannot be read."""
     global _process
     try:
@@ -219,8 +219,10 @@ def read_process_rss() -> Number | None:
 
 
 PROCESS_STATUS_FILE = "/proc/self/status"
-"""File where Linux keeps the memory peak of the process (`VmHWM`). A fact of the system, so it is
-fixed on purpose."""
+"""
+File where Linux keeps the memory peak of the process (`VmHWM`). A fact of the system, so it is
+fixed on purpose.
+"""
 
 
 def read_status_peak() -> Number | None:
@@ -449,6 +451,7 @@ class MetricRecorder:
                         stacklevel=2,
                     )
 
+                # TODO: Make this constant a configurable initialization arg
                 if self.failures[metric.name] >= MAXIMUM_CONSECUTIVE_FAILURES:
                     self.dropped.add(metric.name)
                 values[metric.name] = float("nan")

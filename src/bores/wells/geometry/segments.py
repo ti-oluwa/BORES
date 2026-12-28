@@ -29,6 +29,8 @@ TOP_SEGMENT = 1
 MAIN_BORE = 1
 """Number of the branch the top segment is on."""
 
+
+# TODO: Move these 2 to the `constants` API and load once on `WellSegments` initialization
 MAXIMUM_WELL_SEGMENTS: Integer = 100_000
 """Most segments the records of one `WELSEGS` keyword may place, with a segment two records name
 counted twice."""
@@ -41,13 +43,13 @@ DEPTH_CHANGE_TOLERANCE = 1e-3
 class WellSegment:
     """One segment of a well, placed along the wellbore and in depth."""
 
-    number: int
+    number: Integer
     """The segment's number in the deck. The top segment is `1`."""
 
-    branch: int
+    branch: Integer
     """The branch the segment is on. The main bore is `1`."""
 
-    outlet: int
+    outlet: Integer
     """The segment this one flows into, `0` for the top segment, which flows to the wellhead."""
 
     measured_depth: Number
@@ -70,18 +72,19 @@ class WellSegments:
     well_name: str
     """Name of the well, for error messages."""
 
-    segments: typing.Mapping[int, WellSegment]
+    segments: typing.Mapping[Integer, WellSegment]
     """The segments by number."""
 
-    entries: typing.Mapping[int, WellSegment] = attrs.field(init=False)
+    entries: typing.Mapping[Integer, WellSegment] = attrs.field(init=False)
     """The segment through which each branch other than the main bore joins the rest of the well."""
 
     def __attrs_post_init__(self) -> None:
-        entries: dict[int, WellSegment] = {}
-        inlets: dict[int, int] = {}
+        entries: dict[Integer, WellSegment] = {}
+        inlets: dict[Integer, Integer] = {}
         for segment in self.segments.values():
             if segment.number == TOP_SEGMENT:
                 continue
+
             outlet = self.segments[segment.outlet]
             length = segment.measured_depth - outlet.measured_depth
             if length <= 0:
@@ -91,6 +94,7 @@ class WellSegments:
                     f"not beyond the node of its outlet segment {outlet.number}, at "
                     f"{outlet.measured_depth}. A segment must have a positive length."
                 )
+
             depth_change = abs(segment.depth - outlet.depth)
             if depth_change > (1.0 + DEPTH_CHANGE_TOLERANCE) * length:
                 warnings.warn(
@@ -125,7 +129,7 @@ class WellSegments:
         """Returns the top segment, whose node the well's pressure refers to."""
         return self.segments[TOP_SEGMENT]
 
-    def get_junction(self, branch: int) -> WellSegment:
+    def get_junction(self, branch: Integer) -> WellSegment:
         """
         Returns the segment a lateral leaves the rest of the well from.
 
@@ -134,7 +138,7 @@ class WellSegments:
         """
         return self.segments[self.entries[branch].outlet]
 
-    def get_nearest_segment(self, *, branch: int, measured_depth: Number) -> WellSegment:
+    def get_nearest_segment(self, *, branch: Integer, measured_depth: Number) -> WellSegment:
         """
         Returns the segment of a branch whose node is nearest to a point on it.
 
@@ -151,7 +155,7 @@ class WellSegments:
         )
 
     def get_connection_depth(
-        self, *, branch: int, measured_depth: Number, segment_number: int | None = None
+        self, *, branch: Integer, measured_depth: Number, segment_number: Integer | None = None
     ) -> Number | None:
         """
         Works out the depth of a connection's centre from the segment it belongs to.
@@ -187,7 +191,7 @@ class WellSegments:
         slope = (segment.depth - other.depth) / (segment.measured_depth - other.measured_depth)
         return segment.depth + (measured_depth - segment.measured_depth) * slope
 
-    def get_trajectory(self, branch: int) -> WellTrajectory:
+    def get_trajectory(self, branch: Integer) -> WellTrajectory:
         """
         Returns the path of a branch through the nodes of its segments, with no horizontal
         position, since `WELSEGS` gives only distances along the wellbore and depths.
@@ -219,13 +223,13 @@ class WellSegments:
 class SegmentPlacement:
     """Where a `WELSEGS` record puts one segment, before the segments it hangs from are known."""
 
-    branch: int
+    branch: Integer
     """The branch the segment is on."""
 
-    outlet: int
+    outlet: Integer
     """The segment it flows into."""
 
-    base: int
+    base: Integer
     """The segment its position is worked out from."""
 
     fraction: Number | None
@@ -240,7 +244,7 @@ class SegmentPlacement:
     depth: Number
     """The record's depth: a change, or the depth of the range's last node."""
 
-    def place(self, *, number: int, base: WellSegment) -> WellSegment:
+    def place(self, *, number: Integer, base: WellSegment) -> WellSegment:
         """
         Places the segment.
 
@@ -269,7 +273,7 @@ class SegmentPlacement:
 
 def read_segment_placements(
     header: typing.Mapping[str, typing.Any],
-) -> dict[int, SegmentPlacement]:
+) -> dict[Integer, SegmentPlacement]:
     """
     Reads where each segment of one `WELSEGS` keyword goes.
 
@@ -288,7 +292,7 @@ def read_segment_placements(
     """
     well_name = header["well"]
     absolute = header["length_depth_mode"] == "ABS"
-    placements: dict[int, SegmentPlacement] = {}
+    placements: dict[Integer, SegmentPlacement] = {}
     placed = 0
     for detail in header["details"]:
         first, last = detail["first_segment"], detail["last_segment"]
@@ -332,8 +336,8 @@ def read_segment_placements(
 def place_segments(
     *,
     header: typing.Mapping[str, typing.Any],
-    existing: typing.Mapping[int, WellSegment],
-) -> dict[int, WellSegment]:
+    existing: typing.Mapping[Integer, WellSegment],
+) -> dict[Integer, WellSegment]:
     """
     Places the segments of one `WELSEGS` keyword along the wellbore.
 
@@ -353,11 +357,11 @@ def place_segments(
         depth=header["reference_depth"],
     )
     placements = read_segment_placements(header)
-    placed = {TOP_SEGMENT: top}
+    placed: dict[Integer, WellSegment] = {TOP_SEGMENT: top}
     for number in placements:
         # Follow the bases back to a segment that has a place, then place the way back down
-        waiting: list[int] = []
-        seen: set[int] = set()
+        waiting: list[Integer] = []
+        seen: set[Integer] = set()
         current = number
         while current not in placed:
             if current in seen:
@@ -365,6 +369,7 @@ def place_segments(
                     f"`WELSEGS` on well {header['well']!r} has segments {sorted(seen)} that lead "
                     "into each other in a cycle."
                 )
+
             if current not in placements:
                 if current in existing:
                     break
@@ -404,7 +409,7 @@ def build_well_segments(
     :raises NotSupportedError: If a keyword after `fixed_after` moves a segment.
     :raises ValidationError: If the segments do not form a tree (see `WellSegments`).
     """
-    segments: dict[int, WellSegment] = {}
+    segments: dict[Integer, WellSegment] = {}
     for header in sorted(headers, key=lambda header: header.get("schedule_time", 0.0)):
         placed = place_segments(header=header, existing=segments)
         time = header.get("schedule_time", 0.0)

@@ -316,6 +316,7 @@ def make_new_cache(n_cells: int, dtype: npt.DTypeLike, diagnostics: Boolean = Tr
     )
 
 
+# TODO: Make this a part of the constants API and pass to the function that need it
 CEILING_TOLERANCE = 1e-9
 """
 How far a saturated ratio must be above its ceiling for the ceiling to bind. A ratio that has

@@ -14,6 +14,7 @@ from bores.types import CellArray
 __all__ = ["MobilityCache", "compute_mobility_cache"]
 
 
+# TODO: This place seems to be missing derivatives and values for Rsw, and Rvw or may be I am wrong
 class MobilityCache(typing.NamedTuple):
     """
     Per-cell phase mobilities, fractional flows, and their pressure/saturation

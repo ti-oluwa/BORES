@@ -297,6 +297,7 @@ class FetkovichAquifer(BoundaryCondition):
             require_finite("datum_depth", self.datum_depth)
         if not 0.0 < self.angle <= 360.0:
             raise ValidationError(f"`angle` must be above 0 and at most 360; got {self.angle!r}.")
+
         has_physical = all(
             v is not None
             for v in (
@@ -318,7 +319,6 @@ class FetkovichAquifer(BoundaryCondition):
             and self.aquifer_compressibility is not None
             and self.initial_aquifer_water_volume is not None
         )
-
         if not (has_physical or has_calibrated_direct or has_calibrated_from_deck):
             raise ValidationError(
                 f"{type(self).__name__!r} requires one of:\n"
@@ -349,6 +349,7 @@ class FetkovichAquifer(BoundaryCondition):
                 ("aquifer_thickness", self.aquifer_thickness),
             ):
                 require_positive(name, value)
+
             if self.outer_radius <= self.inner_radius * math.exp(0.75):
                 raise ValidationError(
                     "`outer_radius` must be more than exp(0.75), about 2.12, times "
@@ -451,8 +452,8 @@ class FetkovichAquifer(BoundaryCondition):
         """
         if target == self.unit_system:
             return self
+        
         factors = get_conversion_factors(self.unit_system, target, table=table)
-
         rate_factor = factors["reservoir_rate"] / factors["pressure"]
         return attrs.evolve(
             self,

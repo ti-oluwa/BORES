@@ -83,8 +83,10 @@ class PressureDrop(typing.NamedTuple):
     """Pressure loss from friction against the tubing wall."""
 
     acceleration: Number
-    """Pressure change from the fluid speeding up or slowing down along the segment. Zero for a
-    correlation that neglects it, which is every one except Beggs & Brill."""
+    """
+    Pressure change from the fluid speeding up or slowing down along the segment. Zero for a
+    correlation that neglects it, which is every one except Beggs & Brill.
+    """
 
     @property
     def total(self) -> Number:
@@ -297,6 +299,7 @@ def compute_surface_mixture_density(
     """
     if not math.isnan(density):
         return density
+
     # A phase the system does not have has no density and no rate, and adds nothing to the mix
     oil = _value_of_absent_phase(densities.oil, rates.oil)
     water = _value_of_absent_phase(densities.water, rates.water)
@@ -324,6 +327,7 @@ def compute_surface_mixture_viscosity(
     """
     if not math.isnan(viscosity):
         return viscosity
+
     oil = _value_of_absent_phase(viscosities.oil, rates.oil)
     water = _value_of_absent_phase(viscosities.water, rates.water)
     gas = _value_of_absent_phase(viscosities.gas, rates.gas)

@@ -70,6 +70,7 @@ def solve_timestep(
     """
     if profile is not None:
         profile[:] = ZERO_PROFILE
+
     threads = numba.get_num_threads()
     wanted = (
         1
@@ -172,7 +173,7 @@ def _finish_step(
     # The timer sizes the next step from how far pressure moved over this one, not from the
     # largest move of a single iteration
     change = largest_pressure_change(x=workspace.state.x, start_x=workspace.state.step_start_x)
-    result = result._replace(maximum_pressure_change=float(change))
+    result = result._replace(maximum_pressure_change=change)
     saturation_change = step_saturation_change(workspace=workspace)
     result = result._replace(maximum_saturation_change=saturation_change)
     if result.converged:
@@ -195,6 +196,7 @@ def _finish_step(
         np.copyto(workspace.state.accepted_mass, workspace.properties.mass)
         np.copyto(workspace.state.accepted_x, workspace.state.x)
         workspace.state.accepted_mass_valid[0] = True
+
     advance_hysteresis(workspace=workspace)
     carry_closure_residual(workspace=workspace, time_step_size=time_step_size)
     if workspace.wells is not None:
@@ -221,6 +223,7 @@ def _finish_step(
     return result
 
 
+# TODO: Looks like a suitable njit candidate
 def carry_closure_residual(*, workspace: SolverWorkspace, time_step_size: Number) -> None:
     """
     Adds what the converged step's residual leaves, as a surface volume of each component, to the

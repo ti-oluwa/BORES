@@ -51,7 +51,8 @@ def build_display_observer(display: Display, *, every: Integer = 1) -> RunObserv
 
 
 class LogObserver(RunObserver):
-    """Writes run lifecycle and timestep progress to a Python logger.
+    """
+    Writes run lifecycle and timestep progress to a Python logger.
 
     It logs the run's setup and outcome, accepted steps at the configured interval, and every
     rejected attempt. By default it uses the `bores.simulation.progress` logger at `INFO` level.
@@ -109,7 +110,8 @@ class LogObserver(RunObserver):
 
 
 class ProgressObserver(RunObserver):
-    """Displays simulated-time progress and a compact summary in a terminal progress bar.
+    """
+    Displays simulated-time progress and a compact summary in a terminal progress bar.
 
     The bar tracks elapsed simulation time, with its colour changing to yellow after a rejected
     step and red if the run fails. It closes when the run ends and prints the final run statistics
@@ -164,6 +166,7 @@ class ProgressObserver(RunObserver):
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
         if self.bar is None:
             return
+        
         self.bar.colour = "red" if error is not None else "green"
         self.bar.refresh()
         self.bar.close()

@@ -1,4 +1,4 @@
-"""Compiled (Structure-of-Arrays) well data for the reservoir solver hot path."""
+"""Compiled (Structure-of-Arrays) well data for the solver hot path."""
 
 import enum
 import functools
@@ -1000,6 +1000,7 @@ class CompiledWellControls(typing.NamedTuple):
     """Shape `(n_wells,)`. Artificial lift quantity each well operates at (`0` = no lift)."""
 
     limits: CompiledLimits
+    """Minimum and maximum operational limits, workover actions and end-run flags for each well."""
 
     @typing.overload
     def get_control_mode(
@@ -2496,6 +2497,7 @@ def compile_group_controls(
             injected_phases.append(UNSET_INT)
         else:
             raise ValidationError(f"Unknown `GroupControl` mode type: {type(control.mode)!r}.")
+
         target_rates.append(control.target_rate if control.target_rate is not None else np.nan)
 
         if groups is None:
@@ -2677,7 +2679,6 @@ def compile_well_system(
         wells=wells,
         dtype=dtype,
     )
-
     compiled_group_controls = compile_group_controls(
         group_controls=group_controls,
         wells=wells,
@@ -2695,6 +2696,7 @@ def compile_well_system(
     roster = [wells[name] for name in names]
     for well in roster:
         check_laterals_leave_below_reference(well=well)
+
     return CompiledWellSystem(
         names=tuple(names),
         well_kinds=well_controls.well_kinds,

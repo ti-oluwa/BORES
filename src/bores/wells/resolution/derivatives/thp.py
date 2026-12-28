@@ -274,6 +274,7 @@ def differentiate_thp(
     for phase in range(3):
         dthp_dbhp += dthp_dq[phase] * derivative_outputs.dq_dbhp_well[row, phase]
         dthp_dbhp += dthp_dqs[phase] * derivative_outputs.dqs_dbhp_well[row, phase]
+
     dthp_dx = np.zeros((count, 3))
     for connection in range(count):
         well_row = flowing_rows[connection]
@@ -316,6 +317,7 @@ def differentiate_thp(
             )
         for index in range(size):
             dthp_dbhp += gradient[index] * dq_dbhp[index]
+
         for index in range(size):
             for column in range(size):
                 dthp_dx[column // 3, column % 3] += gradient[index] * dq_dx[index * size + column]

@@ -32,11 +32,7 @@ from bores.solvers.linear.preconditioners.jacobi import multiply_by_inverse_diag
 from bores.solvers.linear.workspace import MatrixData
 from bores.types import Integer
 
-__all__ = [
-    "apply_cpr",
-    "compute_weights",
-    "write_pressure_matrix",
-]
+__all__ = ["apply_cpr", "compute_weights", "write_pressure_matrix"]
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -86,6 +82,7 @@ def compute_weights_range(
         if failed != 0 or largest == 0.0 or not np.isfinite(largest):
             for a in range(size):
                 weights[row, a] = 1.0
+
             if first < 0:
                 first = row
         else:
@@ -368,5 +365,6 @@ def apply_cpr(
     else:
         for k in range(out.shape[0]):
             out[k] = 0.0
+
     for row in range(n):
         out[row * size + unknown] += amg.solution[row]

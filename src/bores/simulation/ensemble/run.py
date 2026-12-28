@@ -226,8 +226,10 @@ class EnsembleRun:
             finished_ids=self.resumed_ids,
         )
         self.default_memory = self.estimate_cells(cell_count=0)
-        """Bytes assumed for a member whose size is not known: that of the largest one of those
-        that has started."""
+        """
+        Bytes assumed for a member whose size is not known: that of the largest one of those
+        that has started.
+        """
         self.scheduler.set_default_memory(memory=self.default_memory)
 
         self.started = clock.monotonic()
@@ -296,6 +298,7 @@ class EnsembleRun:
             while True:
                 with self.executor.guard():
                     update = next(updates, None)
+
                 if update is None:
                     break
                 self.summary.wall_time = clock.monotonic() - self.started
@@ -314,6 +317,7 @@ class EnsembleRun:
             raise
         finally:
             self.close(error=error)
+
         if error is not None:
             raise error
 
@@ -544,6 +548,7 @@ class EnsembleRun:
                 failure = MemberFailure(
                     kind=record.failure_kind or FailureKind.CRASHED, message=record.message or ""
                 )
+
             notify(
                 self.observers,
                 "on_member_retry",
@@ -730,8 +735,6 @@ def run_ensemble(
     profile: Boolean | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]: ...
-
-
 @typing.overload
 def run_ensemble(
     ensemble: typing.Iterable[MemberSource],

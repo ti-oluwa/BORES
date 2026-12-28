@@ -274,7 +274,8 @@ def build_constant_cells(
     return ConstantCells(
         temperature=copy_read_only(array=initial_state.temperature, dtype=dtype),
         solution_gor=share(
-            array=initial_state.solution_gor, changes=reporting.reports_solution_gor
+            array=initial_state.solution_gor,
+            changes=reporting.reports_solution_gor,
         ),
         vaporized_oil_gas_ratio=share(
             array=initial_state.vaporized_oil_gas_ratio,
@@ -289,7 +290,8 @@ def build_constant_cells(
             changes=reporting.reports_oil_bubble_point,
         ),
         gas_dew_point_pressure=share(
-            array=initial_state.gas_dew_point_pressure, changes=reporting.reports_gas_dew_point
+            array=initial_state.gas_dew_point_pressure,
+            changes=reporting.reports_gas_dew_point,
         ),
         water_bubble_point_pressure=share(
             array=initial_state.water_bubble_point_pressure,
@@ -338,7 +340,8 @@ def build_inactive_cells(
             wanted=reporting.reports_oil_bubble_point,
         ),
         gas_dew_point_pressure=keep(
-            array=initial_state.gas_dew_point_pressure, wanted=reporting.reports_gas_dew_point
+            array=initial_state.gas_dew_point_pressure,
+            wanted=reporting.reports_gas_dew_point,
         ),
         water_bubble_point_pressure=keep(
             array=initial_state.water_bubble_point_pressure,
@@ -568,6 +571,7 @@ def write_reported_cells(
                             * (water_density / gas_density)
                             * stb_to_volume_factor
                         )
+
             o_oil_mass[cell] = oil_mass
             o_water_mass[cell] = water_mass
             o_free_gas_mass[cell] = free_gas_mass
@@ -585,6 +589,7 @@ def write_reported_cells(
                 and np.isfinite(vaporized_in_gas)
                 and np.isfinite(water_in_gas)
             )
+
         if not finite:
             bad += 1
     return bad
@@ -602,7 +607,7 @@ def properties_describe_state(*, workspace: SolverWorkspace) -> Boolean:
         equal the current ones.
     """
     state = workspace.state
-    return bool(
+    return (
         state.evaluated[0]
         and np.array_equal(state.evaluated_tag, state.tag)
         and np.array_equal(state.evaluated_x, state.x)
@@ -622,6 +627,7 @@ def describe_non_finite(*, cells: ReportedCells) -> str | None:
         array = getattr(cells, name)
         if array.shape[0] == 0:
             continue
+
         finite = np.isfinite(array)
         if not finite.all():
             cell = int(np.argmin(finite))
@@ -629,6 +635,7 @@ def describe_non_finite(*, cells: ReportedCells) -> str | None:
     return "; ".join(found) if found else None
 
 
+# TODO: Move to the "reservoir/" module if possible without circular imports
 class ReservoirStateBuilder:
     """
     Builds the reservoir states of one run from its solver workspace.

@@ -551,6 +551,7 @@ def load_boundary_conditions(
     if aqufetp_records:
         for record in aqufetp_records:
             get_aquancon_connections(record["aquifer_id"])
+
         fetkovich_aquifers = FetkovichAquifer.from_deck(
             deck_file, get_initial_pressure=get_initial_pressure
         )
@@ -573,6 +574,7 @@ def load_boundary_conditions(
         flux_aquifers = load_flux_aquifer(deck_file)
         for aquifer_id in flux_aquifers:
             get_aquancon_connections(aquifer_id)
+
         for aquifer_id, condition in flux_aquifers.items():
             check_id(aquifer_id, "AQUFLUX")
             flux_connections = get_aquancon_connections(aquifer_id)

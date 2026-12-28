@@ -291,6 +291,7 @@ def compute_datum_shift(
     depth_difference = vfps.datum_depths[table_index] - reference_depth
     if abs(depth_difference) <= DATUM_TOLERANCE:
         return 0.0
+
     density = compute_flowing_density(
         flowing_fluid=FlowingFluid(
             oil_densities=fluids.oil_densities,
@@ -529,11 +530,13 @@ def classify_thp_failure(
     """
     if not get_tubing_diameter(wellbores=wellbores, row=row) > 0.0:
         return INVALID_TUBING_DIAMETER
+
     no_flow = rates.oil + rates.water + rates.gas == 0.0
     if tubing_fluids.well_indices[row] >= 0:
         if no_flow and math.isnan(zero_flow_density):
             return MISSING_COLUMN_DENSITY
         return NON_FINITE_PRESSURE
+
     if no_flow:
         if math.isnan(surface_samples.density[row]):
             return MISSING_COLUMN_DENSITY

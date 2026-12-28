@@ -172,6 +172,7 @@ class HistoryObserver(RunObserver):
             columns.append(
                 Column(name=f"mass_balance_{name}", values=per_component("mass_balance", position))
             )
+            
         for name in metrics:
             columns.append(
                 Column(

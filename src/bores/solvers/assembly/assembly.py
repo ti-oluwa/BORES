@@ -161,7 +161,7 @@ def holds_evaluation(*, state: VariableState) -> Boolean:
     :param state: The solver state.
     :returns: `True` if they were, for exactly this `x` and `tag`.
     """
-    return bool(
+    return (
         state.evaluated[0]
         and np.array_equal(state.evaluated_x, state.x)
         and np.array_equal(state.evaluated_tag, state.tag)
@@ -358,8 +358,8 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
             owner_slot=blocks.owner_slot,
             neighbour_slot=blocks.neighbour_slot,
             frozen_upwind=workspace.upwind.frozen,  # type: ignore[union-attr]
-            has_dissolved_gas=bool(np.any(packed.places == PACKED_MOBILITY_PLACES[GAS, OIL])),
-            has_vaporized_oil=bool(np.any(packed.places == PACKED_MOBILITY_PLACES[OIL, GAS])),
+            has_dissolved_gas=np.any(packed.places == PACKED_MOBILITY_PLACES[GAS, OIL]),
+            has_vaporized_oil=np.any(packed.places == PACKED_MOBILITY_PLACES[OIL, GAS]),
             packed=packed.values,
             mass=workspace.properties.mass,
             mass_derivatives=workspace.properties.mass_derivatives,
@@ -527,6 +527,7 @@ def assemble_rows(
                     continue
                 if phase == GAS and not has_gas:
                     continue
+
                 potential = (
                     pressures[owner, phase]
                     - pressures[neighbour, phase]
@@ -797,6 +798,7 @@ def assemble_packed_rows(
                 for c in range(3):
                     for j in range(3):
                         blocks[slot, c, j] = 0.0
+
             for equation in range(3):
                 scale = inverse_reference_densities[equation]
                 residual[row, equation] = (
@@ -1034,6 +1036,7 @@ def assemble_packed_rows(
                     n1=bg1,
                     n2=bg2,
                 )
+
             if mode & 2:
                 own = diagonal_slot[neighbour]
                 other = neighbour_slot[connection]

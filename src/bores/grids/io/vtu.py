@@ -32,6 +32,10 @@ VTK_POLYHEDRON = 42
 """VTK cell type identifier of a polyhedron."""
 
 
+# TODO: How performant is this going to be will this be able to handle large
+# grid sizes efficiently - memory and speed wise. Or improvements can be made?
+
+
 def check_decompressed_size(payload: bytes, *, maximum_bytes: Integer) -> None:
     """
     Adds up the sizes that the data arrays of a compressed `.vtu` document declare for themselves
@@ -331,6 +335,7 @@ def split_polyhedron_faces(
         for _ in range(n_faces):
             if position >= end:
                 raise GridImportError("The `faces` and `faceoffsets` arrays are inconsistent.")
+
             length = int(faces[position])
             if length < 3 or position + 1 + length > end:
                 raise GridImportError(f"A face declares {length} vertices, which do not fit.")

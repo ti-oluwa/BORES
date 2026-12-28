@@ -539,6 +539,7 @@ RENAMED_NEWTON_FIELDS: typing.Mapping[str, str] = {
 logger = logging.getLogger(__name__)
 
 
+# TODO: No need for all these backward compatibility machinery
 def upgrade_solver_setting(value: typing.Any) -> typing.Any:
     """
     Rewrites a saved `linear_solver` of an earlier version: LGMRES and GCROT are GMRES, a repeat is
@@ -572,6 +573,7 @@ def upgrade_preconditioner_setting(value: typing.Any) -> typing.Any:
         return "block_jacobi"
     if isinstance(value, str):
         return "block_ilu0" if value in ("block_ilu", "ilu") else value
+
     names: list[str] = []
     for name in value:
         name = "block_ilu0" if name in ("block_ilu", "ilu") else name

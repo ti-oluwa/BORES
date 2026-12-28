@@ -135,9 +135,11 @@ def get_held_bhp_limit(
         return UNSET_INT, math.nan
     if inputs.limit_kinds[previous_row] != LIMIT_BHP:
         return UNSET_INT, math.nan
+
     for limit_row in range(start, stop):
         if limit_row != previous_row and inputs.limit_kinds[limit_row] != LIMIT_ECONOMIC:
             return UNSET_INT, math.nan
+
     bound = (
         inputs.limit_max_values[previous_row]
         if is_injector
@@ -414,6 +416,7 @@ def resolve_well_once(
     lowest_pressure, highest_pressure = get_reference_pressure_range(workspace=workspace)
     if not (math.isfinite(lowest_pressure) and math.isfinite(highest_pressure)):
         return BRACKET_NOT_FINITE
+
     if is_injector:
         min_pressure = lowest_pressure
         max_pressure = settings.injector_bracket_multiplier * highest_pressure
@@ -497,6 +500,7 @@ def resolve_well_once(
                 settings=settings,
             )
             return NOT_CONVERGED
+
         bhp = stopped_search.bhp
     elif (is_injector and mode == INJECTOR_BHP) or (not is_injector and mode == PRODUCER_BHP):
         bhp = inputs.target_bhps[row]
@@ -535,6 +539,7 @@ def resolve_well_once(
                 previous_row=outputs.active_limit_rows[row],
                 is_injector=is_injector,
             )
+
         searched_near = False
         if (
             target_rate != 0.0
@@ -563,6 +568,7 @@ def resolve_well_once(
                     held_at_limit = True
                     bhp = held_bound
                     forced_row = held_row
+
         if not held_at_limit and not cold:
             searched_near, near_bhp, near_result = search_rate_near(
                 settings=settings,
@@ -588,6 +594,7 @@ def resolve_well_once(
             else:
                 # The trials above must not shape the search that follows
                 workspace.well_indices[:] = workspace.static_well_indices
+
         if not held_at_limit and not searched_near:
             bisected = bisect_rate(
                 settings=settings,
@@ -626,6 +633,7 @@ def resolve_well_once(
             relevant_gas=relevant_gas,
             is_injector=is_injector,
         )
+
     if not result.converged:
         record_unsettled(outputs=outputs, row=row, pressure=bhp, result=result, settings=settings)
         return NOT_CONVERGED
@@ -671,6 +679,7 @@ def resolve_well_once(
         kind = limits.kinds[limit_row]
         if kind == LIMIT_ECONOMIC:
             continue
+
         if (
             kind != LIMIT_RATE
             and math.isnan(limits.min_values[limit_row])
@@ -767,6 +776,7 @@ def resolve_well_once(
                 )
                 if thp_code != RESOLVED:
                     return thp_code
+
         elif kind == LIMIT_RATE:
             quantity = limits.quantities[limit_row]
             limit_oil, limit_water, limit_gas = get_quantity_phases(
@@ -867,6 +877,7 @@ def resolve_well_once(
             rates=surface_rates,
             skip_unenforced=True,
         )
+
     shut_in = economic_row != UNSET_INT
     if shut_in:
         governing_row = economic_row

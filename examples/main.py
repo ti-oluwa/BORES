@@ -141,11 +141,11 @@ def main(arguments: list[str] | None = None) -> int:
             yield_states=set(options.steps),
             display="panel",
             observers=[history],
-            metrics=[bores.peak_rss, bores.process_rss],
             newton_options=bores.NewtonOptions(
                 newton_tolerance=1e-2,
                 linear_tolerance=1e-7,
                 relaxed_newton_tolerance=1e-2,
+                linear_preconditioner="cpr"
             ),
         ):
             last = update

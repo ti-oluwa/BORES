@@ -227,6 +227,7 @@ class DateEvent(Event[ModelT]):
         """
         if start_date is None:
             raise ValidationError(f"{type(self).__name__} needs `start_date` to find its time.")
+
         self.check_time_zones_agree(start_date=start_date)
         elapsed = get_current_time(
             start_date=start_date, current_date=self.at, unit_system=unit_system
@@ -245,8 +246,8 @@ class DateEvent(Event[ModelT]):
         """
         if context.start_date is None:
             raise ValidationError(f"{type(self).__name__} needs `context.start_date` to be set.")
-        self.check_time_zones_agree(start_date=context.start_date)
 
+        self.check_time_zones_agree(start_date=context.start_date)
         current_date = get_current_date(
             start_date=context.start_date,
             elapsed_time=context.time,

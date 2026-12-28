@@ -698,6 +698,7 @@ def _run(
         stopped = False
     else:
         stopped = advance_schedule(0.0)
+
     scheduled_stop = stopped
     interrupted = False
     loop_mark = tick()
@@ -951,10 +952,10 @@ def _run(
 def get_worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:
     """The grid cell with the largest convergence error of `report`, `None` if undefined."""
     component = int(np.argmax(report.cnv))
-    row = int(report.worst_row[component])
+    row = report.worst_row[component]
     if row < 0:
         return None
-    return int(workspace.topology.active.row_to_cell[row])
+    return typing.cast("Integer", workspace.topology.active.row_to_cell[row])
 
 
 def attach_metrics(
@@ -1114,8 +1115,9 @@ def get_relative_balances(
     """
     if result.report is None:
         return {}
+
     balance = result.report.mass_balance
-    pore_volume = float(workspace.static.reference_pore_volumes.sum())
+    pore_volume = workspace.static.reference_pore_volumes.sum()
     balances: dict[str, Number] = {
         "total_relative_mbe": balance.max(),
         "total_absolute_mbe": balance.max() * pore_volume,

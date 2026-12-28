@@ -1,1 +1,1 @@
-"""The Krylov solvers of the compiled linear solves."""
+"""Compiled Krylov solvers."""

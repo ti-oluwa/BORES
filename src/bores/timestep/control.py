@@ -474,7 +474,7 @@ class Timer:
     It is cut like any other step if it fails.
     """
 
-    enforce_constant_step_size: bool = False
+    enforce_constant_step_size: Boolean = False
     """
     Only matters when `initial_step_size`, `maximum_step_size` and `minimum_step_size` are equal.
     By default a constant step is shortened where needed to land on a time target, and a warning
@@ -513,7 +513,7 @@ class Timer:
     maximum_total_relative_mbe: Number | None = None
     """Total relative MBE threshold (fraction). Reject step if exceeded."""
 
-    use_mbe_for_step_size: bool = False
+    use_mbe_for_step_size: Boolean = False
     """
     If True, the relative MBE of an accepted step also limits and grows the step size, like the
     saturation and pressure signals. When False (default), the relative limits only tighten
@@ -995,6 +995,7 @@ class Timer:
                 f"step size {self.minimum_step_size}. Retrying it would fail the same way."
             )
 
+        # TODO: Make constant a class attibute
         rejection_threshold = int(REJECTION_WARNING_FRACTION * self.maximum_rejections)
         if rejection_threshold <= self.rejection_count < self.maximum_rejections:
             logger.warning(

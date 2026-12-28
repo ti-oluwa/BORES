@@ -7,7 +7,7 @@ import attrs
 from bores.errors import ActionError
 from bores.schedule.base import Action, ModelT, ScheduleContext
 from bores.timestep.control import Timer
-from bores.types import Number
+from bores.types import Boolean, Number
 
 __all__ = ["TIMER_CONTEXT_KEY", "RetuneTimer"]
 
@@ -25,7 +25,7 @@ class RetuneTimer(Action[ModelT]):
     in `ScheduleContext.extra` under `TIMER_CONTEXT_KEY`. The model is returned unchanged.
     """
 
-    edits_model: typing.ClassVar[bool] = False
+    edits_model: typing.ClassVar[Boolean] = False
     """The timer is not part of the model, which this returns unchanged."""
 
     settings: typing.Mapping[str, Number]

@@ -278,10 +278,12 @@ def pair_rows(
     n = indptr.shape[0] - 1
     for row in range(n):
         aggregates[row] = -1
+
     count = 0
     for row in range(n):
         if aggregates[row] >= 0:
             continue
+
         best = -1
         best_value = 0.0
         strongest = 0.0
@@ -337,6 +339,7 @@ def build_coarse_pattern(
     starts = np.zeros(count + 1, dtype=np.int32)
     for row in range(n):
         starts[aggregates[row] + 1] += 1
+
     for c in range(count):
         starts[c + 1] += starts[c]
 
@@ -668,7 +671,11 @@ def refresh_hierarchy(
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def solve_row(
-    block: tuple, data: AmgData, row: Integer, damping: Number, include_upper: bool
+    block: tuple,
+    data: AmgData,
+    row: Integer,
+    damping: Number,
+    include_upper: bool,
 ) -> None:
     """
     Sets the solution of one row to `x_r = D^-1 (b_r - sum of A_rj x_j)` over the neighbours `j`
@@ -770,6 +777,7 @@ def sweep_coarsest(block: tuple, data: AmgData) -> None:
     for _ in range(data.parameters.coarse_sweeps):
         for row in range(first, last):
             solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)
+
         for row in range(last - 1, first - 1, -1):
             solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)
 
@@ -940,7 +948,11 @@ def add_jacobi_updates_on_arrays(
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def compute_jacobi_updates(
-    block: tuple, data: AmgData, first: Integer, last: Integer, from_zero: bool
+    block: tuple,
+    data: AmgData,
+    first: Integer,
+    last: Integer,
+    from_zero: bool,
 ) -> None:
     """
     Fills the scratch vector of a hierarchy with the update of a damped Jacobi sweep.
@@ -1002,8 +1014,19 @@ def jacobi_sweep(
     :param last: One past its last global row.
     :param from_zero: Whether the solution of the level is zero.
     """
-    compute_jacobi_updates(block=block, data=data, first=first, last=last, from_zero=from_zero)
-    add_jacobi_updates(block=block, data=data, first=first, last=last)
+    compute_jacobi_updates(
+        block=block,
+        data=data,
+        first=first,
+        last=last,
+        from_zero=from_zero,
+    )
+    add_jacobi_updates(
+        block=block,
+        data=data,
+        first=first,
+        last=last,
+    )
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -1054,6 +1077,7 @@ def apply_vcycle(block: tuple, data: AmgData) -> None:
         else:
             for row in range(first, last):
                 solve_row(block=block, data=data, row=row, damping=1.0, include_upper=False)
+
             for row in range(first, last):
                 restrict_upper_residual(block=block, data=data, row=row)
 
@@ -1072,7 +1096,19 @@ def apply_vcycle(block: tuple, data: AmgData) -> None:
 
         for _ in range(data.parameters.post_sweeps):
             if data.parameters.smoother == JACOBI_SMOOTHER:
-                jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=False)
+                jacobi_sweep(
+                    block=block,
+                    data=data,
+                    first=first,
+                    last=last,
+                    from_zero=False,
+                )
             else:
                 for row in range(last - 1, first - 1, -1):
-                    solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)
+                    solve_row(
+                        block=block,
+                        data=data,
+                        row=row,
+                        damping=1.0,
+                        include_upper=True,
+                    )

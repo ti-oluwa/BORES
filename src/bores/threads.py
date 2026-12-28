@@ -23,6 +23,7 @@ CPU_DIRECTORY = "/sys/devices/system/cpu"
 """Where Linux lists the CPUs and, for each, the CPUs that share its core."""
 
 
+# TODO: We are not only supporting linux or UNIX based OSes, Windows and others too matter
 def parse_cpu_list(text: str) -> frozenset[int]:
     """
     Reads a Linux CPU list.

@@ -19,7 +19,7 @@ from bores.wells.runtime.compile import WellKind
 __all__ = ["MaterialBalanceLedger", "build_ledger", "compute_in_place_volumes"]
 
 
-@attrs.frozen
+@attrs.frozen(slots=True)
 class MaterialBalanceLedger:
     """What went in, what came out and what was left of every component over a run."""
 

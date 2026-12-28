@@ -57,12 +57,16 @@ class Firings(Serializable):
     """The elapsed time each limited item, by name, last fired at."""
 
     applied: int = 0
-    """How many times an item that may edit the model has fired, limited or not. A change of it
-    says the model may have been edited."""
+    """
+    How many times an item that may edit the model has fired, limited or not. A change of it
+    says the model may have been edited.
+    """
 
     uncarried: dict[str, str] = attrs.field(factory=dict)
-    """The items, by name, that fired an action a checkpoint does not carry
-    (`Action.carried_by_checkpoint`), with the type of the action."""
+    """
+    The items, by name, that fired an action a checkpoint does not carry
+    (`Action.carried_by_checkpoint`), with the type of the action.
+    """
 
     def count(self, name: str, /) -> int:
         """
@@ -253,6 +257,7 @@ class ScheduleItem(typing.Generic[ModelT]):
             return True
         # Times that are meant to be a whole interval apart differ by that much only to within
         # rounding, and landing a hair short must not cost a whole step.
+        # TODO: Make constant a class attibute. loaded from the `constants` API on init
         tolerance = MINIMUM_INTERVAL_TOLERANCE * max(1.0, abs(self.min_interval))
         return (time - last_time) >= self.min_interval - tolerance
 
@@ -444,6 +449,7 @@ class Schedule(typing.Generic[ModelT]):
                 firings.applied += 1
                 if not is_carried_by_checkpoint(item.action):
                     firings.uncarried[item.name] = type(item.action).__qualname__
+
             if limited:
                 firings.record(name=item.name, time=context.time)  # type: ignore[union-attr]
 

@@ -73,9 +73,17 @@ class NewtonFailure(enum.IntEnum):
     """Why a Newton loop did not converge."""
 
     MAX_ITERATIONS = 0
+    """The maximum number of Newton iterations was reached."""
+
     NOT_FINITE = 1
+    """An iterate or convergence measure became non-finite."""
+
     LINEAR_SOLVE = 2
+    """The linear solve failed at an iterate."""
+
     STAGNATED = 3
+    """Consecutive Newton updates were too small to make progress."""
+
     STEP_LIMIT = 4
     """It converged, but the step moved the pressure further than the step limit allows."""
     WELL_SOLVE = 5
@@ -146,6 +154,7 @@ def assemble_iterate(
     if profile is None:
         couple_wells(workspace=workspace, relax_wells=relax_wells)
         return 0
+
     assembled = clock.perf_counter_ns()
     profile[ASSEMBLY] += assembled - started
     couple_wells(workspace=workspace, relax_wells=relax_wells)
@@ -262,7 +271,7 @@ def run_newton(
         cnv_met = worst <= tolerance or (
             relaxed is not None
             and worst <= relaxed
-            and float(report.pore_volume_fraction_over.max()) <= relaxed_fraction
+            and report.pore_volume_fraction_over.max() <= relaxed_fraction
         )
         if (
             cnv_met
@@ -293,6 +302,8 @@ def run_newton(
                 stagnant = 0
 
             if _rings(previous, worst):
+                # TODO: We need to pass this two constants in as argument to this function
+                # May have them as settings on `NewtonOptions`
                 relaxation = max(relaxation - RELAXATION_STEP, MINIMUM_RELAXATION)
             else:
                 # An iteration that did not ring gives the full step back. A rise alone is not
@@ -364,6 +375,7 @@ def run_newton(
             mark = clock.perf_counter_ns()
             profile[UPDATE] += mark - solved.finished
             profile[SWITCHES] += update.switches
+
         switched_last = update.switches
         switches += update.switches
         maximum_pressure_change = max(maximum_pressure_change, update.maximum_pressure_change)

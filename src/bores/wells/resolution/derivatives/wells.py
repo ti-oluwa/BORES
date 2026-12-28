@@ -123,6 +123,7 @@ def compute_response_of_well(
     for index in range(start, stop):
         for slot in range(3):
             response[index, slot] = 0.0
+
     if code != QUANTITY_RESERVOIR_RATE and code != QUANTITY_SURFACE_RATE and code != QUANTITY_THP:
         return
 
@@ -140,8 +141,10 @@ def compute_response_of_well(
             + weight_water * derivative_outputs.dqs_dbhp_well[row, 1]
             + weight_gas * derivative_outputs.dqs_dbhp_well[row, 2]
         )
+
     if dr_dbhp == 0.0:
         return
+
     for index in range(start, stop):
         for slot in range(3):
             if code == QUANTITY_THP:
@@ -459,6 +462,7 @@ def differentiate_well(
     for index in range(size * size):
         if not math.isfinite(scratch.dq_dx[index]):
             return NON_FINITE_DERIVATIVE
+
     for index in range(size):
         if not math.isfinite(scratch.dq_dbhp[index]):
             return NON_FINITE_DERIVATIVE
@@ -507,6 +511,7 @@ def differentiate_well(
                 relevant_water=relevant_water > 0.0,
                 relevant_gas=relevant_gas > 0.0,
             )
+
         differentiate_thp(
             probe=ThpProbe(
                 wellbores=wellbores,
@@ -541,6 +546,7 @@ def differentiate_well(
             dq_dbhp=scratch.dq_dbhp[:size],  # type: ignore[arg-type]
             derivative_outputs=derivative_outputs,
         )
+
     compute_response_of_well(
         row=row,
         code=code,
@@ -606,6 +612,7 @@ def differentiate_well_safely(
         )
     except Exception:
         code = UNEXPECTED_FAILURE
+
     if code >= FIRST_FAILURE_CODE:
         outputs.statuses[row] = code
     return code

@@ -16,6 +16,7 @@ from bores.types import Boolean, Number
 
 __all__ = ["TrajectoryStation", "WellLateral", "WellTrajectory"]
 
+# TODO: Move this to the `constants` API and load once on `WellTrajectory` initialization
 DEPTH_ROUNDOFF = 1e-6
 """
 Fraction of a depth by which it may differ from a station's and still be the same depth. A depth
@@ -54,6 +55,11 @@ class WellTrajectory:
     """
 
     stations: tuple[TrajectoryStation, ...] = attrs.field(converter=tuple)
+    """
+    Ordered survey stations defining the piecewise-linear well path.
+
+    Measured depths must be strictly increasing.
+    """
 
     has_horizontal_position: Boolean = True
     """

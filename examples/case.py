@@ -124,11 +124,11 @@ def main(arguments: list[str] | None = None) -> int:
         *_, summary = case.run(
             display=options.display,
             observers=[history],
-            metrics=[bores.peak_rss, bores.process_rss],
             newton_options=bores.NewtonOptions(
                 newton_tolerance=options.newton_tolerance,
                 linear_tolerance=options.linear_tolerance,
                 relaxed_newton_tolerance=options.relaxed_newton_tolerance,
+                linear_preconditioner="cpr",
             ),
         )
     except SimulationCaseError as error:

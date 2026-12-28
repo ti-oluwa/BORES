@@ -275,6 +275,7 @@ def is_within_of_surface(
         count = face_vertex_offsets[face + 1] - start
         if count < 3:
             continue
+
         apex = face_vertex_indices[start]
         for position in range(1, count - 1):
             second = face_vertex_indices[start + position]
@@ -475,15 +476,13 @@ def cell_contains_point(
     """
     if tolerance is None:
         tolerance = c.CELL_CONTAINMENT_TOLERANCE
-    return bool(
-        contains_point(
-            x=point[0],
-            y=point[1],
-            z=point[2],
-            cell=cell_index,
-            tolerance=tolerance,
-            **geometry_arrays(grid),  # type: ignore[arg-type]
-        )
+    return contains_point(
+        x=point[0],
+        y=point[1],
+        z=point[2],
+        cell=cell_index,
+        tolerance=tolerance,  # type: ignore[arg-type]
+        **geometry_arrays(grid),  # type: ignore[arg-type]
     )
 
 
@@ -505,12 +504,13 @@ def get_first_cell_containing_point(
     """
     if tolerance is None:
         tolerance = c.CELL_CONTAINMENT_TOLERANCE
+
     position = get_first_containing_cell(
         x=point[0],
         y=point[1],
         z=point[2],
         candidates=typing.cast("IntArray[OneDimension]", np.ascontiguousarray(candidates)),
-        tolerance=tolerance,
+        tolerance=tolerance,  # type: ignore[arg-type]
         **geometry_arrays(grid),  # type: ignore[arg-type]
     )
     return candidates[position] if position >= 0 else None

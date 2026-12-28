@@ -94,11 +94,13 @@ CUTS_SECTION = "cuts"
 PanelSection = typing.Literal[
     "run", "setup", "solver", "convergence", "reservoir", "time", "metrics", "wells", "cuts"
 ]
-"""The sections of the live panel: `"run"` (the progress bar with elapsed and remaining time),
+"""
+The sections of the live panel: `"run"` (the progress bar with elapsed and remaining time),
 `"setup"` (units, cells, wells, precision and memory), `"solver"` (the step's Newton work and
 cuts), `"convergence"` (CNV and mass balance by component), `"reservoir"` (pressures and changes),
 `"time"` (where the solver's time goes, and the run's profile once it ends), `"metrics"` (the
-run's metrics), `"wells"` (producers and injectors) and `"cuts"` (the last cut step)."""
+run's metrics), `"wells"` (producers and injectors) and `"cuts"` (the last cut step).
+"""
 
 PANEL_SECTIONS: tuple[PanelSection, ...] = typing.get_args(PanelSection)
 """Every section of the live panel, in the order they are drawn: what the panel shows by default."""

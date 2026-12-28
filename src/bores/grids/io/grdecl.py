@@ -278,7 +278,7 @@ def build_nnc_arrays(
         for label, i, j, k in [("first", i1, j1, k1), ("second", i2, j2, k2)]:
             if not (1 <= i <= nx and 1 <= j <= ny and 1 <= k <= nz):
                 raise GridImportError(
-                    f"NNC record {idx} {label} cell ({i},{j},{k}) is outside "
+                    f"`NNC` record {idx} {label} cell ({i},{j},{k}) is outside "
                     f"grid bounds ({nx}x{ny}x{nz})."
                 )
 
@@ -383,6 +383,7 @@ def resolve_cell_spacing(
     return flat.reshape(nz, ny, nx)
 
 
+# TODO: Can we make use of jitting here? Will it improve things in terms of perfromance?
 def uniform_along_other_axes(
     spacing: npt.NDArray[np.float64], axis: str
 ) -> npt.NDArray[np.float64] | None:

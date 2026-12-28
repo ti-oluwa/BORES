@@ -644,10 +644,12 @@ def build_compiled_vfp_tables(
     for row, table in enumerate(vfp_tables):
         if table is None:
             continue
+        
         if id(table) not in position_by_id:
             position_by_id[id(table)] = len(tables)
             tables.append(table)
         well_indices[row] = position_by_id[id(table)]
+    
     grids: list[VFPGrid] = [table.grid for table in tables]
     axis_names = (
         "flow_rates",

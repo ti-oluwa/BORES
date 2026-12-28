@@ -142,8 +142,8 @@ def refresh_flowing_layout(
         stop = slot + rows.shape[0]
         buffers.flowing_perforations[slot:stop] = rows
         slot = stop
-    buffers.flowing_offsets[-1] = slot
 
+    buffers.flowing_offsets[-1] = slot
     rows = buffers.flowing_perforations[:slot]
     cells = perforations.cell_indices[rows]
     buffers.perforation_cells[:slot] = cells

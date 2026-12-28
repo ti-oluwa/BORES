@@ -10,7 +10,7 @@ This is the datum-to-surface leg of well hydraulics only; connection-level
 pressure distribution below the datum is unaffected by whether a table is assigned.
 
 Behaviour followed: the `VFPPROD` and `VFPINJ` keywords define the table and the meaning of its
-flow, water and gas axes. Interpolation between table points is multilinear. No paper is cited.
+flow, water and gas axes. Interpolation between table points is multilinear.
 """
 
 import enum
@@ -1029,6 +1029,7 @@ class VFPTable(StoreSerializable):
             bounds = self._extrapolation_bounds.get(name)
             if bounds is not None and not bounds[0] <= value <= bounds[1]:
                 outside = True
+
         if outside:
             self._warn_extrapolation(
                 flow_rate=flow_rate,
@@ -1764,7 +1765,7 @@ def compute_reservoir_rates(
     )
 
 
-def bisect_bhp_for_thp(
+def bisect_bhp_for_thp(  # TODO: make jitted
     *,
     wellbore: WellBoreModel,
     reference_depth: Number,
@@ -1934,7 +1935,7 @@ def measure_table_error(
     )
 
 
-def as_vfp_table(
+def as_vfp_table(  # TODO: Make a major portion of this jitted
     wellbore: WellBoreModel,
     *,
     table_number: Integer,

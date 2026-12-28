@@ -1,5 +1,5 @@
 """
-The block Jacobian with the wells' cross entries, built without SciPy sums.
+The block Jacobian with the wells' cross entries.
 
 A well's equations in one cell depend on the unknowns of its other cells and, through its group,
 on those of its partners' cells. The block pattern of the cell connections has no place for those
@@ -212,10 +212,12 @@ def collect_coupled_pairs(
     total = sum(int(r.size) ** 2 for r in rows_of) + sum(int(r.size) ** 2 for r in groups_of)
     if total > MAXIMUM_EXTRA_PAIRS:
         return None
+
     parts = [r for r in rows_of if r.size > 1] + [r for r in groups_of if r.size > 1]
     if not parts:
         empty = np.zeros(0, dtype=np.int64)
         return empty, empty
+
     rows = np.concatenate([np.repeat(r, r.size) for r in parts])
     columns = np.concatenate([np.tile(r, r.size) for r in parts])
     return rows, columns  # type: ignore[return-value]
@@ -388,6 +390,7 @@ def fill_pattern_blocks(
                     out_values[block, i, j] = base_values[cursor, i, j]
                 else:
                     out_values[block, i, j] = 0.0
+
     for entry in range(cross_slots.shape[0]):
         out_values[cross_slots[entry], cross_rows[entry] % size, cross_columns[entry] % size] += (
             cross_values[entry]
@@ -475,6 +478,7 @@ def fill_merged_blocks(
         buffers.values = np.empty(
             (pattern.indices.shape[0], *base_values.shape[1:]), dtype=base_values.dtype
         )
+
     fill_pattern_blocks(
         base_values=base_values,
         source=buffers.source,
@@ -599,8 +603,8 @@ def build_merged_blocks(
         get_matrix_cache(workspace=workspace, terms=terms)[
             get_pattern_key(aquifers=with_aquifers)
         ] = pattern
-    assert pattern is not None
 
+    assert pattern is not None
     buffers = get_merged_buffers(
         workspace=workspace, terms=terms, pattern=pattern, aquifers=with_aquifers
     )

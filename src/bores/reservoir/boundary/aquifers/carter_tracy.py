@@ -14,9 +14,9 @@ References:
         Petroleum Technology 14(4), 416-426 (to verify that this is the source of the pD fit).
 
 The recursion is the Carter-Tracy step (their Eq. 3), written in the function that documents `Eq.
-3`. The infinite aquifer pD uses the polynomial fits cited at each function, and the bounded one a
+3`. The infinite aquifer `pD` uses the polynomial fits cited at each function, and the bounded one a
 Bessel-root series for the van Everdingen and Hurst finite aquifer. A user table (`AQUTAB`)
-replaces pD.
+replaces `pD`.
 """
 
 import typing
@@ -66,6 +66,7 @@ INFINITE_AQUIFER_GROWING_DROP_ERROR: Number = 0.07
 How far low, as a fraction, the recursion of an infinite-acting aquifer is for a pressure drop that
 keeps growing, however small the steps (measured against the exact superposition of the influence
 function, see `tests/reservoir/boundary/aquifers/test_carter_tracy.py::TestAgainstSuperposition`).
+
 An aquifer built as infinite-acting without an influence table is outside the limits where the
 recursion is good for any drop but a steady one, and says so once, at construction.
 """
@@ -798,6 +799,7 @@ class CarterTracyAquifer(BoundaryCondition):
             require_positive("aquifer_constant", self.aquifer_constant)
         if self.dimensionless_time_scale is not None:
             require_positive("dimensionless_time_scale", self.dimensionless_time_scale)
+
         has_physical = all(
             v is not None
             for v in (
@@ -810,7 +812,6 @@ class CarterTracyAquifer(BoundaryCondition):
             )
         )
         has_calibrated = self.aquifer_constant is not None
-
         if not (has_physical or has_calibrated):
             raise ValidationError(
                 f"{type(self).__name__!r} requires either:\n"
@@ -838,6 +839,7 @@ class CarterTracyAquifer(BoundaryCondition):
                 ("aquifer_thickness", self.aquifer_thickness),
             ):
                 require_positive(name, value)
+
             if self.outer_radius is not None and self.outer_radius <= self.inner_radius:
                 raise ValidationError("`outer_radius` must be greater than `inner_radius`.")
 
@@ -1003,7 +1005,6 @@ class CarterTracyAquifer(BoundaryCondition):
         volume_factor = factors["volume"]
         compressibility_factor = factors["compressibility"]
         time_factor = factors["time"]
-
         return attrs.evolve(
             self,
             initial_pressure=scale(self.initial_pressure, pressure_factor),

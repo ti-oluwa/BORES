@@ -708,8 +708,8 @@ def build_solver_workspace(
     phases = runspec.phases
     if phases is None:
         raise ValidationError("The run spec has no `phases`; the implicit solver needs them.")
-    phase_system = build_phase_system(phases=phases, physics_options=physics_options)
 
+    phase_system = build_phase_system(phases=phases, physics_options=physics_options)
     unit_system = reservoir.unit_system
     active_mask = build_active_mask(
         grid=grid,
@@ -1107,7 +1107,7 @@ def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRo
     )
 
 
-MINIMUM_INACTIVE_FRACTION = 0.2
+MINIMUM_INACTIVE_FRACTION = 0.2  # TODO: Make a configurion in one of the `RunSpec` options and pass to the function explicitly
 """
 Part of the grid that must be inactive before the PVT is evaluated for the active cells only. A
 group that holds every cell is evaluated on the whole arrays, which is cheaper than a gather and

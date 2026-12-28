@@ -291,6 +291,7 @@ def compute_aquifer_connections(
                 * (boxes[connection, 3] - boxes[connection, 2] + 1)
                 * (boxes[connection, 5] - boxes[connection, 4] + 1)
             )
+
     pairs = np.empty((capacity, 2), dtype=np.int64)
     values = np.empty(capacity, dtype=np.float64)
     count = 0
@@ -308,6 +309,7 @@ def compute_aquifer_connections(
             pairs[count, 1] = cells[first + link + 1]
             values[count] = chain[link]
             count += 1
+
         for connection in range(connection_offsets[aquifer], connection_offsets[aquifer + 1]):
             direction = directions[connection]
             side = 2 * direction + (0 if steps[connection] > 0 else 1)
@@ -332,6 +334,7 @@ def compute_aquifer_connections(
                 reservoir_active,
                 allow_internal[connection],
             )
+
             for position in range(reached.shape[0]):
                 aquifer_half = compute_aquifer_cell_transmissibility(
                     face_areas[position] if uses_face_area[connection] else areas[first],  # type: ignore[arg-type]
@@ -350,7 +353,7 @@ def compute_aquifer_connections(
     return pairs[:count], values[:count]  # type: ignore[return-value]
 
 
-@attrs.frozen
+@attrs.frozen(slots=True)
 class NumericalAquiferCell:
     """A grid cell turned into part of a numerical aquifer (one `AQUNUM` record)."""
 
@@ -385,7 +388,7 @@ class NumericalAquiferCell:
     """Saturation region; the cell's own if `None`."""
 
 
-@attrs.frozen
+@attrs.frozen(slots=True)
 class AquiferConnection:
     """One `AQUCON` record: the reservoir cells of a box whose face the aquifer touches."""
 
@@ -405,14 +408,16 @@ class AquiferConnection:
     """Multiplies the transmissibility of each connection."""
 
     uses_face_area: Boolean = False
-    """Whether the aquifer's half is computed with the face's area (`TRANS_OPTION 1`) and not the
-    aquifer cell's cross-section."""
+    """
+    Whether the aquifer's half is computed with the face's area (`TRANS_OPTION 1`) and not the
+    aquifer cell's cross-section.
+    """
 
     allow_internal_cells: Boolean = False
     """Whether a face that adjoins an active cell is connected too."""
 
 
-@attrs.frozen
+@attrs.frozen(slots=True)
 class NumericalAquifer:
     """A numerical aquifer: its cells in chain order, and what they are connected to."""
 
@@ -456,7 +461,8 @@ class AquiferCellData(typing.NamedTuple):
     """Saturation regions of the records, `0` where there is none."""
 
 
-@attrs.frozen
+# TODO: Make the implementation a lot more optimized (jitted, better datastrutures)
+@attrs.frozen(slots=True)
 class NumericalAquifers:
     """The numerical aquifers of a deck."""
 
@@ -506,6 +512,7 @@ class NumericalAquifers:
             for name in ("area", "length"):
                 if not record[name] > 0.0:
                     raise ValidationError(f"`AQUNUM` {name} must be positive; got {record[name]}.")
+
             cells_of.setdefault(int(record["aquifer_id"]), []).append(
                 NumericalAquiferCell(
                     aquifer_id=int(record["aquifer_id"]),
@@ -529,11 +536,13 @@ class NumericalAquifers:
                     raise ValidationError(
                         f"`AQUCON` connects aquifer {aquifer_id}, which `AQUNUM` does not define."
                     )
+
                 for i, j, k in (
                     (record["i1"], record["j1"], record["k1"]),
                     (record["i2"], record["j2"], record["k2"]),
                 ):
                     index(i, j, k, source="`AQUCON`")
+
                 if (
                     record["i1"] > record["i2"]
                     or record["j1"] > record["j2"]
@@ -587,7 +596,7 @@ class NumericalAquifers:
         """
         assert grid.cell_volumes is not None and grid.cell_centroids is not None
         assert grid.cell_statuses is not None and grid.dimensions is not None
-        darcy = get_darcy_flow_constant(grid.unit_system)
+        darcy_constant = get_darcy_flow_constant(grid.unit_system)
         dimensions = grid.dimensions
         cells = self.cells
         permeabilities = (
@@ -621,13 +630,13 @@ class NumericalAquifers:
             for sign in ("positive", "negative")
         ]
         pairs, flow = compute_aquifer_connections(
-            np.concatenate([[0], np.cumsum(counts)]),  # type: ignore[arg-type]
-            data.area,
-            data.length,
-            data.permeability,
-            cells,
-            np.concatenate([[0], np.cumsum(connection_counts)]),  # type: ignore[arg-type]
-            np.array(
+            aquifer_offsets=np.concatenate([[0], np.cumsum(counts)]),  # type: ignore[arg-type]
+            areas=data.area,
+            lengths=data.length,
+            permeabilities=data.permeability,
+            cells=cells,
+            connection_offsets=np.concatenate([[0], np.cumsum(connection_counts)]),  # type: ignore[arg-type]
+            boxes=np.array(
                 [
                     [
                         connection.lower[0],
@@ -641,32 +650,42 @@ class NumericalAquifers:
                 ],
                 dtype=np.int64,
             ).reshape(-1, 6),
-            np.array(  # type: ignore[arg-type]
+            directions=np.array(  # type: ignore[arg-type]
                 [get_direction(connection.face) for connection in connections], dtype=np.int64
             ),
-            np.array(  # type: ignore[arg-type]
+            steps=np.array(  # type: ignore[arg-type]
                 [1 if connection.face[1] == "+" else -1 for connection in connections],
                 dtype=np.int64,
             ),
-            np.array([connection.multiplier for connection in connections], dtype=np.float64),  # type: ignore[arg-type]
-            np.array([connection.uses_face_area for connection in connections], dtype=np.bool_),  # type: ignore[arg-type]
-            np.array(  # type: ignore[arg-type]
+            connection_multipliers=np.array(
+                [connection.multiplier for connection in connections], dtype=np.float64
+            ),  # type: ignore[arg-type]
+            uses_face_area=np.array(
+                [connection.uses_face_area for connection in connections], dtype=np.bool_
+            ),  # type: ignore[arg-type]
+            allow_internal=np.array(  # type: ignore[arg-type]
                 [connection.allow_internal_cells for connection in connections], dtype=np.bool_
             ),
-            dimensions.nx,
-            dimensions.ny,
-            dimensions.nz,
-            tuple(np.ascontiguousarray(values, dtype=np.float64) for values in lengths),  # type: ignore[arg-type]
-            np.ascontiguousarray(grid.cell_volumes, dtype=np.float64),  # type: ignore[arg-type]
-            tuple(np.ascontiguousarray(values, dtype=np.float64) for values in permeabilities),  # type: ignore[arg-type]
-            np.ascontiguousarray(rock.net_to_gross, dtype=np.float64),  # type: ignore[arg-type]
-            tuple(  # type: ignore[arg-type]
+            nx=dimensions.nx,
+            ny=dimensions.ny,
+            nz=dimensions.nz,
+            cell_lengths=tuple(
+                np.ascontiguousarray(values, dtype=np.float64) for values in lengths
+            ),  # type: ignore[arg-type]
+            volumes=np.ascontiguousarray(grid.cell_volumes, dtype=np.float64),  # type: ignore[arg-type]
+            cell_permeabilities=tuple(
+                np.ascontiguousarray(values, dtype=np.float64) for values in permeabilities
+            ),  # type: ignore[arg-type]
+            net_to_gross=np.ascontiguousarray(rock.net_to_gross, dtype=np.float64),  # type: ignore[arg-type]
+            side_multipliers=tuple(  # type: ignore[arg-type]
                 np.empty(0) if values is None else np.ascontiguousarray(values, dtype=np.float64)
                 for values in sides
             ),
-            np.array([values is not None for values in sides], dtype=np.bool_),  # type: ignore[arg-type]
-            reservoir_active,
-            darcy,
+            has_side_multipliers=np.array(
+                [values is not None for values in sides], dtype=np.bool_
+            ),  # type: ignore[arg-type]
+            reservoir_active=reservoir_active,
+            darcy_constant=darcy_constant,
         )
         if grid.nnc_cell_indices is not None and len(grid.nnc_cell_indices):
             assert grid.nnc_transmissibilities is not None
@@ -735,6 +754,7 @@ class NumericalAquifers:
             lengths = np.array(getattr(new_grid, name), copy=True)
             lengths[cells] = size
             object.__setattr__(new_grid, name, lengths)
+
         new_rock = attrs.evolve(
             rock,
             porosity=porosity,
@@ -746,6 +766,7 @@ class NumericalAquifers:
         numerical_aquifer = np.zeros(grid.n_cells, dtype=np.int64)
         for aquifer in self.aquifers:
             numerical_aquifer[[entry.cell for entry in aquifer.cells]] = aquifer.aquifer_id  # type: ignore[index]
+
         new_regions = attrs.evolve(
             regions,
             pvt_region=pvt_region,

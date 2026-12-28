@@ -49,6 +49,8 @@ __all__ = [
 ]
 
 
+# TODO: Are numerical aquifer compiled here too
+
 class AquiferKind(enum.IntEnum):
     """Tag value for `CompiledAquifers.kinds`."""
 
@@ -356,8 +358,8 @@ def compile_boundary_conditions(
     resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     if boundary_conditions.unit_system != reservoir.unit_system:
         boundary_conditions = boundary_conditions.convert(reservoir.unit_system)
-    n_boundary_faces = len(reservoir.grid.boundary_face_indices)
 
+    n_boundary_faces = len(reservoir.grid.boundary_face_indices)
     static_pressure_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
     static_flux_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
     static_is_dirichlet = np.zeros(n_boundary_faces, dtype=np.bool_)
@@ -388,8 +390,8 @@ def compile_boundary_conditions(
         )
         if face_positions.shape[0] == 0:
             continue
-        condition = region.condition
 
+        condition = region.condition
         # Clear any earlier assignment at these exact faces first, so a
         # later region of any kind correctly overrides an earlier one of
         # any (possibly different) kind.
@@ -468,6 +470,7 @@ def compile_boundary_conditions(
         )
         if kept_positions.shape[0] == 0:
             continue
+
         owner_cells = resolve_owner_cells(reservoir, kept_positions)
         new_row = len(pi_names)
         pi_owner_cells.extend(owner_cells.tolist())
@@ -530,6 +533,7 @@ def compile_boundary_conditions(
         kept_positions = typing.cast("IntArray[OneDimension]", face_positions[kept_mask])
         if kept_positions.shape[0] == 0:
             continue
+
         if region_weights is not None:
             kept_weights = np.asarray(region_weights, dtype=np.float64)[kept_mask]
         else:
@@ -543,6 +547,7 @@ def compile_boundary_conditions(
                 f"Aquifer region {name!r}: the faces' influx weights add up to zero, so "
                 "there is nothing to share the aquifer's influx across."
             )
+
         owner_cells = resolve_owner_cells(reservoir, kept_positions)
         normalized_weights = kept_weights / total_weight
         owner_depths = (
@@ -554,8 +559,9 @@ def compile_boundary_conditions(
         pressure_at_connections = condition.initial_pressure
         if condition.datum_depth is not None:
             pressure_at_connections += condition.water_gradient * (
-                float(np.dot(normalized_weights, owner_depths)) - condition.datum_depth
+                np.dot(normalized_weights, owner_depths) - condition.datum_depth
             )
+
         aquifer_owner_cells.extend(owner_cells.tolist())
         aquifer_face_positions.extend(kept_positions.tolist())
         aquifer_face_weights.extend(normalized_weights.tolist())
@@ -574,6 +580,7 @@ def compile_boundary_conditions(
                 aquifer_influence_table_pressures.extend(
                     condition.influence_table.pressures.tolist()
                 )
+
             aquifer_aquifer_constants.append(condition.resolved_aquifer_constant)
             if condition.hydraulic_diffusivity is not None:
                 assert condition.inner_radius is not None
@@ -582,6 +589,7 @@ def compile_boundary_conditions(
                 dt_scale = condition.dimensionless_time_scale
             else:
                 dt_scale = 1.0
+
             aquifer_dimensionless_time_scales.append(dt_scale)
             aquifer_bounded.append(condition.bounded_aquifer)
             aquifer_dimensionless_radius_ratios.append(
@@ -595,6 +603,7 @@ def compile_boundary_conditions(
                 aquifer_bessel_roots.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
                 aquifer_pd_coefficients.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
                 aquifer_pd_prime_coefficients.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
+
             aquifer_linear_coefficients.append(condition.linear_coefficient)
             aquifer_constant_coefficients.append(condition.constant_coefficient)
             aquifer_productivity_indices.append(np.nan)

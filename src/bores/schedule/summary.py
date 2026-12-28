@@ -1204,7 +1204,7 @@ def get_time_step_values(steps: IntArray[OneDimension]) -> typing.Any:
     missing = steps == NO_TIME_STEP
     if not missing.any():
         return steps
-    return np.where(missing, None, steps.astype(object)).tolist()
+    return np.where(missing, None, steps.astype(object)).tolist()  # type: ignore[arg-type]
 
 
 @typing.overload
@@ -1385,7 +1385,7 @@ def as_dataframe(
             columns.append(
                 Column(
                     name="time_step",
-                    values=get_time_step_values(moment_steps[selected_moments]),
+                    values=get_time_step_values(moment_steps[selected_moments]),  # type: ignore[arg-type]
                     kind="int",
                 )
             )

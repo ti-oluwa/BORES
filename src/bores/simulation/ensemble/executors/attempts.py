@@ -88,8 +88,8 @@ class AttemptHandle(RunHandle):
     The handle of one attempt at a member, held by whatever runs it.
 
     The member's own handle, the one in the `RunGroup`, has the same id and is the one
-    `bores.stop(target=...)` finds, so this one stays out of the list of runs going. A new attempt
-    gets a new one.
+    `bores.stop(target=...)` finds, so this one stays out of the list of runs going.
+    A new attempt gets a new one.
     """
 
     __slots__ = ("gate",)
@@ -131,7 +131,7 @@ class GateObserver(RunObserver):
     """
 
     # How often a waiting run looks at whether it was stopped. It is not a setting
-    CHECK_INTERVAL = 0.1
+    CHECK_INTERVAL = 0.1  # TODO: Make this an attribute passed on instatiation
 
     def __init__(self, *, handle: AttemptHandle) -> None:
         """
@@ -350,10 +350,12 @@ def clear_member_directory(*, directory: Path, files: ResultFiles) -> None:
     stem = glob.escape(files.states)
     for name in (files.result, files.report, files.history):
         retry_while_open(functools.partial(remove_path, directory / name, may_be_directory=False))
+
     for path in directory.glob(f"*{PARTIAL_SUFFIX}"):
         # What is partly written of a store is a directory, of anything else a file
         is_store = path.name.startswith((f"{files.states}.", f".{files.states}."))
         retry_while_open(functools.partial(remove_path, path, may_be_directory=is_store))
+
     # The stores of states and checkpoints, in whichever format and as far as they got
     for path in directory.glob(f"{stem}.*"):
         retry_while_open(functools.partial(remove_path, path, may_be_directory=True))
@@ -454,11 +456,13 @@ def _execute_member(
             if writer is not None:
                 if isinstance(item, RunUpdate):
                     writer.write(state=item.state)
+
                 # The writer holds the state until it is written, and nothing else may
                 del item
                 if writer.stop_reason is not None and not handle.stop_requested:
                     handle.stop(writer.stop_reason)
                 saved = take_saved_events(writer=writer, job=job, attempt=attempt)
+
             yield (*relay.take(), *saved)
     except Exception as error:
         broke = error
@@ -491,6 +495,7 @@ def _execute_member(
     finally:
         if stepper is not None:
             stepper.close()
+            
         stepper = None
         if writer is not None:
             # Before the report is written, and also when the generator is closed: what was handed

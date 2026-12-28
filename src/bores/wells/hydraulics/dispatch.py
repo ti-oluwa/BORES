@@ -341,7 +341,9 @@ def compute_tubing_head_pressure_from_table(
         typing.cast(
             Number,
             compute(
-                model=wellbore.options, tubing_fluid_table=wellbore.tubing_fluid_table, **kwargs
+                model=wellbore.options,
+                tubing_fluid_table=wellbore.tubing_fluid_table,
+                **kwargs,
             ),
         )
     )

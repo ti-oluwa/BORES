@@ -123,6 +123,7 @@ def notify(
         called = getattr(observer, hook, None)
         if called is None:
             continue
+
         try:
             called(*arguments)
         except Exception as error:

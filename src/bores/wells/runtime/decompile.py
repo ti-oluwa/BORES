@@ -523,7 +523,7 @@ def decompile_well_control(
     return decompile_control(controls, well_row, well_limits, unit_system)
 
 
-def has_decompilable_control(controls: CompiledWellControls, well_row: Integer) -> bool:
+def has_decompilable_control(controls: CompiledWellControls, well_row: Integer) -> Boolean:
     """
     Checks whether a well has a control that a rich `WellControl` can describe.
 
@@ -536,11 +536,11 @@ def has_decompilable_control(controls: CompiledWellControls, well_row: Integer) 
     :returns: Whether the well's row holds a control.
     """
     if controls.well_kinds[well_row] == INJECTOR_KIND:
-        return bool(
+        return (
             controls.control_modes[well_row] != InjectorControlModeTag.UNSET
             and controls.injected_phases[well_row] != UNSET_INT
         )
-    return bool(controls.control_modes[well_row] != ProducerControlModeTag.UNSET)
+    return controls.control_modes[well_row] != ProducerControlModeTag.UNSET
 
 
 def decompile_well_controls(compiled_system: CompiledWellSystem) -> WellControls:

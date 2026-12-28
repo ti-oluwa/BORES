@@ -255,6 +255,7 @@ def _load(
     """
     if file_format is not None:
         _check_format_name(file_format, error=GridImportError)
+
     if isinstance(source, bytes):
         if file_format is None:
             raise GridImportError(
@@ -267,8 +268,10 @@ def _load(
         )
         if len(source) > MAXIMUM_MESH_BYTES:
             raise UnsafeDataError(f"The mesh has more than {MAXIMUM_MESH_BYTES:,} bytes.")
+
         if file_format in {"vtu", "vtk"}:
             check_decompressed_size(source, maximum_bytes=MAXIMUM_ARRAY_BYTES)
+
         if file_format == "vtu":
             polyhedral = load_polyhedral(
                 source,
@@ -286,9 +289,11 @@ def _load(
             exists = path.exists()
         except (OSError, ValueError):
             exists = False
+
         # Whether it is a regular file is decided by the check that opens it
         if not exists:
             raise GridImportError(f"Mesh file not found: {str(path)[:200]!r}")
+
         _check_external_files(
             file_format=file_format, path=path, allow_external_files=allow_external_files
         )
@@ -303,8 +308,10 @@ def _load(
                 data = read_regular_file(path, maximum_bytes=MAXIMUM_MESH_BYTES)
             except OSError as exc:
                 raise GridImportError(f"Cannot read mesh file {str(path)[:200]!r}: {exc}") from exc
+
         if data is not None and (is_vtu or path.suffix.lower() == ".vtk"):
             check_decompressed_size(data, maximum_bytes=MAXIMUM_ARRAY_BYTES)
+
         if is_vtu:
             polyhedral = load_polyhedral(
                 data if data is not None else path.read_bytes(),
@@ -397,6 +404,7 @@ def _check_external_files(
         formats = _get_formats_of_name(path)
     else:
         formats = ()
+
     for name in formats:
         if name not in SELF_CONTAINED_FORMATS:
             raise GridImportError(
@@ -437,6 +445,7 @@ def _mesh_to_grid(
     points = np.asarray(mesh.points, dtype=np.float64)
     if points.ndim != 2 or points.shape[1] not in (2, 3):
         raise GridImportError(f"The mesh points must have 2 or 3 coordinates, got {points.shape}.")
+    
     if points.shape[1] == 2:
         # 2-D mesh: promote to 3-D with z = 0
         points = np.column_stack([points, np.zeros(len(points))])
@@ -684,8 +693,10 @@ def _dump(
             except Exception as exc:
                 raise GridExportError(f"`meshio` failed to write {file_format!r}: {exc}") from exc
             payload = temporary_path.read_bytes()
+
         if destination is None:
             return payload
+        
         # A file that holds the whole mesh is replaced whole or not at all
         with atomic_write(Path(destination)) as file:
             file.write(payload)

@@ -281,6 +281,7 @@ def integrate_hydrostatic_pressure(
             UserWarning,
             stacklevel=2,
         )
+
     node_depths = reference_depth + h * np.arange(n_steps + 1, dtype=np.float64)
     midpoint_depths = node_depths[:-1] + 0.5 * h
     if bind_depths is not None:
@@ -299,6 +300,8 @@ def integrate_hydrostatic_pressure(
 
     converged = False
     with np.errstate(all="ignore"):
+        # TODO: `HYDROSTATIC_COLLOCATION_MAX_ITERATIONS` should be passed as an argument to this function
+        # albeit the default can be from c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS. Same for other places like this.
         for _ in range(c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS):
             node_gradient = gradient_factor * np.asarray(node_density(pressures), dtype=np.float64)  # type: ignore[arg-type]
             # Cubic Hermite estimate of the pressure at the middle of every step
@@ -442,6 +445,7 @@ def invert_curves(
             descending = pressure_falls_when_flat
         else:
             descending = pressure_change < 0
+
         # Sample positions of the lowest- and highest-pressure end of the curve
         if descending:
             lowest_position = last
@@ -449,13 +453,14 @@ def invert_curves(
         else:
             lowest_position = 0
             highest_position = last
+
         lowest_pressure = capillary_pressure_grid[row, lowest_position]
         highest_pressure = capillary_pressure_grid[row, highest_position]
-
         samples_below_target = 0
         for sample in range(sample_count):
             if capillary_pressure_grid[row, sample] < target:
                 samples_below_target += 1
+
         upper = min(max(samples_below_target, 1), last)
         lower = upper - 1
         if descending:
@@ -2292,6 +2297,7 @@ def initialize_equilibrium_arrays(
     """
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
+
     n_cells = reservoir.n_cells
     dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if pvt.unit_system != reservoir.unit_system:
@@ -2571,8 +2577,8 @@ def derive_oil_saturation(
     highest_gas = -np.inf
     largest_excess = -np.inf
     for index in range(water_saturation.shape[0]):
-        water = float(water_saturation[index])
-        gas = float(gas_saturation[index])
+        water = water_saturation[index]
+        gas = gas_saturation[index]
         lowest_water = min(lowest_water, water)
         highest_water = max(highest_water, water)
         lowest_gas = min(lowest_gas, gas)
@@ -2834,6 +2840,7 @@ def initialize_water_gas_state(
     """
     if iterations is None:
         iterations = c.WATER_BUBBLE_POINT_ITERATIONS
+
     supersaturation_tolerance = typing.cast(
         "Number",
         c.PRESSURE_CONSISTENCY_TOLERANCE

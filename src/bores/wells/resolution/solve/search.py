@@ -361,11 +361,13 @@ def bisect_thp(
         bracket = narrow_bracket(
             bracket=bracket, trial=pressure, gap=gap, increases_with_pressure=True
         )
+
     if is_outside_table:
         return OUTSIDE_VFP_TABLE, pressure
     return RESOLVED, pressure
 
 
+# TODO: Move to the constants API and pass as function args
 WARM_RATE_TRIALS = 3
 """The most solves a rate search that starts at the last pressure may make before it gives up."""
 
@@ -644,7 +646,7 @@ def narrow_bracket(
     )
 
 
-BRACKET_CLOSURE_TOLERANCE = 1e-9
+BRACKET_CLOSURE_TOLERANCE = 1e-9  # TODO: Move to constants API
 """
 Relative width of a bracket (of its larger bound, or one) at which a search for a reference
 pressure stops. A rate that jumps at one pressure leaves a bracket that closes on the jump without
@@ -859,6 +861,7 @@ def bisect_uniform(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
+
             if not is_idle and abs(gap) <= get_rate_band(
                 rate_tolerance=rate_tolerance, target=target, scale=scale
             ):
@@ -866,6 +869,7 @@ def bisect_uniform(
                 break
         elif not math.isfinite(gap):
             return BisectionResult(bhp=trial, result=result, target_hit=False)
+
         # A trial that does not settle still shows which side of the target it is on, so the
         # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(

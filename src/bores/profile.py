@@ -11,6 +11,7 @@ boundary between two phases, and the nanoseconds between two readings are added 
 ended. This module imports nothing from the solvers or the simulation.
 """
 
+# TODO: Rename this file (profile.py) to profiling.py
 import os
 import typing
 
@@ -266,10 +267,12 @@ class RunProfile:
             key = label.lower().replace(" ", "_")
             values[f"{key}_seconds"] = self.seconds(index)
             values[f"{key}_wasted_seconds"] = self.wasted_seconds(index)
+
         for offset, name in enumerate(COUNTER_NAMES):
             index = NUMBER_OF_PHASES + offset
             values[name] = self.count(index)
             values[f"{name}_wasted"] = self.wasted[index]
+
         values["setup_seconds"] = self.setup_seconds
         values["untimed_seconds"] = self.untimed_seconds(wall_time=wall_time)
         values["wall_time"] = wall_time
@@ -301,6 +304,7 @@ class RunProfile:
                 f"{label:<24}{format_duration(seconds):>10}"
                 f"{share(seconds, total):>9}{share(self.wasted_seconds(index), seconds):>9}"
             )
+
         untimed = max(total - self.timed_seconds(), 0.0)
         lines.append(f"{'Other':<24}{format_duration(untimed):>10}{share(untimed, total):>9}")
         lines.append(f"{'Run':<24}{format_duration(total):>10}{share(total, total):>9}")
@@ -314,6 +318,7 @@ class RunProfile:
             index = NUMBER_OF_PHASES + offset
             count = self.count(index)
             lines.append(f"{label:<24}{count:>10}{'':>9}{share(self.wasted[index], count):>9}")
+
         attempts = self.count(ATTEMPTS)
         lines.append(
             f"{'Steps':<24}{self.accepted[ATTEMPTS]:>10}"

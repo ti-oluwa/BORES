@@ -291,6 +291,7 @@ def update_dict(obj: dict, /, **changes: typing.Any) -> dict:
             if key not in obj:
                 raise ValidationError(f"dict has no key {key!r} to give a function.")
             value = value(obj[key])
+
         if key not in obj or value is not obj[key]:
             resolved[key] = value
     return {**obj, **resolved} if resolved else obj
@@ -309,5 +310,6 @@ def update_tuple(obj: tuple, /, **changes: typing.Any) -> tuple:
     fields = getattr(obj, "_fields", None)
     if fields is None:
         raise TypeError("Only a named tuple can be updated, by field name.")
+    
     resolved = resolve_values(describe(obj), dict(zip(fields, obj, strict=True)), changes)
     return obj._replace(**resolved) if resolved else obj  # type: ignore[attr-defined]

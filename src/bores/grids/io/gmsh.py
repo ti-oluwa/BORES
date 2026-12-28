@@ -118,6 +118,8 @@ def load_msh(
     return parse_msh(text, metadata=metadata, unit_system=unit_system)
 
 
+# TODO: make this a constant in the `constants` API, pass the values to functions
+# that can not call the `c.*` internally, e.g Jitted functions, or called them that ways of possible
 MAXIMUM_MESH_BYTES: Integer = 4 * 1024**3
 """Most bytes a mesh file may hold."""
 

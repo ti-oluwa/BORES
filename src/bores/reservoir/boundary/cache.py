@@ -286,6 +286,7 @@ def apply_aquifer_rates(
             )
             rate_derivative = influx_derivative / elapsed_time
         out_rate_derivatives[row] = rate_derivative
+
         for i in range(region_offsets[row], region_offsets[row + 1]):
             out_flux_values[face_positions[i]] = rate * face_weights[i]
             out_flux_derivatives[face_positions[i]] = (
@@ -318,11 +319,22 @@ def advance_aquifer_workspace(
     for row in range(n_aquifers):
         if time - workspace.previous_time[row] <= 0.0:
             continue
+
         boundary_pressure = compute_aquifer_boundary_pressure(
-            aquifers, pressure, phase_pressures, use_phase_pressures, row
+            aquifers=aquifers,
+            pressure=pressure,
+            phase_pressures=phase_pressures,
+            use_phase_pressures=use_phase_pressures,
+            row=row,
         )
         new_cumulative_influx, new_aquifer_pressure, new_dimensionless_time, _ = (
-            evaluate_aquifer_step(aquifers, workspace, row, boundary_pressure, time)
+            evaluate_aquifer_step(
+                aquifers=aquifers,
+                workspace=workspace,
+                row=row,
+                boundary_pressure=boundary_pressure,
+                time=time,
+            )
         )
         workspace.previous_cumulative_influx[row] = new_cumulative_influx
         workspace.previous_aquifer_pressure[row] = new_aquifer_pressure

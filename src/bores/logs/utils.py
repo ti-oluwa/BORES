@@ -43,7 +43,7 @@ def escape_control_characters(text: str, *, keep_line_feeds: Boolean = True) -> 
     return pattern.sub(escape, text)
 
 
-def format_duration(seconds: Number) -> str:
+def format_duration(seconds: Number) -> str:  # TODO: Move to the top-level utils.py module
     """
     Writes a duration in the unit that suits its size: `850 µs`, `312 ms`, `4.25 s`, `2m 03s`,
     `1h 02m 03s` or `2d 03h 04m`.
