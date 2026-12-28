@@ -51,6 +51,7 @@ __all__ = [
 
 # TODO: Are numerical aquifer compiled here too
 
+
 class AquiferKind(enum.IntEnum):
     """Tag value for `CompiledAquifers.kinds`."""
 

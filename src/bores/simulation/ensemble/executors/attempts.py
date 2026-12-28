@@ -495,7 +495,7 @@ def _execute_member(
     finally:
         if stepper is not None:
             stepper.close()
-            
+
         stepper = None
         if writer is not None:
             # Before the report is written, and also when the generator is closed: what was handed

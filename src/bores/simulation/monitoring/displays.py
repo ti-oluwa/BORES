@@ -166,7 +166,7 @@ class ProgressObserver(RunObserver):
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
         if self.bar is None:
             return
-        
+
         self.bar.colour = "red" if error is not None else "green"
         self.bar.refresh()
         self.bar.close()

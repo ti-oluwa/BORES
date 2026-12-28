@@ -274,7 +274,7 @@ def _split(target: "RunTarget") -> tuple[list["RunGroup"], list[RunHandle]]:
         items = (target,)
     else:
         items = target
-        
+
     groups: list[RunGroup] = []
     handles: list[RunHandle] = []
     for item in items:

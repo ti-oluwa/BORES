@@ -310,6 +310,6 @@ def update_tuple(obj: tuple, /, **changes: typing.Any) -> tuple:
     fields = getattr(obj, "_fields", None)
     if fields is None:
         raise TypeError("Only a named tuple can be updated, by field name.")
-    
+
     resolved = resolve_values(describe(obj), dict(zip(fields, obj, strict=True)), changes)
     return obj._replace(**resolved) if resolved else obj  # type: ignore[attr-defined]

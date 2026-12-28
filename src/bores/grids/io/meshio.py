@@ -445,7 +445,7 @@ def _mesh_to_grid(
     points = np.asarray(mesh.points, dtype=np.float64)
     if points.ndim != 2 or points.shape[1] not in (2, 3):
         raise GridImportError(f"The mesh points must have 2 or 3 coordinates, got {points.shape}.")
-    
+
     if points.shape[1] == 2:
         # 2-D mesh: promote to 3-D with z = 0
         points = np.column_stack([points, np.zeros(len(points))])
@@ -696,7 +696,7 @@ def _dump(
 
         if destination is None:
             return payload
-        
+
         # A file that holds the whole mesh is replaced whole or not at all
         with atomic_write(Path(destination)) as file:
             file.write(payload)

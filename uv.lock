@@ -390,6 +390,7 @@ zarr = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "click" },
     { name = "rich" },
     { name = "ruff" },
     { name = "ty" },
@@ -446,6 +447,7 @@ provides-extras = ["loguru", "pyvista", "zarr", "hdf5", "yaml", "toml", "meshio"
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "click", specifier = ">=8.1" },
     { name = "rich", specifier = ">=14.0.0" },
     { name = "ruff", specifier = ">=0.12.1" },
     { name = "ty", specifier = ">=0.0.1a26" },

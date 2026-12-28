@@ -836,7 +836,7 @@ def fill_cell_entries(
     for cell in numba.prange(n_cells):  # type: ignore[attr-defined]
         if counts[cell] == 0:
             continue
-        
+
         position = cell_starts[cell]
         if use_hexahedra:
             is_hexahedron, c0, c1, c2, c3, c4, c5, c6, c7 = compute_hexahedron_corners(

@@ -452,7 +452,7 @@ class FetkovichAquifer(BoundaryCondition):
         """
         if target == self.unit_system:
             return self
-        
+
         factors = get_conversion_factors(self.unit_system, target, table=table)
         rate_factor = factors["reservoir_rate"] / factors["pressure"]
         return attrs.evolve(

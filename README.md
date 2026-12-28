@@ -70,8 +70,8 @@ So which value belongs to which cell? Cells are numbered from 0. The index `i` (
 grid = case.model.reservoir.grid
 nx, ny, nz = grid.dimensions
 
-n = grid.flat_index(2, 0, 1)         # cell i=2, j=0, k=1 -> 102 on SPE1
-print(grid.ijk_index(n))             # (2, 0, 1)
+n = grid.flat_index(2, 0, 1)  # cell i=2, j=0, k=1 -> 102 on SPE1
+print(grid.ijk_index(n))  # (2, 0, 1)
 
 pressure = case.initial_state.pressure
 cube = pressure.reshape((nx, ny, nz), order="F")
@@ -88,9 +88,9 @@ Every step of a run carries a `RunSummary`. You get it as `update.summary` when 
 
 ```python
 print(summary.maximum_mass_balance_error)  # fraction of pore volume; small means mass is conserved
-print(summary.ledger)                      # material balance by component
+print(summary.ledger)  # material balance by component
 
-table = summary.report.as_dataframe()      # pandas (polars works too)
+table = summary.report.as_dataframe()  # pandas (polars works too)
 print(table[["time", "FOPR", "FGOR"]].tail())
 ```
 
@@ -144,10 +144,10 @@ history = bores.HistoryObserver()
 for _ in case.run(display="panel", observers=[history]):  # "panel", "bar", "log" or "none"
     pass
 
-print(history.describe())            # steps, cuts, Newton iterations, wall time
-steps = history.steps_table()        # one row per accepted step
-cuts = history.rejections_table()    # one row per cut step, with the reason
-wells = history.wells_table()        # per-well values over the run
+print(history.describe())  # steps, cuts, Newton iterations, wall time
+steps = history.steps_table()  # one row per accepted step
+cuts = history.rejections_table()  # one row per cut step, with the reason
+wells = history.wells_table()  # per-well values over the run
 ```
 
 A **metric** is a number of your own that you want recorded as the run goes. It then shows up in the panel, in the log and as a column of `steps_table()`:
@@ -156,6 +156,7 @@ A **metric** is a number of your own that you want recorded as the run goes. It 
 @bores.metric(name="mean pressure", unit="psia", format="{:.1f}", every=5)
 def mean_pressure(context):
     return context.state().reservoir.pressure.mean()
+
 
 history = bores.HistoryObserver()
 *_, summary = bores.run(case, observers=[history], metrics=[mean_pressure])
@@ -170,7 +171,7 @@ You can make a run stop itself when something happens:
 ```python
 for update in bores.run(case, yield_states=True):
     if update.state.reservoir.pressure.min() < 500:
-        bores.stop("Pressure fell below 500.")   # ends cleanly after this step
+        bores.stop("Pressure fell below 500.")  # ends cleanly after this step
 ```
 
 If you want to stop it from another thread, give the run a handle with `bores.RunHandle(id="base")` and call `handle.stop("why")`. A `RunGroup` can stop several runs at once.
@@ -178,12 +179,12 @@ If you want to stop it from another thread, give the run a handle with `bores.Ru
 You can also take a **checkpoint** and **restart** from it later. The restarted run gives exactly the results the run would have given if it was never interrupted. You can even write a checkpoint to a file, so a long job survives a crash or a cluster time-out.
 
 ```python
-for progress in bores.run(case):          # each item is the run summary so far
+for progress in bores.run(case):  # each item is the run summary so far
     if progress.steps == 5:
         checkpoint = progress.capture_checkpoint()
         break
 
-*_, summary = bores.run(case_again, restart=checkpoint)   # `case_again`: the same case, rebuilt
+*_, summary = bores.run(case_again, restart=checkpoint)  # `case_again`: the same case, rebuilt
 ```
 
 Keep in mind that a case object runs only once, so `case_again` here is the same case built again, for example with `SimulationCase.from_deck`.
@@ -201,7 +202,7 @@ with DataStream(
     BlackOilModelState,
     source=states,
     store=open_store("spe1.h5"),
-    batch_size=10,        # write ten states at a time
+    batch_size=10,  # write ten states at a time
     background_io=True,
 ) as stream:
     for state in stream:  # drives the run; each state is saved as it passes
@@ -212,8 +213,8 @@ When you come back to it later, you can read it back. Only what you ask for is l
 
 ```python
 stream = DataStream(BlackOilModelState, store=open_store("spe1.h5"))
-print(stream.last().time)                             # the final state
-for state in stream.replay(indices=[0, 10, 20]):      # a few states, not all of them
+print(stream.last().time)  # the final state
+for state in stream.replay(indices=[0, 10, 20]):  # a few states, not all of them
     print(state.time)
 ```
 
@@ -230,7 +231,9 @@ import bores
 def build(vertical_factor: float):
     deck = bores.DeckFile("data/SPE1CASE1.DATA", encoding="utf-8")
     case = bores.SimulationCase.from_deck(deck, temperature=200.0)
-    return case.update(...)  # change the case here using `vertical_factor`, with `case.update(...)`
+    return case.update(
+        ...
+    )  # change the case here using `vertical_factor`, with `case.update(...)`
 
 
 def main():
@@ -242,18 +245,18 @@ def main():
         members,
         name="scan",
         output=bores.EnsembleOutput(directory="results/scan"),
-        executor="process",   # several members at the same time; leave out to run one by one
+        executor="process",  # several members at the same time; leave out to run one by one
     )
     for update in bores.run(ensemble, display="panel"):
-        if update.result is not None:             # a member has ended
+        if update.result is not None:  # a member has ended
             print(update.member, update.result.status.value)
 
-    print(update.summary.as_dataframe())          # one row per member: status, parameters, steps
+    print(update.summary.as_dataframe())  # one row per member: status, parameters, steps
     # Each member's own summary vectors can be read from its result:
     #   update.summary.results["kv-1.0"].load_report().as_dataframe()
 
 
-if __name__ == "__main__":   # required with worker processes
+if __name__ == "__main__":  # required with worker processes
     main()
 ```
 
@@ -267,7 +270,7 @@ Cases are frozen, and that's what keeps runs reproducible. So when you want a ch
 tighter = case.update(
     runspec=lambda spec: spec.update(
         newton_options=lambda options: options.update(newton_tolerance=1e-4),
-        timer=lambda timer: timer.update(simulation_time=3650),   # days
+        timer=lambda timer: timer.update(simulation_time=3650),  # days
     ),
 )
 *_, summary = bores.run(tighter)
@@ -309,9 +312,9 @@ BORES logs through Python's standard `logging`, under the name `bores`, and it p
 bores.configure_logging(
     level="INFO",
     sinks={
-        "bores.wells*": "logs/wells.log",    # wells to their own file
+        "bores.wells*": "logs/wells.log",  # wells to their own file
         "level>=WARNING": "logs/problems.log",
-        "*": "stderr",                       # everything else, coloured on a terminal
+        "*": "stderr",  # everything else, coloured on a terminal
     },
 )
 ```

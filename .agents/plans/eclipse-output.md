@@ -252,8 +252,13 @@ only module that knows `simulation`. It is not called `results`, a name the ense
 
 ```python
 class ElementType(enum.Enum):
-    INTEGER = "INTE"; REAL = "REAL"; DOUBLE = "DOUB"; LOGICAL = "LOGI"
-    CHARACTER = "CHAR"; STRING = "C0"; MESSAGE = "MESS"
+    INTEGER = "INTE"
+    REAL = "REAL"
+    DOUBLE = "DOUB"
+    LOGICAL = "LOGI"
+    CHARACTER = "CHAR"
+    STRING = "C0"
+    MESSAGE = "MESS"
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -289,13 +294,19 @@ class RecordFile:
     @property
     def entries(self) -> RecordIndex: ...
     @property
-    def is_complete(self) -> Boolean: ...          # False when the last record was cut off
-    def __getitem__(self, name: str) -> "RecordView": ...            # the first of that name
+    def is_complete(self) -> Boolean: ...  # False when the last record was cut off
+    def __getitem__(self, name: str) -> "RecordView": ...  # the first of that name
     def find(self, name: str, *, occurrence: Integer = 0) -> "RecordView": ...
-    def read(self, entry: RecordEntry, *, start: Integer = 0, stop: Integer | None = None,
-             out: NumberArray[OneDimension] | None = None) -> NumberArray[OneDimension]: ...
-    def refresh(self) -> Integer: ...              # indexes what a live run has added since
-    def close(self) -> None: ...                   # and a context manager
+    def read(
+        self,
+        entry: RecordEntry,
+        *,
+        start: Integer = 0,
+        stop: Integer | None = None,
+        out: NumberArray[OneDimension] | None = None,
+    ) -> NumberArray[OneDimension]: ...
+    def refresh(self) -> Integer: ...  # indexes what a live run has added since
+    def close(self) -> None: ...  # and a context manager
 
 
 class RecordView:
@@ -305,16 +316,30 @@ class RecordView:
 class RecordWriter:
     """Appends records to a file in whole groups, so that a killed run loses at most the last one."""
 
-    def __init__(self, path: str | Path, *, formatted: Boolean = False, append: Boolean = False,
-                 keep_until: Integer | None = None, sync_interval: Number = 30.0) -> None: ...
-    def add(self, name: str, values: npt.ArrayLike | typing.Sequence[str] | None = None, *,
-            element_type: ElementType, element_size: Integer | None = None) -> None: ...
-    def commit(self) -> None: ...                  # writes the group added so far, then flushes
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        formatted: Boolean = False,
+        append: Boolean = False,
+        keep_until: Integer | None = None,
+        sync_interval: Number = 30.0,
+    ) -> None: ...
+    def add(
+        self,
+        name: str,
+        values: npt.ArrayLike | typing.Sequence[str] | None = None,
+        *,
+        element_type: ElementType,
+        element_size: Integer | None = None,
+    ) -> None: ...
+    def commit(self) -> None: ...  # writes the group added so far, then flushes
     def close(self) -> None: ...
 
 
-def write_records(path: str | Path, records: typing.Iterable[Record], *,
-                  formatted: Boolean = False) -> None: ...        # whole file, atomic
+def write_records(
+    path: str | Path, records: typing.Iterable[Record], *, formatted: Boolean = False
+) -> None: ...  # whole file, atomic
 ```
 
 `RecordIndex` keeps its columns in NumPy arrays (name as `S8`, type code, count, offsets) and builds a
@@ -327,21 +352,26 @@ The element type is always given by the caller. Guessing it from the dtype would
 Above it:
 
 ```python
-class SummaryFile:                                 # SMSPEC with UNSMRY, separate files or ESMRY
+class SummaryFile:  # SMSPEC with UNSMRY, separate files or ESMRY
     keys: tuple[str, ...]
     units: Mapping[str, str]
+
     def read(self, key: str) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]: ...
     def to_report(self, *, unit_system: UnitSystem | None = None) -> SummaryReport: ...
 
-class RestartFile:                                 # UNRST or a directory of separate files
+
+class RestartFile:  # UNRST or a directory of separate files
     report_steps: tuple[Integer, ...]
+
     def at(self, report_step: Integer) -> "RestartStep": ...
     def __iter__(self) -> Iterator["RestartStep"]: ...
 
-class RestartStep:                                 # lazy: header, wells and arrays on demand
+
+class RestartStep:  # lazy: header, wells and arrays on demand
     time: Number
     date: datetime.datetime
-    def read(self, name: str) -> CellArray: ...    # over the active cells, as in the file
+
+    def read(self, name: str) -> CellArray: ...  # over the active cells, as in the file
     def to_solution(self, *, unit_system: UnitSystem) -> "Solution": ...
 ```
 
@@ -523,7 +553,8 @@ class ReportFormat(typing.Protocol):
     """One kind of text report. Every hook is optional."""
 
     extension: str
-    route: RouteMatch | None                       # which log records it wants, None for none
+    route: RouteMatch | None  # which log records it wants, None for none
+
     def start(self, info: RunInfo, write: typing.Callable[[str], None]) -> None: ...
     def step(self, report: StepReport, write: ...) -> None: ...
     def reject(self, report: RejectionReport, write: ...) -> None: ...

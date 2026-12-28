@@ -29,3 +29,4 @@ benchmarks/runs
 /examples/logs/
 *.log
 results/
+/data
