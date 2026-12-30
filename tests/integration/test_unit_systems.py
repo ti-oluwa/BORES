@@ -13,7 +13,7 @@ STEPS = 4
 
 
 def run_steps(unit_system: UnitSystem) -> list[tuple[float, int, np.ndarray, np.ndarray]]:
-    deck = DeckFile("data/SPE3CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD)
+    deck = DeckFile("data/spe3/SPE3CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD)
     tubing = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
     case = SimulationCase.from_deck(
         deck, tubing_performance=tubing, temperature=200.0, unit_system=unit_system

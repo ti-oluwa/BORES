@@ -48,7 +48,7 @@ def fake_pvt(viscosity: Number = 0.5) -> SimpleNamespace:
 
 
 def load_spe1_with_aquifer(pressure: str) -> SimulationCase:
-    text = (DATA_DIR / "SPE1CASE1.DATA").read_text()
+    text = (DATA_DIR / "spe1" / "SPE1CASE1.DATA").read_text()
     aquifer = (
         f"\nAQUCT\n{AQUCT_RECORD.format(pressure=pressure)}\n/\n\n"
         "AQUANCON\n 1 10 10 1 10 1 3 I+ 1* 1.0 NO /\n/\n\n"

@@ -46,7 +46,7 @@ def double_precision() -> Iterator[None]:
 def cases() -> dict[str, SimulationCase]:
     with with_precision(np.float64), warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        deck = DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8")
+        deck = DeckFile.from_file("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
         return {
             method: load_case(deck, temperature=200.0, interpolation_method=method)
             for method in ("linear", "cubic")

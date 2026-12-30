@@ -27,8 +27,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 
 SPE_DECKS = {
-    "spe1": "data/SPE1CASE1.DATA",
-    "spe3": "data/SPE3CASE1.DATA",
+    "spe1": "data/spe1/SPE1CASE1.DATA",
+    "spe3": "data/spe3/SPE3CASE1.DATA",
     "spe9": "data/spe9/SPE9_CP.DATA",
 }
 """The deck of each case that comes from one."""
@@ -74,7 +74,7 @@ def build_synthetic_deck(*, shape: tuple[int, int, int], seed: int = 0) -> str:
     permeability = 100.0 * np.exp(PERMEABILITY_DEVIATION * generator.standard_normal(cells))
     horizontal = " ".join(f"{value:.3f}" for value in permeability)
     vertical = " ".join(f"{0.1 * value:.4f}" for value in permeability)
-    base = (ROOT / "data/SPE1CASE1.DATA").read_text()
+    base = (ROOT / "data/spe1/SPE1CASE1.DATA").read_text()
     head, _, rest = base.partition("GRID")
     _, _, props = rest.partition("PROPS")
     props, _, _ = props.partition("SUMMARY")

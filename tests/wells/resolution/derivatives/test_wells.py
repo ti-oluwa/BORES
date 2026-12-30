@@ -69,7 +69,7 @@ def tubing_fluids() -> typing.Any:
     from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
 
     case = load_case(
-        DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+        DeckFile.from_file("data/spe1/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
     )
     return build_tubing_fluid_table(
         pvt_tables=case.model.fluid.pvt.regions[1].tables,

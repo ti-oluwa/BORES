@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module")
 def parts() -> tuple[Reservoir, BlackOil]:
     case = load_case(
-        DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+        DeckFile.from_file("data/spe1/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
     )
     return case.model.reservoir, case.model.fluid
 

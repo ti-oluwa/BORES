@@ -54,7 +54,7 @@ TWO_AQUIFERS = (
 
 
 def spe1_with_two_aquifers() -> DeckFile:
-    text = (DATA_DIR / "SPE1CASE1.DATA").read_text()
+    text = (DATA_DIR / "spe1" / "SPE1CASE1.DATA").read_text()
     assert "\nSUMMARY" in text
     return DeckFile(
         text.replace("\nSUMMARY", TWO_AQUIFERS + "\nSUMMARY", 1), unit_system=UnitSystem.FIELD
@@ -155,10 +155,10 @@ class TestWellNamePatterns:
 
     @staticmethod
     def spe1_with_producer_pattern(pattern: str) -> DeckFile:
-        text = (DATA_DIR / "SPE1CASE1.DATA").read_text(encoding="utf-8")
-        assert "'PROD'   'OPEN'" in text
+        text = (DATA_DIR / "spe1" / "SPE1CASE1.DATA").read_text(encoding="utf-8")
+        assert "'PROD' 'OPEN'" in text
         return DeckFile(
-            text.replace("'PROD'   'OPEN'", f"'{pattern}'   'OPEN'", 1),
+            text.replace("'PROD' 'OPEN'", f"'{pattern}' 'OPEN'", 1),
             unit_system=UnitSystem.FIELD,
         )
 
@@ -175,7 +175,7 @@ class TestWellNamePatterns:
 
     def test_a_plain_name_is_left_alone(self) -> None:
         deck = DeckFile(
-            DATA_DIR / "SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD
+            DATA_DIR / "spe1" / "SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD
         )
         assert [record["well"] for record in deck.get_shared("WCONPROD")] == ["PROD"]
 
@@ -187,19 +187,21 @@ class TestWellNamePatterns:
 class TestSourcePath:
     def test_a_deck_read_from_a_file_keeps_its_absolute_path_and_encoding(self) -> None:
         deck = DeckFile(
-            DATA_DIR / "SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD
+            DATA_DIR / "spe1" / "SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD
         )
-        assert deck.path == (DATA_DIR / "SPE1CASE1.DATA").resolve()
+        assert deck.path == (DATA_DIR / "spe1" / "SPE1CASE1.DATA").resolve()
         assert deck.encoding == "utf-8"
 
     def test_a_path_given_as_text_is_found_too(self) -> None:
         deck = DeckFile(
-            str(DATA_DIR / "SPE1CASE1.DATA"), encoding="utf-8", unit_system=UnitSystem.FIELD
+            str(DATA_DIR / "spe1" / "SPE1CASE1.DATA"),
+            encoding="utf-8",
+            unit_system=UnitSystem.FIELD,
         )
-        assert deck.path == (DATA_DIR / "SPE1CASE1.DATA").resolve()
+        assert deck.path == (DATA_DIR / "spe1" / "SPE1CASE1.DATA").resolve()
 
     def test_a_deck_from_text_has_no_path(self) -> None:
-        text = (DATA_DIR / "SPE1CASE1.DATA").read_text()
+        text = (DATA_DIR / "spe1" / "SPE1CASE1.DATA").read_text()
         assert DeckFile(text, unit_system=UnitSystem.FIELD).path is None
         assert DeckFile.from_text(text, unit_system=UnitSystem.FIELD).path is None
 

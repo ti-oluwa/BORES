@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def deck() -> DeckFile:
-    return DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8")
+    return DeckFile.from_file("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 
 
 @pytest.fixture(scope="module")

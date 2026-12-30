@@ -25,8 +25,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 
 DECKS = {
-    "spe1": "data/SPE1CASE1.DATA",
-    "spe3": "data/SPE3CASE1.DATA",
+    "spe1": "data/spe1/SPE1CASE1.DATA",
+    "spe3": "data/spe3/SPE3CASE1.DATA",
     "spe9": "data/spe9/SPE9_CP.DATA",
 }
 """The deck of each case."""
