@@ -1090,13 +1090,16 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
             initial = memory.setdefault("initial", now)
         return initial - now
 
-    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+    def resolve(
+        self, *, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> tuple[IntCellArray, "SimulationWorkspace", CellArray, dict[str, Number]]:
         """
-        Computes this vector's value over the cells of `aquifer`.
+        Finds what this vector reads: the aquifer's cells, the run's workspace, the pore volumes
+        and the memory the vector keeps in this run.
 
         :param model: The model to read the aquifer's cells and the pore volumes from.
         :param context: The current moment's context, carrying the workspace.
-        :returns: The vector's value.
+        :returns: The cells, the workspace, the pore volumes and the memory.
         :raises SummaryError: If the model has no such numerical aquifer.
         """
         workspace = get_workspace(context=context)
@@ -1107,9 +1110,26 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
             raise SummaryError(f"{self.mnemonic}: there is no numerical aquifer {self.aquifer}.")
         report = get_report(context=context)
         memory = self.memory if report is None else report.run_memory.setdefault(self.key, {})
+        return (
+            cells,  # type: ignore[return-value]
+            workspace,
+            get_pore_volumes(model=model, workspace=workspace, context=context),
+            memory,
+        )
+
+    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+        """
+        Computes this vector's value over the cells of `aquifer`.
+
+        :param model: The model to read the aquifer's cells and the pore volumes from.
+        :param context: The current moment's context, carrying the workspace.
+        :returns: The vector's value.
+        :raises SummaryError: If the model has no such numerical aquifer.
+        """
+        cells, workspace, pore_volumes, memory = self.resolve(model=model, context=context)
         return self.get_value(
-            cells=cells,  # type: ignore[arg-type]
-            pore_volumes=get_pore_volumes(model=model, workspace=workspace, context=context),
+            cells=cells,
+            pore_volumes=pore_volumes,
             workspace=workspace,
             time=context.time,
             memory=memory,
@@ -1139,8 +1159,12 @@ class AquiferWaterInflux(AquiferVector):
 @attrs.frozen(kw_only=True, slots=True)
 class AquiferWaterRate(AquiferVector):
     """
-    Rate a numerical aquifer puts water into the reservoir at (`ANQR`), at stock-tank conditions:
-    its influx since the last time the vector was read, over the time since then.
+    Rate a numerical aquifer puts water into the reservoir at (`ANQR`), at stock-tank conditions.
+
+    Like the well rates, it is the rate at the end of the last step, the step's influx over its
+    size, and not a mean over the report interval. The influx at the end of each step is kept by
+    `track`, which the summary schedule runs at the end of every step (`TrackSummary`); read without it,
+    the rate is the influx since the vector was last read over the time since then.
     """
 
     mnemonic = "ANQR"
@@ -1157,14 +1181,39 @@ class AquiferWaterRate(AquiferVector):
         influx = self.get_influx(
             cells=cells, pore_volumes=pore_volumes, workspace=workspace, memory=memory
         )
-        elapsed = time - memory.get("time", 0.0)
-        rate = (
-            (influx - memory.get("influx", 0.0)) / elapsed
-            if elapsed > 0.0
-            else memory.get("rate", 0.0)
-        )
+        tracked_time = memory.get("tracked_time")
+        if tracked_time is None:
+            start_time, start_influx = memory.get("time", 0.0), memory.get("influx", 0.0)
+        elif tracked_time == time:
+            start_time, start_influx = (
+                memory.get("earlier_time", 0.0),
+                memory.get("earlier_influx", 0.0),
+            )
+        else:
+            start_time, start_influx = tracked_time, memory.get("tracked_influx", 0.0)
+
+        elapsed = time - start_time
+        rate = (influx - start_influx) / elapsed if elapsed > 0.0 else memory.get("rate", 0.0)
         memory.update(time=time, influx=influx, rate=rate)
         return rate
+
+    def track(self, *, model: "CompiledBlackOilModel", context: ScheduleContext) -> None:
+        """
+        Keeps the influx at the end of this step and of the one before it.
+
+        :param model: The model to read the aquifer from.
+        :param context: The current moment's context, at the end of a step.
+        """
+        cells, workspace, pore_volumes, memory = self.resolve(model=model, context=context)
+        if memory.get("tracked_time") == context.time:
+            return
+        influx = self.get_influx(
+            cells=cells, pore_volumes=pore_volumes, workspace=workspace, memory=memory
+        )
+        memory["earlier_time"] = memory.get("tracked_time", 0.0)
+        memory["earlier_influx"] = memory.get("tracked_influx", 0.0)
+        memory["tracked_time"] = context.time
+        memory["tracked_influx"] = influx
 
 
 @attrs.frozen(kw_only=True, slots=True)

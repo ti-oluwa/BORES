@@ -17,6 +17,7 @@ import collections
 import collections.abc
 import datetime
 import fnmatch
+import math
 import typing
 
 import attrs
@@ -48,10 +49,12 @@ if typing.TYPE_CHECKING:
     from bores.simulation.case.workspace import SimulationWorkspace
 
 __all__ = [
+    "EveryStep",
     "RecordSummary",
     "Summary",
     "SummaryRecord",
     "SummaryReport",
+    "TrackSummary",
     "as_dataframe",
     "build_summary_items",
     "build_summary_schedule",
@@ -1027,6 +1030,36 @@ def get_workspace(*, context: ScheduleContext) -> "SimulationWorkspace":
     return workspace
 
 
+@attrs.frozen(kw_only=True, slots=True)
+class EveryStep:
+    """An event that holds at every check, so its action runs at the end of every step."""
+
+    at: Number = 0.0
+    """The time it is live from, the start of the run. A schedule built from a deck orders its items by it."""
+
+    def __call__(self, model: typing.Any, context: ScheduleContext) -> bool:
+        return True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class TrackSummary(Action[ModelT]):
+    """
+    Action that lets the summary vectors that follow the run step by step keep what they need,
+    through their `track(model=, context=)` method, such as the influx at the end of the step a
+    rate over the last step is taken from. It changes nothing in the model.
+    """
+
+    quantities: tuple[Summary[ModelT], ...]
+    """The vectors to track, each one with a `track` method."""
+
+    edits_model: typing.ClassVar[bool] = False
+
+    def __call__(self, model: ModelT, context: ScheduleContext) -> ModelT:
+        for quantity in self.quantities:
+            quantity.track(model=model, context=context)  # type: ignore[attr-defined]
+        return model
+
+
 def build_summary_items(
     quantities: typing.Sequence[Summary[ModelT]],
     *,
@@ -1048,12 +1081,26 @@ def build_summary_items(
     """
     if not quantities:
         return []
+
     action = RecordSummary(quantities=quantities)
-    return [
+    items: list[ScheduleItem[ModelT]] = []
+    tracked = tuple(quantity for quantity in quantities if hasattr(quantity, "track"))
+    if tracked:
+        # First, so that a report time finds the step it ends already tracked
+        items.append(
+            ScheduleItem(
+                event=EveryStep(),
+                action=TrackSummary(quantities=tracked),
+                name="summary-track",
+                max_firings=math.inf,
+            )
+        )
+    items.extend(
         ScheduleItem(event=TimeEvent(at=time * time_factor), action=action, name=f"summary@{time}")
         for time in report_times
         if time > compiled_at
-    ]
+    )
+    return items
 
 
 def build_summary_schedule(

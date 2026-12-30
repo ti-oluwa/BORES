@@ -731,6 +731,40 @@ class TestAquiferVectorsKeepTheirMemoryWithTheRun:
         assert vector(model, context) > 0.0
 
 
+class TestAquiferRateIsTheRateOfTheLastStep:
+    """`ANQR` is the influx of the step that ends at the report time over its size."""
+
+    def test_a_report_after_two_steps_gives_the_second_steps_rate_and_not_the_interval_mean(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        workspace = make_workspace()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        model = make_model()
+        model.reservoir.regions = types.SimpleNamespace(
+            numerical_aquifer=np.array([0, 0, 1, 1]), fluid_in_place_region=None
+        )
+        vector = rs.AquiferWaterRate(aquifer=1)
+        report = SummaryReport()
+        influx = {}
+        for time, saturation in ((1.0, 0.3), (1.5, 0.25), (2.0, 0.1)):
+            workspace.reservoir.water_saturation = np.array([0.3, 0.3, saturation, saturation])
+            context = ScheduleContext(time=time, extra={"summary_report": report})
+            vector.track(model=model, context=context)
+            influx[time] = rs.AquiferWaterInflux(
+                aquifer=1, initial_water_volume=influx_start(workspace)
+            )(model, ScheduleContext(time=time))
+        rate = vector(model, ScheduleContext(time=2.0, extra={"summary_report": report}))
+        assert rate == pytest.approx((influx[2.0] - influx[1.5]) / 0.5)
+        assert rate != pytest.approx(influx[2.0] / 2.0)
+
+
+def influx_start(workspace: SimpleNamespace) -> float:
+    """The stock-tank water of the aquifer's two cells at a saturation of 0.3."""
+    return float(
+        (PORE_VOLUMES[2:] * 0.3 / workspace.physics.pvt.water_formation_volume_factor[2:]).sum()
+    )
+
+
 class TestAquiferInfluxIsStockTankWater:
     """The influx counts the water's own expansion: the stock-tank water that left the cells."""
 
