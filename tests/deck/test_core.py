@@ -1207,6 +1207,17 @@ class TestCopyChain:
         with pytest.raises(DeckParseError, match="maximum_copy_operations"):
             deck.get("PERMX")
 
+    def test_the_limit_a_deck_file_is_given_is_the_one_that_applies(self) -> None:
+        body = "PORO\n 0.1 0.2 0.3 /\n"
+        for link in range(100):
+            names = ("PORO", "PERMX")
+            body += f"COPY\n '{names[link % 2]}' '{names[(link + 1) % 2]}' /\n/\n"
+        deck = DeckFile.from_text(
+            f"RUNSPEC\nFIELD\nSPECGRID\n 3 1 1 1 F /\nGRID\n{body}", maximum_copy_operations=20
+        )
+        with pytest.raises(DeckParseError, match="maximum_copy_operations"):
+            deck.get("PERMX")
+
     def test_no_limit_is_set_by_default(self) -> None:
         assert core.MAXIMUM_COPY_OPERATIONS is None
         assert self.chain(200).get("PERMX").tolist() == [0.1, 0.2, 0.3]

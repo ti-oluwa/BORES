@@ -143,6 +143,10 @@ class DeckMember:
     """The most cells the grid of the deck may have, as `DeckFile` takes it. Not for a `DeckFile`,
     which has its own."""
 
+    maximum_copy_operations: Integer | None = None
+    """The most records that may be replayed to resolve the `COPY` records of one array, as
+    `DeckFile` takes it. Not for a `DeckFile`, which has its own."""
+
     temperature: Temperature | Number | None = None
     """Reservoir temperature, as `SimulationCase.from_deck` takes it."""
 
@@ -170,6 +174,7 @@ class DeckMember:
                     "strict",
                     "include_root",
                     "maximum_grid_cells",
+                    "maximum_copy_operations",
                 )
                 if getattr(self, name) is not None
             ]
@@ -211,6 +216,7 @@ class DeckMember:
                 strict=deck.strict,
                 include_root=deck.include_root,
                 maximum_grid_cells=deck.maximum_grid_cells,
+                maximum_copy_operations=deck.maximum_copy_operations,
             )
         return _rebuild_deck_member, (fields,)
 
@@ -228,6 +234,7 @@ class DeckMember:
                 "strict": self.strict,
                 "include_root": self.include_root,
                 "maximum_grid_cells": self.maximum_grid_cells,
+                "maximum_copy_operations": self.maximum_copy_operations,
             }
             deck = LAST_DECK.load(
                 source=deck,

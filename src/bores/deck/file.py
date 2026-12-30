@@ -717,6 +717,7 @@ class DeckFile:
         "dimensions",
         "encoding",
         "include_root",
+        "maximum_copy_operations",
         "maximum_grid_cells",
         "path",
         "strict",
@@ -739,6 +740,10 @@ class DeckFile:
     maximum_grid_cells: Integer
     """Most cells the deck may declare in `SPECGRID` or `DIMENS`."""
 
+    maximum_copy_operations: Integer | None
+    """Most records that may be replayed to resolve the sources of the `COPY` records of one array,
+    `None` for no limit."""
+
     def __init__(
         self,
         source: TextOrPath,
@@ -750,6 +755,7 @@ class DeckFile:
         load_tracer_keywords: bool = True,
         include_root: str | os.PathLike[str] | None = None,
         maximum_grid_cells: Integer | None = None,
+        maximum_copy_operations: Integer | None = None,
     ) -> None:
         """
         Initializes the deck file.
@@ -789,6 +795,9 @@ class DeckFile:
         :param maximum_grid_cells: Most cells `SPECGRID` or `DIMENS` may declare. `None` allows
             `MAXIMUM_GRID_CELLS`. Raise it only for a deck you trust: every array of the grid
             takes memory for each cell.
+        :param maximum_copy_operations: Most records that may be replayed to resolve the sources
+            of the `COPY` records of one array. `None` sets no limit: a deck from someone else may
+            chain `COPY` records, and the time grows with the length of the chain.
         :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`),
             an included file is outside `include_root`, or the grid has an extent below 1 or more
             cells than `maximum_grid_cells`.
@@ -800,6 +809,7 @@ class DeckFile:
             MAXIMUM_GRID_CELLS if maximum_grid_cells is None else maximum_grid_cells
         )
         self.strict = strict
+        self.maximum_copy_operations = maximum_copy_operations
         self.encoding = encoding
         self.include_root = None if include_root is None else Path(include_root).absolute()
         self.path = find_source_path(source)
@@ -809,6 +819,7 @@ class DeckFile:
                     source, encoding=encoding, strict=strict, include_root=self.include_root
                 ),
                 strict=strict,
+                maximum_copy_operations=maximum_copy_operations,
             )
 
         self._registry = {keyword.name: keyword for keyword in keywords}
@@ -850,6 +861,7 @@ class DeckFile:
         strict: bool = False,
         load_tracer_keywords: bool = True,
         maximum_grid_cells: Integer | None = None,
+        maximum_copy_operations: Integer | None = None,
     ) -> Self:
         """
         Parses raw deck text. Unlike the plain constructor this never treats `text` as a path, even
@@ -863,6 +875,7 @@ class DeckFile:
         :param strict: See `DeckFile`.
         :param load_tracer_keywords: See `DeckFile`.
         :param maximum_grid_cells: See `DeckFile`.
+        :param maximum_copy_operations: See `DeckFile`.
         """
         if not isinstance(text, str):
             raise TypeError(f"`text` must be a str, got {type(text).__name__}.")
@@ -875,6 +888,7 @@ class DeckFile:
             strict=strict,
             load_tracer_keywords=load_tracer_keywords,
             maximum_grid_cells=maximum_grid_cells,
+            maximum_copy_operations=maximum_copy_operations,
         )
 
     @classmethod
@@ -889,6 +903,7 @@ class DeckFile:
         load_tracer_keywords: bool = True,
         include_root: str | os.PathLike[str] | None = None,
         maximum_grid_cells: Integer | None = None,
+        maximum_copy_operations: Integer | None = None,
     ) -> Self:
         """
         Parses a deck file. `INCLUDE` directives are resolved relative to the file's directory.
@@ -901,6 +916,7 @@ class DeckFile:
         :param load_tracer_keywords: See `DeckFile`.
         :param include_root: See `DeckFile`.
         :param maximum_grid_cells: See `DeckFile`.
+        :param maximum_copy_operations: See `DeckFile`.
         :raises DeckParseError: If the file does not exist or cannot be read.
         """
         return cls(
@@ -912,6 +928,7 @@ class DeckFile:
             load_tracer_keywords=load_tracer_keywords,
             include_root=include_root,
             maximum_grid_cells=maximum_grid_cells,
+            maximum_copy_operations=maximum_copy_operations,
         )
 
     from_path = from_file
@@ -927,6 +944,7 @@ class DeckFile:
         strict: bool = False,
         load_tracer_keywords: bool = True,
         maximum_grid_cells: Integer | None = None,
+        maximum_copy_operations: Integer | None = None,
     ) -> Self:
         """
         Parses raw deck bytes. `INCLUDE` directives cannot be followed from bytes; see `strict`.
@@ -938,6 +956,7 @@ class DeckFile:
         :param strict: See `DeckFile`.
         :param load_tracer_keywords: See `DeckFile`.
         :param maximum_grid_cells: See `DeckFile`.
+        :param maximum_copy_operations: See `DeckFile`.
         """
         return cls(
             data,
@@ -947,6 +966,7 @@ class DeckFile:
             strict=strict,
             load_tracer_keywords=load_tracer_keywords,
             maximum_grid_cells=maximum_grid_cells,
+            maximum_copy_operations=maximum_copy_operations,
         )
 
     @property
