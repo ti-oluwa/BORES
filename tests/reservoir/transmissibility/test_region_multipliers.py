@@ -302,14 +302,17 @@ class TestMultiplierLimits:
 
 
 class TestMultregtInSchedule:
-    """`MULTREGT` after `SCHEDULE` cannot change during the run, and says so."""
+    """A `MULTREGT` after `SCHEDULE` counts from its own date, not before it."""
 
-    def test_a_record_in_the_schedule_section_warns_that_it_applies_from_the_start(self) -> None:
+    def test_a_record_in_the_schedule_section_is_in_the_table_of_its_date_and_after(self) -> None:
         deck = DeckFile(
             "RUNSPEC\nFIELD\nSPECGRID\n 3 1 1 1 F /\nGRID\nMULTNUM\n 1 2 2 /\n"
-            "SCHEDULE\nMULTREGT\n1 2 0.5 /\n/\n",
+            "SCHEDULE\nTSTEP\n 10 /\nMULTREGT\n1 2 0.5 /\n/\n",
             encoding="utf-8",
         )
         regions = {"multnum": MULTNUM, "fluxnum": None, "opernum": None}
-        with pytest.warns(UserWarning, match="SCHEDULE.*from the start"):
-            build_region_multipliers(deck, regions=regions)
+        at_start = build_region_multipliers(deck, regions=regions)
+        later = build_region_multipliers(deck, regions=regions, at=10.0)
+        assert not at_start
+        assert later is not None
+        assert later[0].pair_values.tolist() == [0.5]

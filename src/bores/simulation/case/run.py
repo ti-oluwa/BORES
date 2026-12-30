@@ -593,6 +593,7 @@ def _run(
                     "timer": timer,
                     "summary_report": case.summary,
                     "workspace": simulation_workspace,
+                    "solver_workspace": workspace,
                     "runspec": runspec,
                 },
                 firings=firings,

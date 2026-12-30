@@ -41,6 +41,7 @@ from bores.grids.base import CellStatus, Grid
 from bores.reservoir.model import Reservoir
 from bores.reservoir.transmissibility import ConnectionTransmissibilities
 from bores.types import (
+    Boolean,
     BooleanArray,
     BooleanCellArray,
     FloatArray,
@@ -65,6 +66,7 @@ __all__ = [
     "build_connections",
     "build_row_blocks",
     "build_row_connections",
+    "update_connection_transmissibilities",
 ]
 
 logger = logging.getLogger(__name__)
@@ -265,6 +267,7 @@ def build_connections(
     active: ActiveCells,
     darcy_constant: Number,
     gravity_constant: Number,
+    keep_zero: Boolean = False,
 ) -> Connections:
     """
     Joins interior faces and NNCs into one list of connections between rows.
@@ -285,6 +288,9 @@ def build_connections(
         over length) to a flow transmissibility. NNC values already include it.
     :param gravity_constant: `gamma`, converting `density * depth` to pressure in the grid's
         unit system.
+    :param keep_zero: Whether a connection of zero transmissibility between two rows is kept, so
+        that a later change of the transmissibilities (`update_connection_transmissibilities`) can
+        open it.
     :returns: The connections, with the depth term of each.
     :raises ValidationError: If a transmissibility is negative or not finite. That is an error
         upstream, not a connection to drop quietly.
@@ -326,7 +332,7 @@ def build_connections(
     neighbour_rows = active.cell_to_row[neighbour_cells]
 
     has_rows = (owner_rows != INACTIVE_ROW) & (neighbour_rows != INACTIVE_ROW)
-    keep = has_rows & (transmissibility > 0)
+    keep = has_rows & ((transmissibility > 0) | keep_zero)
     dropped = len(keep) - np.count_nonzero(keep)
     if dropped:
         logger.info(
@@ -344,6 +350,46 @@ def build_connections(
         kind=np.concatenate(kinds)[keep],  # type: ignore[arg-type]
         source=np.concatenate(sources)[keep].astype(INDEX_DTYPE),  # type: ignore[arg-type]
     )
+
+
+def update_connection_transmissibilities(
+    *,
+    connections: Connections,
+    grid: Grid,
+    transmissibilities: ConnectionTransmissibilities,
+    darcy_constant: Number,
+) -> None:
+    """
+    Writes new transmissibilities into the connections, in place, so that the pattern and every
+    array that follows it are kept.
+
+    A connection that `build_connections` left out stays out: build them with `keep_zero` when a
+    transmissibility may rise from zero.
+
+    :param connections: The connections to update, as `build_connections` made them.
+    :param grid: The grid they were made from.
+    :param transmissibilities: The new geometric transmissibilities of the grid.
+    :param darcy_constant: Converts a geometric face transmissibility to a flow transmissibility.
+    :raises ValidationError: If a transmissibility is negative or not finite.
+    """
+    if connections.get_count() == 0:
+        return
+
+    face_ids = np.asarray(grid.interior_face_indices)
+    flow = darcy_constant * np.asarray(transmissibilities.interior, dtype=np.float64)
+    if transmissibilities.nnc is not None:
+        flow = np.concatenate([flow, np.asarray(transmissibilities.nnc, dtype=np.float64)])
+    if not np.all(np.isfinite(flow)) or np.any(flow < 0):
+        raise ValidationError("Connection transmissibilities must be finite and not negative.")
+
+    position_of_face = np.full(grid.n_faces, -1, dtype=np.int64)
+    position_of_face[face_ids] = np.arange(len(face_ids))
+    is_face = connections.kind == ConnectionKind.FACE
+    source = connections.source.astype(np.int64)
+    position = np.where(
+        is_face, position_of_face[np.where(is_face, source, 0)], len(face_ids) + source
+    )
+    connections.transmissibility[:] = flow[position]
 
 
 def build_boundary_faces(

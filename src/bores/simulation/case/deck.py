@@ -42,6 +42,7 @@ from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock.model import ROCK_POROSITY_KEYWORDS, ROCK_REQUIRED_KEYWORDS, Rock
 from bores.reservoir.salinity import load_salinity, resolve_salinity
+from bores.reservoir.schedule import load_region_multiplier_schedule
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import TEMPERATURE_KEYWORDS, Temperature
 from bores.schedule.base import Schedule
@@ -863,6 +864,13 @@ def load_case(
                     items=sorted(
                         [*summary_schedule.items, *schedule.items], key=get_item_start_time
                     )
+                )
+            multiplier_items = load_region_multiplier_schedule(
+                deck_file, regions=regions, unit_system=unit_system
+            )
+            if multiplier_items:
+                schedule = Schedule(
+                    items=sorted([*schedule.items, *multiplier_items], key=get_item_start_time)
                 )
         except Exception as exc:
             raise CaseLoadError(f"Failed to load schedule from deck file: {title!r}.") from exc

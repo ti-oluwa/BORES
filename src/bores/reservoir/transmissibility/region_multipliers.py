@@ -21,6 +21,7 @@ if typing.TYPE_CHECKING:
     from bores.reservoir.regions import Regions
 
 from bores.types import (
+    Boolean,
     CellArray,
     IntArray,
     IntCellArray,
@@ -122,9 +123,14 @@ def build_region_multipliers(
     deck_file: DeckFile,
     *,
     regions: typing.Mapping[str, IntCellArray | None],
+    at: Number = 0.0,
+    warn: Boolean = True,
 ) -> tuple[RegionMultipliers, ...] | None:
     """
     Resolves the deck's `MULTREGT` records into one table per region array they name.
+
+    Only the records that take effect by time `at` count: those outside the `SCHEDULE` section and
+    those written at or before `at`. The result is what holds from `at` until the next record.
 
     A later record for the same pair of regions (in either order) in the same array replaces an
     earlier one, and a defaulted region stands for every region number the array holds. A pair
@@ -133,23 +139,18 @@ def build_region_multipliers(
     :param deck_file: The deck.
     :param regions: The region arrays by `Regions` field name (`multnum`, `fluxnum`, `opernum`),
         `None` for one the deck does not have.
+    :param at: The time to resolve the multipliers for, in the deck's time unit.
+    :param warn: Whether to warn about a region the cells do not have.
     :returns: A table for each array named, or `None` if the deck has no `MULTREGT`.
     :raises ValidationError: If a record has a negative or non-finite multiplier or names an array
         the deck does not have, or the records pair more than `MAXIMUM_REGION_PAIRS` regions.
-    :warns UserWarning: If a record is in the `SCHEDULE` section, where it cannot change the
-        multipliers during the run, or names a region outside the numbers the array holds. A number
-        inside that range that no cell has is left alone, since a generated table names them all.
+    :warns UserWarning: If a record names a region outside the numbers the array holds, and `warn`.
+        A number inside that range that no cell has is left alone, since a generated table names
+        them all.
     """
     records = deck_file.get("MULTREGT")
     if not records:
         return None
-    if deck_file.has_after("MULTREGT", "SCHEDULE"):
-        warnings.warn(
-            "`MULTREGT` appears in the `SCHEDULE` section. Region multipliers are fixed for the "
-            "whole run, so every record applies from the start, not from where it is written.",
-            UserWarning,
-            stacklevel=2,
-        )
 
     pairs: dict[str, dict[tuple[int, int], tuple[Number, int, int]]] = {}
     same: dict[str, dict[int, tuple[Number, int, int]]] = {}
@@ -163,6 +164,9 @@ def build_region_multipliers(
             )
         if multiplier < 0.0:
             raise ValidationError(f"`MULTREGT` has a negative multiplier, {multiplier}.")
+        if record["schedule_time"] > at:
+            continue
+
         name = REGION_ARRAYS[record["region_array"]]
         array = regions.get(name)
         if array is None:
@@ -186,7 +190,7 @@ def build_region_multipliers(
             for region in (source, target)
             if region >= 0 and not every[0] <= region <= every[-1]
         ]
-        if missing:
+        if missing and warn:
             warnings.warn(
                 f"`MULTREGT` multiplies between region(s) {sorted(set(missing))} of "
                 f"`{name.upper()}`, which are outside the region numbers the cells have "
@@ -194,6 +198,7 @@ def build_region_multipliers(
                 UserWarning,
                 stacklevel=2,
             )
+
         sources = [source] if source >= 0 else every.tolist()
         targets = [target] if target >= 0 else every.tolist()
         # A record with defaulted regions pairs every region with every other
@@ -413,6 +418,7 @@ def apply_interior_region_multipliers(
             adjacent = di + dj + dk == 1
             if adjacent:
                 axis = 0 if di == 1 else (1 if dj == 1 else 2)
+
         if axis < 0:
             normal_x = abs(face_unit_normals[face, 0])
             normal_y = abs(face_unit_normals[face, 1])
@@ -528,6 +534,7 @@ def apply_region_multipliers(
     has_aquifers = aquifer is not None
     if aquifer is None:
         aquifer = np.empty(0, dtype=np.int64)
+
     nx, ny, nz = dimensions if dimensions is not None else (0, 0, 0)
     for table in tables:
         region = getattr(regions, table.array)

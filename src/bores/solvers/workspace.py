@@ -33,6 +33,7 @@ from bores.logs import log_event
 from bores.reservoir.boundary.compile import get_unconstrained_face_mask, restrict_to_faces
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
+from bores.reservoir.schedule import SetRegionMultipliers
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.workspace import SimulationWorkspace
@@ -784,6 +785,10 @@ def build_solver_workspace(
         active=active,
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
+        # A schedule that changes the region multipliers may open a connection that has none
+        keep_zero=any(
+            isinstance(item.action, SetRegionMultipliers) for item in case.schedule.items
+        ),
     )
     pattern = build_block_pattern(n_rows=active.n_rows, connections=connections)
     row_connections = build_row_connections(

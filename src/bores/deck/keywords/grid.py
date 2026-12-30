@@ -17,6 +17,7 @@ from bores.deck.keywords.base import (
     Keyword,
     RecordKeyword,
     RepeatedRecordKeyword,
+    ScheduledRecordKeyword,
     fill_from_runs,
 )
 from bores.deck.keywords.parsers import fault_face, uppercase
@@ -899,7 +900,7 @@ Fields:
 """
 
 
-MULTREGT = RepeatedRecordKeyword[typing.Any](
+MULTREGT = ScheduledRecordKeyword[typing.Any](
     "MULTREGT",
     fields=[
         Field("source_region", int, required=False, default=-1),
@@ -939,5 +940,7 @@ Fields:
 - `region_array`: the region array, `M` (`MULTNUM`), `F` (`FLUXNUM`) or `O` (`OPERNUM`). `M` if
   omitted.
 
-A later record for the same pair and array replaces an earlier one.
+A later record for the same pair and array replaces an earlier one. A record in the `SCHEDULE`
+section also carries `schedule_time`, the time it takes effect at: the multipliers are those of the
+records up to that time, and a record before the first report time applies from the start.
 """
