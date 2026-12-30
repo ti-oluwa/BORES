@@ -113,6 +113,7 @@ __all__ = [
     "FPORV",
     "FPR",
     "FPRH",
+    "FPRP",
     "FWCT",
     "FWIP",
     "FWIPG",
@@ -132,6 +133,7 @@ __all__ = [
     "RPORV",
     "RPR",
     "RPRH",
+    "RPRP",
     "RPTPROPS",
     "RPTRST",
     "RPTSCHED",
@@ -321,7 +323,10 @@ RWIP = SummaryVectorKeyword("RWIP")
 
 
 FPR = SummaryVectorKeyword("FPR")
-"""`FPR` - field average pressure, weighted by pore volume. Takes no object list (whole field)."""
+"""`FPR` - field average pressure, weighted by hydrocarbon pore volume. Takes no object list (whole field)."""
+
+FPRP = SummaryVectorKeyword("FPRP")
+"""`FPRP` - field average pressure, weighted by pore volume. Takes no object list (whole field)."""
 
 FPRH = SummaryVectorKeyword("FPRH")
 """`FPRH` - field average pressure, weighted by hydrocarbon pore volume. Takes no object list (whole field)."""
@@ -375,7 +380,10 @@ ANQP = SummaryVectorKeyword("ANQP")
 """`ANQP [aquifer1 ...] /` - average pressure of each numerical aquifer, weighted by pore volume (see `ANQT`)."""
 
 RPR = SummaryVectorKeyword("RPR")
-"""`RPR [region1 region2 ...] /` - average pressure of each fluid-in-place region, weighted by pore volume (see `ROIP`)."""
+"""`RPR [region1 region2 ...] /` - average pressure of each fluid-in-place region, weighted by hydrocarbon pore volume (see `ROIP`)."""
+
+RPRP = SummaryVectorKeyword("RPRP")
+"""`RPRP [region1 region2 ...] /` - average pressure of each fluid-in-place region, weighted by pore volume (see `ROIP`)."""
 
 RPRH = SummaryVectorKeyword("RPRH")
 """`RPRH [region1 region2 ...] /` - average pressure of each fluid-in-place region, weighted by hydrocarbon pore volume (see `ROIP`)."""

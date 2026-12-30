@@ -28,6 +28,7 @@ __all__ = [
 FIELD_SUMMARY_VECTORS: dict[str, type[rs.FieldVector]] = {
     "FPR": rs.FieldAveragePressure,
     "FPRH": rs.FieldHydrocarbonAveragePressure,
+    "FPRP": rs.FieldPoreVolumeAveragePressure,
     "FPORV": rs.FieldPoreVolume,
     "FOIP": rs.FieldOilInPlace,
     "FOIPL": rs.FieldOilInPlaceInOil,
@@ -44,6 +45,7 @@ FIELD_SUMMARY_VECTORS: dict[str, type[rs.FieldVector]] = {
 REGION_SUMMARY_VECTORS: dict[str, type[rs.RegionVector]] = {
     "RPR": rs.RegionAveragePressure,
     "RPRH": rs.RegionHydrocarbonAveragePressure,
+    "RPRP": rs.RegionPoreVolumeAveragePressure,
     "RPORV": rs.RegionPoreVolume,
     "ROIP": rs.RegionOilInPlace,
     "ROIPL": rs.RegionOilInPlaceInOil,

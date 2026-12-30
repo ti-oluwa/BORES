@@ -62,6 +62,7 @@ __all__ = [
     "FPORV",
     "FPR",
     "FPRH",
+    "FPRP",
     "FWIP",
     "FWIPG",
     "FWIPL",
@@ -74,6 +75,7 @@ __all__ = [
     "RPORV",
     "RPR",
     "RPRH",
+    "RPRP",
     "RWIP",
     "RWIPG",
     "RWIPL",
@@ -105,6 +107,7 @@ __all__ = [
     "FieldOilInPlaceInGas",
     "FieldOilInPlaceInOil",
     "FieldPoreVolume",
+    "FieldPoreVolumeAveragePressure",
     "FieldWaterInPlace",
     "FieldWaterInPlaceInGas",
     "FieldWaterInPlaceInWater",
@@ -119,6 +122,7 @@ __all__ = [
     "RegionOilInPlaceInGas",
     "RegionOilInPlaceInOil",
     "RegionPoreVolume",
+    "RegionPoreVolumeAveragePressure",
     "RegionWaterInPlace",
     "RegionWaterInPlaceInGas",
     "RegionWaterInPlaceInWater",
@@ -719,10 +723,14 @@ def get_in_place_volume(
 
 @attrs.frozen(kw_only=True, slots=True)
 class FieldAveragePressure(FieldVector):
-    """Average oil phase pressure of the whole field, weighted by pore volume (`FPR`)."""
+    """
+    Average oil phase pressure of the whole field, weighted by hydrocarbon pore volume (`FPR`), so
+    cells that hold only water, such as an aquifer's, do not pull it. `FPRP` weights by pore
+    volume instead.
+    """
 
     mnemonic = "FPR"
-    weight: typing.ClassVar[PressureWeight] = PressureWeight.PORE_VOLUME
+    weight: typing.ClassVar[PressureWeight] = PressureWeight.HYDROCARBON_PORE_VOLUME
 
     def get_value(
         self,
@@ -745,15 +753,25 @@ class FieldHydrocarbonAveragePressure(FieldAveragePressure):
     """Average oil phase pressure of the whole field, weighted by hydrocarbon pore volume (`FPRH`)."""
 
     mnemonic = "FPRH"
-    weight: typing.ClassVar[PressureWeight] = PressureWeight.HYDROCARBON_PORE_VOLUME
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class FieldPoreVolumeAveragePressure(FieldAveragePressure):
+    """Average oil phase pressure of the whole field, weighted by pore volume (`FPRP`)."""
+
+    mnemonic = "FPRP"
+    weight: typing.ClassVar[PressureWeight] = PressureWeight.PORE_VOLUME
 
 
 @attrs.frozen(kw_only=True, slots=True)
 class RegionAveragePressure(RegionVector):
-    """Average oil phase pressure of a fluid-in-place region, weighted by pore volume (`RPR`)."""
+    """
+    Average oil phase pressure of a fluid-in-place region, weighted by hydrocarbon pore volume
+    (`RPR`). `RPRP` weights by pore volume instead.
+    """
 
     mnemonic = "RPR"
-    weight: typing.ClassVar[PressureWeight] = PressureWeight.PORE_VOLUME
+    weight: typing.ClassVar[PressureWeight] = PressureWeight.HYDROCARBON_PORE_VOLUME
 
     def get_value(
         self,
@@ -779,7 +797,14 @@ class RegionHydrocarbonAveragePressure(RegionAveragePressure):
     """
 
     mnemonic = "RPRH"
-    weight: typing.ClassVar[PressureWeight] = PressureWeight.HYDROCARBON_PORE_VOLUME
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionPoreVolumeAveragePressure(RegionAveragePressure):
+    """Average oil phase pressure of a fluid-in-place region, weighted by pore volume (`RPRP`)."""
+
+    mnemonic = "RPRP"
+    weight: typing.ClassVar[PressureWeight] = PressureWeight.PORE_VOLUME
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1538,6 +1563,7 @@ class BlockGasRelativePermeability(BlockVector):
 
 FPR = FieldAveragePressure
 FPRH = FieldHydrocarbonAveragePressure
+FPRP = FieldPoreVolumeAveragePressure
 FPORV = FieldPoreVolume
 FOIP = FieldOilInPlace
 FOIPL = FieldOilInPlaceInOil
@@ -1556,6 +1582,7 @@ ANQR = AquiferWaterRate
 ANQP = AquiferAveragePressure
 RPR = RegionAveragePressure
 RPRH = RegionHydrocarbonAveragePressure
+RPRP = RegionPoreVolumeAveragePressure
 RPORV = RegionPoreVolume
 ROIP = RegionOilInPlace
 ROIPL = RegionOilInPlaceInOil

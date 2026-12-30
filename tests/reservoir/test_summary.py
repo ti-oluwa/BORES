@@ -187,15 +187,17 @@ def test_average_pressure_weights(workspace: SimpleNamespace) -> None:
 
     # Pore volumes shift with pressure here, so weight by the model's own current volumes.
     volumes = model.reservoir.compute_pore_volumes(pressures)
-    assert rs.FieldAveragePressure()(model, None) == pytest.approx(
+    assert rs.FieldPoreVolumeAveragePressure()(model, None) == pytest.approx(
         (pressures * volumes).sum() / volumes.sum()
     )
 
+    # The field pressure leaves out the water-only cells: here the weight is hydrocarbon volume.
     hydrocarbon = (np.array([0.5, 0.6, 0.4, 0.0]) + np.array([0.2, 0.1, 0.3, 0.7])) * volumes
-    assert rs.FieldHydrocarbonAveragePressure()(model, None) == pytest.approx(
-        (pressures * hydrocarbon).sum() / hydrocarbon.sum()
-    )
-    assert rs.RegionAveragePressure(region=2)(model, None) == pytest.approx(
+    for vector in (rs.FieldAveragePressure, rs.FieldHydrocarbonAveragePressure):
+        assert vector()(model, None) == pytest.approx(
+            (pressures * hydrocarbon).sum() / hydrocarbon.sum()
+        )
+    assert rs.RegionPoreVolumeAveragePressure(region=2)(model, None) == pytest.approx(
         (pressures[2:] * volumes[2:]).sum() / volumes[2:].sum()
     )
 
@@ -442,7 +444,7 @@ class TestPressureAndPoreVolumeMnemonics:
             ((np.array([0.5, 0.6, 0.4, 0.0]) + np.array([0.2, 0.1, 0.3, 0.7]))[cells]) * volumes
         )
         assert rs.RPORV(region=region)(model, None) == pytest.approx(volumes.sum())
-        assert rs.RPR(region=region)(model, None) == pytest.approx(
+        assert rs.RPRP(region=region)(model, None) == pytest.approx(
             (pressures[cells] * volumes).sum() / volumes.sum()
         )
         assert rs.RPRH(region=region)(model, None) == pytest.approx(
@@ -461,9 +463,11 @@ class TestPressureAndPoreVolumeMnemonics:
         [
             ("FPR", "FPR"),
             ("FPRH", "FPRH"),
+            ("FPRP", "FPRP"),
             ("FPORV", "FPORV"),
             ("RPR", "RPR:2"),
             ("RPRH", "RPRH:2"),
+            ("RPRP", "RPRP:2"),
             ("RPORV", "RPORV:2"),
         ],
     )
@@ -637,7 +641,7 @@ class TestRegionVectorsShareTheirWork:
         assert (regions == 0).any()
 
     @pytest.mark.parametrize(
-        "vector", [rs.RegionAveragePressure, rs.RegionHydrocarbonAveragePressure]
+        "vector", [rs.RegionPoreVolumeAveragePressure, rs.RegionHydrocarbonAveragePressure]
     )
     def test_a_regions_average_pressure_equals_the_masked_average_exactly(
         self, monkeypatch: pytest.MonkeyPatch, vector: typing.Any
