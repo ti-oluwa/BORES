@@ -14,22 +14,30 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.types import Number, NumberArray, OneDimension, UnitSystem
+from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, UnitSystem
 from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionFluids,
     PhaseValues,
     compute_hydrostatic_pressure,
+    compute_mixture_density,
     compute_static_mixture_density,
     get_gravitational_acceleration,
     make_single_bore_tree,
     plan_tree_walk,
+)
+from bores.wells.hydraulics.tubing_fluids import (
+    MARCH_ITERATIONS,
+    TubingFluidTable,
+    compute_connection_surface_rates,
+    evaluate_tubing_state,
 )
 
 __all__ = [
     "compute_perforation_pressures",
     "get_pressure_per_density_and_depth",
     "walk_hydrostatic_pressures",
+    "walk_hydrostatic_pressures_from_table",
 ]
 
 
@@ -184,6 +192,166 @@ def walk_hydrostatic_pressures(
 
     if pressures.shape[0] != nodes:
         pressures[:] = node_pressures[:count]
+
+
+@numba.njit(cache=True, error_model="numpy")
+def march_column_from_table(
+    pressure: Number,
+    signed_depth: Number,
+    surface_rates: PhaseValues,
+    tubing_fluid_table: TubingFluidTable,
+    pressure_per_density_and_depth: Number,
+    sub_segment_count: Integer,
+) -> Number:
+    """
+    Finds the pressure at the far end of a stretch of the wellbore from the weight of the mixture
+    in it, by marching along it in equal sub-segments. The mixture of each has the density its
+    surface rates make at its mean pressure.
+
+    :param pressure: Pressure at the near end of the stretch.
+    :param signed_depth: How much deeper the far end is than the near end, negative if shallower.
+    :param surface_rates: Rate of each phase carried along the stretch, at surface conditions. The
+        gas rate is the total, free and dissolved.
+    :param tubing_fluid_table: The fluids of the wellbore against pressure.
+    :param pressure_per_density_and_depth: Pressure of a column of density one and depth one.
+    :param sub_segment_count: Number of sub-segments to march in.
+    :returns: Pressure at the far end.
+    """
+    sub_depth = signed_depth / sub_segment_count
+    change = 0.0
+    for _ in range(sub_segment_count):
+        for _ in range(MARCH_ITERATIONS):
+            state = evaluate_tubing_state(
+                table=tubing_fluid_table,
+                pressure=pressure + 0.5 * change,
+                surface_oil_rate=surface_rates.oil,
+                surface_water_rate=surface_rates.water,
+                surface_gas_rate=surface_rates.gas,
+            )
+            density = compute_mixture_density(rates=state.rates, densities=state.sample.densities)
+            change = density * sub_depth * pressure_per_density_and_depth
+        pressure += change
+    return pressure
+
+
+@numba.njit(cache=True, error_model="numpy")
+def walk_hydrostatic_pressures_from_table(
+    reference_depth: Number,
+    reference_measured_depth: Number,
+    reference_pressure: Number,
+    representative_depths: NumberArray[OneDimension],
+    representative_measured_depths: NumberArray[OneDimension],
+    connection_fluids: ConnectionFluids,
+    connection_oil_rates: NumberArray[OneDimension],
+    connection_water_rates: NumberArray[OneDimension],
+    connection_gas_rates: NumberArray[OneDimension],
+    tubing_fluid_table: TubingFluidTable,
+    is_injector: Boolean,
+    branches: BranchTree,
+    pressure_per_density_and_depth: Number,
+    pressures: NumberArray[OneDimension],
+) -> None:
+    """
+    Writes the flowing pressure at each connection into `pressures` as `walk_hydrostatic_pressures`
+    does, but weighs the fluid in every stretch of the wellbore at the pressure there.
+
+    A wellbore flows at a lower pressure than the cells it drains, so the gas in it has expanded
+    and more has come out of the oil: the column is lighter than the same stream at the pressure of
+    the cells. The rates are turned into surface-condition rates first, and those into the volumes
+    they make at each pressure. A stretch with no flow holds the saturation-weighted reservoir
+    fluid of the connection it ends at.
+
+    :param reference_depth: The well's BHP/THP reporting datum.
+    :param reference_measured_depth: Measured depth along the main bore of `reference_depth`.
+    :param reference_pressure: Pressure at `reference_depth`.
+    :param representative_depths: One vertical depth per connection.
+    :param representative_measured_depths: One measured depth along its own branch per
+        connection.
+    :param connection_fluids: Reservoir conditions at each connection.
+    :param connection_oil_rates: Each connection's own oil rate, at reservoir conditions.
+    :param connection_water_rates: Each connection's own water rate, at reservoir conditions.
+    :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
+    :param tubing_fluid_table: The fluids of the wellbore against pressure.
+    :param is_injector: Whether the well is an injector.
+    :param branches: How the branches of the wellbore join, with no laterals for a single bore.
+    :param pressure_per_density_and_depth: Pressure of a column of density one and depth one,
+        in the unit system of the depths and densities.
+    :param pressures: Output array, one entry per connection. A connection with no flow beneath
+        it whose saturations sum to zero gets `NaN`.
+    """
+    oil_rates, water_rates, gas_rates = compute_connection_surface_rates(
+        connection_oil_rates=connection_oil_rates,
+        connection_water_rates=connection_water_rates,
+        connection_gas_rates=connection_gas_rates,
+        oil_formation_volume_factors=connection_fluids.oil_formation_volume_factors,
+        water_formation_volume_factors=connection_fluids.water_formation_volume_factors,
+        gas_formation_volume_factors=connection_fluids.gas_formation_volume_factors,
+        solution_gas_oil_ratios=connection_fluids.solution_gas_oil_ratios,
+        vaporized_oil_gas_ratios=connection_fluids.vaporized_oil_gas_ratios,
+        solution_gas_water_ratios=connection_fluids.solution_gas_water_ratios,
+        vaporized_water_gas_ratios=connection_fluids.vaporized_water_gas_ratios,
+        stb_to_volume_factor=tubing_fluid_table.stb_to_volume_factor,
+        is_injector=is_injector,
+    )
+    walk = plan_tree_walk(
+        reference_depth=reference_depth,
+        reference_measured_depth=reference_measured_depth,
+        representative_depths=representative_depths,
+        representative_measured_depths=representative_measured_depths,
+        connection_oil_rates=oil_rates,
+        connection_water_rates=water_rates,
+        connection_gas_rates=gas_rates,
+        branches=branches,
+    )
+    count = representative_depths.shape[0]
+    nodes = (
+        pressures
+        if pressures.shape[0] == walk.node_count
+        else np.empty(walk.node_count, dtype=pressures.dtype)
+    )
+    target_depth = np.sum(np.abs(walk.vertical_distances)) / tubing_fluid_table.segment_count
+    for step in range(walk.connection_indices.shape[0]):
+        previous = walk.previous_indices[step]
+        start = reference_pressure if previous < 0 else nodes[previous]
+        distance = walk.vertical_distances[step]
+        signed_depth = walk.geometric_signs[step] * distance
+        carried = PhaseValues(
+            oil=walk.carried_oil_rates[step],
+            water=walk.carried_water_rates[step],
+            gas=walk.carried_gas_rates[step],
+        )
+        if carried.oil + carried.water + carried.gas == 0.0:
+            idx = walk.connection_indices[step]
+            density = compute_static_mixture_density(
+                saturations=PhaseValues(
+                    oil=connection_fluids.oil_saturations[idx],  # type: ignore[arg-type]
+                    water=connection_fluids.water_saturations[idx],  # type: ignore[arg-type]
+                    gas=connection_fluids.gas_saturations[idx],  # type: ignore[arg-type]
+                ),
+                densities=PhaseValues(
+                    oil=connection_fluids.oil_densities[idx],  # type: ignore[arg-type]
+                    water=connection_fluids.water_densities[idx],  # type: ignore[arg-type]
+                    gas=connection_fluids.gas_densities[idx],  # type: ignore[arg-type]
+                ),
+            )
+            nodes[walk.end_nodes[step]] = (
+                start + density * signed_depth * pressure_per_density_and_depth
+            )
+            continue
+
+        sub_segment_count = 1
+        if target_depth > 0.0:
+            sub_segment_count = max(1, int(np.ceil(abs(distance) / target_depth)))
+        nodes[walk.end_nodes[step]] = march_column_from_table(
+            pressure=start,  # type: ignore[arg-type]
+            signed_depth=signed_depth,
+            surface_rates=carried,
+            tubing_fluid_table=tubing_fluid_table,
+            pressure_per_density_and_depth=pressure_per_density_and_depth,
+            sub_segment_count=sub_segment_count,
+        )
+    if pressures.shape[0] != walk.node_count:
+        pressures[:] = nodes[:count]
 
 
 def get_pressure_per_density_and_depth(unit_system: UnitSystem) -> Number:

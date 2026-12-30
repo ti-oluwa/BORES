@@ -60,7 +60,10 @@ from bores.wells.hydraulics.homogeneous import walk_perforation_pressures as wal
 from bores.wells.hydraulics.homogeneous import (
     walk_perforation_pressures_from_table as walk_homogeneous_from_table,
 )
-from bores.wells.hydraulics.hydrostatic import walk_hydrostatic_pressures
+from bores.wells.hydraulics.hydrostatic import (
+    walk_hydrostatic_pressures,
+    walk_hydrostatic_pressures_from_table,
+)
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable
 from bores.wells.hydraulics.vfp import (
     VFPGrid,
@@ -586,7 +589,10 @@ class CompiledHeads(typing.NamedTuple):
     """The correlation of every well."""
 
     tubing_fluids: CompiledTubingFluidTables
-    """The tubing fluid table of every well."""
+    """
+    The tubing fluid table of every well: that of its correlation, or, for a well with none, the
+    one its hydrostatic column is weighed with.
+    """
 
     reference_depths: NumberArray[OneDimension]
     """Per well, its reference depth, in double precision."""
@@ -645,6 +651,7 @@ def build_compiled_heads(
     compiled_system: typing.Any,
     flowing_rows: IntArray[OneDimension],
     wellbore_models: typing.Sequence[typing.Any],
+    column_fluids: typing.Sequence[TubingFluidTable | None] | None = None,
 ) -> CompiledHeads:
     """
     Lays out what the column heads are worked out from, for the flowing connections as they are.
@@ -653,13 +660,18 @@ def build_compiled_heads(
     :param flowing_rows: The row in the per-connection arrays of the system of each flowing
         connection, well after well.
     :param wellbore_models: Per well, its `WellBoreModel`, `None` for a well with none.
+    :param column_fluids: Per well, the fluids against pressure that the hydrostatic column of a
+        well with no `WellBoreModel` is weighed with. A well without them is weighed at the
+        pressure of the connected cells.
     :returns: The inputs.
     """
     perforations = compiled_system.perforations
     n_wells = len(compiled_system.names)
     return CompiledHeads(
         wellbores=build_compiled_wellbores(wellbore_models=list(wellbore_models)),
-        tubing_fluids=build_compiled_fluid_tables(wellbore_models=list(wellbore_models)),
+        tubing_fluids=build_compiled_fluid_tables(
+            wellbore_models=list(wellbore_models), column_fluids=column_fluids
+        ),
         reference_depths=np.asarray(compiled_system.reference_depths, dtype=np.float64),  # type: ignore[arg-type]
         reference_measured_depths=np.asarray(  # type: ignore[arg-type]
             compiled_system.reference_measured_depths, dtype=np.float64
@@ -813,7 +825,8 @@ def compute_heads_kernel(
     A well with a wellbore model holds the model's own walk, friction included, taken from the
     bottom-hole pressure it had, or the mean pressure of its connections' cells if it has none
     yet, less that pressure. A well without a model holds the hydrostatic column if `hydrostatic`,
-    and no head otherwise, as does a well with no flowing connection. A rate that is not known
+    weighed at the pressure in the wellbore if it has a fluid table and at that of the cells if
+    not, and no head otherwise, as does a well with no flowing connection. A rate that is not known
     counts as none. A well whose head is not finite has none and a failure code in
     `heads_inputs.statuses`.
 
@@ -854,7 +867,8 @@ def compute_heads_kernel(
 
         # A well that was never solved has no pressure yet, so the cells' mean stands in for it
         reference_pressure = 0.0
-        if has_model:
+        table_index = inputs.tubing_fluids.well_indices[row]
+        if has_model or table_index >= 0:
             reference_pressure = bhps[row]
             if not math.isfinite(reference_pressure):
                 reference_pressure = pairwise_mean(values=fluids.pressures[start:stop])  # type: ignore[arg-type]
@@ -881,7 +895,26 @@ def compute_heads_kernel(
         gas_slice = inputs.gas_rates[start:stop]
         depths = inputs.depths[start:stop]
         measured_depths = inputs.measured_depths[start:stop]
-        if not has_model:
+        if not has_model and table_index >= 0:
+            walk_hydrostatic_pressures_from_table(
+                reference_depth=reference_depth,
+                reference_measured_depth=reference_measured_depth,
+                reference_pressure=reference_pressure,
+                representative_depths=depths,  # type: ignore[arg-type]
+                representative_measured_depths=measured_depths,  # type: ignore[arg-type]
+                connection_fluids=well_fluids,
+                connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                connection_water_rates=water_slice,  # type: ignore[arg-type]
+                connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                tubing_fluid_table=get_tubing_fluid_table(
+                    tables=inputs.tubing_fluids, index=table_index
+                ),
+                is_injector=is_injector,
+                branches=tree,
+                pressure_per_density_and_depth=pressure_per_density_and_depth,
+                pressures=well_heads,  # type: ignore[arg-type]
+            )
+        elif not has_model:
             walk_hydrostatic_pressures(
                 reference_depth=reference_depth,
                 reference_measured_depth=reference_measured_depth,
@@ -899,7 +932,6 @@ def compute_heads_kernel(
         else:
             index = wellbores.indices[row]
             scale = wellbores.unit_scales[row]
-            table_index = inputs.tubing_fluids.well_indices[row]
             if inputs.tubing_fluids.pressures_from_table[row] == 1 and table_index >= 0:
                 table = get_tubing_fluid_table(tables=inputs.tubing_fluids, index=table_index)
                 if tag == HOMOGENEOUS:
@@ -1073,9 +1105,9 @@ def compute_heads_kernel(
                     pressures=well_heads,  # type: ignore[arg-type]
                 )
 
-            # The pressures the walk gave are the column and the reference pressure together
-            for position in range(stop - start):
-                well_heads[position] -= reference_pressure
+        # The pressures a walk from a pressure gave are the column and that pressure together
+        for position in range(stop - start):
+            well_heads[position] -= reference_pressure
 
         finite = True
         for position in range(stop - start):

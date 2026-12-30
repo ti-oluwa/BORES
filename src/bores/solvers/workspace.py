@@ -56,7 +56,11 @@ from bores.solvers.assembly.topology import (
     build_row_blocks,
     build_row_connections,
 )
-from bores.solvers.assembly.wells import WellTerms, build_well_terms
+from bores.solvers.assembly.wells import (
+    DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+    WellTerms,
+    build_well_terms,
+)
 from bores.solvers.unknowns.formulation import (
     PhaseSystem,
     VariableTag,
@@ -87,6 +91,7 @@ from bores.units import (
     get_hydrostatic_gradient_factor,
     get_minimum_valid_pressure,
 )
+from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_fluid_table
 
 __all__ = [
     "PACKED_WIDTH",
@@ -682,6 +687,58 @@ def warn_if_threading_layer_is_workqueue() -> None:
         )
 
 
+def make_column_fluids_getter(
+    *, inputs: PropertyInputs
+) -> typing.Callable[[Integer], TubingFluidTable | None]:
+    """
+    Gives a function that finds the fluids against pressure with which the hydrostatic column of a
+    well connected to a cell is weighed.
+
+    The fluids are those of the PVT region of the cell at its temperature and salinity. A table is
+    built the first time it is asked for and kept, so wells in the same region share one.
+
+    :param inputs: The run's property inputs.
+    :returns: Given a cell, its fluids, or `None` if its PVT region has no gas or no water table or
+        cannot give a table. The column is then weighed with the fluids at the cells' pressure.
+    """
+    tables: dict[tuple[Integer, Number, Number | None], TubingFluidTable | None] = {}
+    temperatures = np.asarray(inputs.temperature).ravel()
+    salinities = None if inputs.salinity is None else np.asarray(inputs.salinity).ravel()
+
+    def get_column_fluids(cell: Integer) -> TubingFluidTable | None:
+        region = int(np.asarray(inputs.pvt_region).ravel()[cell])
+        temperature = float(temperatures[cell])
+        salinity = None if salinities is None else float(salinities[cell])
+        key = (region, temperature, salinity)
+        if key in tables:
+            return tables[key]
+
+        pvt_tables = inputs.fluid.pvt.region(region).tables
+        table = None
+        # Without gas the fluids hardly change between the cells and the wellbore
+        if pvt_tables.gas is not None and pvt_tables.water is not None:
+            try:
+                table = build_tubing_fluid_table(
+                    pvt_tables=pvt_tables,
+                    temperature=temperature,
+                    # Weighing a column does not read the surface tension
+                    gas_liquid_surface_tension=DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+                    salinity=salinity,
+                    dtype=FLOAT,
+                )
+            except ValidationError as error:
+                logger.warning(
+                    "The columns of the wells in PVT region %d are weighed with the fluids at the "
+                    "pressure of the cells: %s",
+                    region,
+                    error,
+                )
+        tables[key] = table
+        return table
+
+    return get_column_fluids
+
+
 def build_solver_workspace(
     *,
     case: SimulationCase,
@@ -1042,6 +1099,7 @@ def build_solver_workspace(
                 if source_wells is not None
                 else None
             ),
+            get_column_fluids=make_column_fluids_getter(inputs=inputs),
         )
 
     n_connections = topology.connections.rows.shape[0]

@@ -130,8 +130,10 @@ class ConnectionPressureMode(enum.Enum):
     Distribute pressure across connections by the weight of the fluid between them, with no
     friction, working outward from the well's reference depth. The fluid in each segment is
     the commingled mixture of every connection beneath it: its total mass rate over its total
-    volume rate, at reservoir conditions. A well flowing nothing uses the saturation-weighted
-    density of the reservoir fluid at those connections. This is the usual choice for a well
+    volume rate, at the pressure in the wellbore, where gas has expanded and more of it has come
+    out of the oil than in the cells (at the conditions of the cells if the PVT has no gas or no
+    water table). A well flowing nothing uses the saturation-weighted density of the reservoir
+    fluid at those connections. This is the usual choice for a well
     with a VFP table, and the simplest one that still keeps the pressure difference between
     connections.
     """

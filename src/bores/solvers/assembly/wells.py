@@ -65,6 +65,7 @@ from bores.wells.hydraulics.base import (
 from bores.wells.hydraulics.hydrostatic import (
     get_pressure_per_density_and_depth,
 )
+from bores.wells.hydraulics.tubing_fluids import TubingFluidTable
 from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
 from bores.wells.resolution.sweep.inputs import (
@@ -247,6 +248,12 @@ class WellTerms(typing.NamedTuple):
     heads_are_stale: BooleanArray[OneDimension]
     """Shape `(1,)`. Whether the heads must be computed again, which every step start sets."""
 
+    get_column_fluids: typing.Callable[[Integer], TubingFluidTable | None] = lambda cell: None
+    """
+    Given a cell, the fluids against pressure that the hydrostatic column of a well connected
+    there is weighed with, or `None` to weigh it with the fluids at the pressure of the cells.
+    """
+
     cell_center_depths: FloatArray[OneDimension] | None = None
     """Depth of every cell centre, to lay the flowing connections out again when a well is shut."""
 
@@ -287,6 +294,7 @@ def build_well_terms(
     cell_center_depths: FloatArray[OneDimension],
     hydrostatic_scale: Number,
     get_tubing_performance: typing.Callable[[Integer], typing.Any] | None = None,
+    get_column_fluids: typing.Callable[[Integer], TubingFluidTable | None] | None = None,
     cell_to_row: IntArray[OneDimension] | None = None,
 ) -> WellTerms:
     """
@@ -299,6 +307,9 @@ def build_well_terms(
     :param hydrostatic_scale: Pressure of a unit column of unit density, zero with gravity off.
     :param get_tubing_performance: Given a well row, its tubing performance. Without it no well
         has one, so a well with a tubing head pressure control cannot be resolved.
+    :param get_column_fluids: Given a cell, the fluids against pressure that the hydrostatic
+        column of a well connected there is weighed with. Without it, or where it gives `None`,
+        a column is weighed with the fluids at the pressure of the cells.
     :param cell_to_row: Shape `(n_cells,)` the row of each cell, negative for a cell without one.
         A connection in such a cell is marked so (`CompiledPerforations.row_statuses`) and does
         not flow, which a well with one is warned about. `None` for every cell to have a row.
@@ -306,6 +317,7 @@ def build_well_terms(
     """
     if cell_to_row is not None:
         mark_connections_without_rows(compiled=compiled, cell_to_row=cell_to_row)
+
     get_tubing = get_tubing_performance or (lambda well_row: None)
     validate_well_resolution(
         compiled_system=compiled, get_tubing_performance=get_tubing, options=options
@@ -320,6 +332,7 @@ def build_well_terms(
                 group_controls.member_offsets[group] : group_controls.member_offsets[group + 1]
             ]
             partner_capacity += len(members) * int(perforation_counts[members].sum())
+
     capacity = 18 * (int(np.sum(perforation_counts**2)) + partner_capacity)
     return WellTerms(
         compiled=compiled,
@@ -344,6 +357,7 @@ def build_well_terms(
         plan_cache={},
         connection_heads=np.zeros(compiled.perforations.cell_indices.shape[0], dtype=np.float64),
         heads_are_stale=np.ones(1, dtype=np.bool_),
+        get_column_fluids=get_column_fluids or (lambda cell: None),
         cell_center_depths=cell_center_depths,  # type: ignore[arg-type]
         step_start=tuple(getattr(workspace, name).copy() for name in PERSISTENT_ARRAYS),
     )
@@ -819,6 +833,16 @@ def get_heads_cache(*, terms: WellTerms) -> HeadsCache:
         and offsets[row + 1] > offsets[row]
     ]
     rows = coupling.flowing_perforations[:n_slots]
+    # The fluids of a column are those of the region of the well's first flowing connection
+    weighs_columns = terms.options.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+    column_fluids: list[TubingFluidTable | None] = [None] * len(compiled.names)
+    if weighs_columns:
+        for row in flowing:
+            if models[row] is None:
+                column_fluids[row] = terms.get_column_fluids(
+                    int(coupling.perforation_cells[offsets[row]])
+                )
+
     cache = HeadsCache(
         models=models,
         schedule_statuses=compiled.schedule_statuses.copy(),
@@ -829,6 +853,7 @@ def get_heads_cache(*, terms: WellTerms) -> HeadsCache:
             compiled_system=compiled,
             flowing_rows=rows,  # type: ignore[arg-type]
             wellbore_models=models,
+            column_fluids=column_fluids,
         ),
         has_flowing_model=any(models[row] is not None for row in flowing),
         first_without_model=next((row for row in flowing if models[row] is None), -1),
@@ -886,8 +911,9 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
     A well with a `WellBoreModel` holds the model's own walk, friction included, taken from the
     bottom-hole pressure the well had at the start of the step, or the mean pressure of its
     connections' cells if it has none yet. A well without one holds the hydrostatic column in
-    `ConnectionPressureMode.HYDROSTATIC`, and none in the other modes. Every well has none with
-    gravity off. One compiled call weighs every well.
+    `ConnectionPressureMode.HYDROSTATIC`, from the same pressure and with the fluids at the pressure
+    in the wellbore where `terms.get_column_fluids` gives them, and none in the other modes. Every
+    well has none with gravity off. One compiled call weighs every well.
 
     :param terms: The well terms, with the coupling buffers gathered at the current iterate.
     :raises WellConvergenceError: If the head of a well is not finite, naming the well.

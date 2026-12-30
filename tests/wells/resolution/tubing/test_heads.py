@@ -7,8 +7,14 @@ import pytest
 
 from bores.types import PhaseValues
 from bores.wells.base import WellType
-from bores.wells.hydraulics.base import WellBoreModel
-from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_fluid_table
+from bores.wells.hydraulics.base import WellBoreModel, make_single_bore_tree
+from bores.wells.hydraulics.hydrostatic import walk_hydrostatic_pressures_from_table
+from bores.wells.hydraulics.tubing_fluids import (
+    TubingFluidTable,
+    build_tubing_fluid_table,
+    compute_connection_surface_rates,
+    evaluate_tubing_state,
+)
 from bores.wells.hydraulics.vfp import VFPTable
 from bores.wells.resolution.status import (
     INVALID_TUBING_DIAMETER,
@@ -358,3 +364,63 @@ class TestPairwiseSum:
 
         values = np.random.default_rng(count).normal(3000.0, 300.0, count)
         assert pairwise_mean(values=values) == float(np.mean(values))
+
+
+class TestHydrostaticColumnAtTheWellborePressure:
+    """The column of a well without a wellbore model holds the stream at the wellbore's pressure."""
+
+    @staticmethod
+    def get_head(*, table: TubingFluidTable, reference_pressure: float) -> float:
+        """The head from a datum 1000 above three connections at one depth down to them."""
+        pressures = np.empty(3)
+        walk_hydrostatic_pressures_from_table(
+            reference_depth=8000.0,
+            reference_measured_depth=8000.0,
+            reference_pressure=reference_pressure,
+            representative_depths=np.full(3, 9000.0),
+            representative_measured_depths=np.full(3, 9000.0),
+            connection_fluids=make_connection_fluids(),
+            connection_oil_rates=CONNECTION_OIL_RATES,
+            connection_water_rates=CONNECTION_WATER_RATES,
+            connection_gas_rates=CONNECTION_GAS_RATES,
+            tubing_fluid_table=table,
+            is_injector=False,
+            branches=make_single_bore_tree(),
+            pressure_per_density_and_depth=1.0 / 144.0,
+            pressures=pressures,
+        )
+        assert np.ptp(pressures) == 0.0
+        return float(pressures[0]) - reference_pressure
+
+    def test_the_column_is_the_weight_of_the_stream_at_the_pressure_of_each_depth(
+        self, tubing_fluids: TubingFluidTable
+    ) -> None:
+        fluids = make_connection_fluids()
+        rates = compute_connection_surface_rates(
+            CONNECTION_OIL_RATES,
+            CONNECTION_WATER_RATES,
+            CONNECTION_GAS_RATES,
+            fluids.oil_formation_volume_factors,
+            fluids.water_formation_volume_factors,
+            fluids.gas_formation_volume_factors,
+            fluids.solution_gas_oil_ratios,
+            fluids.vaporized_oil_gas_ratios,
+            fluids.solution_gas_water_ratios,
+            fluids.vaporized_water_gas_ratios,
+            tubing_fluids.stb_to_volume_factor,
+            False,
+        )
+        heads = []
+        for reference_pressure in (1000.0, 3000.0):
+            pressure = reference_pressure
+            for _ in range(4000):
+                state = evaluate_tubing_state(
+                    tubing_fluids, pressure, *(float(rate.sum()) for rate in rates)
+                )
+                volumes, densities = np.array(state.rates), np.array(state.sample.densities)
+                pressure += 0.25 / 144.0 * float(volumes @ densities / volumes.sum())
+            head = self.get_head(table=tubing_fluids, reference_pressure=reference_pressure)
+            assert head == pytest.approx(pressure - reference_pressure, rel=1e-3)
+            heads.append(head)
+        # The gas of the stream has expanded further at the lower pressure
+        assert heads[0] < 0.8 * heads[1]

@@ -555,12 +555,16 @@ def slice_connection_fluids(
 
 
 def build_compiled_fluid_tables(
-    *, wellbore_models: typing.Sequence[WellBoreModel | None]
+    *,
+    wellbore_models: typing.Sequence[WellBoreModel | None],
+    column_fluids: typing.Sequence[TubingFluidTable | None] | None = None,
 ) -> CompiledTubingFluidTables:
     """
     Joins the tubing fluid tables of wells into the arrays a compiled pass indexes.
 
     :param wellbore_models: Per well, its `WellBoreModel`, or `None` for a well with none.
+    :param column_fluids: Per well, the fluids its hydrostatic column is weighed with, read for a
+        well that has no `WellBoreModel`. `None` for no such fluids.
     :returns: The tables, each once, and which well uses which.
     """
     n_wells = len(wellbore_models)
@@ -569,14 +573,17 @@ def build_compiled_fluid_tables(
     pressures_from_table = np.zeros(n_wells, dtype=np.int64)
     position_by_id: dict[int, int] = {}
     for row, model in enumerate(wellbore_models):
-        if model is None or model.tubing_fluid_table is None:
+        if model is not None:
+            table = model.tubing_fluid_table
+        else:
+            table = None if column_fluids is None else column_fluids[row]
+        if table is None:
             continue
-        table = model.tubing_fluid_table
         if id(table) not in position_by_id:
             position_by_id[id(table)] = len(tables)
             tables.append(table)
         well_indices[row] = position_by_id[id(table)]
-        pressures_from_table[row] = int(model.use_tubing_fluid_table)
+        pressures_from_table[row] = int(model is None or model.use_tubing_fluid_table)
 
     offsets = np.concatenate(([0], np.cumsum([len(table.pressures) for table in tables]))).astype(
         np.int64
