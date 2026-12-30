@@ -16,7 +16,12 @@ from bores.blackoil.pvt.co2_storage import (
     build_co2_salinity_axis,
     build_co2_storage_tables,
 )
-from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
+from bores.blackoil.pvt.data import (
+    PVTData,
+    PVTDataSet,
+    WaterVaporData,
+    get_stb_to_volume_factor,
+)
 from bores.blackoil.pvt.live_oil import build_live_oil_branch_tables, interpolate_fvf_viscosity
 from bores.blackoil.pvt.static import StaticPVT, load_density_records
 from bores.blackoil.pvt.tables import PVTTables, clip_compressibility
@@ -58,6 +63,8 @@ __all__ = [
     "OIL_PVT_KEYWORDS",
     "PVT",
     "build_co2_temperature_axis",
+    "build_water_vapor_data_from_pvtgw",
+    "check_water_vapor_agrees_with_gas",
     "load_co2_storage_pvt_regions",
     "load_pvt_regions",
     "pvt_requirements",
@@ -77,7 +84,7 @@ def pvt_requirements(phases: Phases) -> dict[str, typing.Any]:
     Only the phases the model has need tables, so a gas and water model needs no oil table. Gas
     that dissolves in the oil needs a table with a solution gas-oil ratio in it (`PVTO` or
     `PVCO`), oil that vaporizes into the gas needs `PVTG`, and water that vaporizes into it needs
-    `PVTGW`. A CO2 storage deck computes its
+    `PVTGW`, besides `PVTG` when the model has oil that vaporizes too. A CO2 storage deck computes its
     fluid properties and reads no PVT tables, so it needs none.
 
     :param phases: The phases the model has.
@@ -92,6 +99,8 @@ def pvt_requirements(phases: Phases) -> dict[str, typing.Any]:
     if phases.gas:
         if phases.vaporized_water:
             any_of.append(("PVTGW",))
+            if phases.oil and phases.vaporized_oil:
+                any_of.append(("PVTG",))
         else:
             any_of.append(("PVTG",) if phases.vaporized_oil else GAS_PVT_KEYWORDS)
     if phases.water:
@@ -1428,6 +1437,7 @@ def build_gas_data_from_pvtgw(
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
     dtype: npt.DTypeLike = None,
+    with_oil: Boolean = False,
 ) -> PVTData:
     """
     Builds the `PVTData` of a gas that carries water as vapor from a parsed `PVTGW` record set.
@@ -1450,6 +1460,10 @@ def build_gas_data_from_pvtgw(
     :param temperature: Reservoir temperature.
     :param unit_system: Unit system of the deck.
     :param dtype: Array dtype; defaults to `get_compute_dtype()`.
+    :param with_oil: Whether the model has oil. The gas then holds the saturated row of each
+        pressure as a gas that carries no water in its tables, and its vapor is read through
+        `PVTData.water_vapor` from every row (see `build_water_vapor_data_from_pvtgw`). The
+        density is that of the gas without the water, which the vapor adds.
     :returns: `PVTData` for the gas phase.
     :raises ValidationError: If fewer than two pressures are given, a `Bg`, a viscosity or an
         `Rvw` is not positive, or `DENSITY` gives no water or gas density.
@@ -1470,53 +1484,24 @@ def build_gas_data_from_pvtgw(
     gas_density = density_record["gas"]
     water_density = density_record["water"]
 
-    # As for `PVTG`: Rvw is in STB/Mscf and Bg in rb/Mscf under FIELD units only
-    scf_to_mscf = c.SCF_TO_MSCF if unit_system == UnitSystem.FIELD else 1.0
-    bbl_to_ft3 = c.BARRELS_TO_CUBIC_FEET if unit_system == UnitSystem.FIELD else 1.0
-    mscf_to_scf = c.MSCF_TO_SCF if unit_system == UnitSystem.FIELD else 1.0
     stb_to_volume = get_stb_to_volume_factor(unit_system)
-
-    pressure_to_rows: dict[float, list[dict]] = {}
-    for record in pvtgw_records:
-        pressure_to_rows.setdefault(record["pressure"], []).append(record)
-    if len(pressure_to_rows) < 2:
-        raise ValidationError(
-            f"`PVTGW` table requires at least 2 pressure values; got {len(pressure_to_rows)}."
-        )
-    pressure_keys = sorted(pressure_to_rows)
-    pressure_values = np.array(pressure_keys, dtype=dtype)
-
-    saturated_rvw = np.empty(len(pressure_keys), dtype=dtype)
-    saturated_fvf = np.empty(len(pressure_keys), dtype=dtype)
-    saturated_viscosity = np.empty(len(pressure_keys), dtype=dtype)
+    pressure_values, pressure_rows = _read_pvtgw_rows(
+        pvtgw_records, unit_system=unit_system, dtype=dtype
+    )
+    n_pressures = len(pressure_values)
+    saturated_rvw = np.empty(n_pressures, dtype=dtype)
+    saturated_fvf = np.empty(n_pressures, dtype=dtype)
+    saturated_viscosity = np.empty(n_pressures, dtype=dtype)
     worst_mismatch = 0.0
-    for index, pressure_key in enumerate(pressure_keys):
-        rows = sorted(
-            pressure_to_rows[pressure_key], key=lambda row: row["vaporized_wgr"], reverse=True
-        )
-        rvw = np.array([row["vaporized_wgr"] * scf_to_mscf for row in rows], dtype=np.float64)
-        fvf = np.array([row["fvf"] * bbl_to_ft3 / mscf_to_scf for row in rows], dtype=np.float64)
-        viscosity = np.array([row["viscosity"] for row in rows], dtype=np.float64)
-        if np.any(rvw < 0.0):
-            raise ValidationError(
-                f"`PVTGW` Rvw values must not be negative at pressure {pressure_key}."
-            )
-        if np.any(fvf <= 0.0):
-            raise ValidationError(
-                f"`PVTGW` Bg values must be positive at pressure {pressure_key}."
-            )
-        if np.any(viscosity <= 0.0):
-            raise ValidationError(
-                f"`PVTGW` viscosity values must be positive at pressure {pressure_key}."
-            )
-        saturated_rvw[index] = rvw[0]
-        saturated_fvf[index] = fvf[0]
-        saturated_viscosity[index] = viscosity[0]
+    for index, (rvw, fvf, viscosity) in enumerate(pressure_rows):
+        saturated_rvw[index] = rvw[-1]
+        saturated_fvf[index] = fvf[-1]
+        saturated_viscosity[index] = viscosity[-1]
         wetness = 1.0 + stb_to_volume * water_density / gas_density * rvw
-        modelled = fvf[0] * wetness / wetness[0]
+        modelled = fvf[-1] * wetness / wetness[-1]
         worst_mismatch = max(worst_mismatch, float(np.max(np.abs(fvf / modelled - 1.0))))
 
-    if worst_mismatch > c.VAPOR_VOLUME_MODEL_TOLERANCE:
+    if worst_mismatch > c.VAPOR_VOLUME_MODEL_TOLERANCE and not with_oil:
         warnings.warn(
             "`PVTGW` rows of gas that holds less water than it could give a Bg that differs by "
             f"up to {worst_mismatch:.1%} from the volume the vapor adds to the gas, which is what "
@@ -1525,7 +1510,8 @@ def build_gas_data_from_pvtgw(
             stacklevel=4,
         )
 
-    density = (gas_density + stb_to_volume * saturated_rvw * water_density) / saturated_fvf
+    carried_water = 0.0 if with_oil else stb_to_volume * saturated_rvw * water_density
+    density = (gas_density + carried_water) / saturated_fvf
     dbg_dp = PchipInterpolator(pressure_values, saturated_fvf).derivative(1)(pressure_values)
     compressibility = _broadcast_to_2d(
         (-(1.0 / saturated_fvf) * dbg_dp).astype(dtype, copy=False), n_t
@@ -1547,16 +1533,237 @@ def build_gas_data_from_pvtgw(
         viscosity_table=typing.cast(
             "FloatArray[TwoDimensions]", _broadcast_to_2d(saturated_viscosity, n_t)
         ),
-        vaporized_water_ratio_table=typing.cast(
-            "FloatArray[TwoDimensions]", _broadcast_to_2d(saturated_rvw, n_t)
+        vaporized_water_ratio_table=(
+            None
+            if with_oil
+            else typing.cast("FloatArray[TwoDimensions]", _broadcast_to_2d(saturated_rvw, n_t))
         ),
         density_table=typing.cast(
             "FloatArray[TwoDimensions]", _broadcast_to_2d(density.astype(dtype, copy=False), n_t)
         ),
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", compressibility),
+        water_vapor=(
+            build_water_vapor_data_from_pvtgw(
+                pvtgw_records,
+                density_record=density_record,
+                unit_system=unit_system,
+                dtype=dtype,
+            )
+            if with_oil
+            else None
+        ),
         dtype=dtype,
         unit_system=unit_system,
     )
+
+
+def _read_pvtgw_rows(
+    pvtgw_records: list[dict[str, typing.Any]],
+    *,
+    unit_system: UnitSystem,
+    dtype: npt.DTypeLike,
+) -> tuple[FloatArray[OneDimension], list[tuple[FloatArray, FloatArray, FloatArray]]]:
+    """
+    Reads the rows of a parsed `PVTGW` record set, grouped by pressure.
+
+    Each group's rows are returned with `Rvw` increasing, so the last row is the saturated one (the
+    gas in contact with water, whatever the order the rows were written in). `Rvw` is in STB/Mscf
+    and `Bg` in rb/Mscf under FIELD units only, as for `PVTG`.
+
+    :param pvtgw_records: List of row dicts with keys `"pressure"`, `"vaporized_wgr"`, `"fvf"`,
+        `"viscosity"`.
+    :param unit_system: Unit system of the deck.
+    :param dtype: Dtype of the pressure array.
+    :returns: The increasing pressures and, for each, `(Rvw, Bg, viscosity)` arrays in the solver's
+        units.
+    :raises ValidationError: If fewer than two pressures are given or a row holds a negative
+        `Rvw`, or a `Bg` or a viscosity that is not positive.
+    """
+    scf_to_mscf = c.SCF_TO_MSCF if unit_system == UnitSystem.FIELD else 1.0
+    bbl_to_ft3 = c.BARRELS_TO_CUBIC_FEET if unit_system == UnitSystem.FIELD else 1.0
+    mscf_to_scf = c.MSCF_TO_SCF if unit_system == UnitSystem.FIELD else 1.0
+
+    pressure_to_rows: dict[float, list[dict]] = {}
+    for record in pvtgw_records:
+        pressure_to_rows.setdefault(record["pressure"], []).append(record)
+    if len(pressure_to_rows) < 2:
+        raise ValidationError(
+            f"`PVTGW` table requires at least 2 pressure values; got {len(pressure_to_rows)}."
+        )
+    pressure_keys = sorted(pressure_to_rows)
+    pressure_rows: list[tuple[FloatArray, FloatArray, FloatArray]] = []
+    for pressure_key in pressure_keys:
+        rows = sorted(pressure_to_rows[pressure_key], key=lambda row: row["vaporized_wgr"])
+        rvw = np.array([row["vaporized_wgr"] * scf_to_mscf for row in rows], dtype=np.float64)
+        fvf = np.array([row["fvf"] * bbl_to_ft3 / mscf_to_scf for row in rows], dtype=np.float64)
+        viscosity = np.array([row["viscosity"] for row in rows], dtype=np.float64)
+        if np.any(rvw < 0.0):
+            raise ValidationError(
+                f"`PVTGW` Rvw values must not be negative at pressure {pressure_key}."
+            )
+        if np.any(fvf <= 0.0):
+            raise ValidationError(
+                f"`PVTGW` Bg values must be positive at pressure {pressure_key}."
+            )
+        if np.any(viscosity <= 0.0):
+            raise ValidationError(
+                f"`PVTGW` viscosity values must be positive at pressure {pressure_key}."
+            )
+        pressure_rows.append((rvw, fvf, viscosity))
+    return np.array(pressure_keys, dtype=dtype), pressure_rows  # type: ignore[return-value]
+
+
+def _extended_piecewise_linear(
+    x: FloatArray[OneDimension], knots: FloatArray[OneDimension], values: FloatArray[OneDimension]
+) -> FloatArray[OneDimension]:
+    """
+    Reads a piecewise linear function that continues its first segment's slope below its first knot.
+
+    Above the last knot it holds the last value.
+
+    :param x: Where to read it.
+    :param knots: Increasing knots, at least two.
+    :param values: The function at the knots.
+    :returns: The function at `x`.
+    """
+    result = np.interp(x, knots, values)
+    below = x < knots[0]
+    if np.any(below):
+        slope = (values[1] - values[0]) / (knots[1] - knots[0])
+        result = np.where(below, values[0] + slope * (x - knots[0]), result)
+    return result  # type: ignore[return-value]
+
+
+def build_water_vapor_data_from_pvtgw(
+    pvtgw_records: list[dict[str, typing.Any]],
+    density_record: dict[str, Number] | None,
+    unit_system: UnitSystem,
+    dtype: npt.DTypeLike = None,
+) -> WaterVaporData:
+    """
+    Builds the water vapor tables of a model with oil from a parsed `PVTGW` record set.
+
+    The table of each pressure gives the gas that carries `Rvw` of water: `1/Bg` and `1/(μ·Bg)`
+    are linear in `Rvw` between its rows and continue the slope of the first two rows down to
+    `Rvw = 0`. `E` and `F` are their differences from the saturated row, sampled at `s = Rvw /
+    Rvw_sat` over the union of every pressure's rows. A pressure with its saturated row alone uses
+    the model that the vapor adds `f·ρw/ρg` times its ratio to the gas volume, and keeps the
+    viscosity.
+
+    The rule that adds `E` and `F` to the gas's own `1/Bg` and `1/(μ·Bg)` is BORES's own design,
+    so that the gas is continuous where it meets the saturated state whichever tables hold it.
+
+    :param pvtgw_records: List of row dicts with keys `"pressure"`, `"vaporized_wgr"`, `"fvf"`,
+        `"viscosity"`.
+    :param density_record: `DENSITY` record; `"gas"` and `"water"` keys used.
+    :param unit_system: Unit system of the deck.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
+    :returns: The vapor tables.
+    :raises ValidationError: If `PVTGW` has fewer than two pressures or a row that is not valid,
+        or `DENSITY` gives no water or gas density.
+    """
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
+    if density_record is None or not density_record.get("gas") or not density_record.get("water"):
+        raise ValidationError(
+            "`PVTGW` needs the gas and water densities of `DENSITY`, which give the volume the "
+            "vapor adds to the gas."
+        )
+    vapor_volume = (
+        get_stb_to_volume_factor(unit_system) * density_record["water"] / density_record["gas"]
+    )
+    pressures, pressure_rows = _read_pvtgw_rows(
+        pvtgw_records, unit_system=unit_system, dtype=dtype
+    )
+    n_pressures = len(pressures)
+    saturated_ratio = np.array([rows[0][-1] for rows in pressure_rows])
+    saturated_fvf = np.array([rows[1][-1] for rows in pressure_rows])
+    saturated_viscosity = np.array([rows[2][-1] for rows in pressure_rows])
+
+    fractions = {0.0, 1.0}
+    for rvw, _, _ in pressure_rows:
+        if rvw[-1] > 0.0 and len(rvw) > 1:
+            fractions.update(float(value) for value in rvw / rvw[-1])
+    knots = np.unique(np.array(sorted(fractions)))
+    # One knot where two are closer than round-off
+    knots = knots[np.concatenate(([True], np.diff(knots) > 1e-12))]
+    knots[-1] = 1.0
+
+    excess_inverse_fvf = np.zeros((n_pressures, len(knots)))
+    excess_inverse_fvf_viscosity = np.zeros((n_pressures, len(knots)))
+    for index, (rvw, fvf, viscosity) in enumerate(pressure_rows):
+        ratio = rvw[-1]
+        if ratio <= 0.0:
+            continue
+        inverse_fvf = 1.0 / fvf
+        inverse_fvf_viscosity = 1.0 / (viscosity * fvf)
+        if len(rvw) > 1:
+            at = knots * ratio
+            excess_inverse_fvf[index] = (
+                _extended_piecewise_linear(at, rvw, inverse_fvf) - inverse_fvf[-1]  # type: ignore[arg-type]
+            )
+            excess_inverse_fvf_viscosity[index] = (
+                _extended_piecewise_linear(at, rvw, inverse_fvf_viscosity)  # type: ignore[arg-type]
+                - inverse_fvf_viscosity[-1]
+            )
+        else:
+            volume_change = (1.0 + vapor_volume * ratio) / (
+                1.0 + vapor_volume * knots * ratio
+            ) - 1.0
+            excess_inverse_fvf[index] = inverse_fvf[-1] * volume_change
+            excess_inverse_fvf_viscosity[index] = inverse_fvf_viscosity[-1] * volume_change
+        excess_inverse_fvf[index, -1] = 0.0
+        excess_inverse_fvf_viscosity[index, -1] = 0.0
+
+    return WaterVaporData(
+        pressures=pressures,
+        saturated_ratio=saturated_ratio,  # type: ignore[arg-type]
+        saturated_fvf=saturated_fvf,  # type: ignore[arg-type]
+        saturated_viscosity=saturated_viscosity,  # type: ignore[arg-type]
+        fractions=knots,  # type: ignore[arg-type]
+        excess_inverse_fvf=excess_inverse_fvf,
+        excess_inverse_fvf_viscosity=excess_inverse_fvf_viscosity,
+        dtype=dtype,
+        unit_system=unit_system,
+    )
+
+
+def check_water_vapor_agrees_with_gas(gas_data: PVTData, water_vapor: WaterVaporData) -> None:
+    """
+    Compares the saturated `Bg` and viscosity of the gas's own table with those of `PVTGW`.
+
+    The rule that adds the vapor's effect to the gas's own tables assumes both describe the same
+    gas on its saturated curve. A difference above `WATER_VAPOR_TABLE_WARN_TOLERANCE` warns, and
+    one above `WATER_VAPOR_TABLE_REFUSE_TOLERANCE` is refused.
+
+    :param gas_data: The gas's own `PVTData` (`PVTG`).
+    :param water_vapor: The `PVTGW` tables.
+    :raises ValidationError: If the two differ by more than the refusal tolerance.
+    """
+    assert gas_data.pressures is not None
+    worst = 0.0
+    for gas_table, vapor_values, name in (
+        (gas_data.formation_volume_factor_table, water_vapor.saturated_fvf, "Bg"),
+        (gas_data.viscosity_table, water_vapor.saturated_viscosity, "viscosity"),
+    ):
+        if gas_table is None:
+            continue
+        own = np.interp(water_vapor.pressures, gas_data.pressures, np.asarray(gas_table)[:, 0])
+        difference = float(np.max(np.abs(vapor_values / own - 1.0)))
+        if difference > c.WATER_VAPOR_TABLE_REFUSE_TOLERANCE:
+            raise ValidationError(
+                f"`PVTGW` and `PVTG` give saturated gas whose {name} differs by {difference:.1%}. "
+                "The water vapor is added to the gas of `PVTG`, so the two tables must describe "
+                "the same gas."
+            )
+        worst = max(worst, difference)
+    if worst > c.WATER_VAPOR_TABLE_WARN_TOLERANCE:
+        warnings.warn(
+            f"The saturated gas of `PVTGW` and `PVTG` differs by up to {worst:.1%} in Bg or "
+            "viscosity. The vapor changes the gas of `PVTG` by the difference between the "
+            "`PVTGW` rows, so the two tables should describe the same gas.",
+            UserWarning,
+            stacklevel=4,
+        )
 
 
 def build_water_data_from_pvtw(
@@ -1973,13 +2180,25 @@ def load_pvt_regions(
     pvco_records: list | None = deck_file.get("PVCO") if read_oil else None
     pvcdo_records: list | None = deck_file.get("PVCDO") if read_oil else None
     vaporizes_water = phases is not None and phases.vaporized_water
-    pvtg_records: list | None = deck_file.get("PVTG") if read_gas and not vaporizes_water else None
+    # With oil, the gas of `PVTG` (when oil vaporizes too) or the saturated row of `PVTGW` is the
+    # gas's own table, and the vapor comes from every `PVTGW` row
+    water_vapor_with_oil = vaporizes_water and phases is not None and phases.oil
+    gas_own_pvtg = not vaporizes_water or (
+        water_vapor_with_oil and phases is not None and phases.vaporized_oil
+    )
+    pvtg_records: list | None = deck_file.get("PVTG") if read_gas and gas_own_pvtg else None
     pvtgw_records: list | None = deck_file.get("PVTGW") if read_gas and vaporizes_water else None
     pvdg_records: list | None = deck_file.get("PVDG") if read_gas and not vaporizes_water else None
     if vaporizes_water and deck_file.has("PVDG"):
         raise ValidationError(
             "`PVDG` and `PVTGW` both give the gas of a deck with `VAPWAT`. Remove `PVDG`: the "
             "gas without vapor is the `PVTGW` gas at `Rvw = 0`."
+        )
+    if water_vapor_with_oil and not gas_own_pvtg and deck_file.has("PVTG"):
+        raise ValidationError(
+            "`PVTG` and `PVTGW` both give the gas of a deck with `VAPWAT` and no `VAPOIL`. Remove "
+            "`PVTG`: the saturated row of each `PVTGW` pressure is the gas, and its other rows "
+            "give the gas that carries less water."
         )
     pvtw_records: list | None = deck_file.get("PVTW") if read_water else None
     density_records: list | None = load_density_records(deck_file)
@@ -2015,6 +2234,7 @@ def load_pvt_regions(
         records_by_name={
             "oil": first_present(pvto_records, pvco_records, pvdo_records, pvcdo_records),
             "gas": first_present(pvtg_records, pvtgw_records, pvdg_records),
+            "water vapor": pvtgw_records if water_vapor_with_oil else None,
             "water": pvtw_records,
             "DENSITY/GRAVITY": density_records,
         },
@@ -2086,7 +2306,7 @@ def load_pvt_regions(
 
         # Gas Phase
         gas_data: PVTData | None = None
-        if pvtgw_records is not None and region_idx < len(pvtgw_records):
+        if pvtgw_records is not None and region_idx < len(pvtgw_records) and not gas_own_pvtg:
             gas_data = build_gas_data_from_pvtgw(
                 pvtgw_records=pvtgw_records[region_idx],
                 density_record=density_record,
@@ -2094,6 +2314,7 @@ def load_pvt_regions(
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
                 dtype=dtype,
+                with_oil=bool(water_vapor_with_oil),
             )
         elif pvtg_records is not None and region_idx < len(pvtg_records):
             gas_data = build_gas_data_from_pvtg(
@@ -2113,6 +2334,22 @@ def load_pvt_regions(
                 interpolation_method=interpolation_method,
                 dtype=dtype,
             )
+
+        if (
+            water_vapor_with_oil
+            and gas_own_pvtg
+            and gas_data is not None
+            and pvtgw_records is not None
+            and region_idx < len(pvtgw_records)
+        ):
+            water_vapor = build_water_vapor_data_from_pvtgw(
+                pvtgw_records[region_idx],
+                density_record=density_record,
+                unit_system=unit_system,
+                dtype=dtype,
+            )
+            check_water_vapor_agrees_with_gas(gas_data, water_vapor)
+            gas_data = attrs.evolve(gas_data, water_vapor=water_vapor)
 
         # Water
         water_data: PVTData | None = None

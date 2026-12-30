@@ -33,6 +33,10 @@ code before the references pass and was left as it was.
   reciprocal formation volume factor and of `1/(B·μ)` (viscosity as their ratio) is the documented
   use of the PVTO, PVTG, PVDO and PVDG tables, no paper.
   `pvt/regions.py`: so is the undersaturated branch a one-row PVTG pressure group borrows.
+  `pvt/data.py` (`WaterVaporData`) and `pvt/water_vapor.py`: the rule `1/Bg(P, Rv, Rvw) = 1/Bg(P, Rv) + E(P, Rvw)`
+  (and the same for `1/(μ·Bg)`) that adds the water vapor of `PVTGW` to a gas that also carries oil is
+  BORES's own design, stated in the module docstring, no paper. The changing unknown that follows is
+  Coats (1982), see `solvers`.
   `interpolation.evaluate_anchored_point`: blending undersaturated branches from their saturated
   end is our own design, no paper.
 - `pseudo_pressure.py`: Al-Hussainy, Ramey and Crawford (1966); PCHIP interpolation, Fritsch and

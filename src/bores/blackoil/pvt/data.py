@@ -25,7 +25,7 @@ from bores.utils import scale, scale_and_offset
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PVTData", "PVTDataSet"]
+__all__ = ["PVTData", "PVTDataSet", "WaterVaporData"]
 
 
 def get_stb_to_volume_factor(unit_system: UnitSystem) -> Number:
@@ -47,6 +47,115 @@ def get_stb_to_volume_factor(unit_system: UnitSystem) -> Number:
     if unit_system == UnitSystem.FIELD:
         return c.STB_TO_CUBIC_FEET
     return 1.0
+
+
+@attrs.frozen(slots=True)
+class WaterVaporData(StoreSerializable):
+    """
+    The water that the gas of a model with oil carries as vapor, read from `PVTGW`.
+
+    The gas's own tables (`PVTG`, or the saturated row of each `PVTGW` pressure) give its
+    formation volume factor `Bg` and viscosity `μg` at the oil it carries. The water it carries
+    changes them through the volume and the fluidity the vapor adds, here as the difference from
+    the gas that holds the most water it can at the pressure (`Rvw_sat`):
+
+    - `1/Bg(P, Rv, Rvw) = 1/Bg(P, Rv) + E(P, Rvw)` with `E = 1/Bg_gw(P, Rvw) - 1/Bg_gw(P, Rvw_sat)`
+    - `1/(μg·Bg)(P, Rv, Rvw) = 1/(μg·Bg)(P, Rv) + F(P, Rvw)`, with `F` of `1/(μ·B)` in the same way
+
+    where `Bg_gw` and `μ_gw` are the `PVTGW` rows. `E` and `F` are zero at `Rvw_sat`, so the gas
+    meets its saturated state without a jump whatever the two tables hold. They are stored over
+    `(P, s)` with `s = Rvw / Rvw_sat(P)`, which `fractions` lists, because reading two pressures at
+    the same `s` keeps `E(P, 1) = 0` exactly.
+
+    The rule that adds `E` and `F` to the gas's own tables is BORES's own design, not from a paper.
+    """
+
+    pressures: NumberArray[OneDimension]
+    """Pressures of the `PVTGW` table, increasing. Units depend on `unit_system`."""
+
+    saturated_ratio: NumberArray[OneDimension]
+    """`Rvw_sat(P)`, the largest `Rvw` of each pressure. STB/scf (FIELD), Sm³/Sm³ (METRIC/SI), scc/scc (LAB)."""
+
+    saturated_fvf: NumberArray[OneDimension]
+    """`Bg` of the saturated row of each pressure, which includes the volume of its vapor."""
+
+    saturated_viscosity: NumberArray[OneDimension]
+    """`μg` of the saturated row of each pressure."""
+
+    fractions: NumberArray[OneDimension]
+    """Knots of `s = Rvw / Rvw_sat`, strictly increasing from 0 to 1."""
+
+    excess_inverse_fvf: NumberArray[TwoDimensions]
+    """`E(P, s)`, shape `(n_p, n_s)`, in the unit of `1/Bg`. Zero at `s = 1`."""
+
+    excess_inverse_fvf_viscosity: NumberArray[TwoDimensions]
+    """`F(P, s)`, shape `(n_p, n_s)`, in the unit of `1/(μ·Bg)`. Zero at `s = 1`."""
+
+    dtype: npt.DTypeLike = None
+    """Floating-point dtype of all arrays. Defaults to the active `BORES` precision."""
+
+    unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
+    """Unit system in which the tables are expressed."""
+
+    def __attrs_post_init__(self) -> None:
+        self.ensure_dtype(self.dtype, force=True)
+        n_p = len(self.pressures)
+        if n_p < 2:
+            raise ValidationError(f"{type(self).__name__}: needs at least two pressures.")
+        if len(self.fractions) < 2 or self.fractions[0] != 0.0 or self.fractions[-1] != 1.0:
+            raise ValidationError(f"{type(self).__name__}: `fractions` must run from 0 to 1.")
+        for name in ("excess_inverse_fvf", "excess_inverse_fvf_viscosity"):
+            if getattr(self, name).shape != (n_p, len(self.fractions)):
+                raise ValidationError(f"{type(self).__name__}: `{name}` must be `(n_p, n_s)`.")
+
+    def ensure_dtype(self, dtype: npt.DTypeLike = None, force: bool = True) -> None:
+        """
+        Casts every array field to `dtype`, in place (the instance is frozen, so this
+        bypasses attrs).
+
+        :param dtype: Target dtype. Defaults to the active `BORES` precision.
+        :param force: If `False`, do nothing when the data is already stored as `dtype`.
+        """
+        if not force and self.dtype is not None and self.dtype == np.dtype(dtype):
+            return
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
+        for field in attrs.fields(type(self)):
+            value = getattr(self, field.name)
+            if isinstance(value, np.ndarray) and value.dtype != dtype:
+                object.__setattr__(self, field.name, value.astype(dtype, copy=False))
+        object.__setattr__(self, "dtype", dtype)
+
+    def convert(
+        self,
+        target: UnitSystem,
+        /,
+        *,
+        table: UnitConversionTable | None = None,
+    ) -> Self:
+        """
+        Returns a new `WaterVaporData` rescaled to `target`.
+
+        :param target: Target `UnitSystem`.
+        :param table: Optional custom conversion table; `None` uses the default.
+        :returns: New `WaterVaporData` in `target` units.
+        """
+        if target == self.unit_system:
+            return self
+        factors = get_conversion_factors(self.unit_system, target, table=table)
+        gas_fvf_factor = factors["gas_fvf"]
+        viscosity_factor = factors["viscosity"]
+        return attrs.evolve(
+            self,
+            pressures=scale(self.pressures, factors["pressure"]),
+            saturated_ratio=scale(self.saturated_ratio, factors["oil_gas_ratio"]),
+            saturated_fvf=scale(self.saturated_fvf, gas_fvf_factor),
+            saturated_viscosity=scale(self.saturated_viscosity, viscosity_factor),
+            excess_inverse_fvf=scale(self.excess_inverse_fvf, 1.0 / gas_fvf_factor),
+            excess_inverse_fvf_viscosity=scale(
+                self.excess_inverse_fvf_viscosity, 1.0 / (gas_fvf_factor * viscosity_factor)
+            ),
+            unit_system=target,
+        )
 
 
 @attrs.frozen(slots=True)
@@ -160,6 +269,14 @@ class PVTData(StoreSerializable):
     as vapor per unit of gas, both at standard conditions. Gas phase only. Shape `(n_p, n_t)`.
     Units: STB/scf (FIELD), Sm³/Sm³ (METRIC/SI), scc/scc (LAB).
     The formation volume factor of such a gas is the wet one, which includes the vapor.
+    """
+
+    water_vapor: WaterVaporData | None = None
+    """
+    The water the gas of a model with oil carries as vapor, from `PVTGW`. Gas phase only. When
+    set, the gas's own tables hold no `Rvw` and the vapor changes `Bg`, `μg` and the density
+    through a pass after them (see `WaterVaporData`). It is `None` for gas and water models,
+    whose `PVTGW` rows are read into the gas tables.
     """
 
     # Shared primary tables (2-D for oil/gas; 3-D for water)
@@ -352,6 +469,8 @@ class PVTData(StoreSerializable):
             value = getattr(self, field.name)
             if value is not None and isinstance(value, np.ndarray) and value.dtype != dtype:
                 object.__setattr__(self, field.name, value.astype(dtype, copy=False))
+        if self.water_vapor is not None:
+            self.water_vapor.ensure_dtype(dtype, force=force)
 
         # Always store the `np.dtype`, since `np.float32 == np.dtype("float32")` but only the
         # latter has `.type`.
@@ -421,6 +540,11 @@ class PVTData(StoreSerializable):
             solubility_in_water_table=scale(self.solubility_in_water_table, gas_oil_ratio_factor),
             bubble_point_pressure_table=scale(self.bubble_point_pressure_table, pressure_factor),
             gas_free_water_fvf_table=scale(self.gas_free_water_fvf_table, liquid_fvf_factor),
+            water_vapor=(
+                self.water_vapor.convert(target, table=table)
+                if self.water_vapor is not None
+                else None
+            ),
             dissolved_gas_volume_table=self.dissolved_gas_volume_table,
             unit_system=target,
         )

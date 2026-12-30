@@ -25,7 +25,12 @@ from bores.blackoil.interpolation import (
     build_pchip_3d_interpolator,
     evaluate_linear_split,
 )
-from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
+from bores.blackoil.pvt.data import (
+    PVTData,
+    PVTDataSet,
+    WaterVaporData,
+    get_stb_to_volume_factor,
+)
 from bores.blackoil.pvt.fused import (
     FlatTables,
     GasWaterTables,
@@ -1651,7 +1656,11 @@ class PVTTable(StoreSerializable):
             "undersaturated_formation_volume_factor",
             "undersaturated_viscosity",
         )
-        if phase == FluidPhase.GAS and (self.has_solubility_in_water or self.has_vaporized_water):
+        # Water vapor tables leave the core gas as it is: the vapor is a pass after its kernels
+        if phase == FluidPhase.GAS and (
+            self.has_solubility_in_water
+            or (self.has_vaporized_water and self._data.water_vapor is None)
+        ):
             return None
 
         live_names = (ratio_name, saturation_pressure_name, *branch_names)
@@ -4652,11 +4661,44 @@ class PVTTable(StoreSerializable):
     dRsw_dP = drsw_dp
 
     @property
+    def water_vapor(self) -> WaterVaporData | None:
+        """The water vapor tables of a gas with oil (`PVTGW`), or `None`. Gas phase only."""
+        return self._data.water_vapor if self._phase == FluidPhase.GAS else None
+
+    @property
     def has_vaporized_water(self) -> bool:
-        """Checks whether this table holds the vaporized water ratio (`Rvw`). Gas phase only."""
-        return (
-            self._phase == FluidPhase.GAS and "vaporized_water_gas_ratio" in self._interpolatants
+        """
+        Checks whether this gas carries water as vapor: its own table holds the vaporized water
+        ratio (`Rvw`), or it has water vapor tables. Gas phase only.
+        """
+        return self._phase == FluidPhase.GAS and (
+            "vaporized_water_gas_ratio" in self._interpolatants
+            or self._data.water_vapor is not None
         )
+
+    def _water_vapor_saturated_ratio(
+        self, pressure: TableQuery[NDimension], *, derivative: bool
+    ) -> TableResult[NDimension]:
+        """
+        Reads `Rvw_sat(P)` or its slope from the water vapor tables, linearly between pressures
+        and holding the end value (slope zero) beyond them.
+
+        :param pressure: Pressure.
+        :param derivative: Whether to return the slope.
+        :returns: The ratio or its slope.
+        """
+        vapor = typing.cast(WaterVaporData, self._data.water_vapor)
+        pressures = np.asarray(vapor.pressures, dtype=np.float64)
+        ratios = np.asarray(vapor.saturated_ratio, dtype=np.float64)
+        pressure = np.asarray(pressure, dtype=np.float64)
+        if not derivative:
+            return np.interp(pressure, pressures, ratios)  # type: ignore[return-value]
+        slopes = np.diff(ratios) / np.diff(pressures)
+        segment = np.clip(
+            np.searchsorted(pressures, pressure, side="right") - 1, 0, len(slopes) - 1
+        )
+        inside = (pressure >= pressures[0]) & (pressure <= pressures[-1])
+        return np.where(inside, slopes[segment], 0.0)  # type: ignore[return-value]
 
     def vaporized_water_gas_ratio(
         self, pressure: TableQuery[NDimension], temperature: TableQuery[NDimension]
@@ -4672,6 +4714,8 @@ class PVTTable(StoreSerializable):
         """
         if not self.has_vaporized_water:
             return None
+        if self._data.water_vapor is not None:
+            return self._water_vapor_saturated_ratio(pressure, derivative=False)
         return self.query("vaporized_water_gas_ratio", pressure, temperature)
 
     rvw = Rvw = vaporized_water_gas_ratio
@@ -4689,6 +4733,8 @@ class PVTTable(StoreSerializable):
         """
         if not self.has_vaporized_water:
             return None
+        if self._data.water_vapor is not None:
+            return self._water_vapor_saturated_ratio(pressure, derivative=True)
         return self.query("vaporized_water_gas_ratio", pressure, temperature, derivative=True)
 
     dRvw_dP = drvw_dp

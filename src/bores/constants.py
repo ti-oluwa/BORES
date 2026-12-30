@@ -1362,6 +1362,20 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="fraction",
     ),
+    "WATER_VAPOR_TABLE_WARN_TOLERANCE": Constant(
+        value=0.01,
+        description=(
+            "Relative difference between the saturated Bg or viscosity of PVTG and of PVTGW in a model with oil, above which the tables warn that they do not describe the same gas."
+        ),
+        unit="fraction",
+    ),
+    "WATER_VAPOR_TABLE_REFUSE_TOLERANCE": Constant(
+        value=0.10,
+        description=(
+            "Relative difference between the saturated Bg or viscosity of PVTG and of PVTGW in a model with oil, above which the tables are refused as not describing the same gas."
+        ),
+        unit="fraction",
+    ),
     "ROCK_PRESSURE_RANGE_FACTOR": Constant(
         value=10.0,
         description=(
