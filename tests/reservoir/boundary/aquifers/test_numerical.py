@@ -16,6 +16,7 @@ from bores.reservoir.boundary.aquifers.numerical import (
     compute_chain_transmissibilities,
     compute_connection_transmissibility,
     compute_reservoir_face_halves,
+    compute_side_geometry,
 )
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Permeability, Rock
@@ -134,6 +135,29 @@ class TestConnectionTransmissibility:
         assert value == pytest.approx(DARCY * multiplier * 1250.0 * 2000.0 / 3250.0)
 
 
+class TestSideGeometry:
+    def test_a_box_side_is_its_area_over_half_the_cell_size(self) -> None:
+        factors, areas = compute_side_geometry(grid=make_row_grid())
+        # X+, X-, Y+, Y-, Z+, Z- of cell 1
+        np.testing.assert_allclose(areas[:, 1], [DY * DZ] * 2 + [DX * DZ] * 2 + [DX * DY] * 2)
+        np.testing.assert_allclose(
+            factors[:, 1],
+            [2 * DY * DZ / DX] * 2 + [2 * DX * DZ / DY] * 2 + [2 * DX * DY / DZ] * 2,
+        )
+
+    def test_a_sheared_cell_takes_the_area_of_its_face_and_not_its_volume_over_its_size(
+        self,
+    ) -> None:
+        box = make_row_grid()
+        coordinates = np.array(box.vertex_coordinates, copy=True)
+        coordinates[:, 0] += coordinates[:, 1]  # unit shear of x with y
+        grid = attrs.evolve(box, vertex_coordinates=coordinates)
+        _, areas = compute_side_geometry(grid=grid)
+        # the I faces are slanted: a width of DY along y moves DY along x
+        assert areas[0, 1] == pytest.approx(np.sqrt(2.0) * DY * DZ)
+        assert grid.cell_volumes[1] / grid.cell_length_x[1] != pytest.approx(areas[0, 1])  # type: ignore[index]
+
+
 class TestReservoirFaceHalves:
     def call(
         self, *, allow_internal: Boolean = False, multipliers: Boolean = True, step: Integer = -1
@@ -151,8 +175,8 @@ class TestReservoirFaceHalves:
             nz=1,
             direction=0,
             step=step,
-            lengths=np.full(N, DX),
-            volumes=np.full(N, DX * DY * DZ),
+            side_geometry=np.full(N, 2 * DY * DZ / DX),
+            side_areas=np.full(N, DY * DZ),
             permeability=np.full(N, 100.0),
             net_to_gross=np.full(N, 0.5),
             multipliers=np.array([1.0, 2.0, 4.0, 1.0]) if multipliers else np.empty(0),
@@ -186,7 +210,8 @@ class TestReservoirFaceHalves:
     def test_the_net_to_gross_does_not_scale_the_vertical_face(self) -> None:
         _, halves, _ = compute_reservoir_face_halves(
             i_first=1, i_last=1, j_first=0, j_last=0, k_first=0, k_last=0, nx=N, ny=1, nz=1,
-            direction=2, step=1, lengths=np.full(N, DZ), volumes=np.full(N, DX * DY * DZ),
+            direction=2, step=1, side_geometry=np.full(N, 2 * DX * DY / DZ),
+            side_areas=np.full(N, DX * DY),
             permeability=np.full(N, 300.0), net_to_gross=np.full(N, 0.5), multipliers=np.empty(0),
             has_multipliers=False, reservoir_active=np.ones(N, dtype=bool), allow_internal=False,
         )  # fmt: skip

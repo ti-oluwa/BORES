@@ -31,11 +31,13 @@ from bores.types import (
     Boolean,
     BooleanCellArray,
     CellArray,
+    FloatArray,
     IntArray,
     Integer,
     Number,
     NumberOrArray,
     OneDimension,
+    ThreeDimensions,
     TwoDimensions,
 )
 from bores.units import get_darcy_flow_constant
@@ -46,8 +48,10 @@ __all__ = [
     "NumericalAquiferCell",
     "NumericalAquifers",
     "compute_aquifer_cell_transmissibility",
+    "compute_cell_axes",
     "compute_chain_transmissibilities",
     "compute_connection_transmissibility",
+    "compute_side_geometry",
 ]
 
 FACES = ("I-", "I+", "J-", "J+", "K-", "K+")
@@ -93,6 +97,97 @@ def compute_chain_transmissibilities(
     return darcy_constant * half[:-1] * half[1:] / (half[:-1] + half[1:])  # type: ignore[return-value]
 
 
+def compute_cell_axes(*, grid: Grid) -> FloatArray[ThreeDimensions]:
+    """
+    The direction in which `i`, `j` and `k` increase through each cell, as unit vectors.
+
+    A cell's axis is the mean of the vectors to its active neighbours' centres along the index
+    (the next one minus itself, the previous one subtracted from itself), so a grid turned or bent
+    in space keeps its own `I-` and `J-`. A cell with no active neighbour along an axis takes
+    the mean of the grid's, and a grid without dimensions takes `x`, `y` and `z`.
+
+    :param grid: The grid, before the aquifer cells are rewritten.
+    :returns: Shape `(3, n_cells, 3)`, the unit vector of each index axis of each cell.
+    """
+    assert grid.cell_centroids is not None and grid.cell_statuses is not None
+    n_cells = grid.n_cells
+    axes = np.zeros((3, n_cells, 3), dtype=np.float64)
+    if grid.dimensions is None:
+        for axis in range(3):
+            axes[axis, :, axis] = 1.0
+        return axes
+
+    centroids = np.asarray(grid.cell_centroids, dtype=np.float64)
+    active = np.asarray(grid.cell_statuses) == int(CellStatus.ACTIVE)
+    nx, ny, nz = grid.dimensions
+    flat = np.arange(n_cells, dtype=np.int64).reshape(nz, ny, nx)
+    for axis, array_axis in enumerate((2, 1, 0)):
+        low = np.take(flat, np.arange(flat.shape[array_axis] - 1), axis=array_axis).ravel()
+        high = np.take(flat, np.arange(1, flat.shape[array_axis]), axis=array_axis).ravel()
+        both = active[low] & active[high]
+        low, high = low[both], high[both]
+        steps = centroids[high] - centroids[low]
+        for end in (low, high):
+            for component in range(3):
+                axes[axis, :, component] += np.bincount(
+                    end, weights=steps[:, component], minlength=n_cells
+                )
+        fallback = steps.mean(axis=0) if len(steps) else np.eye(3)[axis]
+        lengths = np.linalg.norm(axes[axis], axis=1)
+        missing = lengths <= 0.0
+        axes[axis, missing] = fallback
+        lengths[missing] = np.linalg.norm(fallback)
+        axes[axis] /= lengths[:, None]
+    return axes
+
+
+def compute_side_geometry(
+    *, grid: Grid
+) -> tuple[FloatArray[TwoDimensions], FloatArray[TwoDimensions]]:
+    """
+    The geometry of each cell's six sides, from the faces the grid keeps.
+
+    A face belongs to the side of its cell that its outward normal mostly points along, measured
+    on the cell's own index axes (`compute_cell_axes`) so a grid turned in space still has its
+    `I-` and `J-`; a side made of several faces sums them. For each face the geometric factor is
+    the one the grid's own transmissibility uses, `A |n . c| / |c|^2` with `c` from the cell's
+    centre to the centre of its side (`Grid.face_side_offsets`, else to the face's centre), so a
+    connection to a skewed or tilted cell takes the area and distance of the face itself and
+    not the cell's volume over its size. On a box this is `A / (d / 2)`.
+
+    :param grid: The grid, before the aquifer cells are rewritten.
+    :returns: The factor and the area of each side, each of shape `(6, n_cells)`, sides in the
+        order `X+, X-, Y+, Y-, Z+, Z-`.
+    """
+    assert grid.cell_centroids is not None
+    n_cells = grid.n_cells
+    factors = np.zeros(6 * n_cells, dtype=np.float64)
+    totals = np.zeros(6 * n_cells, dtype=np.float64)
+    face_areas = np.asarray(grid.face_areas, dtype=np.float64)
+    axes = compute_cell_axes(grid=grid)
+    for slot in (0, 1):
+        cells = np.asarray(grid.face_cell_indices[:, slot])
+        faces = np.flatnonzero(cells >= 0)
+        cells = cells[faces]
+        normals = np.asarray(grid.face_unit_normals)[faces] * (1.0 if slot == 0 else -1.0)
+        if grid.face_side_offsets is not None:
+            offsets = np.asarray(grid.face_side_offsets)[faces, slot, :]
+        else:
+            offsets = np.asarray(grid.face_centroids)[faces] - grid.cell_centroids[cells]
+        squared = np.einsum("fi,fi->f", offsets, offsets)
+        projected = np.abs(np.einsum("fi,fi->f", normals, offsets))
+        factor = np.divide(
+            face_areas[faces] * projected, squared, out=np.zeros(len(faces)), where=squared > 0.0
+        )
+        along = np.einsum("fi,afi->fa", normals, axes[:, cells, :])
+        axis = np.argmax(np.abs(along), axis=1)
+        towards_positive = along[np.arange(len(faces)), axis] > 0.0
+        position = (2 * axis + np.where(towards_positive, 0, 1)) * n_cells + cells
+        factors += np.bincount(position, weights=factor, minlength=6 * n_cells)
+        totals += np.bincount(position, weights=face_areas[faces], minlength=6 * n_cells)
+    return factors.reshape(6, n_cells), totals.reshape(6, n_cells)
+
+
 @numba.njit(cache=True)
 def compute_connection_transmissibility(
     aquifer_half: NumberOrArray[OneDimension],
@@ -133,8 +228,8 @@ def compute_reservoir_face_halves(
     nz: Integer,
     direction: Integer,
     step: Integer,
-    lengths: CellArray,
-    volumes: CellArray,
+    side_geometry: CellArray,
+    side_areas: CellArray,
     permeability: CellArray,
     net_to_gross: CellArray,
     multipliers: CellArray,
@@ -143,9 +238,10 @@ def compute_reservoir_face_halves(
     allow_internal: Boolean,
 ) -> tuple[IntArray[OneDimension], CellArray, CellArray]:
     """
-    The geometric half-transmissibility of one face of each reservoir cell of a box, `2 m k A / d`
-    with `d` the cell's size across the face and `A` its area (volume over `d`). Net-to-gross
-    scales the permeability of the `I` and `J` faces only.
+    The geometric half-transmissibility of one side of each reservoir cell of a box, `m k G` with
+    `G` the side's geometric factor (`compute_side_geometry`, the cell's own face areas and the
+    distance to them, so a skewed cell is not taken for a box). Net-to-gross scales the
+    permeability of the `I` and `J` sides only.
 
     A cell is left out if it is not a reservoir cell (inactive, or an aquifer cell), if its
     neighbour across the face is a reservoir cell and `allow_internal` is off, or if the half is
@@ -162,8 +258,8 @@ def compute_reservoir_face_halves(
     :param nz: Cells in z.
     :param direction: The axis of the face, 0, 1 or 2.
     :param step: `1` for a face on the positive side of its cell, `-1` for the negative one.
-    :param lengths: Shape `(n_cells,)`, each cell's size along `direction`.
-    :param volumes: Shape `(n_cells,)`.
+    :param side_geometry: Shape `(n_cells,)`, `G` of the side the connection is on.
+    :param side_areas: Shape `(n_cells,)`, the area of that side.
     :param permeability: Shape `(n_cells,)`, along `direction`.
     :param net_to_gross: Shape `(n_cells,)`.
     :param multipliers: Shape `(n_cells,)`, the `MULT` of the face's side; unread if
@@ -196,16 +292,12 @@ def compute_reservoir_face_halves(
                     ):
                         continue
 
-                length = lengths[cell]
-                if not length > 0.0:
-                    continue
-
-                area = volumes[cell] / length
+                area = side_areas[cell]
                 face_permeability = permeability[cell]
                 if direction < 2:
                     face_permeability *= net_to_gross[cell]
 
-                half = 2.0 * face_permeability * area / length
+                half = face_permeability * side_geometry[cell]
                 if has_multipliers:
                     half *= multipliers[cell]
                 if not half > 0.0:
@@ -235,8 +327,8 @@ def compute_aquifer_connections(
     nx: Integer,
     ny: Integer,
     nz: Integer,
-    cell_lengths: tuple[CellArray, CellArray, CellArray],
-    volumes: CellArray,
+    side_geometries: FloatArray[TwoDimensions],
+    side_areas: FloatArray[TwoDimensions],
     cell_permeabilities: tuple[CellArray, CellArray, CellArray],
     net_to_gross: CellArray,
     side_multipliers: tuple[CellArray, CellArray, CellArray, CellArray, CellArray, CellArray],
@@ -269,8 +361,9 @@ def compute_aquifer_connections(
     :param nx: Cells in x.
     :param ny: Cells in y.
     :param nz: Cells in z.
-    :param cell_lengths: The grid's cell sizes along x, y and z.
-    :param volumes: Shape `(n_cells,)`.
+    :param side_geometries: Shape `(6, n_cells)`, `compute_side_geometry`'s factors, sides in
+        the order `X+, X-, Y+, Y-, Z+, Z-`.
+    :param side_areas: Shape `(6, n_cells)`, the area of each side.
     :param cell_permeabilities: The rock's permeability along x, y and z.
     :param net_to_gross: Shape `(n_cells,)`.
     :param side_multipliers: The grid's six `MULT` arrays, `X+, X-, Y+, Y-, Z+, Z-`. An array that
@@ -299,10 +392,10 @@ def compute_aquifer_connections(
         first = aquifer_offsets[aquifer]
         last = aquifer_offsets[aquifer + 1]
         chain = compute_chain_transmissibilities(
-            areas[first:last],  # type: ignore[arg-type]
-            lengths[first:last],  # type: ignore[arg-type]
-            permeabilities[first:last],  # type: ignore[arg-type]
-            darcy_constant,
+            areas=areas[first:last],  # type: ignore[arg-type]
+            lengths=lengths[first:last],  # type: ignore[arg-type]
+            permeabilities=permeabilities[first:last],  # type: ignore[arg-type]
+            darcy_constant=darcy_constant,
         )
         for link in range(chain.shape[0]):
             pairs[count, 0] = cells[first + link]
@@ -314,25 +407,25 @@ def compute_aquifer_connections(
             direction = directions[connection]
             side = 2 * direction + (0 if steps[connection] > 0 else 1)
             reached, halves, face_areas = compute_reservoir_face_halves(
-                boxes[connection, 0],
-                boxes[connection, 1],
-                boxes[connection, 2],
-                boxes[connection, 3],
-                boxes[connection, 4],
-                boxes[connection, 5],
-                nx,
-                ny,
-                nz,
-                direction,
-                steps[connection],
-                cell_lengths[direction],
-                volumes,
-                cell_permeabilities[direction],
-                net_to_gross,
-                side_multipliers[side],
-                has_side_multipliers[side],  # type: ignore[arg-type]
-                reservoir_active,
-                allow_internal[connection],
+                i_first=boxes[connection, 0],
+                i_last=boxes[connection, 1],
+                j_first=boxes[connection, 2],
+                j_last=boxes[connection, 3],
+                k_first=boxes[connection, 4],
+                k_last=boxes[connection, 5],
+                nx=nx,
+                ny=ny,
+                nz=nz,
+                direction=direction,
+                step=steps[connection],
+                side_geometry=side_geometries[side],  # type: ignore[arg-type]
+                side_areas=side_areas[side],  # type: ignore[arg-type]
+                permeability=cell_permeabilities[direction],
+                net_to_gross=net_to_gross,
+                multipliers=side_multipliers[side],
+                has_multipliers=has_side_multipliers[side],  # type: ignore[arg-type]
+                reservoir_active=reservoir_active,
+                allow_internal=allow_internal[connection],
             )
 
             for position in range(reached.shape[0]):
@@ -344,10 +437,10 @@ def compute_aquifer_connections(
                 pairs[count, 0] = cells[first]
                 pairs[count, 1] = reached[position]
                 values[count] = compute_connection_transmissibility(
-                    aquifer_half,
-                    halves[position],
-                    connection_multipliers[connection],
-                    darcy_constant,
+                    aquifer_half=aquifer_half,
+                    reservoir_half=halves[position],
+                    multiplier=connection_multipliers[connection],
+                    darcy_constant=darcy_constant,
                 )
                 count += 1
     return pairs[:count], values[:count]  # type: ignore[return-value]
@@ -604,7 +697,7 @@ class NumericalAquifers:
             rock.absolute_permeability.y,
             rock.absolute_permeability.z,
         )
-        lengths = (grid.cell_length_x, grid.cell_length_y, grid.cell_length_z)
+        side_geometries, side_areas = compute_side_geometry(grid=grid)
         reservoir_active = grid.cell_statuses == int(CellStatus.ACTIVE)
         reservoir_active[cells] = False
 
@@ -669,10 +762,8 @@ class NumericalAquifers:
             nx=dimensions.nx,
             ny=dimensions.ny,
             nz=dimensions.nz,
-            cell_lengths=tuple(
-                np.ascontiguousarray(values, dtype=np.float64) for values in lengths
-            ),  # type: ignore[arg-type]
-            volumes=np.ascontiguousarray(grid.cell_volumes, dtype=np.float64),  # type: ignore[arg-type]
+            side_geometries=side_geometries,  # type: ignore[arg-type]
+            side_areas=side_areas,  # type: ignore[arg-type]
             cell_permeabilities=tuple(
                 np.ascontiguousarray(values, dtype=np.float64) for values in permeabilities
             ),  # type: ignore[arg-type]
@@ -751,9 +842,9 @@ class NumericalAquifers:
             ("cell_length_y", side),
             ("cell_length_z", data.length),
         ):
-            lengths = np.array(getattr(new_grid, name), copy=True)
-            lengths[cells] = size
-            object.__setattr__(new_grid, name, lengths)
+            sizes = np.array(getattr(new_grid, name), copy=True)
+            sizes[cells] = size
+            object.__setattr__(new_grid, name, sizes)
 
         new_rock = attrs.evolve(
             rock,
