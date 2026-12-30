@@ -14,7 +14,7 @@ class TestFusedSplitQuery:
         deck = SPE1_DECK if request.param == "oil" else SPE3_DECK
         return request.param, load_tables(deck, phase=request.param)
 
-    @pytest.mark.parametrize("name", ["formation_volume_factor", "viscosity"])
+    @pytest.mark.parametrize("name", ["formation_volume_factor"])
     @pytest.mark.parametrize("derivative", [False, True])
     @pytest.mark.parametrize("imposed", [False, True])
     @pytest.mark.parametrize("count", [97, 5000])

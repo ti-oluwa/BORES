@@ -181,14 +181,21 @@ class TestWetGas:
             1000.0: (3.0e-4, 3.200, 0.0140),
             2000.0: (6.0e-4, 1.500, 0.0170),
         }[pressure]
-        # Dry gas is `rv_saturated` below the dew point, on the slope of the 3000 psi group
-        share = rv_saturated / 9.0e-4
+        # Dry gas lies `rv_saturated` below the dew point, between the dew-point row and a row at
+        # the same distance below it on the 3000 psi group's relative change (Bg x 0.9, mu x 0.75).
+        # `1/B` and `1/(B*mu)` are linear in `Rv` between them.
+        toward_dew_point = 1.0 - rv_saturated / 9.0e-4
+        low_bg, low_viscosity = 0.9 * bg, 0.75 * viscosity
+        inverse_bg = (1.0 - toward_dew_point) / low_bg + toward_dew_point / bg
+        inverse_product = (1.0 - toward_dew_point) / (
+            low_bg * low_viscosity
+        ) + toward_dew_point / (bg * viscosity)
         undersaturated = dict(vaporized_oil_ratio=at(0.0), saturated=np.array([False]))
         assert gas.formation_volume_factor(at(pressure), T, **undersaturated) == pytest.approx(
-            bg * (1.0 - 0.100 * share) * RB_PER_MSCF_TO_FT3_PER_SCF, rel=1e-6
+            RB_PER_MSCF_TO_FT3_PER_SCF / inverse_bg, rel=1e-6
         )
         assert gas.viscosity(at(pressure), T, **undersaturated) == pytest.approx(
-            viscosity * (1.0 - 0.25 * share)
+            inverse_bg / inverse_product
         )
 
     def test_the_dew_point_follows_the_rv(self, pvt: PVT) -> None:

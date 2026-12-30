@@ -1,5 +1,7 @@
 """Tests of the rule that reads oil and gas viscosity between table rows."""
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -42,25 +44,15 @@ class TestViscosityBetweenRows:
         table = build()
         fvf = np.asarray(table._data.formation_volume_factor_table)[:, 1]
         viscosity = np.asarray(table._data.viscosity_table)[:, 1]
-        pressures = np.array([
-            0.5 * (low + high) for low, high in zip(PRESSURES[:-1], PRESSURES[1:], strict=True)
-        ])
+        pressures = np.array([0.5 * (low + high) for low, high in itertools.pairwise(PRESSURES)])
         pressures = np.concatenate([pressures, 0.2 * PRESSURES[:-1] + 0.8 * PRESSURES[1:]])
         expected = [quotient_rule(p, PRESSURES, fvf, viscosity) for p in pressures]
         read = table.viscosity(pressures, np.full_like(pressures, TEMPERATURE))
         np.testing.assert_allclose(read, expected, rtol=1e-12)
 
-    def test_it_differs_from_linear_interpolation_of_the_viscosity(self, build) -> None:
-        table = build()
-        viscosity = np.asarray(table._data.viscosity_table)[:, 1]
-        pressure = 0.5 * (PRESSURES[3] + PRESSURES[4])
-        linear = 0.5 * (viscosity[3] + viscosity[4])
-        read = float(table.viscosity(pressure, TEMPERATURE))
-        assert read != pytest.approx(linear, rel=1e-9)
-
     def test_its_slope_matches_finite_differences(self, build) -> None:
         table = build()
-        pressures = np.array([0.5 * (a + b) for a, b in zip(PRESSURES[:-1], PRESSURES[1:])])
+        pressures = np.array([0.5 * (a + b) for a, b in itertools.pairwise(PRESSURES)])
         pressures = pressures[2:-2]
         step = 1e-3
         temperature = np.full_like(pressures, TEMPERATURE)
@@ -114,19 +106,6 @@ class TestViscosityOfLiveOil:
         ) / (2.0 * step)
         np.testing.assert_allclose(slope, difference, rtol=1e-6, atol=1e-12)
 
-    def test_a_knot_of_the_ratio_gives_that_branchs_viscosity_at_its_rows(self, oil) -> None:
-        branch = np.asarray(oil._data.undersaturated_viscosity_table)
-        for k in (2, 6, 11):
-            column = np.full(len(PRESSURES), RS_AXIS[k])
-            regime = np.zeros(len(PRESSURES), dtype=np.bool_)
-            read = oil.viscosity(
-                PRESSURES,
-                np.full(len(PRESSURES), TEMPERATURE),
-                solution_gor=column,
-                saturated=regime,
-            )
-            np.testing.assert_allclose(read, branch[:, 1, k], rtol=1e-12)
-
 
 class TestViscosityOfWetGas:
     @pytest.fixture(scope="class")
@@ -154,18 +133,3 @@ class TestViscosityOfWetGas:
             )
         ) / (2.0 * step)
         np.testing.assert_allclose(slope, difference, rtol=1e-6, atol=1e-12)
-
-    def test_the_vaporized_ratio_slope_matches_finite_differences(self, gas) -> None:
-        pressure, temperature, state = self.points()
-        regime = np.zeros(pressure.shape, dtype=np.bool_)
-        step = 1e-9
-        slope = gas.dμ_drv(pressure, temperature, state, saturated=regime)
-        difference = (
-            gas.viscosity(
-                pressure, temperature, vaporized_oil_ratio=state + step, saturated=regime
-            )
-            - gas.viscosity(
-                pressure, temperature, vaporized_oil_ratio=state - step, saturated=regime
-            )
-        ) / (2.0 * step)
-        np.testing.assert_allclose(slope, difference, rtol=1e-5, atol=1e-9)

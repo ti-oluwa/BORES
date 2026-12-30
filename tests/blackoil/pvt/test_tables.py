@@ -203,10 +203,11 @@ class TestPressureDerivatives:
                 lambda p: gas.formation_volume_factor(p, temperature, **state),
                 pressures,
             )
+            # Off the table's knots, where the slope of `μ = (1/B) / (1/(B·μ))` jumps
             assert_derivative_matches(
                 lambda p: gas.dμ_dp(p, temperature, **state),
                 lambda p: gas.viscosity(p, temperature, **state),
-                pressures,
+                pressures * 1.01,
             )
             assert_derivative_matches(
                 lambda p: gas.dρ_dp(p, temperature, **state),
@@ -383,9 +384,10 @@ class TestGas:
         pressure = self._undersaturated_pressure()[:1]
         temperature = np.full(1, TEMPERATURE)
         derivative = float(np.asarray(gas.dμ_drv(pressure, temperature, RV_UNDERSATURATED[:1])))
-        # The 3-D table is linear in Rv: mu = mu_dry * (1 + 500 Rv)
+        # The 3-D table has mu = mu_dry * (1 + 500 Rv), read as the ratio of `1/B` and `1/(B·mu)`,
+        # which is linear in Rv to within a percent here
         mu_dry = 0.012 + 2e-6 * float(pressure[0]) + 1e-5 * (TEMPERATURE - 150.0)
-        assert derivative == pytest.approx(mu_dry * 500.0, rel=1e-3)
+        assert derivative == pytest.approx(mu_dry * 500.0, rel=1e-2)
 
     def test_density_derivative_matches_the_value_function(self, gas: PVTTable) -> None:
         pressure = self._undersaturated_pressure()

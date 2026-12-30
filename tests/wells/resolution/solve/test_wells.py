@@ -46,13 +46,15 @@ def precision(request: pytest.FixtureRequest) -> Iterator[type[np.floating]]:
         yield request.param
 
 
-def assert_same(actual: WellsWorkspace, expected: WellsWorkspace) -> None:
+def assert_same(
+    actual: WellsWorkspace, expected: WellsWorkspace, *, relative_tolerance: Number | None = None
+) -> None:
     tolerance = 1e-10 if np.dtype(get_compute_dtype()) == np.float64 else 2e-5
     for field in FIELDS:
         np.testing.assert_allclose(
             getattr(actual, field),
             getattr(expected, field),
-            rtol=tolerance,
+            rtol=tolerance if relative_tolerance is None else relative_tolerance,
             atol=tolerance,
             equal_nan=True,
             err_msg=field,
@@ -89,9 +91,11 @@ def make_well(
     )
 
 
-def check_same_as_golden(build: Callable[..., typing.Any]) -> None:
+def check_same_as_golden(
+    build: Callable[..., typing.Any], *, relative_tolerance: Number | None = None
+) -> None:
     expected = get_golden_workspace()
-    assert_same(resolve_well_workspace(build()), expected)
+    assert_same(resolve_well_workspace(build()), expected, relative_tolerance=relative_tolerance)
 
 
 PRODUCER_MODES = [
@@ -894,6 +898,14 @@ class TestCompiledVfpWells:
         check_same_as_golden(build)
 
 
+FLUID_TABLE_TOLERANCE = 1e-4
+"""
+Relative tolerance of the wells that read the SPE1 tubing fluid table. The recorded values are of
+the table built when viscosity between rows was interpolated linearly; it is now read as the ratio
+of the linearly interpolated `1/B` and `1/(B·μ)`, which moves them by about 1e-5.
+"""
+
+
 class TestCompiledTubingFluidTableWells:
     """A correlation with a tubing fluid table is resolved in the compiled pass."""
 
@@ -915,7 +927,7 @@ class TestCompiledTubingFluidTableWells:
                 use_tubing_fluid_table=use_tubing_fluid_table,
             )
 
-        check_same_as_golden(build)
+        check_same_as_golden(build, relative_tolerance=FLUID_TABLE_TOLERANCE)
         assert np.isfinite(resolve_well_workspace(build()).thps[0])
 
     @pytest.mark.parametrize("use_tubing_fluid_table", [False, True])
@@ -942,7 +954,7 @@ class TestCompiledTubingFluidTableWells:
             set_control(well, ProducerControlModeTag.OIL_RATE, target_rate=target)
             return well
 
-        check_same_as_golden(build_with_target)
+        check_same_as_golden(build_with_target, relative_tolerance=FLUID_TABLE_TOLERANCE)
 
     @pytest.mark.parametrize("use_tubing_fluid_table", [False, True])
     @pytest.mark.parametrize("kind", ["producer", "injector"])
@@ -958,7 +970,10 @@ class TestCompiledTubingFluidTableWells:
             )
 
         target = float(resolve_well_workspace(build()).thps[0])
-        check_same_as_golden(lambda: set_thp_control(build(), kind=kind, target_thp=target))
+        check_same_as_golden(
+            lambda: set_thp_control(build(), kind=kind, target_thp=target),
+            relative_tolerance=FLUID_TABLE_TOLERANCE,
+        )
 
     def test_a_well_with_a_thp_limit_matches(self, tubing_fluids: TubingFluidTable) -> None:
         def build(limits: typing.Any = None) -> Well:
@@ -971,7 +986,10 @@ class TestCompiledTubingFluidTableWells:
             )
 
         nominal = float(resolve_well_workspace(build()).thps[0])
-        check_same_as_golden(lambda: build(limits=[THPLimit(min_value=nominal + 100.0)]))
+        check_same_as_golden(
+            lambda: build(limits=[THPLimit(min_value=nominal + 100.0)]),
+            relative_tolerance=FLUID_TABLE_TOLERANCE,
+        )
 
 
 class TestCompiledMixedTubing:
@@ -1033,9 +1051,7 @@ class TestInjectorReportsOnlyItsPhase:
     ) -> None:
         well = make_well(kind="injector", correlation=None, injected=phase, bhp=2500.0)
         if mode is not None:
-            reference = make_well(
-                kind="injector", correlation=None, injected=phase, bhp=2500.0
-            )
+            reference = make_well(kind="injector", correlation=None, injected=phase, bhp=2500.0)
             field = "surface_gas_rates" if phase is FluidPhase.GAS else "surface_water_rates"
             set_control(
                 well, mode, target_rate=float(getattr(resolve_well_workspace(reference), field)[0])
