@@ -154,6 +154,43 @@ class TestWetGas:
         )
         assert bg == pytest.approx(3.25 * RB_PER_MSCF_TO_FT3_PER_SCF, rel=1e-6)
 
+    @pytest.mark.parametrize("pressure", [1000.0, 2000.0])
+    def test_a_group_of_one_row_keeps_the_relative_change_of_the_next_group_with_a_branch(
+        self, pressure: Number
+    ) -> None:
+        """Dry gas in a wet-gas table must not be read with the volume of the dew-point gas."""
+        pvtg = """PVTG
+ 1000  0.00030 3.200 0.0140 /
+ 2000  0.00060 1.500 0.0170 /
+ 3000  0.00090 1.000 0.0200
+       0.00000 0.900 0.0150 /
+ 4000  0.00110 0.760 0.0230
+       0.00000 0.750 0.0225 /
+/
+"""
+        gas = (
+            PVT
+            .from_deck(
+                make_deck(PVTO + pvtg + PVTW + DENSITY), temperature=TEMPERATURE, dtype=np.float64
+            )
+            .region(1)
+            .tables.gas
+        )
+        assert gas is not None
+        rv_saturated, bg, viscosity = {
+            1000.0: (3.0e-4, 3.200, 0.0140),
+            2000.0: (6.0e-4, 1.500, 0.0170),
+        }[pressure]
+        # Dry gas is `rv_saturated` below the dew point, on the slope of the 3000 psi group
+        share = rv_saturated / 9.0e-4
+        undersaturated = dict(vaporized_oil_ratio=at(0.0), saturated=np.array([False]))
+        assert gas.formation_volume_factor(at(pressure), T, **undersaturated) == pytest.approx(
+            bg * (1.0 - 0.100 * share) * RB_PER_MSCF_TO_FT3_PER_SCF, rel=1e-6
+        )
+        assert gas.viscosity(at(pressure), T, **undersaturated) == pytest.approx(
+            viscosity * (1.0 - 0.25 * share)
+        )
+
     def test_the_dew_point_follows_the_rv(self, pvt: PVT) -> None:
         gas = pvt.region(1).tables.gas
         assert gas is not None

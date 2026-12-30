@@ -31,6 +31,7 @@ code before the references pass and was left as it was.
   (2001), Spycher et al. (2003), CoolProp.
 - `pvt/factories.py`: points at the correlations above. `pvt/live_oil.py`: the interpolation of the
   reciprocal formation volume factor is the documented use of the PVTO tables, no paper.
+  `pvt/regions.py`: so is the undersaturated branch a one-row PVTG pressure group borrows.
 - `pseudo_pressure.py`: Al-Hussainy, Ramey and Crawford (1966); PCHIP interpolation, Fritsch and
   Carlson (1980). `satfunc/curves.py`: PCHIP.
 - `satfunc/relperm/models/brooks_corey.py`, `fused/models.py`: Brooks and Corey (1964), Corey (1954).

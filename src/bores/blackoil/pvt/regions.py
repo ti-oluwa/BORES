@@ -1136,6 +1136,49 @@ def build_gas_data_from_pvdg(
     )
 
 
+def borrow_undersaturated_gas_branches(
+    group_rv: typing.Sequence[npt.NDArray[np.floating]],
+    group_fvf: typing.Sequence[npt.NDArray[np.floating]],
+    group_viscosity: typing.Sequence[npt.NDArray[np.floating]],
+) -> tuple[
+    list[npt.NDArray[np.floating]],
+    list[npt.NDArray[np.floating]],
+    list[npt.NDArray[np.floating]],
+]:
+    """
+    Gives every `PVTG` pressure group that holds its dew-point row alone the undersaturated branch
+    of another group.
+
+    The donor is the next group up in pressure that has undersaturated rows, or the closest one
+    below when there is none above. Its rows keep their distance in `Rv` from the dew-point row,
+    and its formation volume factor and viscosity are scaled to the receiving group's dew-point
+    values, so the relative change along the branch is the donor's. This is how the keyword
+    documents such a group. A shifted `Rv` may be negative: that row only sets the slope down to
+    `Rv = 0`.
+
+    :param group_rv: Per-group `Rv`, each strictly increasing, the dew-point row last.
+    :param group_fvf: Per-group gas formation volume factor at those `Rv`.
+    :param group_viscosity: Per-group gas viscosity at those `Rv`.
+    :returns: `(group_rv, group_fvf, group_viscosity)` with the borrowed branches. Groups with
+        several rows are returned as given, and so is every group when none has a branch.
+    """
+    rv, fvf, viscosity = list(group_rv), list(group_fvf), list(group_viscosity)
+    donors = [k for k, group in enumerate(group_rv) if len(group) > 1]
+    if not donors:
+        return rv, fvf, viscosity
+
+    for k, group in enumerate(group_rv):
+        if len(group) > 1:
+            continue
+        donor = next((d for d in donors if d > k), donors[-1])
+        rv[k] = group[0] + (group_rv[donor] - group_rv[donor][-1])
+        fvf[k] = group_fvf[k][0] * (group_fvf[donor] / group_fvf[donor][-1])
+        viscosity[k] = group_viscosity[k][0] * (
+            group_viscosity[donor] / group_viscosity[donor][-1]
+        )
+    return rv, fvf, viscosity
+
+
 def build_gas_data_from_pvtg(
     pvtg_records: list[dict[str, typing.Any]],
     density_record: dict[str, Number] | None,
@@ -1158,7 +1201,8 @@ def build_gas_data_from_pvtg(
     - Undersaturated gas: `undersaturated_formation_volume_factor_table` and
       `undersaturated_viscosity_table`, shape `(n_p, n_t, n_rv)`. All Rv values from all
       pressure groups are unioned into the common Rv grid; each group is linearly
-      interpolated onto it from its own rows (flat beyond the group's own Rv range).
+      interpolated onto it from its own rows, its end slopes continued beyond its Rv range. A
+      group with its dew-point row alone takes the shape of the next group that has more.
     - Saturated gas (on the dew curve): the 2-D `formation_volume_factor_table`,
       `viscosity_table`, `density_table` and `compressibility_table`, evaluated at each
       pressure's largest Rv, plus `vaporized_oil_ratio_table` (that Rv, Rv_sat(P)).
@@ -1217,10 +1261,11 @@ def build_gas_data_from_pvtg(
     bbl_to_ft3 = c.BARRELS_TO_CUBIC_FEET if unit_system == UnitSystem.FIELD else 1.0
     mscf_to_scf = c.MSCF_TO_SCF if unit_system == UnitSystem.FIELD else 1.0
 
-    gas_fvf_2d = np.empty((n_p, n_rv), dtype=dtype)
-    gas_viscosity_2d = np.empty((n_p, n_rv), dtype=dtype)
+    group_rv: list[npt.NDArray] = []
+    group_fvf: list[npt.NDArray] = []
+    group_viscosity: list[npt.NDArray] = []
 
-    for i, pressure_key in enumerate(pressure_keys):
+    for pressure_key in pressure_keys:
         rows = sorted(pressure_to_rows[pressure_key], key=lambda row: row["vaporized_ogr"])
         rv_array = np.array([row["vaporized_ogr"] for row in rows], dtype=dtype)
         gas_fvf_array = np.array(
@@ -1237,21 +1282,28 @@ def build_gas_data_from_pvtg(
                 f"`PVTG` viscosity values must be positive at pressure {pressure_key} psi."
             )
 
-        # If this pressure group has only one Rv point, broadcast it
-        if len(rv_array) == 1:
-            gas_fvf_2d[i, :] = gas_fvf_array[0]
-            gas_viscosity_2d[i, :] = gas_viscosity_array[0]
-        else:
-            # Past the group's own Rv range the group's end slope continues, as a PVTO branch's does
-            # past its pressures: a value held flat there would meet the next group's table with a
-            # jump where a cell crosses the dew curve. Floored, so a far extrapolation stays positive.
-            gas_fvf_2d[i, :] = np.maximum(
-                linear_extrapolate(rv_values, rv_array, gas_fvf_array),
-                c.LIVE_OIL_FLOOR_FRACTION * gas_fvf_array.min(),
-            )
-            gas_viscosity_2d[i, :] = np.maximum(
-                linear_extrapolate(rv_values, rv_array, gas_viscosity_array),
-                c.LIVE_OIL_FLOOR_FRACTION * gas_viscosity_array.min(),
+        group_rv.append(rv_array)
+        group_fvf.append(gas_fvf_array)
+        group_viscosity.append(gas_viscosity_array)
+
+    # Most decks give undersaturated rows for the highest pressure only
+    group_rv, group_fvf, group_viscosity = borrow_undersaturated_gas_branches(
+        group_rv=group_rv,
+        group_fvf=group_fvf,
+        group_viscosity=group_viscosity,
+    )
+
+    # Past the group's own Rv range the group's end slope continues, as a PVTO branch's does past
+    # its pressures: a value held flat there would meet the next group's table with a jump where a
+    # cell crosses the dew curve. Floored, so a far extrapolation stays positive. A table with no
+    # undersaturated row at all has no slope, and stays flat in Rv.
+    gas_fvf_2d = np.empty((n_p, n_rv), dtype=dtype)
+    gas_viscosity_2d = np.empty((n_p, n_rv), dtype=dtype)
+    for i in range(n_p):
+        for table, values in ((gas_fvf_2d, group_fvf[i]), (gas_viscosity_2d, group_viscosity[i])):
+            table[i, :] = np.maximum(
+                linear_extrapolate(rv_values, group_rv[i], values),
+                c.LIVE_OIL_FLOOR_FRACTION * values.min(),
             )
 
     if n_rv < 2:
