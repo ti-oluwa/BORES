@@ -16,7 +16,7 @@ from bores.deck.file import DeckFile
 __all__ = ["DeckDimensionWarning", "check_deck_dimensions", "warn_deck_dimensions"]
 
 SATURATION_TABLE_KEYWORDS = ("SWOF", "SGOF", "SWFN", "SGFN", "SOF2", "SOF3")
-PVT_TABLE_KEYWORDS = ("PVTO", "PVCO", "PVDO", "PVCDO", "PVTG", "PVDG", "PVTW")
+PVT_TABLE_KEYWORDS = ("PVTO", "PVCO", "PVDO", "PVCDO", "PVTG", "PVTGW", "PVDG", "PVTW")
 
 
 class DeckDimensionWarning(UserWarning):

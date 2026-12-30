@@ -427,21 +427,25 @@ class TestRunSpecLoading:
                 phases = read_deck_phases(deck_run_spec_loading("GAS\nWATER\nCO2STORE\nVAPWAT\n"))
             assert phases.vaporized_water
 
-        def test_vaporized_water_is_ignored_with_a_warning_outside_a_co2_storage_deck(
-            self,
-        ) -> None:
-            with pytest.warns(UserWarning, match="VAPWAT.*water is not vaporized"):
+        def test_vaporized_water_is_kept_for_a_gas_and_water_deck(self) -> None:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
                 phases = read_deck_phases(deck_run_spec_loading("GAS\nWATER\nVAPWAT\n"))
+            assert phases.vaporized_water
+
+        def test_vaporized_water_is_ignored_with_a_warning_for_a_deck_with_oil(self) -> None:
+            with pytest.warns(UserWarning, match="VAPWAT.*water is not vaporized"):
+                phases = read_deck_phases(deck_run_spec_loading("OIL\nGAS\nWATER\nVAPWAT\n"))
             assert not phases.vaporized_water
 
         def test_ignored_vaporized_water_is_reported_once_for_each_deck(self) -> None:
-            deck = deck_run_spec_loading("GAS\nWATER\nVAPWAT\n")
+            deck = deck_run_spec_loading("OIL\nGAS\nWATER\nVAPWAT\n")
             with pytest.warns(UserWarning, match="VAPWAT") as first:
                 for _ in range(3):
                     read_deck_phases(deck)
             assert len(first) == 1
             with pytest.warns(UserWarning, match="VAPWAT"):
-                read_deck_phases(deck_run_spec_loading("GAS\nWATER\nVAPWAT\n"))
+                read_deck_phases(deck_run_spec_loading("OIL\nGAS\nWATER\nVAPWAT\n"))
 
         def test_a_deck_without_vaporized_water_does_not_warn(self) -> None:
             with warnings.catch_warnings():

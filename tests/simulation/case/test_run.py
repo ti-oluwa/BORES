@@ -34,7 +34,7 @@ from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.timestep.schedule import RetuneTimer
 from bores.types import Integer, Number
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-from tests.factories import CO2STORE_GAS_WATER_DECK
+from tests.factories import CO2STORE_GAS_WATER_DECK, GAS_WATER_VAPWAT_DECK
 from tests.simulation.factories import (
     build_case,
     build_failing_case,
@@ -1224,6 +1224,30 @@ class TestVaporizedWaterRun:
         assert abs(ledger.relative_error[water]) < 1e-6
         # The gas too: what the Newton loop leaves at the end of each step adds up, and is carried
         assert max(abs(error) for error in ledger.relative_error_after_residual) < 1e-6
+
+
+class TestPVTGWDeckRun:
+    """A gas and water deck with `PVTGW` carries water in its gas and dries the cells by a gas injector."""
+
+    def test_the_water_the_gas_carries_off_dries_cells_and_closes_the_ledger(self) -> None:
+        case = SimulationCase.from_deck(
+            DeckFile(GAS_WATER_VAPWAT_DECK, encoding="utf-8"), temperature=180.0
+        )
+        gas = case.model.fluid.pvt.region(1).tables.gas
+        assert gas is not None and gas.has_vaporized_water
+
+        *_, last = case.run(yield_states=True)
+        state = last.state.reservoir
+        dried = state.water_saturation == 0.0
+        assert dried.any()
+        # A dried cell holds the vapor its gas has left, short of what saturated gas holds
+        saturated = gas.vaporized_water_gas_ratio(
+            pressure=state.pressure, temperature=state.temperature
+        )
+        assert np.all(state.vaporized_water_gas_ratio[dried] < saturated[dried])  # type: ignore[index]
+
+        water = last.summary.ledger.components.index("water")
+        assert abs(last.summary.ledger.relative_error[water]) < 1e-6
 
 
 def well_arrays(wells: typing.Any) -> dict[str, np.ndarray]:

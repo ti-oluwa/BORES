@@ -40,7 +40,7 @@ SUPPORTED_PHASE_SETS = (
 _DECKS_WARNED_ABOUT_VAPWAT: weakref.WeakSet[DeckFile] = weakref.WeakSet()
 """
 The decks whose ignored `VAPWAT` has been reported, so that one load, which reads the phases once
-for each loader, shows the warning once.
+for each loader, shows the warning once. `VAPWAT` is ignored for a deck with oil.
 """
 
 
@@ -226,17 +226,25 @@ def read_deck_phases(deck_file: DeckFile) -> DeckPhases:
             "`VAPWAT` vaporizes water into gas and needs both `WATER` and `GAS`."
         )
 
-    if vapwat and not co2_storage:
+    if vapwat and not co2_storage and oil:
         if deck_file not in _DECKS_WARNED_ABOUT_VAPWAT:
             _DECKS_WARNED_ABOUT_VAPWAT.add(deck_file)
             warnings.warn(
                 "`VAPWAT` is read but water is not vaporized into the gas for this deck: only a "
-                "CO2 storage deck (`CO2STORE`) carries water in its gas. The gas carries no "
+                "deck with no oil (gas and water) carries water in its gas. The gas carries no "
                 "water, so the water produced with the gas and the drying of the cells near a "
                 "gas producer or injector are not modelled.",
                 stacklevel=2,
             )
         vapwat = False
+
+    if vapwat and not co2_storage:
+        unsupported = [keyword for keyword in ("PVTGWO", "RWGSALT") if deck_file.has(keyword)]
+        if unsupported:
+            raise ValidationError(
+                f"{' and '.join(f'`{keyword}`' for keyword in unsupported)} change the water the "
+                "gas carries in a way that is not modelled yet. Use `PVTGW` alone with `VAPWAT`."
+            )
 
     return DeckPhases(
         oil=oil,

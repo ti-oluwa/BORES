@@ -17,6 +17,7 @@ and relative permeability / capillary pressure curves.
 - `PVCDO`: dead-oil PVT with constant compressibility / viscosibility (single record)
 - `PVDG`: dry-gas PVT (pressure, Bg, viscosity) tabulated
 - `PVTG`: wet-gas PVT (Rv-bracketed) tabulated
+- `PVTGW`: gas PVT with water vapor (Rvw-bracketed) tabulated
 - `ROCK`: rock compressibility (ref pressure, compressibility)
 - `ROCKTAB`: tabulated pore-volume vs. pressure compaction table
 - `AQUTAB`: dimensionless influence function tables for `AQUCT` aquifers
@@ -108,6 +109,7 @@ __all__ = [
     "PVDG",
     "PVDO",
     "PVTG",
+    "PVTGW",
     "PVTO",
     "PVTW",
     "ROCK",
@@ -457,6 +459,30 @@ primary-key line):
 - `pressure`: gas pressure (psi / bar).
 - `vaporized_ogr`: vaporized oil-gas ratio (stb/Mscf / sm³/sm³).
 - `fvf`: gas FVF (rb/Mscf / rm³/sm³).
+- `viscosity`: gas viscosity (cP).
+"""
+
+PVTGW = TableKeyword(
+    "PVTGW",
+    columns=[
+        Field("vaporized_wgr", np.float64),
+        Field("fvf", np.float64),
+        Field("viscosity", np.float64),
+    ],
+    primary_key="pressure",
+)
+"""
+`PVTGW` - wet-gas PVT table of a gas that carries water as vapor (`VAPWAT`).
+
+The structure of `PVTG`, with the vaporized water-gas ratio in place of `Rv`. The row with the
+largest `Rvw` in each pressure group is the saturated state at that pressure, the gas in contact
+with water, and the rows of lower `Rvw` are gas that holds less water than it could.
+
+Columns in each data row (the `pressure` field is injected from the primary-key line):
+
+- `pressure`: gas pressure (psi / bar).
+- `vaporized_wgr`: vaporized water-gas ratio (stb/Mscf / sm³/sm³).
+- `fvf`: gas FVF (rb/Mscf / rm³/sm³), of the gas with its vapor.
 - `viscosity`: gas viscosity (cP).
 """
 

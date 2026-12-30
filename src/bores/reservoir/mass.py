@@ -1,6 +1,7 @@
 """Phase masses derived from saturations, pore volume, and PVT properties."""
 
 import typing
+import warnings
 
 import numba  # type: ignore[import-untyped]
 import numpy as np
@@ -60,6 +61,10 @@ class Masses(typing.NamedTuple):
     """
 
 
+VAPOR_CEILING_TOLERANCE = 1e-9
+"""How far above its saturated value a given vaporized water ratio must be to count as above it."""
+
+
 def compute_masses(
     *,
     pressure: CellArray,
@@ -80,6 +85,7 @@ def compute_masses(
     gas_water_capillary_pressure: CellArray | None = None,
     capillary_effects_enabled: Boolean = True,
     vaporized_water: Boolean = False,
+    held_vaporized_water_ratio: CellArray | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     dtype: npt.DTypeLike = None,
 ) -> Masses:
@@ -128,6 +134,11 @@ def compute_masses(
     :param vaporized_water: Whether the gas carries water as vapor. `Rvw` is then the saturated
         value of each region's gas table at the gas pressure, and the water the gas carries is
         counted in `vaporized_water_mass_in_gas`. A region whose gas table holds no `Rvw` has none.
+    :param held_vaporized_water_ratio: `Rvw` that the gas of a cell with no liquid water holds,
+        shape `(n_cells,)`. Gas in contact with water holds the saturated value whatever is given,
+        and a value above the saturated one is lowered to it, with a warning. The gas of such a
+        cell takes up the volume of the vapor it holds. Every cell holds the saturated value if
+        not given.
     :param unit_system: Needed to apply the `FIELD`-only ft3<->bbl
         correction between `Rs`/`Rsw` (SCF/STB), `Rv` (STB/SCF) and the
         oil/water/gas volumes they scale.
@@ -235,9 +246,28 @@ def compute_masses(
             oil_mass[mask] = so * pv / bo * rho_o_sc
 
         rvw = None
+        vapor_volume_factor = None
         if vaporized_water and pvt_region.tables.gas is not None:
             rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(pressure=p_gas, temperature=t)
             if rvw is not None:
+                rvw = np.asarray(rvw, dtype=dtype)
+                if held_vaporized_water_ratio is not None and rho_w_sc and rho_g_sc:
+                    held = held_vaporized_water_ratio[mask]
+                    if np.any((held > rvw * (1.0 + VAPOR_CEILING_TOLERANCE)) & (sg > 0.0)):
+                        warnings.warn(
+                            f"`PVTNUM` {pvtnum}: a vaporized water-gas ratio above what the gas "
+                            "holds when saturated is lowered to it.",
+                            UserWarning,
+                            stacklevel=3,
+                        )
+                    # Only gas with no liquid water beside it holds less than it could, and its
+                    # vapor adds its volume to the gas
+                    holds_less = (sw <= 0.0) & (held < rvw)
+                    wet_per_ratio = inverse_volume_correction * rho_w_sc / rho_g_sc
+                    vapor_volume_factor = np.where(
+                        holds_less, (1.0 + wet_per_ratio * held) / (1.0 + wet_per_ratio * rvw), 1.0
+                    )
+                    rvw = np.where(holds_less, held, rvw)
                 vaporized_water_gas_ratio[mask] = rvw
 
         if any_positive(values=sg):  # type: ignore[arg-type]
@@ -250,6 +280,8 @@ def compute_masses(
             bg = pvt_region.tables.gas.formation_volume_factor(
                 pressure=p_gas, temperature=t, vaporized_oil_ratio=rv
             )
+            if bg is not None and vapor_volume_factor is not None:
+                bg = bg * vapor_volume_factor
             if bg is None or rho_g_sc is None:
                 raise ValidationError(
                     f"`PVTNUM` {pvtnum}: gas FVF table or "

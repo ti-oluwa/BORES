@@ -17,6 +17,7 @@ float64 arrays):
 - `RS`: initial solution gas-oil ratio.
 - `RSW`: initial gas dissolved in water.
 - `RV`: initial vaporized oil-gas ratio.
+- `RVW`: initial vaporized water-gas ratio.
 
 **Equilibration keyword**:
 
@@ -78,6 +79,8 @@ __all__ = [
     "RTEMPVD",
     "RV",
     "RVVD",
+    "RVW",
+    "RVWVD",
     "SG",
     "SGAS",
     "SO",
@@ -113,6 +116,14 @@ RSW = ArrayKeyword("RSW", dtype=np.float64, default_value=0.0)
 
 RV = ArrayKeyword("RV", dtype=np.float64, default_value=0.0)
 """`RV` - initial vaporized oil-gas ratio (stb/Mscf in FIELD, converted to stb/scf on internal usage)."""
+
+RVW = ArrayKeyword("RVW", dtype=np.float64, default_value=0.0)
+"""
+`RVW` - initial vaporized water-gas ratio, the water the gas of each cell carries as vapor
+(stb/Mscf in FIELD, converted to stb/scf on internal usage). It only matters where the gas has no
+liquid water with it: gas in contact with water holds the saturated value, and a larger value is
+lowered to it.
+"""
 
 EQUIL = RepeatedRecordKeyword[float](
     "EQUIL",
@@ -285,6 +296,25 @@ Columns:
 
 - `depth`: true vertical depth (ft in FIELD, m in METRIC).
 - `vaporized_ogr`: vaporized oil-gas ratio at that depth (stb/scf in FIELD).
+"""
+
+RVWVD = TableKeyword(
+    "RVWVD",
+    columns=[
+        Field("depth", np.float64),
+        Field("vaporized_wgr", np.float64),
+    ],
+)
+"""
+`RVWVD` - vaporized water-gas ratio versus depth table.
+
+One table per equilibration region, like `RVVD`. It gives the water the gas holds at a depth where
+the gas has no liquid water with it, and is read when the deck has no `RVW`.
+
+Columns:
+
+- `depth`: true vertical depth (ft in FIELD, m in METRIC).
+- `vaporized_wgr`: vaporized water-gas ratio at that depth (stb/Mscf in FIELD).
 """
 
 PBVD = TableKeyword(

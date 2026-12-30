@@ -60,7 +60,12 @@ from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
 from bores.errors import ValidationError
 from bores.grids.base import CellStatus, Grid
 from bores.precision import get_compute_dtype
-from bores.reservoir.equilibrium import DepthTable, Equilibrium, EquilibriumRegion
+from bores.reservoir.equilibrium import (
+    DepthTable,
+    Equilibrium,
+    EquilibriumRegion,
+    load_depth_tables,
+)
 from bores.reservoir.mass import compute_masses
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import iterate_regions
@@ -3324,6 +3329,81 @@ def scale_capillary_pressure_to_initial_water(
     )
 
 
+def resolve_held_vaporized_water_ratio(
+    *,
+    explicit: CellArray | None,
+    deck_file: DeckFile | None,
+    reservoir: Reservoir,
+    unit_system: UnitSystem,
+    dtype: npt.DTypeLike,
+) -> CellArray | None:
+    """
+    Finds the `Rvw` that the gas of a cell with no liquid water holds, from the arrays and tables
+    given.
+
+    The order is the explicit array, the deck's `RVW`, then its `RVWVD` table of the cell's
+    equilibration region at the cell's depth.
+
+    :param explicit: The array passed in, or `None`.
+    :param deck_file: The deck to read `RVW` and `RVWVD` from, if any.
+    :param reservoir: The reservoir, for its cells' depths and equilibration regions.
+    :param unit_system: Unit system of the model, which `RVW` and `RVWVD` must be given in.
+    :param dtype: Dtype of the array returned.
+    :returns: Shape `(n_cells,)` ratio in the model's units, or `None` when nothing gives one.
+    :raises ValidationError: If an array has the wrong shape or is not finite and non-negative, or
+        the deck is in another unit system than the model, or `RVWVD` lacks a table for a region.
+    """
+    n_cells = reservoir.n_cells
+    ratio = explicit
+    if ratio is None and deck_file is not None:
+        keywords = [name for name in ("RVW", "RVWVD") if deck_file.has(name)]
+        if keywords and deck_file.unit_system != unit_system:
+            raise ValidationError(
+                f"The deck is in {deck_file.unit_system.value} units but the reservoir is in "
+                f"{unit_system.value} units, so {keywords[0]} would be read in the wrong units."
+            )
+        # A FIELD deck gives the ratio in STB/Mscf, while this codebase works in STB/scf
+        factor = c.SCF_TO_MSCF if deck_file.unit_system == UnitSystem.FIELD else 1.0
+        deck_array = deck_file.get("RVW") if deck_file.has("RVW") else None
+        if deck_array is not None:
+            ratio = typing.cast(CellArray, np.asarray(deck_array) * factor)
+        elif deck_file.has("RVWVD"):
+            tables = load_depth_tables(
+                deck_file,
+                keyword="RVWVD",
+                value_column="vaporized_wgr",
+                value_multiplier=factor,
+                quantity="oil_gas_ratio",
+            )
+            regions = reservoir.regions
+            region_index = (
+                regions.equilibrium_region
+                if regions is not None and regions.equilibrium_region is not None
+                else np.ones(n_cells, dtype=np.int32)
+            )
+            depth = reservoir.depth
+            values = np.empty(n_cells, dtype=dtype)
+            for number in np.unique(region_index):
+                table = (tables or {}).get(int(number))
+                if table is None:
+                    raise ValidationError(
+                        f"`RVWVD` has no table for equilibration region {number}."
+                    )
+                mask = region_index == number
+                values[mask] = table.at_depth(depth[mask])  # type: ignore[arg-type]
+            ratio = typing.cast(CellArray, values)
+    if ratio is None:
+        return None
+    ratio = np.asarray(ratio, dtype=dtype)  # type: ignore[assignment]
+    if ratio.shape != (n_cells,):  # type: ignore[union-attr]
+        raise ValidationError(
+            f"The vaporized water-gas ratio has shape {ratio.shape}; expected ({n_cells},)."  # type: ignore[union-attr]
+        )
+    if n_cells > 0 and not (np.isfinite(ratio).all() and ratio.min() >= 0.0):  # type: ignore[union-attr]
+        raise ValidationError("The vaporized water-gas ratio must be finite and non-negative.")
+    return typing.cast(CellArray, ratio)
+
+
 def initialize_state_and_rock(
     reservoir: Reservoir,
     pvt: PVT,
@@ -3338,6 +3418,7 @@ def initialize_state_and_rock(
     oil_saturation: CellArray | None = None,
     solution_gor: CellArray | None = None,
     vaporized_oil_gas_ratio: CellArray | None = None,
+    vaporized_water_gas_ratio: CellArray | None = None,
     gas_solubility_in_water: CellArray | None = None,
     water_salinity: CellArray | None = None,
     depth_step: Number = 1.0,
@@ -3415,6 +3496,10 @@ def initialize_state_and_rock(
         water and gas, so it is ignored with a warning.
     :param solution_gor: Optional explicit solution GOR array (overrides `RS` keyword).
     :param vaporized_oil_gas_ratio: Optional explicit vaporized oil ratio array (overrides `RV` keyword).
+    :param vaporized_water_gas_ratio: Optional explicit `Rvw` array that the gas of a cell with no
+        liquid water holds, in the same units as `vaporized_oil_gas_ratio` (overrides the `RVW`
+        keyword, which overrides `RVWVD`). Used only by a model whose gas carries water vapor. Gas
+        beside liquid water holds the saturated value, and every cell does where nothing is given.
     :param gas_solubility_in_water: Optional explicit gas solubility in water (`Rsw`) array, in the
         same units as `solution_gor` (overrides `RSW` keyword).
     :param water_salinity: Optional per-cell water salinity (ppm NaCl) used to look up `Rsw` and the
@@ -3955,6 +4040,17 @@ def initialize_state_and_rock(
             gas_solubility_in_water=gas_solubility_in_water_array,
         )
 
+    held_vaporized_water_ratio = (
+        resolve_held_vaporized_water_ratio(
+            explicit=vaporized_water_gas_ratio,
+            deck_file=deck_file,
+            reservoir=reservoir,
+            unit_system=unit_system,
+            dtype=dtype,
+        )
+        if phases is not None and phases.vaporized_water
+        else None
+    )
     masses = compute_masses(
         pressure=pressure_array,
         temperature=temperature_array,
@@ -3971,6 +4067,7 @@ def initialize_state_and_rock(
         reference_phase=reference_phase,
         capillary_effects_enabled=capillary_effects_enabled,
         vaporized_water=phases is not None and phases.vaporized_water,
+        held_vaporized_water_ratio=held_vaporized_water_ratio,
         unit_system=unit_system,
         dtype=dtype,
         **capillary_arrays,

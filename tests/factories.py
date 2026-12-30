@@ -48,6 +48,8 @@ SPE3_DECK = DATA_DIR / "spe3" / "SPE3CASE1.DATA"
 """Third SPE project, gas cycling of a retrograde condensate: `VAPOIL` and `DISGAS` (from opm-data)."""
 CO2STORE_GAS_WATER_DECK = DATA_DIR / "CO2STORE_GW.DATA"
 """CO2 storage in brine, gas and water with `DISGASW` and `VAPWAT` (from opm-tests)."""
+GAS_WATER_VAPWAT_DECK = DATA_DIR / "GASWATER_VAPWAT.DATA"
+"""Gas and water with `VAPWAT` and `PVTGW`, dry gas injected until the cells by the injector dry out."""
 """The SPE1 case 1 deck, used as the reference three-phase black-oil model."""
 
 

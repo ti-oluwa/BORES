@@ -37,7 +37,7 @@ Per-cell int arrays: `pvt_region` (PVTNUM), `saturation_region` (SATNUM), `imbib
 
 ## mass.py
 
-`compute_masses(...)` -> `Masses(oil_mass, water_mass, free_gas_mass, dissolved_gas_mass_in_oil, dissolved_gas_mass_in_water, vaporized_oil_mass_in_gas, vaporized_water_gas_ratio, vaporized_water_mass_in_gas)`; the last two are zero unless `compute_masses(vaporized_water=True)` (saturated `Rvw` of each region's gas table at the gas pressure).
+`compute_masses(...)` -> `Masses(oil_mass, water_mass, free_gas_mass, dissolved_gas_mass_in_oil, dissolved_gas_mass_in_water, vaporized_oil_mass_in_gas, vaporized_water_gas_ratio, vaporized_water_mass_in_gas)`; the last two are zero unless `compute_masses(vaporized_water=True)` (saturated `Rvw` of each region's gas table at the gas pressure; `held_vaporized_water_ratio=` gives the lower `Rvw` of gas with no liquid water, from the `RVW` keyword or `RVWVD` through `initialization.resolve_held_vaporized_water_ratio`, and scales the gas volume by the vapor it holds).
 
 ## state.py — dynamic state
 
