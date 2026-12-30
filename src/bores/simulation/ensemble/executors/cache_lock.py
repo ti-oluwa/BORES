@@ -30,7 +30,6 @@ import contextlib
 import errno
 import functools
 import hashlib
-import importlib
 import inspect
 import logging
 import os
@@ -39,12 +38,13 @@ import stat
 import sys
 import tempfile
 import threading
-import time as clock
 import typing
 from pathlib import Path
 
 import numba
 
+from bores.errors import UnsafePathError
+from bores.filesystem.locks import FileLock, open_lock_file
 from bores.types import Boolean, Integer
 
 __all__ = [
@@ -67,109 +67,22 @@ OLDEST_NUMBA_VERSION = (0, 63)
 UNSUPPORTED_NUMBA_VERSION = (1, 0)
 """First numba version the patch is not applied to, since its private classes may differ."""
 
-LOCK_INTERVAL = 0.01
-"""Seconds between two tries for the lock. Windows has no call that waits for it (the one that
-looks as if it did tries once a second, ten times), and a lock that is never given up would hang
-every worker for good. A save takes milliseconds."""
 
 LOCK_TIMEOUT = 60.0
 """Seconds to try for the lock before a kernel is left out of the cache. Far longer than all workers
 take to save one after another. On Windows a file that may not be locked at all gives the same error
 as one that is locked."""
 
-LOCK_FILE_MODE = 0o600
-"""Permissions of a lock file made in the temporary directory."""
 
 PRIVATE_DIRECTORY_MODE = 0o700
 """Permissions of the directory in the temporary directory that holds the lock files."""
 
-MAXIMUM_LOCK_FILE_BYTES = 1024
-"""Most bytes a file may hold to be taken for a lock file, which holds none."""
 
 _INSTALLED_MARK = "_bores_cache_lock"
 """Attribute that marks numba's save method as already wrapped."""
 
 _held = threading.local()
 """The cache directories this thread holds the lock of, as `directories`."""
-
-
-def _lock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
-    """
-    Takes the exclusive lock of an open file. Closing the file releases it.
-
-    :raises TimeoutError: If another process still holds it after `LOCK_TIMEOUT`.
-    """
-    deadline = clock.monotonic() + LOCK_TIMEOUT
-    if platform == "win32":
-        msvcrt: typing.Any = importlib.import_module("msvcrt")
-        # The lock is on the byte at the file's position, which may be past the end of the file
-        file.seek(0)
-        while True:
-            try:
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-                return
-            except OSError as error:
-                if error.errno != errno.EACCES:
-                    raise
-                if clock.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"no lock on {file.name} within {LOCK_TIMEOUT:g} s"
-                    ) from error
-            clock.sleep(LOCK_INTERVAL)
-    else:
-        import fcntl
-
-        while True:
-            try:
-                fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return
-            except BlockingIOError as error:
-                if clock.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"no lock on {file.name} within {LOCK_TIMEOUT:g} s"
-                    ) from error
-            clock.sleep(LOCK_INTERVAL)
-
-
-def _unlock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
-    """Releases the lock of an open file."""
-    if platform == "win32":
-        msvcrt: typing.Any = importlib.import_module("msvcrt")
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
-
-
-def _open_lock_file_safely(path: Path) -> typing.IO[bytes]:
-    """
-    Opens a lock file of this module, which is a regular file with one name and no content to speak
-    of. A link, a hard link, a directory or a large file is not one, and is not opened for locking.
-
-    :param path: The file, made if it is missing.
-    :returns: The open file.
-    :raises OSError: If it cannot be opened, or is not a lock file.
-    """
-    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
-    flags |= (
-        getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
-    )
-    flags |= getattr(os, "O_BINARY", 0)
-    descriptor = os.open(path, flags, LOCK_FILE_MODE)
-    try:
-        status = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(status.st_mode)
-            or status.st_nlink != 1
-            or status.st_size > MAXIMUM_LOCK_FILE_BYTES
-        ):
-            raise OSError(errno.EPERM, f"{path} is not a lock file of BORES")
-        return os.fdopen(descriptor, "ab")
-    except BaseException:
-        os.close(descriptor)
-        raise
 
 
 def _make_private_directory() -> Path:
@@ -192,17 +105,29 @@ def _make_private_directory() -> Path:
     return directory
 
 
-def _open_lock_file(*, directory: Path) -> typing.IO[bytes]:
+def _acquire_lock(*, directory: Path, platform: str) -> FileLock:
     """
-    Opens the lock file of a cache directory, in a directory of the system's temporary directory
-    that is private to this user (named by the cache directory's path) if the cache directory
-    cannot be written.
+    Takes the lock of a cache directory, from a lock file in it or, if that directory cannot hold
+    one, from one in a directory of the system's temporary directory that is private to this user
+    (named by the cache directory's path).
+
+    :raises TimeoutError: If another holder still has the lock after `LOCK_TIMEOUT`.
+    :raises OSError: If no lock file can be opened, or the one found is not a lock file.
     """
+    if directory.is_dir():
+        path = directory / LOCK_FILE_NAME
+        try:
+            open_lock_file(path).close()
+        except (OSError, UnsafePathError):
+            pass
+        else:
+            return FileLock(path=path, platform=platform).acquire(wait=LOCK_TIMEOUT)
+    key = hashlib.sha256(str(directory.resolve()).encode()).hexdigest()[:16]
+    path = _make_private_directory() / f"numba-cache-{key}.lock"
     try:
-        return _open_lock_file_safely(directory / LOCK_FILE_NAME)
-    except OSError:
-        key = hashlib.sha256(str(directory.resolve()).encode()).hexdigest()[:16]
-        return _open_lock_file_safely(_make_private_directory() / f"numba-cache-{key}.lock")
+        return FileLock(path=path, platform=platform).acquire(wait=LOCK_TIMEOUT)
+    except UnsafePathError as error:
+        raise OSError(errno.EPERM, str(error)) from error
 
 
 @contextlib.contextmanager
@@ -220,14 +145,14 @@ def lock_cache_directory(
     :param platform: `sys.platform` of the machine.
     :returns: A context manager.
     :raises OSError: If no lock file can be opened, in the directory or the temporary one, or if
-        the lock is not to be had within `LOCK_TIMEOUT`.
+        the lock is not to be had within `LOCK_TIMEOUT` (a `FileLockError`, which is a
+        `TimeoutError`).
     """
-    with _open_lock_file(directory=directory) as file:
-        _lock_file(file, platform=platform)
-        try:
-            yield
-        finally:
-            _unlock_file(file, platform=platform)
+    lock = _acquire_lock(directory=directory, platform=platform)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 @contextlib.contextmanager
@@ -287,7 +212,7 @@ _warned_directories: set[Path] = set()
 
 def _warn_about_cache_directory() -> None:
     """Logs, once for each directory, that the cache directory named by the environment is open."""
-    configured = numba.config.CACHE_DIR
+    configured = numba.config.CACHE_DIR  # type: ignore[attr-defined]
     if not configured:
         return
     directory = Path(configured)

@@ -22,7 +22,7 @@ simulation/
                     identity.py (Digester, dump_parameters, describe_source, describe_source_alternatives: what a resume compares) (`read_finished` refreshes the member directory on a missing result, for NFS; the directory lock refuses a mount whose locks stay local; the file lock is `bores.filesystem.locks.FileLock`, shared with serde)
     executors/      base.py (MemberJob, member events, Executor), attempts.py (execute_member, AttemptHandle, describe_error), serial.py,
                     process.py (ProcessExecutor), worker.py (the worker's side, then the parent's: WorkerProcess, classify_exit),
-                    interrupts.py, cache_lock.py (the lock on numba's on-disk cache)
+                    interrupts.py, cache_lock.py (the lock on numba's on-disk cache, taken with the shared `FileLock`)
     resources/      cgroups.py, system.py (SystemInfo), planning.py (plan_execution, memory defaults), threads.py
 ```
 

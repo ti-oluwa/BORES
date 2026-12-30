@@ -17,6 +17,7 @@ import numba
 import pytest
 from numba.core import caching
 
+from bores.filesystem.locks import FileLock
 from bores.simulation.ensemble.executors import cache_lock
 from bores.simulation.ensemble.executors.cache_lock import (
     find_cache_directory_problem,
@@ -268,6 +269,18 @@ class TestLockOnWindows:
     def install(monkeypatch: pytest.MonkeyPatch, **options: int) -> FakeMsvcrt:
         fake = FakeMsvcrt(**options)
         monkeypatch.setitem(sys.modules, "msvcrt", typing.cast("types.ModuleType", fake))
+        release = FileLock.release
+
+        def release_and_unlock(lock: FileLock) -> None:
+            # Windows lets go of a locked byte when its file is closed, which the stand-in cannot
+            # see, so the unlock is made where the file is closed
+            file = lock._file
+            if file is not None:
+                file.seek(0)
+                fake.locking(file.fileno(), fake.LK_UNLCK, 1)
+            release(lock)
+
+        monkeypatch.setattr(FileLock, "release", release_and_unlock)
         return fake
 
     def test_it_is_tried_for_until_the_owner_lets_go(
@@ -279,7 +292,6 @@ class TestLockOnWindows:
         (tmp_path / cache_lock.LOCK_FILE_NAME).write_bytes(b"content")
         with lock_cache_directory(directory=tmp_path, platform="win32"):
             assert fake.is_locked
-        assert not fake.is_locked
         assert fake.calls == [(fake.LK_NBLCK, 0, 1)] * 16 + [(fake.LK_UNLCK, 0, 1)]
 
     def test_an_exception_inside_releases_it(
