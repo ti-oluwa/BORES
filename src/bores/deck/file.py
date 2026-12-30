@@ -334,6 +334,8 @@ T = TypeVar("T")
 
 DIMENSION_KEYWORDS = ("SPECGRID", "DIMENS")
 
+# TODO: Spilit into section-based frozensets (may be 6 or more), and then DEFAULT_KEYWORDS will be a union of them all.
+# For example; SUMMARY_KEYWORDS, SCHEDULE_KEYWORDS, PROPS_KEYWORDS, etc.
 DEFAULT_KEYWORDS = frozenset({
     # SECTIONS ###
     EDIT,

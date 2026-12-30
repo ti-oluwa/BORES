@@ -3,6 +3,7 @@
 Built stage by stage; only what is listed here exists.
 
 Layout (the groups are names for related files, not layers: they import each other both ways, and the package `__init__.py` files hold no imports, as in `wells/`; modules are imported by their full path, such as `bores.solvers.assembly.wells`):
+
 - `workspace.py` and `states.py` at the top of `solvers/` (`workspace.py` is the hub most modules import; it imports `assembly/boundary`, `assembly/wells` and the two import it back inside functions).
 - `unknowns/`: `formulation.py`, `variables.py`, `update.py`, `ratio_limits.py`.
 - `assembly/`: `assembly.py`, `boundary.py`, `topology.py`, `properties.py`, `wells.py`.
@@ -68,7 +69,7 @@ Layout (the groups are names for related files, not layers: they import each oth
 - Deck baselines (sha256 of `workspace.state.x` of every converged step, FIELD units, temperature 200, the deck's own Newton options, any thread count): SPE1 `ca30e8d89768b711f71786e6` 124 steps / 299 Newton, SPE3 `2df939a2eb235564c12a9bfb` 183 / 381, SPE9_CP `771118f6eaa7a16a9ad81c89` 103 / 293.
 
 ## Review fixes (REV-*) in this package
+
 - `newton/measures.py`: njit `largest_pressure_change`, `largest_saturation_change` (NaN propagates); `step.py` uses them for the step checks.
 - `SolverWorkspace.closure_residual` is carried to the next step (`step._finish_step`); with saturation hysteresis `VariableState.accepted_mass`/`accepted_x`/`accepted_mass_valid` give the next step the mass the last one ended with (`begin_step`); a model edit clears it.
 - `assembly/boundary.py`: `AquiferFaces` and `select_aquifer_faces(workspace, aquifer, row_of_position)` are the one selection of an aquifer's faces for `get_aquifer_coupling` and `get_aquifer_low_rank`; `assemble_boundary` scatters only the owner cells. `BoundaryTerms.flux_surface` marks AQUFLUX faces whose rate is a surface volume (converted with the cell's surface densities).
-

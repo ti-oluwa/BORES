@@ -2,8 +2,7 @@
 Shows the grid of a GRDECL file or a deck in 3D.
 
     python examples/grid.py data/Norne.grdecl --inverted-cells absolute
-    python examples/grid.py data/SPE1CASE1.DATA --property PERMX --log-scale
-    python examples/grid.py data/sleipner/SLEIPNER_ORG.DATA --inverted-cells absolute
+    python examples/grid.py data/spe1/SPE1CASE1.DATA --property PERMX --log-scale
     python examples/grid.py data/cp.grdecl --screenshot cp.png
 
 Needs `pyvista`.
@@ -116,7 +115,7 @@ def show_grid(
     help="What to do with active cells whose corners fold them inside out.",
 )
 @click.option(
-    "--z-scale", type=click.FloatRange(min=0, min_open=True), default=5.0, show_default=True
+    "--z-scale", type=click.FloatRange(min=0, min_open=True), default=2.5, show_default=True
 )
 @click.option("--log-scale", is_flag=True, help="Colour on a logarithmic scale.")
 @click.option("--edges/--no-edges", default=True, show_default=True)

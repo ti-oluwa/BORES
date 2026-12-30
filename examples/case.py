@@ -2,16 +2,21 @@
 Runs one deck, reports on the run and can show the result in 3D.
 
     python examples/case.py                                  # SPE1
-    python examples/case.py data/SPE3CASE1.DATA --display bar
+    python examples/case.py data/spe3/SPE3CASE1.DATA --display bar
     python examples/case.py data/norne/NORNE_ATW2013.DATA --log-dir logs --plot
     python examples/case.py --plot-step 10 --property gas_saturation
     python examples/case.py --screenshot oil_saturation.png
+    python examples/case.py --list-summary
+    python examples/case.py --summary WBHP --summary FOPR     # one graph for each
+    python examples/case.py --summary WBHP:PROD --summary-file bhp.png
 
 A run that fails or is interrupted (Ctrl-C) still prints what it did until then.
-Plotting needs `pyvista`, the tables need `pandas` and CO2 storage decks need `coolprop`.
+The 3D plot needs `pyvista`, the summary graphs need `matplotlib`, the tables need `pandas` and CO2 storage decks need `coolprop`.
 """
 
+import math
 import sys
+import typing
 from pathlib import Path
 
 import click
@@ -21,9 +26,11 @@ import bores
 from bores.deck import DeckFile
 from bores.grids.factories.corner_point import InvertedCellPolicy
 from bores.reservoir.temperature import TEMPERATURE_KEYWORDS
+from bores.schedule.summary import SummaryReport, select_summary_keys
 from bores.simulation.case.results import RunUpdate
 from bores.simulation.runspec.options.linear import PRECONDITIONER_NAMES
 from bores.simulation.runspec.options.newton import SOLVER_NAMES
+from bores.units import TIME_UNIT_PER_UNIT_SYSTEM
 
 DATA_DIRECTORY = Path(__file__).resolve().parent.parent / "data"
 """Where the decks are. They are not part of the repository."""
@@ -86,6 +93,91 @@ def report(*, case: bores.SimulationCase, history: bores.HistoryObserver) -> Non
                 click.echo(table.tail(10))
     except ImportError:
         click.echo("Install pandas to see the summary and wells tables.", err=True)
+
+
+def match_vectors(*, report: SummaryReport, pattern: str) -> list[str]:
+    """
+    Finds the recorded summary vectors that a pattern asks for.
+
+    :param report: The summary report of a run.
+    :param pattern: A key such as `WBHP:PROD`, a wildcard such as `W*PR:*`, or a vector such as
+        `WBHP` for that vector of every well. The case of the letters does not matter.
+    :returns: The matching keys, empty if there are none.
+    """
+    pattern = pattern.upper()
+    for candidate in (pattern, f"{pattern}:*"):
+        try:
+            return select_summary_keys(report=report, keys=candidate)
+        except bores.BORESError:
+            continue
+    return []
+
+
+def plot_summary(
+    *,
+    report: SummaryReport,
+    patterns: typing.Sequence[str],
+    time_unit: str,
+    columns: int = 2,
+    path: Path | None = None,
+) -> None:
+    """
+    Draws summary vectors against time, one graph for each pattern.
+
+    :param report: The summary report of a run.
+    :param patterns: What each graph shows, as `match_vectors` takes it. A pattern that matches
+        several vectors draws them on the same graph.
+    :param time_unit: Unit of the report's times.
+    :param columns: Most graphs side by side.
+    :param path: A file to save the graphs to, without opening a window.
+    :raises click.ClickException: If `matplotlib` is not installed.
+    """
+    try:
+        import matplotlib
+
+        if path is not None:
+            matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError as error:
+        raise click.ClickException("Graphs need matplotlib: pip install matplotlib") from error
+
+    graphs = []
+    for pattern in patterns:
+        keys = match_vectors(report=report, pattern=pattern)
+        if keys:
+            graphs.append((pattern.upper(), keys))
+        else:
+            click.echo(f"No recorded summary vector matches {pattern}.", err=True)
+
+    if not graphs:
+        recorded = ", ".join(sorted(report.keys())) or "none"
+        click.echo(f"Nothing to draw. Recorded vectors: {recorded}", err=True)
+        return
+
+    columns = min(columns, len(graphs))
+    rows = math.ceil(len(graphs) / columns)
+    figure, axes = plt.subplots(
+        rows, columns, figsize=(7 * columns, 4 * rows), squeeze=False, layout="constrained"
+    )
+    for axis, (title, keys) in zip(axes.flat, graphs, strict=False):
+        for key in keys:
+            times, values = report.series(key)
+            axis.plot(times, values, label=key)
+
+        axis.set_title(title)
+        axis.set_xlabel(f"time ({time_unit})")
+        axis.grid(alpha=0.3)
+        axis.legend()
+
+    for axis in axes.flat[len(graphs) :]:
+        axis.set_visible(False)
+
+    if path is None:
+        plt.show()
+    else:
+        figure.savefig(path, dpi=150)
+        plt.close(figure)
+        click.echo(f"Saved the graphs to {path}.")
 
 
 @click.command(help="Run a deck. DECK is SPE1 if not given.")
@@ -172,7 +264,22 @@ def report(*, case: bores.SimulationCase, history: bores.HistoryObserver) -> Non
     type=click.Path(file_okay=False, path_type=Path),
     help="Write the logs of the wells and the warnings of the run to files in this directory.",
 )
-# Plot
+# Summary graphs
+@click.option(
+    "--summary",
+    "summary_patterns",
+    multiple=True,
+    help="Graph a summary vector after a successful run, such as FOPR, WBHP or WBHP:PROD. "
+    "Repeat for more graphs.",
+)
+@click.option("--list-summary", is_flag=True, help="Print the recorded summary vectors.")
+@click.option("--summary-columns", type=click.IntRange(min=1), default=2, show_default=True)
+@click.option(
+    "--summary-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Save the graphs to this file, without opening a window.",
+)
+# 3D plot
 @click.option("--plot", is_flag=True, help="Show the last state in 3D.")
 @click.option(
     "--plot-step",
@@ -212,6 +319,10 @@ def main(
     validate: bool,
     profile: bool | None,
     log_dir: Path | None,
+    summary_patterns: tuple[str, ...],
+    list_summary: bool,
+    summary_columns: int,
+    summary_file: Path | None,
     plot: bool,
     plot_step: int | None,
     property_name: str,
@@ -277,6 +388,19 @@ def main(
         exit_code = 130
 
     report(case=case, history=history)
+
+    if exit_code == 0:
+        if list_summary:
+            click.echo(f"Recorded summary vectors: {', '.join(sorted(case.summary.keys()))}")
+
+        if summary_patterns:
+            plot_summary(
+                report=case.summary,
+                patterns=summary_patterns,
+                time_unit=TIME_UNIT_PER_UNIT_SYSTEM[case.unit_system],
+                columns=summary_columns,
+                path=summary_file,
+            )
 
     if plot and chosen is None:
         click.echo(

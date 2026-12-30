@@ -162,6 +162,7 @@ tbb = [
 [dependency-groups]
 dev = [
     "click>=8.1",
+    "matplotlib>=3.8",
     "rich>=14.0.0",
     "ruff>=0.12.1",
     "ty>=0.0.1a26",

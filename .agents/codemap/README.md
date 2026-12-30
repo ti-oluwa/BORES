@@ -11,14 +11,16 @@ key types/functions, how it connects to neighbours, conventions and gotchas.
 > "(skimmed)", the internals were not read line-by-line.
 
 ## What BORES is
+
 `bores-framework` 0.1.0 (Python ≥3.10, Apache-2.0, author ti-oluwa). Black-oil (oil/water/gas, optional dissolved gas,
 vaporized oil, CO2-storage gas-water) reservoir simulation framework. **Mid-rewrite (~9 months)** from a Cartesian-only
 design to a free-form face-based polyhedral grid (corner-point, Voronoi, NNC, faults), deck-first (Eclipse/GRDECL),
 numba-compiled hot paths. The legacy `*.old` modules are gone.
 
 ### Status (per README + git log, Dec 2026)
+
 | Area | State |
-|---|---|
+| --- | --- |
 | Deck parser (grid/props/regions/solution/schedule/summary keywords) | working |
 | Grids (Cartesian, corner-point, Voronoi, polyhedral, meshio/gmsh/vtu/grdecl IO) | working |
 | PVT (correlations + tables incl. PCHIP, CO2 storage), relperm/Pc models, hysteresis | working |
@@ -30,6 +32,7 @@ numba-compiled hot paths. The legacy `*.old` modules are gone.
 | Visualization / post-sim analysis / miscible (Todd-Longstaff) | planned |
 
 ## Architecture in one picture
+
 ```
 DeckFile (deck/)  ──parse──►  keywords ──►  loaders (*.from_deck / load_*) 
       │
@@ -47,13 +50,15 @@ SimulationCase(title, model: Compiled…, initial_state, runspec, schedule, time
                            WellsWorkspace, HysteresisWorkspace, AquiferWorkspace, salinity, frozen sat. pressures)
 [future] solver kernel: per-step Newton on workspace, wells.resolution.resolve_wells, boundary cache, schedule.advance, Timer
 ```
+
 Target-structure notes the author keeps in `structure.md`: `Reservoir{Grid,Rock,Faults,Regions}`, `BlackOil{PVT,SatFunc}`,
 `Simulation[ModelT,StateT]{Model,Spec,Timer,Schedule,Summary}`; finite-volume TPFA; Workspace = preallocated
 residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 
 ## Map index
+
 | Map file | Source |
-|---|---|
+| --- | --- |
 | [core.md](core.md) | `constants, types, units, errors, precision, utils, validation, datastructures, dataframes` (top-level modules) |
 | [grids.md](grids.md) | `grids/` |
 | [reservoir.md](reservoir.md) | `reservoir/` (rock, boundary, faults, regions, state, transmissibility, summary...) |
@@ -75,6 +80,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [tests-docs-scripts.md](tests-docs-scripts.md) | `tests/`, `docs/`, `scripts/`, `examples/`, `data/` |
 
 ## Cross-cutting conventions (observed in code — follow them)
+
 - **Docstrings**: third-person verb summary ("Computes…", "Builds…"); Sphinx-ish `:param x:`, `:returns:`, `:raises:`;
   attribute docstrings placed *under* the attribute. Commit "docs: give every remaining function docstring a third-person verb summary".
 - **Typing**: `import typing` (not `from typing import …`); aliases from `bores.types`: `Number, Integer, Float, Boolean`

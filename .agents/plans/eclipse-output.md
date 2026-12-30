@@ -18,7 +18,8 @@ reports, and connect both to `run_case`. Implementation is staged so that each s
   Eclipse itself is not. Use them to check by hand, never in the test suite.
 - opm-common is GPL-3. Work from the facts here and from the files, and do not copy or translate its code (see
   Q1).
-- Nothing here needs numba. It is I/O and NumPy. Do not add a kernel.
+- Nothing here really needs numba (unless it would benefit greatly). It is I/O and NumPy. Do not add a kernel.
+- Use the most optimize datastrutures from the stdlib, numpy, etc, like structs, array, ctypes, if possible. We need this PERFORMANT, FAULT-TOLERANT, AND MEMORY RESILIENT AS FUCKK!!! Writing should be greedily memory efficient but fast as fuck too
 
 ## 1. Decisions in this plan
 
@@ -34,7 +35,7 @@ reports, and connect both to `run_case`. Implementation is staged so that each s
   prototype read 2.3 GB/s without it. Memory stays bounded either way.
 - `run_case` gets one new argument, `outputs=`. A `RunObserver` alone is not enough (section 5).
 - Restart files are written for viewing and comparing, and say so in their header. Starting a run from one is
-  not planned. `RunCheckpoint` stays the exact restart.
+  not planned yet. `RunCheckpoint` stays the exact restart for now, we will add the restart option later.
 - The text reports take their numbers from `StepReport` and their messages from the log.
 
 ## 2. Every file type
@@ -69,6 +70,8 @@ Binary, each with a formatted (text) twin:
   reader here builds its own index in milliseconds, and the contents are UNCONFIRMED.
 - **SAVE, FLUX, RFLUX, LGR and dual-porosity content**. Never, no matching feature in BORES. Records that
   BORES does not know are skipped on reading, never an error.
+
+The appends and single-step & single-file (X*) writes should be done in intelligent batches (size configurable), but resilient and fault-tolerant
 
 Text only:
 
@@ -772,10 +775,10 @@ If tokens run out: stages 1 and 2 are the best value for the least, about 4 sess
 
 ## 13. Sources
 
-- resfo, "The File Format", https://resfo.readthedocs.io/en/latest/the_file_format.html. Confirmed the record
+- resfo, "The File Format", <https://resfo.readthedocs.io/en/latest/the_file_format.html>. Confirmed the record
   layout, big-endian, the types (its list leaves out `DOUB`, which its format list has), 1000 and 105, `X231`,
   the Fortran formats of the text files.
-- opm-common, master, read for facts: https://github.com/OPM/opm-common. `EclIOdata.hpp`, `EclUtil.cpp` and
+- opm-common, master, read for facts: <https://github.com/OPM/opm-common>. `EclIOdata.hpp`, `EclUtil.cpp` and
   `EclOutput.cpp` (blocks, logical values, text widths), `OutputStream.cpp` (extensions, SMSPEC, truncating a
   restart file), `ExtSmryOutput.cpp` and `ESmry.cpp` (ESMRY, reading UNSMRY), `Summary.cpp` (`SEQHDR`),
   `ERst.cpp`, `RestartIO.cpp`, `InteHEAD.cpp`, `DoubHEAD.cpp`, `VectorItems/*.hpp` (headers and wells),
@@ -786,7 +789,7 @@ If tokens run out: stages 1 and 2 are the best value for the least, about 4 sess
 - PyPI metadata, for licences: resfo 5.0.4 LGPL-3.0-or-later, resfo-utilities LGPL-3.0-or-later, resdata 7.0.2
   GPL-3.0-only, pyscal LGPL-3.0-or-later (makes saturation tables, not relevant here), opm 2026.10
   GPL-3.0-or-later.
-- ResInsight discussion, https://github.com/OPM/ResInsight/discussions/11223, seen only as a search extract:
+- ResInsight discussion, <https://github.com/OPM/ResInsight/discussions/11223>, seen only as a search extract:
   ESMRY exists to load single vectors fast.
 - The Eclipse "File Formats Reference Manual" is SLB's. Only a Scribd page without its text was found, so
   nothing here comes from it.
