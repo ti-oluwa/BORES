@@ -267,8 +267,11 @@ def _unflatten(
     return result
 
 
-_CHUNK_NAME = re.compile(r"\d+(\.\d+)*")
-"""What the name of a chunk file looks like: its position, such as `0.0.0`. Zarr's own format."""
+_CHUNK_NAME = re.compile(r"\d+([./]\d+)*")
+"""
+What the name of a chunk file looks like: its position, such as `0.0.0` in Zarr's own format or
+`0/0/0` in the nested directories of an N5 store.
+"""
 
 
 def _count_chunks(array: zarr.Array) -> int:

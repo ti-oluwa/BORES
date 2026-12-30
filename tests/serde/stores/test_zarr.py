@@ -654,6 +654,12 @@ class TestOtherStoreKinds:
         checked = CheckedStore(zarr.N5Store(str(tmp_path / "data.n5")), allowed_codecs=SAFE_CODECS)
         assert json.loads(checked["a/.zarray"])["shape"] == [4]
 
+    def test_an_n5_store_written_by_bores_round_trips(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "data.n5")
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+
     def test_an_n5_store_that_names_pickle_is_refused_before_it_decodes(
         self, tmp_path: Path
     ) -> None:
