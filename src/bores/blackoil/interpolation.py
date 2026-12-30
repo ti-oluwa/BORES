@@ -27,10 +27,14 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    ThreeDimensions,
     TwoDimensions,
 )
 
 __all__ = [
+    "ANCHORED_ALONG_PRESSURE",
+    "ANCHORED_ALONG_THIRD",
+    "NOT_ANCHORED",
     "CubicCurve",
     "LinearTable",
     "build_linear_2d_interpolator",
@@ -40,6 +44,7 @@ __all__ = [
     "build_pchip_2d_interpolator",
     "build_pchip_3d_derivative_interpolator",
     "build_pchip_3d_interpolator",
+    "evaluate_anchored_point",
     "evaluate_linear_split",
 ]
 
@@ -1370,6 +1375,16 @@ def find_knot_interval(knots: NumberArray[OneDimension], x: Number) -> Integer:
     return low
 
 
+NOT_ANCHORED = 0
+"""A linear table that is not one of undersaturated branches."""
+
+ANCHORED_ALONG_PRESSURE = 1
+"""A table of branches that run along pressure from their bubble point, one per `Rs` knot."""
+
+ANCHORED_ALONG_THIRD = 2
+"""A table of branches that run along `Rv` from the saturated `Rv`, one per pressure knot."""
+
+
 class LinearTable(typing.NamedTuple):
     """
     What a kernel needs to read a linear table, kept on the interpolator built from it as `table`.
@@ -1398,6 +1413,12 @@ class LinearTable(typing.NamedTuple):
     Whether `values` holds `1 / (B·μ)` of a viscosity, which is then read as `(1 / B) / values`,
     with the formation volume factor table of the same property.
     """
+
+    anchors: NumberArray[TwoDimensions] = np.zeros((0, 0))  # type: ignore[assignment]
+    """The saturated end of each branch of an undersaturated table (`evaluate_anchored_point`)."""
+
+    anchored_along: Integer = NOT_ANCHORED
+    """Which axis the branches of an undersaturated table run along, `NOT_ANCHORED` for no branches."""
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
@@ -1552,6 +1573,186 @@ def compute_third_axis_slope(
     ) / (thirds[k + 1] - thirds[k])
 
 
+@numba.njit(cache=True, error_model="numpy")
+def read_branch_along_pressure(
+    pressures: NumberArray[OneDimension],
+    table: NumberArray[ThreeDimensions],
+    slopes: NumberArray[ThreeDimensions],
+    pressure: Number,
+    j: Integer,
+    k: Integer,
+    t1: Number,
+) -> tuple[Number, Number]:
+    """
+    Reads the column of one third-axis knot at a pressure, the end interval continuing outside the
+    knots.
+
+    :param pressures: Pressure knots.
+    :param table: The tabulated function, shape `(n_pressures, n_temperatures, n_thirds)`.
+    :param slopes: Its slope along pressure in every pressure interval.
+    :param pressure: The pressure to read at.
+    :param j: Temperature cell.
+    :param k: Third-axis knot.
+    :param t1: Weight of the upper temperature knot.
+    :returns: The value, and its slope along pressure.
+    """
+    i = find_knot_interval(knots=pressures, x=pressure)
+    t0 = 1.0 - t1
+    slope = slopes[i, j, k] * t0 + slopes[i, j + 1, k] * t1
+    p1 = (pressure - pressures[i]) / (pressures[i + 1] - pressures[i])
+    value = (table[i, j, k] * t0 + table[i, j + 1, k] * t1) * (1.0 - p1) + (
+        table[i + 1, j, k] * t0 + table[i + 1, j + 1, k] * t1
+    ) * p1
+    return value, slope
+
+
+@numba.njit(cache=True, error_model="numpy")
+def read_branch_along_third(
+    thirds: NumberArray[OneDimension],
+    table: NumberArray[ThreeDimensions],
+    third: Number,
+    i: Integer,
+    j: Integer,
+    t1: Number,
+) -> tuple[Number, Number]:
+    """
+    Reads the row of one pressure knot at a third-axis coordinate, the end interval continuing
+    outside the knots.
+
+    :param thirds: Knots of the third axis.
+    :param table: The tabulated function, shape `(n_pressures, n_temperatures, n_thirds)`.
+    :param third: The coordinate to read at.
+    :param i: Pressure knot.
+    :param j: Temperature cell.
+    :param t1: Weight of the upper temperature knot.
+    :returns: The value, and its slope along the third axis, the mean of both sides on a knot.
+    """
+    k = find_knot_interval(knots=thirds, x=third)
+    t0 = 1.0 - t1
+    lower = table[i, j, k] * t0 + table[i, j + 1, k] * t1
+    upper = table[i, j, k + 1] * t0 + table[i, j + 1, k + 1] * t1
+    slope = (upper - lower) / (thirds[k + 1] - thirds[k])
+    value = lower + slope * (third - thirds[k])
+    if k > 0 and third == thirds[k]:
+        below = table[i, j, k - 1] * t0 + table[i, j + 1, k - 1] * t1
+        slope = 0.5 * (slope + (lower - below) / (thirds[k] - thirds[k - 1]))
+    return value, slope
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_anchored_point(
+    pressures: NumberArray[OneDimension],
+    thirds: NumberArray[OneDimension],
+    table: NumberArray[ThreeDimensions],
+    slopes: NumberArray[ThreeDimensions],
+    anchors: NumberArray[TwoDimensions],
+    anchored_along: Integer,
+    pressure: Number,
+    third: Number,
+    j: Integer,
+    t1: Number,
+) -> tuple[Number, Number, Number]:
+    """
+    Reads a table of undersaturated branches between two of them, at the same place on each with
+    respect to its saturated end.
+
+    Each branch starts on the saturation curve, at its anchor: the bubble point of its `Rs`, or
+    the saturated `Rv` of its pressure. Two branches blended at the same pressure (or `Rv`) are
+    read at different places with respect to their anchors, so the blend does not meet the
+    saturation curve where the point is just saturated, and the property jumps when a cell changes
+    regime. Oil is therefore read as far above the bubble point of each branch as it is above its
+    own, and gas at the same fraction of the saturated `Rv` of each, which leaves dry gas
+    (`Rv = 0`) dry on both. The blend then meets the curve exactly, as the anchor and the
+    saturated property are both linear between the two branches.
+
+    :param pressures: Pressure knots.
+    :param thirds: `Rs` or `Rv` knots.
+    :param table: The tabulated function `g`, shape `(n_pressures, n_temperatures, n_thirds)`.
+    :param slopes: `∂g/∂P` of every pressure interval.
+    :param anchors: The saturated end of each branch, shape `(n_thirds, n_temperatures)` of
+        pressures for `ANCHORED_ALONG_PRESSURE`, `(n_pressures, n_temperatures)` of third-axis
+        coordinates for `ANCHORED_ALONG_THIRD`.
+    :param anchored_along: `ANCHORED_ALONG_PRESSURE` for branches that run along pressure, one per
+        third-axis knot (oil), or `ANCHORED_ALONG_THIRD` for branches that run along the third
+        axis, one per pressure knot (gas).
+    :param pressure: Pressure of the point.
+    :param third: `Rs` or `Rv` of the point.
+    :param j: Temperature cell of the point.
+    :param t1: Weight of the cell's upper temperature knot.
+    :returns: `g`, `∂g/∂P` and `∂g/∂s`, all `NaN` for a `NaN` coordinate.
+    """
+    if pressure != pressure or third != third or t1 != t1:
+        return np.nan, np.nan, np.nan
+
+    t0 = 1.0 - t1
+    if anchored_along == ANCHORED_ALONG_PRESSURE:
+        k = find_knot_interval(knots=thirds, x=third)
+        width = thirds[k + 1] - thirds[k]
+        s1 = (third - thirds[k]) / width
+        anchor = anchors[k, j] * t0 + anchors[k, j + 1] * t1
+        rise = anchors[k + 1, j] * t0 + anchors[k + 1, j + 1] * t1 - anchor
+        lower, lower_slope = read_branch_along_pressure(
+            pressures=pressures,
+            table=table,
+            slopes=slopes,
+            pressure=pressure - s1 * rise,
+            j=j,
+            k=k,
+            t1=t1,
+        )
+        upper, upper_slope = read_branch_along_pressure(
+            pressures=pressures,
+            table=table,
+            slopes=slopes,
+            pressure=pressure + (1.0 - s1) * rise,
+            j=j,
+            k=k + 1,
+            t1=t1,
+        )
+        value = lower * (1.0 - s1) + upper * s1
+        pressure_slope = lower_slope * (1.0 - s1) + upper_slope * s1
+        third_slope = (upper - lower - rise * pressure_slope) / width
+        if k > 0 and third == thirds[k]:
+            # On a knot the two intervals disagree; take their mean, as a central difference does
+            rise = anchor - (anchors[k - 1, j] * t0 + anchors[k - 1, j + 1] * t1)
+            below, _ = read_branch_along_pressure(
+                pressures=pressures,
+                table=table,
+                slopes=slopes,
+                pressure=pressure - rise,
+                j=j,
+                k=k - 1,
+                t1=t1,
+            )
+            third_slope = 0.5 * (
+                third_slope + (lower - below - rise * pressure_slope) / (thirds[k] - thirds[k - 1])
+            )
+        return value, pressure_slope, third_slope
+
+    i = find_knot_interval(knots=pressures, x=pressure)
+    width = pressures[i + 1] - pressures[i]
+    p1 = (pressure - pressures[i]) / width
+    lower_anchor = anchors[i, j] * t0 + anchors[i, j + 1] * t1
+    upper_anchor = anchors[i + 1, j] * t0 + anchors[i + 1, j + 1] * t1
+    rise = upper_anchor - lower_anchor
+    anchor = lower_anchor + p1 * rise
+    # Where the curve holds nothing there is no fraction of it, so both rows are read at the ratio
+    lower_scale, upper_scale, stretch = 1.0, 1.0, 0.0
+    if lower_anchor > 0.0 and upper_anchor > 0.0 and anchor > 0.0:
+        lower_scale = lower_anchor / anchor
+        upper_scale = upper_anchor / anchor
+        stretch = -third * rise / (anchor * width)
+    lower, lower_slope = read_branch_along_third(
+        thirds=thirds, table=table, third=third * lower_scale, i=i, j=j, t1=t1
+    )
+    upper, upper_slope = read_branch_along_third(
+        thirds=thirds, table=table, third=third * upper_scale, i=i + 1, j=j, t1=t1
+    )
+    value = lower * (1.0 - p1) + upper * p1
+    third_slope = lower_slope * lower_scale * (1.0 - p1) + upper_slope * upper_scale * p1
+    return value, (upper - lower) / width + stretch * third_slope, third_slope
+
+
 @numba.njit(cache=True, inline="always", error_model="numpy")
 def evaluate_trilinear_point(
     pressures: NumberArray[OneDimension],
@@ -1565,6 +1766,8 @@ def evaluate_trilinear_point(
     reciprocal: Boolean,
     derivative: Boolean,
     along_third: Boolean,
+    anchors: NumberArray[TwoDimensions],
+    anchored_along: Integer,
 ) -> Number:
     """
     Evaluates a trilinear table at one point, or its slope along pressure or the third axis.
@@ -1588,10 +1791,33 @@ def evaluate_trilinear_point(
     :param along_third: With `derivative`, whether the slope is along the third axis instead of
         pressure. It is the blend over pressure and temperature of the slope of the third-axis
         interval holding the point, with the same continuation.
+    :param anchors: The saturated end of each branch, read unless `anchored_along` is
+        `NOT_ANCHORED`. See `evaluate_anchored_point`.
+    :param anchored_along: `NOT_ANCHORED` for a plain trilinear table, else the axis the branches
+        of an undersaturated table run along.
     :returns: The value or the slope, `NaN` for a `NaN` coordinate.
     """
     if pressure != pressure or temperature != temperature or third != third:
         return np.nan
+
+    if anchored_along != NOT_ANCHORED:
+        j = find_knot_interval(knots=temperatures, x=temperature)
+        value, pressure_slope, third_slope = evaluate_anchored_point(
+            pressures=pressures,
+            thirds=thirds,
+            table=table,  # type: ignore[arg-type]
+            slopes=slopes,  # type: ignore[arg-type]
+            anchors=anchors,
+            anchored_along=anchored_along,
+            pressure=pressure,
+            third=third,
+            j=j,
+            t1=(temperature - temperatures[j]) / (temperatures[j + 1] - temperatures[j]),
+        )
+        if not derivative:
+            return 1.0 / value if reciprocal else value
+        slope = third_slope if along_third else pressure_slope
+        return -slope / (value * value) if reciprocal else slope
 
     i = find_knot_interval(knots=pressures, x=pressure)
     j = find_knot_interval(knots=temperatures, x=temperature)
@@ -1648,6 +1874,8 @@ def evaluate_linear_3d_serial(
     reciprocal: Boolean,
     derivative: Boolean,
     along_third: Boolean,
+    anchors: NumberArray[TwoDimensions],
+    anchored_along: Integer,
     out: NumberArray[OneDimension],
 ) -> None:
     """Fills `out` with `evaluate_trilinear_point` at every row of `points`, on one thread."""
@@ -1664,6 +1892,8 @@ def evaluate_linear_3d_serial(
             reciprocal=reciprocal,
             derivative=derivative,
             along_third=along_third,
+            anchors=anchors,
+            anchored_along=anchored_along,
         )
 
 
@@ -1678,6 +1908,8 @@ def evaluate_linear_3d_parallel(
     reciprocal: Boolean,
     derivative: Boolean,
     along_third: Boolean,
+    anchors: NumberArray[TwoDimensions],
+    anchored_along: Integer,
     out: NumberArray[OneDimension],
 ) -> None:
     """Fills `out` with `evaluate_trilinear_point` at every row of `points`, across the threads."""
@@ -1694,6 +1926,8 @@ def evaluate_linear_3d_parallel(
             reciprocal=reciprocal,
             derivative=derivative,
             along_third=along_third,
+            anchors=anchors,
+            anchored_along=anchored_along,
         )
 
 
@@ -1710,6 +1944,8 @@ def evaluate_linear_split_serial(
     branch_table: NumberArray[NDimension],
     branch_slopes: NumberArray[NDimension],
     branch_reciprocal: Boolean,
+    branch_anchors: NumberArray[TwoDimensions],
+    branch_anchored_along: Integer,
     pressure: NumberArray[OneDimension],
     temperature: NumberArray[OneDimension],
     state: NumberArray[OneDimension],
@@ -1751,6 +1987,8 @@ def evaluate_linear_split_serial(
                 reciprocal=branch_reciprocal,
                 derivative=derivative,
                 along_third=False,
+                anchors=branch_anchors,
+                anchored_along=branch_anchored_along,
             )
 
 
@@ -1767,6 +2005,8 @@ def evaluate_linear_split_parallel(
     branch_table: NumberArray[NDimension],
     branch_slopes: NumberArray[NDimension],
     branch_reciprocal: Boolean,
+    branch_anchors: NumberArray[TwoDimensions],
+    branch_anchored_along: Integer,
     pressure: NumberArray[OneDimension],
     temperature: NumberArray[OneDimension],
     state: NumberArray[OneDimension],
@@ -1803,6 +2043,8 @@ def evaluate_linear_split_parallel(
                 reciprocal=branch_reciprocal,
                 derivative=derivative,
                 along_third=False,
+                anchors=branch_anchors,
+                anchored_along=branch_anchored_along,
             )
 
 
@@ -1850,6 +2092,8 @@ def evaluate_linear_split(
         branch_table=branch.values,
         branch_slopes=branch.slopes,
         branch_reciprocal=branch.reciprocal,
+        branch_anchors=branch.anchors,
+        branch_anchored_along=branch.anchored_along,
         pressure=pressure,
         temperature=temperature,
         state=state,
@@ -1950,6 +2194,8 @@ def build_linear_3d_interpolator(
     reciprocal: Boolean = False,
     derivative: Boolean = False,
     along_third: Boolean = False,
+    anchors: NumberArray[NDimension] | None = None,
+    anchored_along: Integer = NOT_ANCHORED,
     dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
     """
@@ -1967,6 +2213,12 @@ def build_linear_3d_interpolator(
     :param derivative: Whether to return a slope of the function instead of the function.
     :param along_third: With `derivative`, whether the slope is along the third axis (`∂/∂Rs`
         or `∂/∂Rv` of an undersaturated table) instead of pressure.
+    :param anchors: The saturated end of each branch of an undersaturated table, with
+        `anchored_along`. The branches are then blended with respect to it, which joins them to
+        the saturation curve (`evaluate_anchored_point`).
+    :param anchored_along: `ANCHORED_ALONG_PRESSURE`, with `anchors` of shape
+        `(n_thirds, n_temperatures)`, `ANCHORED_ALONG_THIRD`, with `(n_pressures, n_temperatures)`,
+        or `NOT_ANCHORED` for a plain trilinear table.
     :param dtype: The dtype of what the interpolator returns.
     :returns: A function of an `(n, 3)` array of `(pressure, temperature, third)` points that
         returns the `n` values.
@@ -1986,6 +2238,15 @@ def build_linear_3d_interpolator(
     slopes = np.ascontiguousarray(
         np.diff(values, axis=0) / np.diff(pressure_knots)[:, np.newaxis, np.newaxis]
     )
+    anchor_values = np.zeros((0, 0))
+    if anchored_along != NOT_ANCHORED:
+        branches = third_knots if anchored_along == ANCHORED_ALONG_PRESSURE else pressure_knots
+        anchor_values = np.ascontiguousarray(anchors, dtype=np.float64)
+        if anchor_values.shape != (branches.size, temperature_knots.size):
+            raise ValidationError(
+                f"The anchors have shape {anchor_values.shape} but the axes give "
+                f"({branches.size}, {temperature_knots.size})."
+            )
 
     def interpolate(points: NumberArray[NDimension]) -> NumberArray[OneDimension]:
         queries = np.ascontiguousarray(np.atleast_2d(points), dtype=np.float64)
@@ -2005,6 +2266,8 @@ def build_linear_3d_interpolator(
             reciprocal=reciprocal,
             derivative=derivative,
             along_third=along_third,
+            anchors=anchor_values,  # type: ignore[arg-type]
+            anchored_along=anchored_along,
             out=out,  # type: ignore[arg-type]
         )
         return out.astype(dtype, copy=False)  # type: ignore[return-value]
@@ -2016,5 +2279,7 @@ def build_linear_3d_interpolator(
         values=values,  # type: ignore[arg-type]
         slopes=slopes,  # type: ignore[arg-type]
         reciprocal=reciprocal,
+        anchors=anchor_values,  # type: ignore[arg-type]
+        anchored_along=anchored_along,
     )
     return interpolate

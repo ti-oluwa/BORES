@@ -1,10 +1,11 @@
 """
 Per-`Rs` undersaturated branches for live oil (`PVTO` / `PVCO`) and reciprocal (`1/B`) interpolation.
 
-Keeps one undersaturated branch per `Rs` node and, for oil with an `Rs` between two nodes, blend the two
-bounding branches linearly in `Rs` at the same pressure. Putting every branch on a common pressure
-grid turns that into a plain trilinear lookup over `(pressure, temperature, `Rs`)`, which `PVTTable`
-already does for the wet-gas tables.
+Keeps one undersaturated branch per `Rs` node, all on a common pressure grid. For oil with an `Rs`
+between two nodes `PVTTable` blends the two bounding branches linearly in `Rs`, each read as far
+above its own bubble point as the oil is above its own
+(`bores.blackoil.interpolation.evaluate_anchored_point`), so the blend meets the saturated curve at
+the bubble point.
 
 References:
     Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
@@ -12,7 +13,8 @@ References:
 
 Behaviour followed: the undersaturated branches of a `PVTO`/`PVCO` table are interpolated in the
 reciprocal formation volume factor `1/B`, and oil whose `Rs` lies between two nodes takes a linear
-blend, in `Rs`, of the two bounding branches at the same pressure. Viscosity follows from `1/B` and
+blend, in `Rs`, of the two bounding branches. The blend at equal distance above the bubble point is
+our own design: at equal pressure the property would jump where a cell changes regime. Viscosity follows from `1/B` and
 `1/(B·μ)`, each interpolated linearly between rows (and between `Rs` nodes, and for a wet gas
 between `Rv` nodes and pressure groups), `μ` being their ratio (`compose_quotient_viscosity`,
 `interpolate_fvf_viscosity`). This is how the deck keywords document their tables to be used. No
@@ -91,8 +93,7 @@ def build_live_oil_branch_tables(
     state and whose later rows are the undersaturated branch at that Rs.
 
     - **Branch tables** `(n_p, n_rs)`: group `k`'s `Bo` / `μo` at every grid pressure, between its
-      rows by the same rule and linearly extrapolated beyond them (below its bubble point as well, which also happens when it
-      blends a branch at a pressure under that branch's own Pb). Extrapolated values are floored at
+      rows by the same rule and linearly extrapolated beyond them, below its bubble point as well. Extrapolated values are floored at
       `floor_fraction` of the group's smallest tabulated value so a far extrapolation cannot go
       non-positive.
     - **Saturated envelope** `(n_p,)`: `Bo`, `μo` and `Rs` along the bubble curve, interpolated

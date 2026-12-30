@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 from bores.blackoil.pvt.data import PVTData
+from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTable, broadcast_query_arrays, check_physical_consistency
+from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.precision import with_precision
 from bores.types import FloatArray, FluidPhase, Number, OneDimension, UnitSystem
@@ -194,20 +196,20 @@ class TestPressureDerivatives:
             )
         )
         state = {"vaporized_oil_ratio": vaporized_oil_ratio, "bubble_point_pressure": dew_point}
+        # Off the table's knots, where the slopes jump
         for pressures in (
-            np.linspace(0.4 * dew_point, 0.95 * dew_point, 6),
-            np.linspace(1.05 * dew_point, 1.5 * dew_point, 6),
+            1.01 * np.linspace(0.4 * dew_point, 0.95 * dew_point, 6),
+            1.01 * np.linspace(1.05 * dew_point, 1.5 * dew_point, 6),
         ):
             assert_derivative_matches(
                 lambda p: gas.db_dp(p, temperature, **state),
                 lambda p: gas.formation_volume_factor(p, temperature, **state),
                 pressures,
             )
-            # Off the table's knots, where the slope of `μ = (1/B) / (1/(B·μ))` jumps
             assert_derivative_matches(
                 lambda p: gas.dμ_dp(p, temperature, **state),
                 lambda p: gas.viscosity(p, temperature, **state),
-                pressures * 1.01,
+                pressures,
             )
             assert_derivative_matches(
                 lambda p: gas.dρ_dp(p, temperature, **state),
@@ -532,3 +534,37 @@ class TestPickling:
         table.get_fused_tables()
         copy = pickle.loads(pickle.dumps(table, protocol=5))
         assert (copy.get_fused_tables() is None) == (table.get_fused_tables() is None)
+
+
+class TestUndersaturatedBranchesMeetTheSaturationCurve:
+    """
+    A property is the same read as just saturated and as just undersaturated, between table rows as
+    on them. If it jumped, a cell that rests at the change of regime would have no solution there.
+    """
+
+    @pytest.mark.parametrize("phase", ["oil", "gas"])
+    def test_a_property_does_not_jump_at_the_change_of_regime(self, phase: str) -> None:
+        deck = {"oil": "data/spe1/SPE1CASE1.DATA", "gas": "data/spe3/SPE3CASE1.DATA"}[phase]
+        tables = (
+            PVT.from_deck(DeckFile(deck, encoding="utf-8"), temperature=200.0).region(1).tables
+        )
+        table = getattr(tables, phase)
+        low, high = (1500.0, 4800.0) if phase == "oil" else (600.0, 3400.0)
+        pressure = np.linspace(low, high, 41)
+        ratio_name = "solution_gor" if phase == "oil" else "vaporized_oil_ratio"
+        ratio = (
+            table.solution_gas_to_oil_ratio(pressure, 200.0, bubble_point_pressure=pressure)
+            if phase == "oil"
+            else table.vaporized_oil_gas_ratio(pressure, 200.0)
+        )
+        for name in ("formation_volume_factor", "viscosity"):
+            saturated, undersaturated = (
+                getattr(table, name)(
+                    pressure,
+                    200.0,
+                    **{ratio_name: ratio},
+                    saturated=np.full(pressure.shape, regime),
+                )
+                for regime in (True, False)
+            )
+            np.testing.assert_allclose(undersaturated, saturated, rtol=1e-12)

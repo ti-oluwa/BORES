@@ -261,8 +261,8 @@ class PVTData(StoreSerializable):
     saturated fluid (on the bubble / dew curve).
 
     For oil, slice `k` is the undersaturated branch at the `k`-th Rs node on the common pressure
-    axis; oil with an Rs between two nodes blends the two bounding branches linearly in Rs at the
-    same pressure.
+    axis; oil with an Rs between two nodes blends the two bounding branches linearly in Rs, each
+    read as far above its own bubble point as the oil is above its own.
     """
 
     undersaturated_viscosity_table: NumberArray[ThreeDimensions] | None = None

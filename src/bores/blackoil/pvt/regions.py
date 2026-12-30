@@ -505,7 +505,8 @@ def build_oil_data_from_pvto(
     3. Evaluates every Rs group's own branch on that grid (linearly extrapolated beyond its
        rows) into the 3-D `undersaturated_formation_volume_factor_table` and
        `undersaturated_viscosity_table`, shape `(n_p, n_t, n_rs)`. Oil whose Rs lies between
-       two groups blends their branches linearly in Rs at the same pressure.
+       two groups blends their branches linearly in Rs, each read as far above its own bubble
+       point as the oil is above its own.
     4. Builds the 2-D saturated tables along the bubble curve: `Bo`, `μo` and `Rs` interpolated
        across the `(Pb, saturated value)` nodes up to the highest bubble point, and the
        highest-Rs branch above it.

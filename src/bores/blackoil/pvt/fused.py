@@ -33,7 +33,13 @@ import typing
 import numba
 import numpy as np
 
-from bores.blackoil.interpolation import LinearTable, compute_third_axis_slope, find_knot_interval
+from bores.blackoil.interpolation import (
+    NOT_ANCHORED,
+    LinearTable,
+    compute_third_axis_slope,
+    evaluate_anchored_point,
+    find_knot_interval,
+)
 from bores.types import (
     Boolean,
     Integer,
@@ -105,6 +111,12 @@ class LiveTables(typing.NamedTuple):
 
     branch_viscosity_slopes: np.ndarray
     """`∂μ/∂P` of the undersaturated branch."""
+
+    branch_anchors: np.ndarray
+    """The saturated end of each branch, as `LinearTable.anchors`."""
+
+    branch_anchored_along: Integer
+    """Which axis the branches run along, as `LinearTable.anchored_along`."""
 
     stock_tank_oil_density: Number
     """Density of the oil at stock-tank conditions."""
@@ -494,7 +506,12 @@ def build_live_tables(
         return None
 
     knots = get_shared_knots([fvf, viscosity, ratio, branch_fvf, branch_viscosity])
-    if knots is None or not np.array_equal(branch_fvf.thirds, branch_viscosity.thirds):
+    if (
+        knots is None
+        or not np.array_equal(branch_fvf.thirds, branch_viscosity.thirds)
+        or branch_fvf.anchored_along != branch_viscosity.anchored_along
+        or not np.array_equal(branch_fvf.anchors, branch_viscosity.anchors)
+    ):
         return None
     return LiveTables(
         pressures=knots[0],
@@ -510,6 +527,8 @@ def build_live_tables(
         branch_fvf_slopes=branch_fvf.slopes,
         branch_viscosity=branch_viscosity.values,
         branch_viscosity_slopes=branch_viscosity.slopes,
+        branch_anchors=branch_fvf.anchors,
+        branch_anchored_along=branch_fvf.anchored_along,
         stock_tank_oil_density=float(stock_tank_oil_density),
         stock_tank_gas_density=float(stock_tank_gas_density),
         stb_to_volume=float(stb_to_volume),
@@ -664,8 +683,12 @@ def read_curve(
 def read_branch(
     values: NumberArray[ThreeDimensions],
     slopes: NumberArray[ThreeDimensions],
+    pressures: NumberArray[OneDimension],
     thirds: NumberArray[OneDimension],
-    reciprocal: Boolean,
+    anchors: NumberArray[TwoDimensions],
+    anchored_along: Integer,
+    pressure: Number,
+    third: Number,
     i: Integer,
     j: Integer,
     k: Integer,
@@ -678,9 +701,23 @@ def read_branch(
     Reads a 3-D table, its slope along pressure and its slope along the third axis at a point,
     as `evaluate_trilinear_point` does, the end cell's function continuing outside the knots.
 
-    :returns: The value, the slope along pressure and the slope along the third axis (of `B` when
-        `reciprocal`, where the table holds `1 / B`).
+    :returns: The value, the slope along pressure and the slope along the third axis, of what the
+        table holds.
     """
+    if anchored_along != NOT_ANCHORED:
+        return evaluate_anchored_point(
+            pressures=pressures,
+            thirds=thirds,
+            table=values,
+            slopes=slopes,
+            anchors=anchors,
+            anchored_along=anchored_along,
+            pressure=pressure,
+            third=third,
+            j=j,
+            t1=toward_next_temperature,
+        )
+
     toward_this_temperature = 1.0 - toward_next_temperature
     toward_this_pressure = 1.0 - toward_next_pressure
     toward_this_third = 1.0 - toward_next_third
@@ -734,12 +771,6 @@ def read_branch(
         )
     if toward_next_third != toward_next_third:
         third_slope = np.nan
-    if reciprocal:
-        return (
-            1.0 / value,
-            -pressure_slope / (value * value),
-            -third_slope / (value * value),
-        )
     return value, pressure_slope, third_slope
 
 
@@ -836,6 +867,8 @@ def evaluate_live_phase(
     branch_fvf_slopes = tables.branch_fvf_slopes
     branch_viscosity = tables.branch_viscosity
     branch_viscosity_slopes = tables.branch_viscosity_slopes
+    branch_anchors = tables.branch_anchors
+    branch_anchored_along = tables.branch_anchored_along
     own_density = tables.stock_tank_oil_density if is_oil else tables.stock_tank_gas_density
     other_density = tables.stock_tank_gas_density if is_oil else tables.stock_tank_oil_density
     stb_to_volume = tables.stb_to_volume
@@ -952,11 +985,15 @@ def evaluate_live_phase(
         toward_next_t = (t - temperatures[j]) / (temperatures[j + 1] - temperatures[j])
         toward_next_p = (p - pressures[i]) / (pressures[i + 1] - pressures[i])
         on_knot = k > 0 and held == thirds[k]
-        b, db_dp, db_dstate = read_branch(
+        inverse_b, inverse_b_dp, inverse_b_dstate = read_branch(
             values=branch_fvf,
             slopes=branch_fvf_slopes,
+            pressures=pressures,
             thirds=thirds,
-            reciprocal=True,
+            anchors=branch_anchors,
+            anchored_along=branch_anchored_along,
+            pressure=p,
+            third=held,
             i=i,
             j=j,
             k=k,
@@ -965,6 +1002,9 @@ def evaluate_live_phase(
             toward_next_third=toward_next_third,
             on_knot=on_knot,
         )
+        b = 1.0 / inverse_b
+        db_dp = -inverse_b_dp / (inverse_b * inverse_b)
+        db_dstate = -inverse_b_dstate / (inverse_b * inverse_b)
         out_fvf[cell] = b
         if switching_only:
             continue
@@ -972,8 +1012,12 @@ def evaluate_live_phase(
         mu, dmu_dp, dmu_dstate = read_branch(
             values=branch_viscosity,
             slopes=branch_viscosity_slopes,
+            pressures=pressures,
             thirds=thirds,
-            reciprocal=False,
+            anchors=branch_anchors,
+            anchored_along=branch_anchored_along,
+            pressure=p,
+            third=held,
             i=i,
             j=j,
             k=k,
@@ -983,19 +1027,6 @@ def evaluate_live_phase(
             on_knot=on_knot,
         )
         if viscosity_quotient:
-            inverse_b, inverse_b_dp, inverse_b_dstate = read_branch(
-                values=branch_fvf,
-                slopes=branch_fvf_slopes,
-                thirds=thirds,
-                reciprocal=False,
-                i=i,
-                j=j,
-                k=k,
-                toward_next_temperature=toward_next_t,
-                toward_next_pressure=toward_next_p,
-                toward_next_third=toward_next_third,
-                on_knot=on_knot,
-            )
             mu, dmu_dp, dmu_dstate = quotient_viscosity(
                 inverse_b, inverse_b_dp, inverse_b_dstate, mu, dmu_dp, dmu_dstate
             )

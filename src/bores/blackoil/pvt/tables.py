@@ -13,6 +13,9 @@ from scipy.interpolate import (  # type: ignore[import-untyped]
 from typing_extensions import Self
 
 from bores.blackoil.interpolation import (
+    ANCHORED_ALONG_PRESSURE,
+    ANCHORED_ALONG_THIRD,
+    NOT_ANCHORED,
     LinearTable,
     build_linear_2d_interpolator,
     build_linear_3d_interpolator,
@@ -824,6 +827,15 @@ class PVTTable(StoreSerializable):
         salinities = data.salinities
         use_pchip = self.interpolation_method == "cubic"
 
+        # Where each undersaturated branch leaves the saturation curve: the bubble point of its
+        # `Rs`, or the saturated `Rv` of its pressure. The linear tables blend their branches from
+        # there, so that a property does not jump when a cell changes regime
+        anchors, anchored_along = data.bubble_point_pressures, ANCHORED_ALONG_PRESSURE
+        if phase != FluidPhase.OIL:
+            anchors, anchored_along = data.vaporized_oil_ratio_table, ANCHORED_ALONG_THIRD
+        if anchors is None or anchors.ndim != 2:
+            anchors, anchored_along = None, NOT_ANCHORED
+
         def register_2d(name: str, table: npt.NDArray | None) -> None:
             """Registers a 2-D property interpolator and its ∂/∂P derivative."""
             if table is None:
@@ -936,6 +948,11 @@ class PVTTable(StoreSerializable):
                 if reciprocal:
                     interpolant, derivative = invert_interpolators(interpolant, derivative)
             else:
+                branches = name.startswith("undersaturated_")
+                anchoring = {
+                    "anchors": anchors if branches else None,
+                    "anchored_along": anchored_along if branches else NOT_ANCHORED,
+                }
                 interpolant = build_linear_3d_interpolator(
                     pressures,
                     temperatures,
@@ -943,6 +960,7 @@ class PVTTable(StoreSerializable):
                     values,
                     reciprocal=reciprocal,
                     dtype=self.dtype,
+                    **anchoring,  # type: ignore[arg-type]
                 )
                 derivative = build_linear_3d_interpolator(
                     pressures,
@@ -952,8 +970,9 @@ class PVTTable(StoreSerializable):
                     reciprocal=reciprocal,
                     derivative=True,
                     dtype=self.dtype,
+                    **anchoring,  # type: ignore[arg-type]
                 )
-                if name.startswith("undersaturated_"):
+                if branches:
                     self._third_derivative_interpolatants[name] = build_linear_3d_interpolator(
                         pressures,
                         temperatures,
@@ -963,6 +982,7 @@ class PVTTable(StoreSerializable):
                         derivative=True,
                         along_third=True,
                         dtype=self.dtype,
+                        **anchoring,  # type: ignore[arg-type]
                     )
             self._interpolatants[name] = interpolant
             self._derivative_interpolatants[name] = derivative
@@ -2320,7 +2340,8 @@ class PVTTable(StoreSerializable):
         - Saturated (`P ≤ Pb`): interpolated directly from the 2-D (bubble-curve) table.
         - Undersaturated (`P > Pb`) with per-Rs branch tables (`PVTO` / `PVCO` decks): the 3-D
           `undersaturated_formation_volume_factor` table at the oil's own Rs, which blends the two
-          bounding Rs branches linearly in Rs at the same pressure.
+          bounding Rs branches linearly in Rs, each read as far above its own bubble point as the
+          oil is above its own.
         - Undersaturated without branch tables (correlation-built data): the McCain exponential
           correction `Bo = Bob · exp(-c̄ · (P - Pb))`, `c̄` the mean of the compressibility table at
           `Pb` and `P`. Falls back to `Bob` if unavailable.
@@ -2733,8 +2754,9 @@ class PVTTable(StoreSerializable):
         **Oil phase** - saturated / undersaturated switching on the bubble point. With per-Rs
         branch tables (`PVTO` / `PVCO` decks) undersaturated oil reads the 3-D
         `undersaturated_viscosity` table at its own Rs (a linear blend of the two bounding Rs
-        branches at the same pressure). Without them (correlation-built data) the
-        Vazquez-Beggs undersaturated correction applies above the bubble point
+        branches, each read as far above its own bubble point as the oil is above its own).
+        Without them (correlation-built data) the Vazquez-Beggs undersaturated correction applies
+        above the bubble point
         (`μo = μob · (P / Pb)^m`; the exponent's psia correlation is evaluated on the
         pressure converted to psi, whatever the table's unit system).
 

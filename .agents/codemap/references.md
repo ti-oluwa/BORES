@@ -33,6 +33,8 @@ code before the references pass and was left as it was.
   reciprocal formation volume factor and of `1/(B·μ)` (viscosity as their ratio) is the documented
   use of the PVTO, PVTG, PVDO and PVDG tables, no paper.
   `pvt/regions.py`: so is the undersaturated branch a one-row PVTG pressure group borrows.
+  `interpolation.evaluate_anchored_point`: blending undersaturated branches from their saturated
+  end is our own design, no paper.
 - `pseudo_pressure.py`: Al-Hussainy, Ramey and Crawford (1966); PCHIP interpolation, Fritsch and
   Carlson (1980). `satfunc/curves.py`: PCHIP.
 - `satfunc/relperm/models/brooks_corey.py`, `fused/models.py`: Brooks and Corey (1964), Corey (1954).
