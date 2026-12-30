@@ -369,12 +369,12 @@ pyvista = [
     { name = "pyvista", extra = ["jupyter"] },
 ]
 tbb = [
-    { name = "tbb", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or platform_machine != 'x86_64' or sys_platform == 'darwin'" },
-    { name = "tbb", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
-    { name = "tbb-devel", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or platform_machine != 'x86_64' or sys_platform == 'darwin'" },
-    { name = "tbb-devel", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
-    { name = "tbb4py", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or platform_machine != 'x86_64' or sys_platform == 'darwin'" },
-    { name = "tbb4py", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
+    { name = "tbb", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'win32')" },
+    { name = "tbb", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
+    { name = "tbb-devel", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'win32')" },
+    { name = "tbb-devel", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
+    { name = "tbb4py", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'win32')" },
+    { name = "tbb4py", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
 ]
 toml = [
     { name = "tomli", marker = "python_full_version < '3.11'" },
@@ -433,9 +433,9 @@ requires-dist = [
     { name = "scipy", marker = "python_full_version < '3.11' or platform_machine != 'x86_64' or sys_platform == 'darwin'", specifier = ">=1.13.0" },
     { name = "scipy", marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'", specifier = ">=1.13.0", index = "https://urob.github.io/numpy-mkl" },
     { name = "scipy-stubs", specifier = ">=1.15.3.0" },
-    { name = "tbb", marker = "extra == 'tbb'", specifier = ">=2022.3.1" },
-    { name = "tbb-devel", marker = "extra == 'tbb'", specifier = ">=2022.3.1" },
-    { name = "tbb4py", marker = "extra == 'tbb'", specifier = ">=2022.3.1" },
+    { name = "tbb", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'tbb') or (sys_platform == 'win32' and extra == 'tbb')", specifier = ">=2022.3.1" },
+    { name = "tbb-devel", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'tbb') or (sys_platform == 'win32' and extra == 'tbb')", specifier = ">=2022.3.1" },
+    { name = "tbb4py", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'tbb') or (sys_platform == 'win32' and extra == 'tbb')", specifier = ">=2022.3.1" },
     { name = "tomli", marker = "python_full_version < '3.11' and extra == 'toml'", specifier = ">=2.0.1" },
     { name = "tomli-w", marker = "extra == 'toml'", specifier = ">=1.0.0" },
     { name = "tqdm", specifier = ">=4.67.3" },
@@ -4504,18 +4504,12 @@ resolution-markers = [
     "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'",
     "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.14' and sys_platform == 'darwin')",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin')",
     "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version == '3.11.*' and sys_platform == 'darwin')",
     "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.11' and sys_platform == 'darwin')",
 ]
 dependencies = [
-    { name = "tcmlib", marker = "python_full_version < '3.12' or platform_machine != 'x86_64' or sys_platform == 'darwin'" },
+    { name = "tcmlib", marker = "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin') or (python_full_version < '3.11' and sys_platform == 'darwin') or (python_full_version < '3.12' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/08/59/8d381a2cfe8d36c4f4ff9f94769ff2809bfc16014d888360b0e24c7e5c6b/tbb-2022.3.1-py2.py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:534c089eca6bcf148408684c156229d5f09c01d323b685b15739f41985b529d7", size = 4178630, upload-time = "2026-01-22T05:30:20.589Z" },
@@ -4548,22 +4542,15 @@ version = "2022.3.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
     "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'",
     "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.14' and sys_platform == 'darwin')",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin')",
     "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version == '3.11.*' and sys_platform == 'darwin')",
     "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.11' and sys_platform == 'darwin')",
 ]
 dependencies = [
-    { name = "tbb", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or platform_machine != 'x86_64' or sys_platform == 'darwin'" },
+    { name = "tbb", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten') or (python_full_version < '3.11' and sys_platform == 'darwin') or (python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.12' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/45/58/1115e6488e0f125649ef5c8934798e7a8593081beef2a7bf643f02f08a43/tbb_devel-2022.3.1-py2.py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:96e2c883e1707f9e4430f6026661957ffcd2982ed342356c5ff81a69d1b10e70", size = 6746385, upload-time = "2026-01-22T05:30:30.194Z" },
@@ -4576,14 +4563,12 @@ version = "2023.1.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "tbb", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
+    { name = "tbb", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8b/6f/1f815d38473a9e912a2898e29742f9ac8a8e8ff64383f52c6dc7511263f5/tbb_devel-2023.1.0-py2.py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:627e3a3f5c7ff8a1bd85bc6159cfe98a295b4fd5dea399493aa50aeb2c08748b", size = 7045681, upload-time = "2026-07-01T15:10:41.966Z" },
@@ -4596,22 +4581,15 @@ version = "2022.3.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
     "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'",
     "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.14' and sys_platform == 'darwin')",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin')",
     "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version == '3.11.*' and sys_platform == 'darwin')",
     "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.11' and sys_platform == 'darwin')",
 ]
 dependencies = [
-    { name = "tbb", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' or platform_machine != 'x86_64' or sys_platform == 'darwin'" },
+    { name = "tbb", version = "2022.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten') or (python_full_version < '3.11' and sys_platform == 'darwin') or (python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.12' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/15/37/05869223d2df7ca22cd10b832274fc816ff106415974a1c732531b0cd4fc/tbb4py-2022.3.1-py310-none-manylinux_2_28_x86_64.whl", hash = "sha256:7188af9ffb9f523d4fa8f1dac3e9b8f6a96aa57f056d6eadc9e354e873507b02", size = 370635, upload-time = "2026-01-22T05:30:15.401Z" },
@@ -4632,14 +4610,12 @@ version = "2023.1.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "tbb", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
+    { name = "tbb", version = "2023.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/43/47422b33691c733576d2ad8ab0061c6b485c96a5d78d719681b1734710f8/tbb4py-2023.1.0-py310-none-manylinux_2_28_x86_64.whl", hash = "sha256:0c7cc3f2fec26b5b9d02e46c0e7684fae369fee72a6148e1bf3bfa0c2e3375bd", size = 378983, upload-time = "2026-07-01T15:10:44.258Z" },

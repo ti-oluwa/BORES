@@ -153,10 +153,12 @@ coolprop = ["coolprop>=6.8.0"]
 pandas = ["pandas>=2.2.3"]
 polars = ["polars>=1.0.0"]
 dataframes = ["pandas>=2.2.3", "polars>=1.0.0"]
+# These wheels exist only for x86-64 Linux and Windows (none for macOS or ARM Linux), where the
+# threading layer falls back to OpenMP or workqueue
 tbb = [
-    "tbb>=2022.3.1",
-    "tbb-devel>=2022.3.1",
-    "tbb4py>=2022.3.1",
+    "tbb>=2022.3.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'",
+    "tbb-devel>=2022.3.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'",
+    "tbb4py>=2022.3.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'",
 ]
 
 [dependency-groups]
