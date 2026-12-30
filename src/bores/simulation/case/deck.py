@@ -55,6 +55,7 @@ from bores.types import (
     Boolean,
     CellArray,
     GridIntersectionMethod,
+    IntCellArray,
     Integer,
     InterpolationMethod,
     Number,
@@ -152,6 +153,45 @@ def load_summary_schedule(
         compiled_at=compiled_at,
         unit_system=unit_system,
     )
+
+
+def get_initial_water_formation_volume_factors(
+    *,
+    pvt: PVT,
+    pvt_region: IntCellArray | None,
+    state: ReservoirState,
+    salinity: CellArray | None,
+    cells: IntCellArray,
+    n_cells: Integer,
+) -> CellArray:
+    """
+    Reads the water formation volume factor at the initial pressure of the given cells.
+
+    :param pvt: The PVT regions, in the unit system of `state`.
+    :param pvt_region: Shape `(n_cells,)` PVT region of every cell, or `None` for region 1.
+    :param state: The initial state.
+    :param salinity: Water salinity, per cell or one value, or `None` for the tables' default.
+    :param cells: The cells to read.
+    :param n_cells: Number of cells in the grid.
+    :returns: Shape `(n_cells,)` factor, 1 in the cells that were not asked for.
+    """
+    factors = np.ones(n_cells, dtype=np.float64)
+    regions = np.ones(n_cells, dtype=np.int64) if pvt_region is None else np.asarray(pvt_region)
+    pressure = np.asarray(state.pressure)
+    temperature = np.asarray(state.temperature)
+    salinities = None if salinity is None else np.asarray(salinity)
+    for number in np.unique(regions[cells]):
+        water = pvt.region(int(number)).tables.water
+        if water is None:
+            continue
+        picked = cells[regions[cells] == number]
+        picked_salinity = (
+            salinities[picked] if salinities is not None and salinities.ndim else salinities
+        )
+        factors[picked] = water.formation_volume_factor(
+            pressure[picked], temperature[picked], salinity=picked_salinity
+        )
+    return factors
 
 
 def check_cell_counts(
@@ -783,7 +823,15 @@ def load_case(
         aquifer_water = {
             aquifer: volume * volume_factor
             for aquifer, volume in numerical_aquifers.get_initial_water_volumes(
-                pore_volumes=reservoir.compute_pore_volumes(initial_state.pressure)
+                pore_volumes=reservoir.compute_pore_volumes(initial_state.pressure),
+                water_formation_volume_factors=get_initial_water_formation_volume_factors(
+                    pvt=pvt,
+                    pvt_region=regions.pvt_region if regions is not None else None,
+                    state=initial_state,
+                    salinity=resolved_salinity,
+                    cells=numerical_aquifers.cells,
+                    n_cells=reservoir.n_cells,
+                ),
             ).items()
         }
 

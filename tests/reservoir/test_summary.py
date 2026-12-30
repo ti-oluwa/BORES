@@ -727,6 +727,30 @@ class TestAquiferVectorsKeepTheirMemoryWithTheRun:
         assert vector(model, context) > 0.0
 
 
+class TestAquiferInfluxIsStockTankWater:
+    """The influx counts the water's own expansion: the stock-tank water that left the cells."""
+
+    def test_a_full_aquifer_that_only_expands_still_gives_its_water(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        workspace = make_workspace()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        model = make_model()
+        model.reservoir.regions = types.SimpleNamespace(
+            numerical_aquifer=np.array([0, 0, 1, 1]), fluid_in_place_region=None
+        )
+        start = (PORE_VOLUMES[2:] / np.array([1.02, 1.02])).sum()
+        vector = rs.AquiferWaterInflux(aquifer=1, initial_water_volume=start)
+        # The pressure falls, the pore volume shrinks, the water swells, the cells stay full
+        workspace.reservoir.water_saturation = np.ones(4)
+        workspace.reservoir.pressure = np.full(4, 2000.0)
+        workspace.physics.pvt.water_formation_volume_factor = np.full(4, 1.03)
+        pore_volumes = PORE_VOLUMES[2:] * (1.0 + 1e-5 * (2000.0 - 3000.0))
+        expected = start - (pore_volumes / 1.03).sum()
+        assert expected > 0.0
+        assert vector(model, ScheduleContext(time=1.0)) == pytest.approx(expected)
+
+
 class TestBlockPoreVolumeSharesPoreVolumes:
     """Several block vectors read the pore volumes of the grid once."""
 

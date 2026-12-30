@@ -815,17 +815,25 @@ class NumericalAquifers:
             saturation_region=column("saturation_region", default=0.0).astype(np.int64),  # type: ignore[arg-type]
         )
 
-    def get_initial_water_volumes(self, *, pore_volumes: CellArray) -> dict[Integer, Number]:
+    def get_initial_water_volumes(
+        self, *, pore_volumes: CellArray, water_formation_volume_factors: CellArray
+    ) -> dict[Integer, Number]:
         """
-        The water each aquifer holds at the start, which is all its pore volume.
+        The stock-tank water each aquifer holds at the start, which is all its pore volume
+        brought to surface conditions.
 
         :param pore_volumes: Shape `(n_cells,)`, the pore volume of every cell at the initial
             pressure.
-        :returns: The volume of each aquifer, by aquifer number.
+        :param water_formation_volume_factors: Shape `(n_cells,)`, the water formation volume
+            factor of every cell at the initial pressure.
+        :returns: The stock-tank water of each aquifer, by aquifer number.
         """
         return {
-            aquifer.aquifer_id: pore_volumes[[entry.cell for entry in aquifer.cells]].sum()  # type: ignore[index]
+            aquifer.aquifer_id: (
+                pore_volumes[cells] / water_formation_volume_factors[cells]  # type: ignore[index]
+            ).sum()
             for aquifer in self.aquifers
+            for cells in ([entry.cell for entry in aquifer.cells],)
         }
 
     def apply_initial_state(self, state: ReservoirState) -> ReservoirState:

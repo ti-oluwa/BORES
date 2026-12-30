@@ -993,8 +993,8 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
 
     initial_water_volume: Number | None = None
     """
-    The water the aquifer held at the start. If `None`, it is the volume at the first call, so
-    what the aquifer gave before then is missed.
+    The stock-tank water the aquifer held at the start. If `None`, it is the volume at the first
+    call, so what the aquifer gave before then is missed.
     """
 
     memory: dict[str, Number] = attrs.field(factory=dict, eq=False, repr=False)
@@ -1038,9 +1038,11 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
     def get_water_volume(
         self, *, cells: IntCellArray, pore_volumes: CellArray, workspace: "SimulationWorkspace"
     ) -> Number:
-        """The water in the aquifer's cells now, at reservoir conditions."""
+        """The stock-tank water in the aquifer's cells now: the water at each cell's own pressure
+        brought to the surface through its water formation volume factor."""
         saturation = workspace.reservoir.water_saturation
-        return (pore_volumes[cells] * saturation[cells]).sum()
+        volume_factor = workspace.physics.pvt.water_formation_volume_factor
+        return (pore_volumes[cells] * saturation[cells] / volume_factor[cells]).sum()
 
     def get_influx(
         self,
@@ -1050,7 +1052,13 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
         workspace: "SimulationWorkspace",
         memory: dict[str, Number],
     ) -> Number:
-        """The water the aquifer has put into the reservoir so far, at reservoir conditions."""
+        """
+        The stock-tank water the aquifer has put into the reservoir so far.
+
+        The aquifer's only outlet is its connections, so the stock-tank water that has left its
+        cells is the water that has crossed them. Counting the stock-tank volume, not the pore
+        volume the water leaves, keeps the water's own expansion, and the rock's, in the influx.
+        """
         now = self.get_water_volume(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
         initial = self.initial_water_volume
         if initial is None:
@@ -1085,7 +1093,7 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
 
 @attrs.frozen(kw_only=True, slots=True)
 class AquiferWaterInflux(AquiferVector):
-    """Water a numerical aquifer has put into the reservoir so far (`ANQT`), at reservoir conditions."""
+    """Water a numerical aquifer has put into the reservoir so far (`ANQT`), at stock-tank conditions."""
 
     mnemonic = "ANQT"
 
@@ -1106,7 +1114,7 @@ class AquiferWaterInflux(AquiferVector):
 @attrs.frozen(kw_only=True, slots=True)
 class AquiferWaterRate(AquiferVector):
     """
-    Rate a numerical aquifer puts water into the reservoir at (`ANQR`), at reservoir conditions:
+    Rate a numerical aquifer puts water into the reservoir at (`ANQR`), at stock-tank conditions:
     its influx since the last time the vector was read, over the time since then.
     """
 
