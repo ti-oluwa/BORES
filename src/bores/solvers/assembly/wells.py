@@ -870,7 +870,7 @@ def get_heads_cache(*, terms: WellTerms) -> HeadsCache:
     return cache
 
 
-def holds_connection_heads(*, terms: WellTerms) -> Boolean:
+def holds_connection_heads(*, terms: WellTerms, cache: HeadsCache | None = None) -> Boolean:
     """
     Whether the wells' connection heads are held over a step.
 
@@ -881,12 +881,14 @@ def holds_connection_heads(*, terms: WellTerms) -> Boolean:
     rest.
 
     :param terms: The well terms.
+    :param cache: What `get_heads_cache` gave, if the caller has it already.
     :returns: `True` when heads are held.
     :raises ValidationError: Under `ConnectionPressureMode.HYDRAULIC`, if a well that flows has no
         wellbore model, naming the well. Such a well has no pressure to hold.
     """
     mode = terms.options.connection_pressure_mode
-    cache = get_heads_cache(terms=terms)
+    if cache is None:
+        cache = get_heads_cache(terms=terms)
     if mode == ConnectionPressureMode.HYDRAULIC and cache.first_without_model >= 0:
         raise ValidationError(
             f"Well {terms.compiled.names[cache.first_without_model]!r} has no `WellBoreModel` "
@@ -898,7 +900,7 @@ def holds_connection_heads(*, terms: WellTerms) -> Boolean:
     return mode == ConnectionPressureMode.HYDROSTATIC or cache.has_flowing_model
 
 
-def compute_connection_heads(*, terms: WellTerms) -> None:
+def compute_connection_heads(*, terms: WellTerms, cache: HeadsCache | None = None) -> None:
     """
     Computes the weight of the fluid between each well's reference depth and its connections, from
     the connection rates and the fluids as they are now, into `terms.connection_heads`.
@@ -916,6 +918,7 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
     well has none with gravity off. One compiled call weighs every well.
 
     :param terms: The well terms, with the coupling buffers gathered at the current iterate.
+    :param cache: What `get_heads_cache` gave, if the caller has it already.
     :raises WellConvergenceError: If the head of a well is not finite, naming the well.
     """
     coupling = terms.coupling
@@ -925,7 +928,9 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
         heads[:] = 0.0
         return
 
-    cache = get_heads_cache(terms=terms)
+    if cache is None:
+        cache = get_heads_cache(terms=terms)
+
     failed = compute_heads_kernel(
         heads_inputs=cache.inputs,
         flowing_offsets=coupling.flowing_offsets,
@@ -984,17 +989,27 @@ def couple_wells(
         options = attrs.evolve(
             options, well_convergence_tolerance=options.relaxed_well_convergence_tolerance
         )
+
     n_slots = int(coupling.flowing_offsets[-1])
-    holding_heads = holds_connection_heads(terms=terms)
+    heads_cache = get_heads_cache(terms=terms)
+    holding_heads = holds_connection_heads(terms=terms, cache=heads_cache)
     if holding_heads:
         # The wells see each connection's cell pressure less the held head, and resolve with the
         # reference pressure applied unchanged: the same pressure drop, with a column that does not
         # move with the iterate
         if terms.heads_are_stale[0]:
-            compute_connection_heads(terms=terms)
+            compute_connection_heads(terms=terms, cache=heads_cache)
             terms.heads_are_stale[0] = False
         coupling.fluids.pressures[:n_slots] -= terms.connection_heads[:n_slots]
-        options = attrs.evolve(options, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+        # The options that hold the heads are made once for the options they come from
+        held = terms.plan_cache.get("held_options")
+        if held is None or held[0] is not options:
+            held = (
+                options,
+                attrs.evolve(options, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
+            )
+            terms.plan_cache["held_options"] = held
+        options = held[1]
 
     # The fluids do not change while the wells resolve, so each well's are made once and shared
     # by the resolve and derivative passes
@@ -1019,7 +1034,7 @@ def couple_wells(
         get_tubing_performance=terms.get_tubing_performance,
         get_connection_fluids=get_fluids,
         get_connection_derivatives=get_derivatives,
-        surface_samples=get_surface_samples(workspace=workspace, terms=terms),
+        surface_samples=get_surface_samples(workspace=workspace, terms=terms, cache=heads_cache),
         enforce_economic_limits=enforce_economic_limits,
         only_binding_thp=True,
         stacked_fluids=(coupling.fluids, coupling.flowing_offsets[:-1].astype(np.int64)),  # type: ignore[arg-type]
@@ -1189,7 +1204,7 @@ def fill_surface_samples(
 
 
 def get_surface_samples(
-    *, workspace: "SolverWorkspace", terms: WellTerms
+    *, workspace: "SolverWorkspace", terms: WellTerms, cache: HeadsCache | None = None
 ) -> CompiledSurfaceSamples:
     """
     Gives the surface samples of the wells whose tubing head pressure is found by a correlation
@@ -1197,14 +1212,18 @@ def get_surface_samples(
 
     :param workspace: The solver workspace.
     :param terms: The well terms.
+    :param cache: What `get_heads_cache` gave, if the caller has it already.
     :returns: The samples. A well that needs none has none.
     """
     coupling = terms.coupling
-    cache = get_heads_cache(terms=terms)
+    if cache is None:
+        cache = get_heads_cache(terms=terms)
+
     samples: CompiledSurfaceSamples | None = terms.plan_cache.get("surface_samples")
     if samples is None or samples.available.shape[0] != len(terms.compiled.names):
         samples = build_compiled_surface_samples(samples=[None] * len(terms.compiled.names))
         terms.plan_cache["surface_samples"] = samples
+
     to_field = workspace.static.to_field_units
     fluids = coupling.fluids
     fill_surface_samples(

@@ -14,6 +14,7 @@ from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.resolution.sweep.plan import (
     WellSelection,
     get_flowing_layout,
+    get_settings,
     order_wells_for_threads,
     select_wells,
 )
@@ -270,6 +271,29 @@ class TestWellPlan:
                 )
             results.append(np.concatenate([getattr(workspace, field) for field in FIELDS]))
         np.testing.assert_array_equal(results[0], results[1])
+
+
+class TestPlanSettings:
+    """The settings of a pass are kept for equal options and built again when one value moves."""
+
+    def test_settings_follow_the_options_they_were_built_for(self) -> None:
+        system, workspace = make_mixed_wells()
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+        selection = TestWellPlan.select(cache, system, workspace, tubing=tubing, options=options)
+        dtype = np.dtype(workspace.bhps.dtype)
+        plan = selection.plan
+        first = get_settings(compiled_system=system, plan=plan, options=options, dtype=dtype)
+        again = get_settings(compiled_system=system, plan=plan, options=options, dtype=dtype)
+        assert again[0] is first[0]
+
+        looser = WellSolveOptions(
+            connection_pressure_mode=ConnectionPressureMode.HELD_HEADS,
+            maximum_well_iterations=options.maximum_well_iterations + 7,
+        )
+        changed = get_settings(compiled_system=system, plan=plan, options=looser, dtype=dtype)
+        assert changed[0].max_iterations == options.maximum_well_iterations + 7
 
 
 class TestSelectionByTubing:

@@ -73,7 +73,7 @@ from bores.wells.resolution.sweep.inputs import (
 from bores.wells.resolution.sweep.plan import (
     WellPass,
     WellPlan,
-    order_wells_for_threads,
+    get_thread_order,
     refresh_well_targets,
 )
 from bores.wells.resolution.tubing.heads import (
@@ -749,7 +749,13 @@ def compute_wells_derivatives(
             "build the workspace, in it."
         )
 
-    rows = np.flatnonzero(wells_pass.selection.in_effect)
+    # The wells in effect, and the order the threads take them in, follow from the plan
+    plan = wells_pass.selection.plan
+    rows = plan.memo.get("in_effect_rows")
+    if rows is None:
+        rows = np.flatnonzero(wells_pass.selection.in_effect)
+        plan.memo["in_effect_rows"] = rows
+
     if rows.size == 0:
         return typing.cast("IntArray[OneDimension]", rows)
 
@@ -757,7 +763,9 @@ def compute_wells_derivatives(
         compiled_system=compiled_system, workspace=workspace, wells_pass=wells_pass
     )
     flowing_counts = np.diff(wells_pass.inputs.flowing_offsets)
-    kernel_rows = order_wells_for_threads(
+    kernel_rows = get_thread_order(
+        plan=plan,
+        name="derivatives",
         rows=rows,  # type: ignore[arg-type]
         relative_costs=flowing_counts[rows] ** 2,  # type: ignore[arg-type]
         thread_count=numba.get_num_threads(),

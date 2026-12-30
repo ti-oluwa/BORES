@@ -94,6 +94,7 @@ from bores.wells.resolution.sweep.inputs import (
 from bores.wells.resolution.sweep.plan import (
     WellPass,
     build_well_pass,
+    get_thread_order,
     order_wells_for_threads,
 )
 from bores.wells.resolution.sweep.reports import (
@@ -1256,12 +1257,24 @@ def resolve_pass(
 
     if taken.size:
         options = wells_pass.options
-        kernel_rows = order_wells_for_threads(
-            rows=taken,  # type: ignore[arg-type]
-            relative_costs=wells_pass.relative_costs[taken],  # type: ignore[arg-type]
-            thread_count=numba.get_num_threads(),
-            chunk_size=options.parallel_chunk_size,
-        )
+        if rows is None:
+            # Every well the pass took: the order follows from the plan, so it is made once
+            kernel_rows = get_thread_order(
+                plan=wells_pass.selection.plan,
+                name="resolve",
+                rows=taken,  # type: ignore[arg-type]
+                relative_costs=wells_pass.relative_costs[taken],  # type: ignore[arg-type]
+                thread_count=numba.get_num_threads(),
+                chunk_size=options.parallel_chunk_size,
+            )
+        else:
+            kernel_rows = order_wells_for_threads(
+                rows=taken,  # type: ignore[arg-type]
+                relative_costs=wells_pass.relative_costs[taken],  # type: ignore[arg-type]
+                thread_count=numba.get_num_threads(),
+                chunk_size=options.parallel_chunk_size,
+            )
+
         with parallel_chunks(chunk_size=options.parallel_chunk_size):
             resolve_wells_kernel(
                 rows=kernel_rows,

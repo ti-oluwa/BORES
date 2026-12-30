@@ -6,6 +6,7 @@ import typing
 
 import numpy as np
 
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
@@ -21,6 +22,7 @@ from bores.wells.hydraulics.base import (
     SurfaceSample,
     WellBoreModel,
 )
+from bores.wells.hydraulics.tubing_fluids import get_stb_to_volume_factor
 from bores.wells.hydraulics.vfp import VFPTable, VFPTables
 from bores.wells.resolution.controls import (
     INJECTOR_BHP,
@@ -318,6 +320,13 @@ class WellPlan(typing.NamedTuple):
     derivative_blocks: dict[tuple[int, int], DerivativeScratch]
     """The buffers every thread computes derivatives in, by most connections and thread limit."""
 
+    memo: dict[typing.Hashable, typing.Any]
+    """
+    What follows from the plan alone and is worked out once: the cost of each well, the order the
+    wells are given to the threads in, the settings of the pass, and the last stacked layout that
+    was checked. It goes with the plan, so a changed plan starts it again.
+    """
+
 
 def plan_wells(
     *,
@@ -438,6 +447,7 @@ def plan_wells(
         tubing_fluids={},
         vfps={},
         derivative_blocks={},
+        memo={},
     )
 
 
@@ -741,8 +751,9 @@ def build_well_pass(
             )
         kernel_fluids = stacked_fluids[0]
         fluid_starts[taken] = stacked_fluids[1][taken]
-        check_stacked_layout(
+        check_layout_once(
             compiled_system=compiled_system,
+            plan=plan,
             counts=counts,  # type: ignore[arg-type]
             taken=taken,  # type: ignore[arg-type]
             starts=stacked_fluids[1],
@@ -768,21 +779,14 @@ def build_well_pass(
                 *(np.empty(0, dtype=dtype) for _ in ConnectionFluids._fields)  # type: ignore[arg-type]
             )
 
-    controls = compiled_system.controls
-    bhp_mode = (selection.is_injector & (selection.control_modes == INJECTOR_BHP)) | (
-        ~selection.is_injector & (selection.control_modes == PRODUCER_BHP)
+    relative_costs = get_relative_costs(
+        compiled_system=compiled_system,
+        selection=selection,
+        counts=counts,  # type: ignore[arg-type]
     )
-    limit_counts = np.diff(controls.limits.well_offsets)
-    # Measured per well, one under BHP control takes about a quarter of what one under oil rate
-    # control takes, which takes about two thirds of what one under THP control takes. A stopped
-    # well bisects, as a rate does, and a shut one does nothing.
-    relative_costs = (
-        np.where(selection.thp_mode, 11, np.where(bhp_mode, 2, 7))
-        + 4 * selection.has_thp_limit
-        + (limit_counts > 0)
+    settings, relaxed_settings = get_settings(
+        compiled_system=compiled_system, plan=plan, options=options, dtype=dtype
     )
-    relative_costs = np.where(compiled_system.open_statuses == STOPPED_WELL_TAG, 7, relative_costs)
-    relative_costs = np.where(counts > 0, relative_costs, 0)
     return WellPass(
         selection=selection,
         inputs=build_well_inputs(
@@ -799,16 +803,159 @@ def build_well_pass(
         fluids=kernel_fluids,
         scratch=plan.scratch,
         outputs=build_well_outputs(workspace=workspace),
-        settings=build_settings(compiled_system=compiled_system, options=options, dtype=dtype),
-        relaxed_settings=build_settings(
-            compiled_system=compiled_system,
-            options=options,
-            dtype=dtype,
-            relaxed=True,
-        ),
-        relative_costs=typing.cast("NumberArray[OneDimension]", relative_costs),
+        settings=settings,
+        relaxed_settings=relaxed_settings,
+        relative_costs=relative_costs,
         options=options,
     )
+
+
+def get_thread_order(
+    *,
+    plan: WellPlan,
+    name: str,
+    rows: IntArray[OneDimension],
+    relative_costs: NumberArray[OneDimension],
+    thread_count: Integer,
+    chunk_size: Integer,
+) -> IntArray[OneDimension]:
+    """
+    Gives `order_wells_for_threads` of the wells of a pass, worked out once for as long as the
+    plan, the threads and the chunk size stay the same.
+
+    :param plan: The plan of the wells, which keeps the order.
+    :param name: Which order this is, as the plan keeps several.
+    :param rows: The rows of the wells to resolve, which follow from the plan.
+    :param relative_costs: What resolving each of those wells costs, in the order of `rows`.
+    :param thread_count: How many threads resolve the wells.
+    :param chunk_size: Wells a thread takes at a time, `0` for one block of wells per thread.
+    :returns: The rows in the order to resolve them, shared between calls. Do not write to it.
+    """
+    key = (name, thread_count, chunk_size)
+    kept = plan.memo.get(key)
+    if kept is None:
+        kept = order_wells_for_threads(
+            rows=rows,
+            relative_costs=relative_costs,
+            thread_count=thread_count,
+            chunk_size=chunk_size,
+        )
+        plan.memo[key] = kept
+    return kept
+
+
+def get_relative_costs(
+    *,
+    compiled_system: CompiledWellSystem,
+    selection: WellSelection,
+    counts: IntArray[OneDimension],
+) -> NumberArray[OneDimension]:
+    """
+    Gives what resolving each well costs, in any one unit, to spread the wells over the threads.
+    It follows from the plan alone, so it is worked out once for as long as the plan holds.
+
+    :param compiled_system: The compiled well system.
+    :param selection: The wells taken.
+    :param counts: Per well, its flowing connections.
+    :returns: The costs, shared between the passes of the plan. Do not write to it.
+    """
+    plan = selection.plan
+    kept = plan.memo.get("relative_costs")
+    if kept is not None:
+        return kept
+    controls = compiled_system.controls
+    bhp_mode = (selection.is_injector & (selection.control_modes == INJECTOR_BHP)) | (
+        ~selection.is_injector & (selection.control_modes == PRODUCER_BHP)
+    )
+    limit_counts = np.diff(controls.limits.well_offsets)
+    # Measured per well, one under BHP control takes about a quarter of what one under oil rate
+    # control takes, which takes about two thirds of what one under THP control takes. A stopped
+    # well bisects, as a rate does, and a shut one does nothing.
+    relative_costs = (
+        np.where(selection.thp_mode, 11, np.where(bhp_mode, 2, 7))
+        + 4 * selection.has_thp_limit
+        + (limit_counts > 0)
+    )
+    relative_costs = np.where(compiled_system.open_statuses == STOPPED_WELL_TAG, 7, relative_costs)
+    relative_costs = np.where(counts > 0, relative_costs, 0)
+    plan.memo["relative_costs"] = relative_costs
+    return typing.cast("NumberArray[OneDimension]", relative_costs)
+
+
+def get_settings(
+    *,
+    compiled_system: CompiledWellSystem,
+    plan: WellPlan,
+    options: WellSolveOptions,
+    dtype: np.dtype,
+) -> tuple[CompiledSettings, CompiledSettings]:
+    """
+    Gives the numbers every well of a pass shares, with the strict tolerance and with the relaxed
+    one. They are built again only when a value they are made of differs from what they were
+    built with, which is read on each call because the unit constants can be set between calls.
+
+    :param compiled_system: The compiled well system.
+    :param plan: The plan of the wells, which keeps them.
+    :param options: Solver tunables.
+    :param dtype: The compute precision.
+    :returns: The settings and the relaxed settings, shared between passes. Do not write to them.
+    """
+    key = (
+        options.radial_flow_constant,
+        options.maximum_well_iterations,
+        options.well_convergence_tolerance,
+        options.relaxed_well_convergence_tolerance,
+        options.maximum_well_pressure_iterations,
+        options.producer_bhp_floor,
+        options.injector_bhp_bracket_multiplier,
+        options.enforce_economic_limits,
+        get_stb_to_volume_factor(compiled_system.unit_system),
+        c.WELL_RATE_TARGET_WARNING_TOLERANCE,
+        c.WELL_THP_TARGET_WARNING_TOLERANCE,
+        dtype,
+        compiled_system.controls.surface_rate_weights.dtype,
+    )
+    kept = plan.memo.get("settings")
+    if kept is not None and kept[0] == key:
+        return kept[1]
+    pair = (
+        build_settings(compiled_system=compiled_system, options=options, dtype=dtype),
+        build_settings(
+            compiled_system=compiled_system, options=options, dtype=dtype, relaxed=True
+        ),
+    )
+    plan.memo["settings"] = (key, pair)
+    return pair
+
+
+def check_layout_once(
+    *,
+    compiled_system: CompiledWellSystem,
+    plan: WellPlan,
+    counts: IntArray[OneDimension],
+    taken: IntArray[OneDimension],
+    starts: IntArray[OneDimension],
+    total: Integer,
+) -> None:
+    """
+    Runs `check_stacked_layout` unless the same layout passed it already under the same plan: its
+    answer follows from the plan, where the stacked fluids begin and how long they are.
+
+    :param compiled_system: The compiled well system, for the names.
+    :param plan: The plan of the wells, which keeps the layout that passed.
+    :param counts: Per well, its flowing connections now.
+    :param taken: The rows of the wells the pass takes.
+    :param starts: Per well, where its connections begin in the stacked fluids.
+    :param total: The connections in the stacked fluids.
+    :raises ValidationError: As `check_stacked_layout`.
+    """
+    kept = plan.memo.get("layout")
+    if kept is not None and kept[1] == total and np.array_equal(kept[0], starts):
+        return
+    check_stacked_layout(
+        compiled_system=compiled_system, counts=counts, taken=taken, starts=starts, total=total
+    )
+    plan.memo["layout"] = (np.array(starts, copy=True), total)
 
 
 def check_stacked_layout(
@@ -864,10 +1011,15 @@ def refresh_well_targets(
     :param wells_pass: The pass, whose `control_modes` and `target_rates` are rewritten.
     """
     controls = compiled_system.controls
-    is_injector = wells_pass.selection.is_injector
-    group_tag = np.where(
-        is_injector, int(InjectorControlModeTag.GROUP), int(ProducerControlModeTag.GROUP)
-    )
+    plan = wells_pass.selection.plan
+    group_tag = plan.memo.get("group_tag")
+    if group_tag is None:
+        group_tag = np.where(
+            wells_pass.selection.is_injector,
+            int(InjectorControlModeTag.GROUP),
+            int(ProducerControlModeTag.GROUP),
+        )
+        plan.memo["group_tag"] = group_tag
     group_modes = workspace.group_control_modes
     substituted = (group_modes != UNSET_INT) & (controls.control_modes == group_tag)
     modes = wells_pass.inputs.control_modes
