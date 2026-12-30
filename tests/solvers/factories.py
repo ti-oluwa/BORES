@@ -133,10 +133,11 @@ def with_group_shortfall(text: str, *, group: str, oil_rate: float) -> str:
     :param oil_rate: The group's oil rate target.
     :returns: The deck text.
     """
-    text = text.replace(
-        "\t'INJ'\t  'G1'",
-        "\t'PROD2'\t  'G1'\t   1\t  10   8400\t       'OIL' /\n\t'INJ'\t  'G1'",
-        1,
+    text = re.sub(
+        r"(\t'INJ'\s+'G1')",
+        "\t'PROD2'\t  'G1'\t   1\t  10   8400\t       'OIL' /\n\\1",
+        text,
+        count=1,
     )
     text = re.sub(
         r"(\t'INJ'\s+1\s+1\s+1\s+1\s+'OPEN')",
@@ -519,13 +520,16 @@ def make_bounded_case(
 
 def make_case_with_wells(*, name: str) -> tuple[SimulationCase, SolverWorkspace]:
     """
-    Builds the tiny case `name` with its deck's wells in the solver workspace. Not cached,
-    because the wells workspace holds state that a test changes.
+    Builds the tiny case `name` with its deck's wells in the solver workspace. The case is a
+    copy with its own compiled wells, because a test changes their open status and rates.
 
     :param name: A name `make_tiny_case` knows.
     :returns: The case and its solver workspace.
     """
-    case, _, _ = make_tiny_case(name=name)
+    shared, _, _ = make_tiny_case(name=name)
+    case = attrs.evolve(
+        shared, model=shared.model._replace(wells=shared.model.wells.copy_mutable())
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return case, build_solver_workspace(

@@ -409,9 +409,6 @@ class TestEconomicLimits:
         assert terms is not None
         producer = self.producer_row(terms)
         wells = terms.workspace
-        # the compiled case is shared with the tests that shut the well, so it starts open
-        terms.compiled.set_open_status(well_row=producer, status=CompletionStatus.OPEN)
-        refresh_well_layout(workspace=workspace, cell_center_depths=terms.cell_center_depths)
         first = solve_timestep(
             workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
         )
