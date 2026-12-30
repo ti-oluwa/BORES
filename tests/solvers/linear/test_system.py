@@ -95,7 +95,9 @@ def assert_same_update(actual: np.ndarray, expected: np.ndarray, *, rtol: float 
     difference is noise.
     """
     norms = np.linalg.norm(expected, axis=0)
-    floor = 1e-8 * norms.max()
+    # An iterative solve converges relative to the whole update, so it cannot resolve an
+    # unknown below 1e-7 of the largest.
+    floor = 1e-7 * norms.max()
     for column in range(expected.shape[1]):
         difference = np.linalg.norm(actual[:, column] - expected[:, column])
         assert difference <= rtol * max(norms[column], floor)

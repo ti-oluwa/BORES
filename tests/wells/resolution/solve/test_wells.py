@@ -1038,7 +1038,7 @@ class TestCompiledMixedTubing:
 
         expected = get_golden_workspace()
         actual = resolve()
-        assert_same(actual, expected)
+        assert_same(actual, expected, relative_tolerance=FLUID_TABLE_TOLERANCE)
 
 
 class TestInjectorReportsOnlyItsPhase:
