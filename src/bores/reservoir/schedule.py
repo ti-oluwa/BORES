@@ -68,14 +68,14 @@ class SetRegionMultipliers(Action["CompiledBlackOilModel"]):
             return model
 
         update_connection_transmissibilities(
-            connections=workspace.topology.connections,  # type: ignore[arg-type]
+            connections=workspace.topology.connections,  # type: ignore[attr-defined]
             grid=reservoir.grid,
             transmissibilities=reservoir.transmissibilities,
             darcy_constant=get_darcy_flow_constant(reservoir.unit_system),
         )
         # What the multigrid aggregates were made from
-        if workspace.linear_cache is not None:  # type: ignore[arg-type]
-            workspace.linear_cache.pop("strengths", None)  # type: ignore[arg-type]
+        if workspace.linear_cache is not None:  # type: ignore[attr-defined]
+            workspace.linear_cache.pop("strengths", None)  # type: ignore[attr-defined]
         return model
 
 

@@ -8,6 +8,8 @@ import pytest
 import bores.solvers.workspace as solver_workspace
 from bores.deck import DeckFile
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.checkpoint import RunCheckpoint
+from bores.simulation.case.run import run_case
 from bores.simulation.run import run
 from tests.factories import DEAD_OIL_WATER_DECK
 
@@ -65,3 +67,33 @@ class TestRegionMultipliersInTheSchedule:
         assert max(after) == 0.0
         assert summary is not None
         assert summary.maximum_mass_balance_error < 1e-6
+
+
+class TestRegionMultipliersUnderRestart:
+    """A run restarted from a checkpoint has the multipliers a continuous run has at that time."""
+
+    @staticmethod
+    def finish(*, restart: RunCheckpoint | None = None, at_step: int | None = None):
+        """Runs to the end, or to `at_step` and returns the checkpoint taken there."""
+        case = make_case(records="MULTREGT\n   1 2 0 /\n/\n")
+        last = None
+        for update in run_case(case, yield_states=True, restart=restart):
+            last = update
+            summary = update.summary
+            if at_step is not None and summary.steps == at_step:
+                assert summary.capture_checkpoint is not None
+                return summary.capture_checkpoint()
+        assert last is not None
+        return np.array(last.state.reservoir.pressure), np.array(
+            last.state.reservoir.water_saturation
+        )
+
+    @pytest.mark.parametrize("checkpoint_step", [3, 8])
+    def test_a_restart_before_or_after_the_date_equals_the_continuous_run(
+        self, checkpoint_step: int
+    ) -> None:
+        pressure, water = self.finish()
+        checkpoint = self.finish(at_step=checkpoint_step)
+        restarted_pressure, restarted_water = self.finish(restart=checkpoint)
+        np.testing.assert_array_equal(restarted_pressure, pressure)
+        np.testing.assert_array_equal(restarted_water, water)

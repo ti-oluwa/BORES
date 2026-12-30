@@ -44,7 +44,9 @@ from bores.profile import (
     RunProfile,
     new_profile,
 )
-from bores.schedule.base import Firings
+from bores.reservoir.schedule import SetRegionMultipliers
+from bores.schedule.base import Firings, ScheduleContext
+from bores.schedule.events import TimeEvent
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.checkpoint import (
     RunCheckpoint,
@@ -488,6 +490,22 @@ def _run(
     initial_volumes = compute_in_place_volumes(workspace=workspace)
     if restart is not None:
         apply_workspace_arrays(workspace=workspace, arrays=restart.arrays)
+        # The schedule is not replayed, so the reservoir still has the multipliers of the start.
+        # Those in force at the checkpoint are the last of the actions dated up to then. Only the
+        # reservoir is changed: the connections of the workspace hold them from the checkpoint.
+        in_force = [
+            item
+            for item in case.schedule.items
+            if isinstance(item.action, SetRegionMultipliers)
+            and isinstance(item.event, TimeEvent)
+            and item.event.at <= restart.time
+        ]
+        if in_force:
+            latest = max(in_force, key=lambda item: item.event.at)  # type: ignore[attr-defined]
+            latest.action(  # type: ignore[call-arg]
+                case.model,
+                ScheduleContext(time=restart.time, unit_system=case.model.unit_system),
+            )
         # The caches the checkpoint leaves out are empty, so the first step evaluates in full
         workspace.state.evaluated[0] = False
         workspace.state.properties_current[0] = False
