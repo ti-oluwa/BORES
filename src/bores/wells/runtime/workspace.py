@@ -1168,9 +1168,11 @@ def accumulate_rates(
                 reverse_water_rate = total_reverse_rate * water_fraction
                 reverse_gas_rate = total_reverse_rate * gas_fraction
 
-            out_connection_oil_rates[idx] = -reverse_oil_rate
-            out_connection_water_rates[idx] = -reverse_water_rate
-            out_connection_gas_rates[idx] = -reverse_gas_rate
+            # `0.0 - x` and not `-x`: a phase that does not flow back has no reverse rate, and its
+            # connection reports zero, not negative zero
+            out_connection_oil_rates[idx] = 0.0 - reverse_oil_rate
+            out_connection_water_rates[idx] = 0.0 - reverse_water_rate
+            out_connection_gas_rates[idx] = 0.0 - reverse_gas_rate
             oil_rate -= reverse_oil_rate
             water_rate -= reverse_water_rate
             gas_rate -= reverse_gas_rate

@@ -1021,3 +1021,32 @@ class TestCompiledMixedTubing:
         expected = get_golden_workspace()
         actual = resolve()
         assert_same(actual, expected)
+
+
+class TestInjectorReportsOnlyItsPhase:
+    """An injector reports exactly zero for the phases it does not inject."""
+
+    @pytest.mark.parametrize("phase", [FluidPhase.GAS, FluidPhase.WATER])
+    @pytest.mark.parametrize("mode", [None, InjectorControlModeTag.RATE])
+    def test_the_phases_it_does_not_inject_are_exactly_zero_with_a_backflowing_connection(
+        self, phase: FluidPhase, mode: InjectorControlModeTag | None
+    ) -> None:
+        well = make_well(kind="injector", correlation=None, injected=phase, bhp=2500.0)
+        if mode is not None:
+            reference = make_well(
+                kind="injector", correlation=None, injected=phase, bhp=2500.0
+            )
+            field = "surface_gas_rates" if phase is FluidPhase.GAS else "surface_water_rates"
+            set_control(
+                well, mode, target_rate=float(getattr(resolve_well_workspace(reference), field)[0])
+            )
+        workspace = resolve_well_workspace(well, fluids=make_crossflow_fluids())
+        injected = "gas" if phase is FluidPhase.GAS else "water"
+        # one connection flows back and takes the injected phase back
+        assert (getattr(workspace, f"connection_{injected}_rates") < 0.0).any()
+        for other in {"oil", "water", "gas"} - {injected}:
+            for name in (f"{other}_rates", f"surface_{other}_rates", f"connection_{other}_rates"):
+                values = np.atleast_1d(getattr(workspace, name))
+                assert not values.any(), name
+                assert not np.signbit(values).any(), name
+        assert getattr(workspace, f"surface_{injected}_rates")[0] != 0.0
