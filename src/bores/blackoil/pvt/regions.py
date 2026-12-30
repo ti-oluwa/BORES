@@ -17,7 +17,7 @@ from bores.blackoil.pvt.co2_storage import (
     build_co2_storage_tables,
 )
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
-from bores.blackoil.pvt.live_oil import build_live_oil_branch_tables, linear_extrapolate
+from bores.blackoil.pvt.live_oil import build_live_oil_branch_tables, interpolate_fvf_viscosity
 from bores.blackoil.pvt.static import StaticPVT, load_density_records
 from bores.blackoil.pvt.tables import PVTTables, clip_compressibility
 from bores.constants import c
@@ -1300,11 +1300,13 @@ def build_gas_data_from_pvtg(
     gas_fvf_2d = np.empty((n_p, n_rv), dtype=dtype)
     gas_viscosity_2d = np.empty((n_p, n_rv), dtype=dtype)
     for i in range(n_p):
-        for table, values in ((gas_fvf_2d, group_fvf[i]), (gas_viscosity_2d, group_viscosity[i])):
-            table[i, :] = np.maximum(
-                linear_extrapolate(rv_values, group_rv[i], values),
-                c.LIVE_OIL_FLOOR_FRACTION * values.min(),
-            )
+        gas_fvf_2d[i, :], gas_viscosity_2d[i, :] = interpolate_fvf_viscosity(
+            rv_values,
+            group_rv[i],
+            group_fvf[i],
+            group_viscosity[i],
+            floor_fraction=c.LIVE_OIL_FLOOR_FRACTION,
+        )
 
     if n_rv < 2:
         raise ValidationError(f"`PVTG` table requires at least 2 distinct Rv values; got {n_rv}.")

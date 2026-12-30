@@ -1393,6 +1393,12 @@ class LinearTable(typing.NamedTuple):
     reciprocal: Boolean
     """Whether `values` holds `g = 1 / B`."""
 
+    quotient: Boolean = False
+    """
+    Whether `values` holds `1 / (B·μ)` of a viscosity, which is then read as `(1 / B) / values`,
+    with the formation volume factor table of the same property.
+    """
+
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
 def evaluate_bilinear_point(

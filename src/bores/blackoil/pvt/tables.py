@@ -31,7 +31,7 @@ from bores.blackoil.pvt.fused import (
     build_gas_water_tables,
     build_live_tables,
 )
-from bores.blackoil.pvt.live_oil import invert_interpolators
+from bores.blackoil.pvt.live_oil import compose_quotient_viscosity, invert_interpolators
 from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
 from bores.deck.file import DeckFile
@@ -967,6 +967,46 @@ class PVTTable(StoreSerializable):
             self._interpolatants[name] = interpolant
             self._derivative_interpolatants[name] = derivative
 
+        # Oil and gas viscosity follows the rule that interpolates `1/B` and `1/(B·μ)` linearly
+        # between rows (see `compose_quotient_viscosity`). The cubic method keeps `μ` itself.
+        quotient = not use_pchip and phase in (FluidPhase.OIL, FluidPhase.GAS)
+
+        def register_viscosity(
+            name: str,
+            viscosity_table: npt.NDArray | None,
+            fvf_table: npt.NDArray | None,
+            axis: npt.NDArray | None = None,
+        ) -> None:
+            """
+            Registers a viscosity interpolator: `μ = (1/B) / (1/(B·μ))` from two linear tables
+            where `quotient` holds, the table's own values otherwise.
+            """
+            if viscosity_table is None or fvf_table is None or not quotient:
+                if axis is None:
+                    register_2d(name, viscosity_table)
+                else:
+                    register_3d(name, viscosity_table, axis)
+                return
+
+            inverse_name = name.replace("viscosity", "inverse_fvf")
+            product_name = name.replace("viscosity", "inverse_fvf_viscosity")
+            inverse_fvf = 1.0 / fvf_table
+            inverse_product = inverse_fvf / viscosity_table
+            if axis is None:
+                register_2d(inverse_name, inverse_fvf)
+                register_2d(product_name, inverse_product)
+            else:
+                register_3d(inverse_name, inverse_fvf, axis)
+                register_3d(product_name, inverse_product, axis)
+            compose_quotient_viscosity(
+                interpolants=self._interpolatants,
+                derivatives=self._derivative_interpolatants,
+                third_derivatives=self._third_derivative_interpolatants,
+                name=name,
+                inverse_fvf=inverse_name,
+                inverse_product=product_name,
+            )
+
         # Shared properties
         if phase == FluidPhase.WATER:
             register_3d("viscosity", data.viscosity_table)
@@ -975,7 +1015,9 @@ class PVTTable(StoreSerializable):
             register_3d("compressibility", data.compressibility_table)
             register_2d("dissolved_gas_volume", data.dissolved_gas_volume_table)
         else:
-            register_2d("viscosity", data.viscosity_table)
+            register_viscosity(
+                "viscosity", data.viscosity_table, data.formation_volume_factor_table
+            )
             register_2d("density", data.density_table)
             register_2d("formation_volume_factor", data.formation_volume_factor_table)
             register_2d("compressibility", data.compressibility_table)
@@ -989,8 +1031,11 @@ class PVTTable(StoreSerializable):
                 data.undersaturated_formation_volume_factor_table,
                 solution_gor_axis,
             )
-            register_3d(
-                "undersaturated_viscosity", data.undersaturated_viscosity_table, solution_gor_axis
+            register_viscosity(
+                "undersaturated_viscosity",
+                data.undersaturated_viscosity_table,
+                data.undersaturated_formation_volume_factor_table,
+                solution_gor_axis,
             )
 
             register_2d("solution_gor", data.solution_gor_table)
@@ -1056,7 +1101,12 @@ class PVTTable(StoreSerializable):
                 data.undersaturated_formation_volume_factor_table,
                 rv_axis,
             )
-            register_3d("undersaturated_viscosity", data.undersaturated_viscosity_table, rv_axis)
+            register_viscosity(
+                "undersaturated_viscosity",
+                data.undersaturated_viscosity_table,
+                data.undersaturated_formation_volume_factor_table,
+                rv_axis,
+            )
 
             dp = data.dew_point_pressures
             if dp is not None:
@@ -1107,7 +1157,7 @@ class PVTTable(StoreSerializable):
 
         :param state: What `__getstate__` returned.
         """
-        self.__dict__.update(state)
+        self.__dict__.update(state)  # type: ignore[attr-defined]
         self._interpolatants = {}
         self._derivative_interpolatants = {}
         self._third_derivative_interpolatants = {}
@@ -1636,7 +1686,10 @@ class PVTTable(StoreSerializable):
             branch = getattr(self._interpolatants.get(f"undersaturated_{name}"), "table", None)
             found = (
                 (saturated, branch)
-                if saturated is not None and branch is not None and branch.thirds.size > 0
+                if saturated is not None
+                and branch is not None
+                and branch.thirds.size > 0
+                and not (saturated.quotient or branch.quotient)
                 else None
             )
             self._split_tables[name] = found

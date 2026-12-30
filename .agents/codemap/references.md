@@ -30,7 +30,8 @@ code before the references pass and was left as it was.
 - `pvt/co2_storage.py`: Span and Wagner (1996), Batzle and Wang (1992), Duan and Sun (2003), Garcia
   (2001), Spycher et al. (2003), CoolProp.
 - `pvt/factories.py`: points at the correlations above. `pvt/live_oil.py`: the interpolation of the
-  reciprocal formation volume factor is the documented use of the PVTO tables, no paper.
+  reciprocal formation volume factor and of `1/(B·μ)` (viscosity as their ratio) is the documented
+  use of the PVTO, PVTG, PVDO and PVDG tables, no paper.
   `pvt/regions.py`: so is the undersaturated branch a one-row PVTG pressure group borrows.
 - `pseudo_pressure.py`: Al-Hussainy, Ramey and Crawford (1966); PCHIP interpolation, Fritsch and
   Carlson (1980). `satfunc/curves.py`: PCHIP.

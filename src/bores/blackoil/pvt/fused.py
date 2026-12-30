@@ -115,6 +115,12 @@ class LiveTables(typing.NamedTuple):
     stb_to_volume: Number
     """Converts a ratio in standard volumes per stock-tank barrel to a volume ratio."""
 
+    viscosity_quotient: Boolean
+    """
+    Whether `viscosity` and `branch_viscosity` hold `1 / (B·μ)`, read as `μ = (1 / B) / value`
+    (`quotient_viscosity`), instead of `μ`.
+    """
+
 
 class FlatTables(typing.NamedTuple):
     """The linear tables of a phase with nothing dissolved in it, flat for the same reason."""
@@ -142,6 +148,9 @@ class FlatTables(typing.NamedTuple):
 
     density_slopes: np.ndarray
     """`∂ρ/∂P`."""
+
+    viscosity_quotient: Boolean
+    """Whether `viscosity` holds `1 / (B·μ)`, read as `μ = (1 / B) / value`."""
 
     zero_ratio: Boolean
     """
@@ -301,6 +310,9 @@ class GasWaterTables(typing.NamedTuple):
     has_vaporized_water: Boolean
     """Whether the gas table has `Rvw`, which is then written."""
 
+    gas_viscosity_quotient: Boolean
+    """Whether `gas_viscosity` holds `1 / (Bg·μg)`, read as `μg = (1 / Bg) / value`."""
+
     stock_tank_water_density: Number
     """Density of the water at stock-tank conditions."""
 
@@ -387,7 +399,9 @@ def get_shared_knots(
     return first.pressures, first.temperatures
 
 
-def can_fuse(table: LinearTable, *, reciprocal: Boolean, third: Boolean) -> Boolean:
+def can_fuse(
+    table: LinearTable, *, reciprocal: Boolean, third: Boolean, quotient: Boolean = False
+) -> Boolean:
     """
     Whether a linear table is one the kernels read: double precision, of the dimension asked for,
     and stored as `1 / B` exactly when the kernel inverts it.
@@ -395,11 +409,13 @@ def can_fuse(table: LinearTable, *, reciprocal: Boolean, third: Boolean) -> Bool
     :param table: The table.
     :param reciprocal: Whether the kernel expects `values` to hold `1 / B`.
     :param third: Whether the table has a third axis.
+    :param quotient: Whether the table holds `1 / (B·μ)`, the kernel reading `μ` from it.
     """
     return (
         table.values.dtype == np.float64
         and table.slopes.dtype == np.float64
         and table.reciprocal == reciprocal
+        and table.quotient == quotient
         and (table.thirds.size > 0) == third
     )
 
@@ -422,7 +438,7 @@ def build_flat_tables(
     """
     if not (
         can_fuse(fvf, reciprocal=True, third=False)
-        and can_fuse(viscosity, reciprocal=False, third=False)
+        and can_fuse(viscosity, reciprocal=False, third=False, quotient=viscosity.quotient)
         and can_fuse(density, reciprocal=False, third=False)
     ):
         return None
@@ -439,6 +455,7 @@ def build_flat_tables(
         viscosity_slopes=viscosity.slopes,
         density=density.values,
         density_slopes=density.slopes,
+        viscosity_quotient=bool(viscosity.quotient),
         zero_ratio=bool(zero_ratio),
     )
 
@@ -469,10 +486,10 @@ def build_live_tables(
     """
     if not (
         can_fuse(fvf, reciprocal=True, third=False)
-        and can_fuse(viscosity, reciprocal=False, third=False)
+        and can_fuse(viscosity, reciprocal=False, third=False, quotient=viscosity.quotient)
         and can_fuse(ratio, reciprocal=False, third=False)
         and can_fuse(branch_fvf, reciprocal=True, third=True)
-        and can_fuse(branch_viscosity, reciprocal=False, third=True)
+        and can_fuse(branch_viscosity, reciprocal=False, third=True, quotient=viscosity.quotient)
     ):
         return None
 
@@ -496,6 +513,7 @@ def build_live_tables(
         stock_tank_oil_density=float(stock_tank_oil_density),
         stock_tank_gas_density=float(stock_tank_gas_density),
         stb_to_volume=float(stb_to_volume),
+        viscosity_quotient=bool(viscosity.quotient),
     )
 
 
@@ -530,17 +548,18 @@ def build_gas_water_tables(
     :returns: The tables, or `None` if the kernel cannot read them.
     """
     reciprocals = (water_fvf, gas_fvf)
-    plain = [water_viscosity, dissolved_volume, solubility, gas_viscosity, gas_density]
+    plain = [water_viscosity, dissolved_volume, solubility, gas_density]
     if vaporized_water is not None:
         plain.append(vaporized_water)
 
     if not (
         all(can_fuse(table, reciprocal=True, third=False) for table in reciprocals)
         and all(can_fuse(table, reciprocal=False, third=False) for table in plain)
+        and can_fuse(gas_viscosity, reciprocal=False, third=False, quotient=gas_viscosity.quotient)
     ):
         return None
 
-    knots = get_shared_knots([*reciprocals, *plain])
+    knots = get_shared_knots([*reciprocals, *plain, gas_viscosity])
     if knots is None:
         return None
     # Two-dimensional like the tables, so the kernel types the read it skips
@@ -568,6 +587,7 @@ def build_gas_water_tables(
         stock_tank_water_density=float(stock_tank_water_density),
         stock_tank_gas_density=float(stock_tank_gas_density),
         stb_to_volume=float(stb_to_volume),
+        gas_viscosity_quotient=bool(gas_viscosity.quotient),
     )
 
 
@@ -723,6 +743,36 @@ def read_branch(
     return value, pressure_slope, third_slope
 
 
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def quotient_viscosity(
+    inverse_fvf: Number,
+    inverse_fvf_slope: Number,
+    inverse_fvf_other_slope: Number,
+    inverse_viscosity: Number,
+    inverse_viscosity_slope: Number,
+    inverse_viscosity_other_slope: Number,
+) -> tuple[Number, Number, Number]:
+    """
+    Gives the viscosity `μ = (1 / B) / (1 / (B·μ))` and its slopes from the two tables read.
+
+    The slope of a quotient `g / h` is `(g' - μ·h') / h`, along pressure and along the third axis.
+
+    :param inverse_fvf: `1 / B`, read from the formation volume factor table.
+    :param inverse_fvf_slope: `∂(1 / B)/∂P`.
+    :param inverse_fvf_other_slope: `∂(1 / B)` along the third axis (zero for a 2-D table).
+    :param inverse_viscosity: `1 / (B·μ)`, read from the viscosity table.
+    :param inverse_viscosity_slope: `∂(1 / (B·μ))/∂P`.
+    :param inverse_viscosity_other_slope: `∂(1 / (B·μ))` along the third axis.
+    :returns: `μ`, `∂μ/∂P` and the slope of `μ` along the third axis.
+    """
+    mu = inverse_fvf / inverse_viscosity
+    return (
+        mu,
+        (inverse_fvf_slope - mu * inverse_viscosity_slope) / inverse_viscosity,
+        (inverse_fvf_other_slope - mu * inverse_viscosity_other_slope) / inverse_viscosity,
+    )
+
+
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
 def evaluate_live_phase(
     cells: NumberArray[OneDimension],
@@ -789,6 +839,7 @@ def evaluate_live_phase(
     own_density = tables.stock_tank_oil_density if is_oil else tables.stock_tank_gas_density
     other_density = tables.stock_tank_gas_density if is_oil else tables.stock_tank_oil_density
     stb_to_volume = tables.stb_to_volume
+    viscosity_quotient = tables.viscosity_quotient
     out_fvf = fields.fvf
     out_dfvf_dp = fields.dfvf_dp
     out_viscosity = fields.viscosity
@@ -865,6 +916,19 @@ def evaluate_live_phase(
                 toward_next_pressure=toward_next_p,
                 inside=inside,
             )
+            if viscosity_quotient:
+                inverse_b, inverse_b_dp = read_curve(
+                    values=fvf,
+                    slopes=fvf_slopes,
+                    reciprocal=False,
+                    i=i,
+                    j=j,
+                    toward_next_temperature=toward_next_t,
+                    toward_this_temperature=toward_this_t,
+                    toward_next_pressure=toward_next_p,
+                    inside=inside,
+                )
+                mu, dmu_dp, _ = quotient_viscosity(inverse_b, inverse_b_dp, 0.0, mu, dmu_dp, 0.0)
             # Rebuilt from the `Rs` or `Rv` and `B` read here, as the undersaturated branch is, not
             # read off a density table, which interpolates `ρ` where `1 / B` is interpolated
             if is_oil:
@@ -904,6 +968,7 @@ def evaluate_live_phase(
         out_fvf[cell] = b
         if switching_only:
             continue
+
         mu, dmu_dp, dmu_dstate = read_branch(
             values=branch_viscosity,
             slopes=branch_viscosity_slopes,
@@ -917,6 +982,23 @@ def evaluate_live_phase(
             toward_next_third=toward_next_third,
             on_knot=on_knot,
         )
+        if viscosity_quotient:
+            inverse_b, inverse_b_dp, inverse_b_dstate = read_branch(
+                values=branch_fvf,
+                slopes=branch_fvf_slopes,
+                thirds=thirds,
+                reciprocal=False,
+                i=i,
+                j=j,
+                k=k,
+                toward_next_temperature=toward_next_t,
+                toward_next_pressure=toward_next_p,
+                toward_next_third=toward_next_third,
+                on_knot=on_knot,
+            )
+            mu, dmu_dp, dmu_dstate = quotient_viscosity(
+                inverse_b, inverse_b_dp, inverse_b_dstate, mu, dmu_dp, dmu_dstate
+            )
         # The density is rebuilt from the stock-tank densities, which the saturation curve's
         # table cannot give off the curve
         if is_oil:
@@ -992,6 +1074,7 @@ def evaluate_flat_phase(
     out_saturated_ratio = fields.saturated_ratio
     out_dratio_dp = fields.dratio_dp
     zero_ratio = tables.zero_ratio
+    viscosity_quotient = tables.viscosity_quotient
 
     count = pressure.shape[0] if every_cell else cells.shape[0]
     outside = 0
@@ -1032,6 +1115,19 @@ def evaluate_flat_phase(
             toward_next_pressure=toward_next_p,
             inside=inside,
         )
+        if viscosity_quotient:
+            inverse_b, inverse_b_dp = read_curve(
+                values=fvf,
+                slopes=fvf_slopes,
+                reciprocal=False,
+                i=i,
+                j=j,
+                toward_next_temperature=toward_next_t,
+                toward_this_temperature=toward_this_t,
+                toward_next_pressure=toward_next_p,
+                inside=inside,
+            )
+            mu, dmu_dp, _ = quotient_viscosity(inverse_b, inverse_b_dp, 0.0, mu, dmu_dp, 0.0)
         rho, drho_dp = read_curve(
             values=density,
             slopes=density_slopes,
@@ -1114,6 +1210,7 @@ def evaluate_gas_water(
     vaporized_water = tables.vaporized_water
     vaporized_water_slopes = tables.vaporized_water_slopes
     has_vaporized_water = tables.has_vaporized_water
+    gas_viscosity_quotient = tables.gas_viscosity_quotient
     water_density_at_stock_tank = tables.stock_tank_water_density
     gas_density_at_stock_tank = tables.stock_tank_gas_density
     factor = tables.stb_to_volume
@@ -1225,6 +1322,22 @@ def evaluate_gas_water(
             toward_next_pressure=toward_next_p,
             inside=inside,
         )
+        if gas_viscosity_quotient:
+            inverse_gas_b, inverse_gas_b_dp = read_curve(
+                values=gas_fvf,
+                slopes=gas_fvf_slopes,
+                reciprocal=False,
+                i=i,
+                j=j,
+                toward_next_temperature=toward_next_t,
+                toward_this_temperature=toward_this_t,
+                toward_next_pressure=toward_next_p,
+                inside=inside,
+            )
+            gas_mu, gas_dmu_dp, _ = quotient_viscosity(
+                inverse_gas_b, inverse_gas_b_dp, 0.0, gas_mu, gas_dmu_dp, 0.0
+            )
+
         gas_rho, gas_drho_dp = read_curve(
             values=gas_density,
             slopes=gas_density_slopes,
@@ -1251,6 +1364,7 @@ def evaluate_gas_water(
                 inside=inside,
             )
             out_vaporized_water[cell] = rvw
+
         if switching_only:
             continue
 
