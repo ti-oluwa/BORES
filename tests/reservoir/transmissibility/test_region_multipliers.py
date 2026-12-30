@@ -299,3 +299,17 @@ class TestMultiplierLimits:
         monkeypatch.setattr(region_multipliers, "MAXIMUM_REGION_PAIRS", 5)
         with pytest.raises(ValidationError, match="MAXIMUM_REGION_PAIRS"):
             build(" 1 1* 0.5 /\n 2 1* 0.5 /\n", multnum=np.arange(1, 4, dtype=np.int32))
+
+
+class TestMultregtInSchedule:
+    """`MULTREGT` after `SCHEDULE` cannot change during the run, and says so."""
+
+    def test_a_record_in_the_schedule_section_warns_that_it_applies_from_the_start(self) -> None:
+        deck = DeckFile(
+            "RUNSPEC\nFIELD\nSPECGRID\n 3 1 1 1 F /\nGRID\nMULTNUM\n 1 2 2 /\n"
+            "SCHEDULE\nMULTREGT\n1 2 0.5 /\n/\n",
+            encoding="utf-8",
+        )
+        regions = {"multnum": MULTNUM, "fluxnum": None, "opernum": None}
+        with pytest.warns(UserWarning, match="SCHEDULE.*from the start"):
+            build_region_multipliers(deck, regions=regions)

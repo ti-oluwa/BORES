@@ -1180,6 +1180,20 @@ class DeckFile:
             for name, present in self._deck.has_many(*names).items()
         }
 
+    def has_after(self, k: str, section: str, /) -> bool:
+        """
+        Returns whether keyword `k` has a record after the keyword that opens `section`, such as
+        `MULTREGT` after `SCHEDULE`. A deck without that section has none.
+
+        :param k: Keyword name, case-insensitive.
+        :param section: Name of the section keyword, such as `"SCHEDULE"`.
+        :returns: `True` if a record of `k` starts after the section's first record.
+        """
+        opening = self._deck.get_first_record_for(section)
+        if opening is None:
+            return False
+        return any(record.start > opening.start for record in self._deck.get_records_for(k))
+
     def has_any(self, *ks: str | Keyword[typing.Any]) -> bool:
         """Returns whether at least one of `ks` occurs in the deck, as `has` would answer it."""
         return any(self.has(k) for k in ks)

@@ -136,12 +136,20 @@ def build_region_multipliers(
     :returns: A table for each array named, or `None` if the deck has no `MULTREGT`.
     :raises ValidationError: If a record has a negative or non-finite multiplier or names an array
         the deck does not have, or the records pair more than `MAXIMUM_REGION_PAIRS` regions.
-    :warns UserWarning: If a record names a region outside the numbers the array holds. A number
+    :warns UserWarning: If a record is in the `SCHEDULE` section, where it cannot change the
+        multipliers during the run, or names a region outside the numbers the array holds. A number
         inside that range that no cell has is left alone, since a generated table names them all.
     """
     records = deck_file.get("MULTREGT")
     if not records:
         return None
+    if deck_file.has_after("MULTREGT", "SCHEDULE"):
+        warnings.warn(
+            "`MULTREGT` appears in the `SCHEDULE` section. Region multipliers are fixed for the "
+            "whole run, so every record applies from the start, not from where it is written.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     pairs: dict[str, dict[tuple[int, int], tuple[Number, int, int]]] = {}
     same: dict[str, dict[int, tuple[Number, int, int]]] = {}
