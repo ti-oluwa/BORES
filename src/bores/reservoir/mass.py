@@ -138,7 +138,7 @@ def compute_masses(
         shape `(n_cells,)`. Gas in contact with water holds the saturated value whatever is given,
         and a value above the saturated one is lowered to it, with a warning. The gas of such a
         cell takes up the volume of the vapor it holds. Every cell holds the saturated value if
-        not given.
+        not given, and a `NaN` cell does.
     :param unit_system: Needed to apply the `FIELD`-only ft3<->bbl
         correction between `Rs`/`Rsw` (SCF/STB), `Rv` (STB/SCF) and the
         oil/water/gas volumes they scale.
@@ -252,7 +252,9 @@ def compute_masses(
             if rvw is not None:
                 rvw = np.asarray(rvw, dtype=dtype)
                 if held_vaporized_water_ratio is not None and rho_w_sc and rho_g_sc:
+                    # A cell with no value (`NaN`) holds the saturated one
                     held = held_vaporized_water_ratio[mask]
+                    held = np.where(np.isnan(held), rvw, held)
                     if np.any((held > rvw * (1.0 + VAPOR_CEILING_TOLERANCE)) & (sg > 0.0)):
                         warnings.warn(
                             f"`PVTNUM` {pvtnum}: a vaporized water-gas ratio above what the gas "

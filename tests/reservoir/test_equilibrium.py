@@ -39,6 +39,23 @@ class TestEquilItemsAreSwitches:
         assert not equilibrium.region(1).uses_rsvd
 
 
+class TestVaporizedWaterTable:
+    """Item 8 of `EQUIL` switches on the `RVWVD` table of the region, as it does for `RVVD`."""
+
+    @pytest.mark.parametrize(("item_8", "uses_table"), [(1, True), (0, False)])
+    def test_a_region_takes_the_rvwvd_table_its_item_8_names(
+        self, item_8: int, uses_table: bool
+    ) -> None:
+        equil = f"EQUIL\n 8400 4800 8450 0 8300 0 0 {item_8} 0 /\n"
+        tables = "RVWVD\n 8000 0.001\n 9000 0.002 /\n"
+        equilibrium = Equilibrium.from_deck(
+            DeckFile(HEADER + equil + tables + "/\n", encoding="utf-8")
+        )
+        assert equilibrium.region(1).uses_rvvd is uses_table
+        assert equilibrium.rvwvd_tables is not None
+        assert equilibrium.rvwvd_tables[1].values.tolist() == pytest.approx([1e-6, 2e-6])
+
+
 class TestGasOilContactOfADeckWithoutGas:
     RECORD: typing.ClassVar[dict[str, typing.Any]] = {
         "datum_depth": 2000.0,

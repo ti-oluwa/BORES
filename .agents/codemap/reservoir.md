@@ -21,7 +21,7 @@ Per-cell int arrays: `pvt_region` (PVTNUM), `saturation_region` (SATNUM), `imbib
 
 ## equilibrium.py
 
-`DepthTable` (depth→value lookup, used for RSVD/RVVD), `EquilibriumRegion` (datum depth/pressure, WOC/GOC depths + capillary pressures there, RSVD/RVVD tables, accuracy flag), `Equilibrium` (1-based EQLNUM → region; `from_deck` from EQUIL; also `pbvd_tables`/`pdvd_tables`). EQUIL items 7 and 8 are switches: positive takes the region's own RSVD/RVVD (or PBVD/PDVD) table. Consumed by `initialization.py`.
+`DepthTable` (depth→value lookup, used for RSVD/RVVD), `EquilibriumRegion` (datum depth/pressure, WOC/GOC depths + capillary pressures there, RSVD/RVVD tables, accuracy flag), `Equilibrium` (1-based EQLNUM → region; `from_deck` from EQUIL; also `pbvd_tables`/`pdvd_tables`). EQUIL items 7 and 8 are switches: positive takes the region's own RSVD/RVVD (or PBVD/PDVD) table. Consumed by `initialization.py`. `Equilibrium.rvwvd_tables` holds the `RVWVD` tables (water the gas holds against depth); a region takes the one its `EQUIL` item 8 (`rvvd_table`) names, and `initialization.resolve_held_vaporized_water_ratio` gives a region that names none `NaN`, which `compute_masses(held_vaporized_water_ratio=)` reads as the saturated value.
 
 ## temperature.py / salinity.py
 

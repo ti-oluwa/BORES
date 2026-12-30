@@ -64,7 +64,6 @@ from bores.reservoir.equilibrium import (
     DepthTable,
     Equilibrium,
     EquilibriumRegion,
-    load_depth_tables,
 )
 from bores.reservoir.mass import compute_masses
 from bores.reservoir.model import Reservoir
@@ -3341,8 +3340,9 @@ def resolve_held_vaporized_water_ratio(
     Finds the `Rvw` that the gas of a cell with no liquid water holds, from the arrays and tables
     given.
 
-    The order is the explicit array, the deck's `RVW`, then its `RVWVD` table of the cell's
-    equilibration region at the cell's depth.
+    The order is the explicit array, the deck's `RVW`, then the `RVWVD` table that the `EQUIL`
+    record of the cell's equilibration region names (the table item `RVVD` uses), at the cell's
+    depth. A region whose record names no table holds the saturated value, as `NaN`.
 
     :param explicit: The array passed in, or `None`.
     :param deck_file: The deck to read `RVW` and `RVWVD` from, if any.
@@ -3351,7 +3351,7 @@ def resolve_held_vaporized_water_ratio(
     :param dtype: Dtype of the array returned.
     :returns: Shape `(n_cells,)` ratio in the model's units, or `None` when nothing gives one.
     :raises ValidationError: If an array has the wrong shape or is not finite and non-negative, or
-        the deck is in another unit system than the model, or `RVWVD` lacks a table for a region.
+        the deck is in another unit system than the model, or the table an `EQUIL` record names is not in `RVWVD`.
     """
     n_cells = reservoir.n_cells
     ratio = explicit
@@ -3368,13 +3368,9 @@ def resolve_held_vaporized_water_ratio(
         if deck_array is not None:
             ratio = typing.cast(CellArray, np.asarray(deck_array) * factor)
         elif deck_file.has("RVWVD"):
-            tables = load_depth_tables(
-                deck_file,
-                keyword="RVWVD",
-                value_column="vaporized_wgr",
-                value_multiplier=factor,
-                quantity="oil_gas_ratio",
-            )
+            # Each region takes the table its `EQUIL` record names, as `RVVD` is taken. A region
+            # that names none holds the saturated value, which a `NaN` stands for
+            equilibrium = Equilibrium.from_deck(deck_file)
             regions = reservoir.regions
             region_index = (
                 regions.equilibrium_region
@@ -3382,12 +3378,16 @@ def resolve_held_vaporized_water_ratio(
                 else np.ones(n_cells, dtype=np.int32)
             )
             depth = reservoir.depth
-            values = np.empty(n_cells, dtype=dtype)
+            values = np.full(n_cells, np.nan, dtype=dtype)
             for number in np.unique(region_index):
-                table = (tables or {}).get(int(number))
+                region = equilibrium.region(int(number))
+                if not region.uses_rvvd:
+                    continue
+                table = (equilibrium.rvwvd_tables or {}).get(region.rvvd_table)
                 if table is None:
                     raise ValidationError(
-                        f"`RVWVD` has no table for equilibration region {number}."
+                        f"`RVWVD` has no table {region.rvvd_table}, which the `EQUIL` record of "
+                        f"equilibration region {number} names."
                     )
                 mask = region_index == number
                 values[mask] = table.at_depth(depth[mask])  # type: ignore[arg-type]
@@ -3399,7 +3399,8 @@ def resolve_held_vaporized_water_ratio(
         raise ValidationError(
             f"The vaporized water-gas ratio has shape {ratio.shape}; expected ({n_cells},)."  # type: ignore[union-attr]
         )
-    if n_cells > 0 and not (np.isfinite(ratio).all() and ratio.min() >= 0.0):  # type: ignore[union-attr]
+    given = ratio[~np.isnan(ratio)]  # type: ignore[index]
+    if n_cells > 0 and not (np.isfinite(given).all() and (given.size == 0 or given.min() >= 0.0)):
         raise ValidationError("The vaporized water-gas ratio must be finite and non-negative.")
     return typing.cast(CellArray, ratio)
 

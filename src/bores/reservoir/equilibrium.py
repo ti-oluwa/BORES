@@ -410,6 +410,7 @@ class Equilibrium:
         "regions",
         "rsvd_tables",
         "rvvd_tables",
+        "rvwvd_tables",
         "unit_system",
     )
 
@@ -421,6 +422,7 @@ class Equilibrium:
         rvvd_tables: dict[Integer, DepthTable] | None = None,
         pbvd_tables: dict[Integer, DepthTable] | None = None,
         pdvd_tables: dict[Integer, DepthTable] | None = None,
+        rvwvd_tables: dict[Integer, DepthTable] | None = None,
         unit_system: UnitSystem | None = None,
     ) -> None:
         """
@@ -436,6 +438,8 @@ class Equilibrium:
             depth (`PBVD`), taken by a region that has no `RSVD` table of its number.
         :param pdvd_tables: Same as `pbvd_tables` for the dew-point pressure (`PDVD`), taken by a
             region that has no `RVVD` table of its number.
+        :param rvwvd_tables: Same as `rvvd_tables` for the water the gas holds (`RVWVD`), of a gas
+            that carries water vapor. A region takes the table of its own `rvvd_table` item.
         :param unit_system: Expected unit system for all regions. If omitted,
             it is inferred from the first region and every other region is
             required to match it.
@@ -459,10 +463,12 @@ class Equilibrium:
                 region.uses_rvvd
                 and region.rvvd_table not in (rvvd_tables or {})
                 and region.rvvd_table not in (pdvd_tables or {})
+                and region.rvvd_table not in (rvwvd_tables or {})
             ):
                 raise ValidationError(
                     f"Equilibrium region references `rvvd_table={region.rvvd_table}` "
-                    "but no matching table was supplied in `rvvd_tables` or `pdvd_tables`."
+                    "but no matching table was supplied in `rvvd_tables`, `pdvd_tables` or "
+                    "`rvwvd_tables`."
                 )
 
         expected_unit_system = unit_system or next(iter(regions.values())).unit_system
@@ -484,6 +490,7 @@ class Equilibrium:
             ("rvvd_tables", rvvd_tables),
             ("pbvd_tables", pbvd_tables),
             ("pdvd_tables", pdvd_tables),
+            ("rvwvd_tables", rvwvd_tables),
         ):
             if not tables:
                 continue
@@ -506,6 +513,7 @@ class Equilibrium:
         self.rvvd_tables = rvvd_tables
         self.pbvd_tables = pbvd_tables
         self.pdvd_tables = pdvd_tables
+        self.rvwvd_tables = rvwvd_tables
         self.unit_system = expected_unit_system
 
     @property
@@ -583,6 +591,12 @@ class Equilibrium:
             }
             if self.pdvd_tables
             else None,
+            rvwvd_tables={
+                num: depth_table.convert(target, table=table)
+                for num, depth_table in self.rvwvd_tables.items()
+            }
+            if self.rvwvd_tables
+            else None,
             unit_system=target,
         )
 
@@ -593,7 +607,7 @@ class Equilibrium:
 
         Delegates to `load_equilibrium_regions` for the `EQUIL` records so
         that parsing logic lives in exactly one place, shared with
-        `EquilibriumRegion.from_deck`. Also loads `RSVD`/`RVVD`/`PBVD`/`PDVD` tables
+        `EquilibriumRegion.from_deck`. Also loads `RSVD`/`RVVD`/`PBVD`/`PDVD`/`RVWVD` tables
         (see `bores.deck.keywords.solution`) if present in the deck.
 
         :param deck_file: Parsed `DeckFile` containing a `SOLUTION`-section
@@ -636,12 +650,20 @@ class Equilibrium:
             value_column="dew_point_pressure",
             quantity="pressure",
         )
+        rvwvd_tables = load_depth_tables(
+            deck_file,
+            keyword="RVWVD",
+            value_column="vaporized_wgr",
+            value_multiplier=scf_to_mscf,
+            quantity="oil_gas_ratio",
+        )
         return cls(
             regions=regions,
             rsvd_tables=rsvd_tables,
             rvvd_tables=rvvd_tables,
             pbvd_tables=pbvd_tables,
             pdvd_tables=pdvd_tables,
+            rvwvd_tables=rvwvd_tables,
             unit_system=unit_system,
         )
 
