@@ -401,6 +401,44 @@ class TestEconomicLimits:
         assert terms.workspace.surface_oil_rates[producer] == 0.0
         assert terms.workspace.cumulative_oil_volumes[producer] == produced
 
+    def test_the_step_that_shuts_a_well_reports_the_rates_it_flowed_and_the_next_reports_zero(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_wells(name="three_phase_economic_limit")
+        terms = workspace.wells
+        assert terms is not None
+        producer = self.producer_row(terms)
+        wells = terms.workspace
+        # the compiled case is shared with the tests that shut the well, so it starts open
+        terms.compiled.set_open_status(well_row=producer, status=CompletionStatus.OPEN)
+        refresh_well_layout(workspace=workspace, cell_center_depths=terms.cell_center_depths)
+        first = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert first.converged
+        assert terms.compiled.open_statuses[producer] == get_well_open_status_tag(
+            status=CompletionStatus.SHUT
+        )
+        flowed = wells.surface_oil_rates[producer]
+        assert flowed != 0.0
+        # the step's volume is the rate it reports, and the connections add up to the well
+        np.testing.assert_allclose(wells.cumulative_oil_volumes[producer], flowed * 1.0)
+        assert wells.economic_shutins[producer] == 0
+        assert np.isfinite(wells.bhps[producer])
+        assert first.report is not None
+        # the ledger of the step closes on what flowed
+        assert float(first.report.mass_balance.max()) < 1e-3
+
+        second = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=2.0, newton_options=NewtonOptions()
+        )
+        assert second.converged
+        assert wells.surface_oil_rates[producer] == 0.0
+        assert wells.surface_water_rates[producer] == 0.0
+        assert wells.surface_gas_rates[producer] == 0.0
+        assert np.isnan(wells.bhps[producer])
+        np.testing.assert_allclose(wells.cumulative_oil_volumes[producer], flowed * 1.0)
+
     def test_a_schedule_can_open_the_shut_well_again(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase_economic_limit")
         terms = workspace.wells

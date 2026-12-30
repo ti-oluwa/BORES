@@ -390,6 +390,23 @@ def has_economic_limits(*, terms: WellTerms) -> Boolean:
     return found
 
 
+FLOWED_ARRAYS = (
+    "bhps",
+    "thps",
+    "oil_rates",
+    "water_rates",
+    "gas_rates",
+    "surface_oil_rates",
+    "surface_water_rates",
+    "surface_gas_rates",
+    "connection_pressures",
+    "connection_oil_rates",
+    "connection_water_rates",
+    "connection_gas_rates",
+)
+"""The well arrays a step reports, as the converged solution left them."""
+
+
 def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
     """
     Solves the wells of a converged step once more with their economic limits enforced, and shuts
@@ -411,6 +428,7 @@ def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
     group_controls = terms.compiled.group_controls
     saved_targets = group_controls.target_rates.copy() if group_controls is not None else None
     saved_shutins = terms.workspace.economic_shutins.copy()
+    flowed = {name: getattr(terms.workspace, name).copy() for name in FLOWED_ARRAYS}
     try:
         couple_wells(workspace=workspace, enforce_economic_limits=True)
     except WellConvergenceError as error:
@@ -424,7 +442,13 @@ def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
         )
         couple_wells(workspace=workspace, enforce_economic_limits=False)
         return 0
-    return shut_economically_limited_wells(terms=terms)
+    shut = shut_economically_limited_wells(terms=terms)
+    # The judging solve writes no rates for a well it shuts, and a group cutback moves the rates of
+    # the others, while the step flowed (and its volumes were counted) at the converged solution.
+    # The step reports what it flowed, and the next solve of the wells shows the shut state.
+    for name, values in flowed.items():
+        getattr(terms.workspace, name)[:] = values
+    return shut
 
 
 def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:

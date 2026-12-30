@@ -267,9 +267,9 @@ class WellStatesBuilder:
                 continue  # Not resolved this pass (PENDING, or UNSET control)
 
             # An economic limit that was judged on the converged step has shut the well by now:
-            # its flag is cleared and its open status is `SHUT`. The solve that judged the limits
-            # wrote zero rates for it, so the step is reported as shut, while the volumes the step
-            # moved are in the well's totals and the material balance ledger
+            # its flag is cleared and its open status is `SHUT`. The rates are those the step
+            # flowed at, which the totals and the material balance ledger hold too, and the well is
+            # reported shut with no connections from this step on; the next solve writes zero rates
             is_open = (
                 not is_shut
                 and not economic_shutins[well_row]
