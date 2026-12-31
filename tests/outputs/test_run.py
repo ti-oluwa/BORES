@@ -250,6 +250,58 @@ class TestContinuedRun:
         assert times[-1] == pytest.approx(10.0, rel=1e-6)
 
 
+class TestReportStepNumbers:
+    @pytest.fixture(scope="class")
+    def written(self, tmp_path_factory: pytest.TempPathFactory) -> Path:
+        directory = tmp_path_factory.mktemp("numbered")
+        run_to_end(
+            case=build_stepped_case(), plan=OutputPlan(directory=directory, column_summary=True)
+        )
+        return directory
+
+    def test_the_steps_between_two_times_the_case_lands_on_are_one_report_step(
+        self, written: Path
+    ) -> None:
+        with RecordFile(written / "CASE.UNSMRY") as file:
+            numbers = [
+                int(file.read(entry)[0]) for entry in file.entries if entry.name == "SEQHDR"
+            ]
+            steps = sum(1 for entry in file.entries if entry.name == "MINISTEP")
+        assert numbers == [1, 2, 3]
+        assert steps > len(numbers)
+
+    def test_the_column_file_names_the_report_step_each_one_ends(self, written: Path) -> None:
+        with RecordFile(written / "CASE.ESMRY") as file:
+            ended = [int(value) for value in file.read(file.entries["RSTEP"])]
+        assert [value for value in ended if value] == [1, 2, 3]
+        assert ended[-1] == 3
+        assert ended[0] == 0
+
+    def test_the_report_step_a_row_ends_is_that_of_the_time_it_ends_at(
+        self, written: Path
+    ) -> None:
+        times, _ = SummaryFile(written / "CASE.UNSMRY").read("FOPR")
+        with RecordFile(written / "CASE.ESMRY") as file:
+            ended = np.array(file.read(file.entries["RSTEP"]))
+        assert times[ended > 0] == pytest.approx([3.0, 6.0, 10.0], rel=1e-6)
+
+
+class TestReportStepCountOfARun:
+    def test_a_run_counts_each_time_once_and_the_count_does_not_depend_on_how_it_asks(
+        self,
+    ) -> None:
+        targets = TimeTargets(
+            times=(5.0, 10.0), periodic=(PeriodicTarget(every=5.0, start=5.0, end=100.0),)
+        )
+        outputs = RunOutputs(plan=OutputPlan(directory=Path("unused")))
+        asked = [0.0, 4.9, 5.0, 7.0, 10.0, 12.0, 50.0, 100.0, 40.0, 5000.0]
+        for time in asked:
+            assert outputs.count_reports(
+                targets=targets, time=time, tolerance=1e-9
+            ) == count_report_steps(targets=targets, time=time, tolerance=1e-9)
+        assert count_report_steps(targets=targets, time=100.0, tolerance=1e-9) == 20
+
+
 class TestReportStepCount:
     @pytest.mark.parametrize(
         ("targets", "time", "count"),
@@ -374,6 +426,36 @@ class TestRunsThatTheOutputsMustNotBreak:
             assert restart.times[-1] == pytest.approx(last.time, rel=1e-6)
 
 
+class TestRunStoppedBetweenReportTimes:
+    @pytest.mark.parametrize(
+        "restart",
+        [RestartCadence(mode=RestartMode.REPORT_STEPS), RestartCadence(mode=RestartMode.YEARLY)],
+        ids=["report-steps", "yearly"],
+    )
+    def test_continuing_it_gives_the_files_of_a_run_that_was_never_stopped(
+        self, tmp_path: Path, restart: RestartCadence
+    ) -> None:
+        run_to_end(
+            case=build_stepped_case(),
+            plan=OutputPlan(directory=tmp_path / "whole", restart=restart),
+        )
+        cut = OutputPlan(directory=tmp_path / "cut", restart=restart)
+        handle = RunHandle()
+        checkpoint = None
+        for item in run(build_stepped_case(), outputs=cut, yield_states=False, handle=handle):
+            if item.steps == 1:
+                assert item.capture_checkpoint is not None
+                checkpoint = item.capture_checkpoint()
+                handle.stop("the user")
+        assert checkpoint is not None
+        assert checkpoint.time not in (3.0, 6.0, 10.0)
+        run_to_end(case=build_stepped_case(), plan=cut, restart=checkpoint)
+        for name in ("CASE.UNSMRY", "CASE.UNRST"):
+            assert (tmp_path / "cut" / name).read_bytes() == (
+                tmp_path / "whole" / name
+            ).read_bytes()
+
+
 class FixedVector:
     """A summary vector that reads one number, for runs that need no simulation."""
 
@@ -401,7 +483,9 @@ def write_fixed_run(*, directory: Path, values: dict[str, float]) -> Path:
     model = typing.cast("typing.Any", types.SimpleNamespace(wells=None))
     for step in range(3):
         context = typing.cast("typing.Any", types.SimpleNamespace(time=float(step), extra={}))
-        outputs.step(model=model, context=context, step=step)
+        outputs.step(
+            model=model, context=context, step=step, is_report=step > 0, report_steps=step
+        )
     outputs.finish(step=2, time=2.0)
     assert outputs.errors == []
     return directory

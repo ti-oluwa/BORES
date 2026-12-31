@@ -40,7 +40,6 @@ from bores.outputs.run import (
     ResumePoint,
     RunOutputs,
     collect_summary_quantities,
-    count_report_steps,
 )
 from bores.profiling import (
     CONTROL,
@@ -614,6 +613,8 @@ def _run(
             wells=case.model.wells,
             reservoir=case.model.reservoir,  # type: ignore[arg-type]
             connections=workspace.topology.connections,
+            time_targets=case.time_targets,
+            time_tolerance=timer.time_tolerance,
             resume_at=(
                 ResumePoint(time=restart.time, summary=restart.summary)
                 if restart is not None
@@ -835,6 +836,7 @@ def _run(
         """
         assert outputs is not None
         writing = tick()
+        is_report, report_steps = locate_report(at)
         outputs.step(
             model=case.model,
             context=ScheduleContext(
@@ -849,11 +851,26 @@ def _run(
                 firings=firings,
             ),
             step=summary.steps,
+            is_report=is_report,
+            report_steps=report_steps,
         )
-        write_restart_group(at, final=final)
+        write_restart_group(at, final=final, is_report=is_report, report_steps=report_steps)
         accepted_totals[OUTPUT] += tick() - writing
 
-    def write_restart_group(at: Number, *, final: Boolean) -> None:
+    def locate_report(at: Number) -> tuple[Boolean, Integer]:
+        """
+        Tells whether `at` is a time the case lands on, and how many such times are reached.
+        """
+        assert outputs is not None
+        tolerance = timer.time_tolerance
+        return (
+            case.time_targets.snap(at, tolerance=tolerance) is not None,
+            outputs.count_reports(targets=case.time_targets, time=at, tolerance=tolerance),
+        )
+
+    def write_restart_group(
+        at: Number, *, final: Boolean, is_report: Boolean, report_steps: Integer
+    ) -> None:
         """
         Appends a group to the restart files if the cadence asks for one at the accepted step
         the run is at, `at`.
@@ -863,9 +880,6 @@ def _run(
             return
 
         is_start = summary.steps == 0
-        tolerance = timer.time_tolerance
-        is_report = case.time_targets.snap(at, tolerance=tolerance) is not None
-        report_steps = count_report_steps(targets=case.time_targets, time=at, tolerance=tolerance)
         if (
             is_start
             or final
@@ -1244,7 +1258,10 @@ def _run(
         # A stop asked for between two steps ends the run at the step it asked after, which is
         # then the end of the run and gets its group, as the end of every run does
         ending = tick()
-        write_restart_group(timer.elapsed_time, final=True)
+        is_report, report_steps = locate_report(timer.elapsed_time)
+        write_restart_group(
+            timer.elapsed_time, final=True, is_report=is_report, report_steps=report_steps
+        )
         accepted_totals[OUTPUT] += tick() - ending
 
     summary.stopped_by_schedule = scheduled_stop

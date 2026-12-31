@@ -296,9 +296,10 @@ def years_per_file_time(*, unit_system: UnitSystem) -> Number:
 
 class SummaryWriter:
     """
-    Writes the steps of a summary into an UNSMRY file, one report step at a time, so that a run
-    can append to it as it goes. Each step is one report step: a `SEQHDR`, a `MINISTEP` and the
-    `PARAMS` of every vector.
+    Writes the steps of a summary into an UNSMRY file as a run goes, so that it can append to it.
+    A step is a `MINISTEP` and the `PARAMS` of every vector, and it belongs to a report step: the
+    `SEQHDR` with the number of the report step comes before the first step of that report step
+    and not before the others. A step given no report step is a report step of its own.
     """
 
     def __init__(
@@ -312,6 +313,7 @@ class SummaryWriter:
         keep_until: Integer | None = None,
         overwrite: Boolean = False,
         first_step: Integer = 0,
+        first_report: Integer = 0,
         sync_interval: Number = 30.0,
     ) -> None:
         """
@@ -323,6 +325,8 @@ class SummaryWriter:
         :param keep_until: With `append`, a byte offset at the end of a record to cut back to.
         :param overwrite: Without `append`, replace a file that is there.
         :param first_step: The number of the first `MINISTEP` written.
+        :param first_report: The number of the report step of the last step the file keeps, so that
+            a step of the same report step has no `SEQHDR` of its own. `0` for a new file.
         :param sync_interval: Seconds between the times the file is forced to disk, besides on
             close.
         """
@@ -338,6 +342,15 @@ class SummaryWriter:
         self.step = int(first_step)
         """The number of the next `MINISTEP`."""
 
+        self.last_report: Integer = int(first_report)
+        """The number of the report step of the last step added, written or not yet."""
+
+        self.committed_report: Integer = int(first_report)
+        """The number of the report step of the last step written."""
+
+        self.queued_steps: Integer = 0
+        """How many steps were added and are not written yet."""
+
         self.writer = RecordWriter(
             path,
             formatted=formatted,
@@ -350,7 +363,12 @@ class SummaryWriter:
         """The writer of the records."""
 
     def add_step(
-        self, *, time: Number, values: NumberArray[OneDimension], commit: Boolean = True
+        self,
+        *,
+        time: Number,
+        values: NumberArray[OneDimension],
+        report: Integer | None = None,
+        commit: Boolean = True,
     ) -> None:
         """
         Adds the values of every vector at one time. A `NaN` is written as `0`, which is what a
@@ -359,6 +377,8 @@ class SummaryWriter:
         :param time: The elapsed time, in the unit of the model.
         :param values: One value for each vector after `TIME` and `YEARS`, in the unit of the
             model.
+        :param report: The number of the report step the step belongs to. The `SEQHDR` is written
+            when it is not that of the last step. Left out, the step is a report step of its own.
         :param commit: Whether to write the step now. Without it, `commit` writes a batch.
         :raises ValidationError: If the number of values is not that of the vectors.
         """
@@ -373,11 +393,11 @@ class SummaryWriter:
         row *= self.factors
         row[1] = row[0] * self.years_per_time
         row[np.isnan(row)] = 0.0
+        number = self.step + 1 if report is None else int(report)
         queued = len(self.writer.pending)
         try:
-            self.writer.add(
-                name="SEQHDR", values=[self.step + 1], element_type=ElementType.INTEGER
-            )
+            if number != self.last_report:
+                self.writer.add(name="SEQHDR", values=[number], element_type=ElementType.INTEGER)
             self.writer.add(name="MINISTEP", values=[self.step], element_type=ElementType.INTEGER)
             self.writer.add(name="PARAMS", values=row, element_type=ElementType.REAL)
         except BaseException:
@@ -385,6 +405,8 @@ class SummaryWriter:
             del self.writer.pending[queued:]
             raise
         self.step += 1
+        self.last_report = number
+        self.queued_steps += 1
         if commit:
             self.commit()
 
@@ -395,12 +417,14 @@ class SummaryWriter:
         :raises OSError: If the disk refuses the write. The file is cut back to the last whole
             step, and the steps that were waiting are dropped.
         """
-        queued = len(self.writer.pending) // 3
+        queued, self.queued_steps = self.queued_steps, 0
         try:
             self.writer.commit()
         except BaseException:
             self.step -= queued
+            self.last_report = self.committed_report
             raise
+        self.committed_report = self.last_report
 
     def close(self) -> None:
         """Writes nothing more, forces the file to disk and closes it."""
@@ -530,6 +554,7 @@ def write_column_summary(
     times: NumberArray[OneDimension],
     values: NumberArray[TwoDimensions],
     path: Path,
+    reports: IntArray[OneDimension] | None = None,
 ) -> None:
     """
     Writes an ESMRY: the summary by vector, one record for each, so that one vector is read
@@ -540,6 +565,8 @@ def write_column_summary(
     :param times: The elapsed times, in the unit of the model.
     :param values: The values shaped `(times, vectors after TIME and YEARS)`.
     :param path: The file, which is replaced.
+    :param reports: For each time, the number of the report step it ends, `0` for a time that
+        does not end one. Left out, every time is a report step of its own.
     """
     factors = factors_for(layout=layout, model_unit_system=model_unit_system)
     file_times = times * factors[0]
@@ -574,7 +601,11 @@ def write_column_summary(
             values=list(layout.units),
             element_size=max(max(len(unit) for unit in layout.units), 1),
         )
-        yield Record(name="RSTEP", element_type=ElementType.INTEGER, values=steps + 1)
+        yield Record(
+            name="RSTEP",
+            element_type=ElementType.INTEGER,
+            values=steps + 1 if reports is None else reports,
+        )
         yield Record(name="TSTEP", element_type=ElementType.INTEGER, values=steps)
         yield Record(name="V0", element_type=ElementType.REAL, values=file_times)
         yield Record(name="V1", element_type=ElementType.REAL, values=years)
@@ -783,6 +814,39 @@ class SummaryFile:
         if not parts:
             return np.empty((0, columns.shape[0]), dtype=np.float64)
         return as_matrix(np.concatenate(parts, axis=0))
+
+    def read_report_numbers(self, *, last_ends_report: Boolean) -> IntArray[OneDimension]:
+        """
+        Gives, for each step, the number of the report step it ends: the one its `SEQHDR` states if
+        the next record is another `SEQHDR` (or the file ends and `last_ends_report` is given),
+        and `0` for a step that is followed by another of its own report step.
+
+        :param last_ends_report: Whether the last step of the file ends its report step. The file
+            cannot say, as nothing follows it.
+        :returns: The numbers, one for each step.
+        :raises ValueError: If the file read is an ESMRY.
+        """
+        if self.column_file is not None:
+            raise ValueError("An ESMRY holds its report step numbers already.")
+
+        parts: list[IntArray[OneDimension]] = []
+        for handle, positions in self.params:
+            numbers = np.zeros(positions.shape[0], dtype=np.int32)
+            if positions.shape[0]:
+                entries = handle.entries
+                headers = entries.positions("SEQHDR")
+                stated = np.array(
+                    [int(handle.read(entries[int(at)])[0]) for at in headers], dtype=np.int32
+                )
+                ends = np.isin(positions + 1, headers)
+                ends[-1] = last_ends_report
+                owner = np.searchsorted(headers, positions, side="right") - 1
+                report = np.where(owner >= 0, stated[np.maximum(owner, 0)], 0)
+                numbers = np.where(ends, report, 0).astype(np.int32)
+            parts.append(as_whole_vector(numbers))
+        if not parts:
+            return as_whole_vector(np.zeros(0, dtype=np.int32))
+        return as_whole_vector(np.concatenate(parts))
 
     def read(self, key: str) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
         """

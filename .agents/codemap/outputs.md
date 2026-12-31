@@ -76,8 +76,10 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   times the well index, 10.61 for SPE1), and `XCON` holds the pressure (34), the reservoir rate (49) and, for a well with one connection only, the surface rates (0 to 2; with more connections they stay 0, as the
   workspace has no surface rate of a connection), `RestartFile` (`sequences`, `times`, `read(name, group=)`, `cut_after(time=)`), `day_number`, `date_after` (a date past the year 9999 becomes the last date there is, with one warning; `DOUBHEAD` keeps the exact time).
 - `resume.py`: `find_summary_cut(path=, time=)` (the steps up to a time and the byte offset they end at).
-- `run.py` adds `OutputPlan.restart` (default every report step; `None` for none), `column_summary`, `ResumePoint`, `count_report_steps` (the report step number is the count of targets reached,
-  forced to rise), and `RunOutputs(plan=, resume=)`: a lock `.NAME.outputs.writer` in the directory (`FileLockError`), `write_restart`, `is_restart_due`, ESMRY written in `finish` from the UNSMRY read back.
+- `run.py` adds `OutputPlan.restart` (default every report step; `None` for none), `column_summary`, `ResumePoint`, `count_report_steps` (the report step number is the count of distinct times the case lands on up to a time, a
+  recurring target counting each occurrence and times within the tolerance counting once; `RunOutputs.count_reports` keeps the list and extends it), the rows of UNSMRY are written under the
+  report step they end (`SEQHDR` only where the number changes; the start row and the rows after the last report time go under the next one), ESMRY `RSTEP` holds the number at the last row of each report step
+  and 0 elsewhere (`SummaryFile.read_report_numbers`), `SummaryWriter.add_step(report=)`, `SummaryCut.last_report`, and a run that continues drops a last restart group that is not at a report time, and `RunOutputs(plan=, resume=)`: a lock `.NAME.outputs.writer` in the directory (`FileLockError`), `write_restart`, `is_restart_due`, ESMRY written in `finish` from the UNSMRY read back.
   With `restart=` a run checks the SMSPEC against its vectors (`ValidationError`), cuts UNSMRY and UNRST back to the checkpoint's time and appends; files that are not there start new (the summary
   with what the checkpoint recorded). A killed and continued run writes the same bytes as a whole one.
 

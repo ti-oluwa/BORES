@@ -31,6 +31,11 @@ class SummaryCut:
     last_time: Number | None
     """The time of the last kept step in the unit of the file, `None` if none is kept."""
 
+    last_report: Integer
+    """The number of the report step the last kept step belongs to, which the `SEQHDR` before it
+    states. `0` if none is kept. The first step written after the cut starts a new report step
+    only if its number is another."""
+
 
 def find_summary_cut(*, path: Path, time: Number) -> SummaryCut:
     """
@@ -52,9 +57,15 @@ def find_summary_cut(*, path: Path, time: Number) -> SummaryCut:
         limit = np.nextafter(np.float32(time), np.float32(np.inf))
         kept = int(np.searchsorted(times, float(limit), side="right"))
         if kept == 0:
-            return SummaryCut(rows=0, keep_until=0, last_time=None)
+            return SummaryCut(rows=0, keep_until=0, last_time=None, last_report=0)
+
+        last = int(positions[kept - 1])
+        headers = entries.positions("SEQHDR")
+        before = headers[headers < last]
+        last_report = int(file.read(entries[int(before[-1])])[0]) if before.shape[0] else 0
         return SummaryCut(
             rows=kept,
-            keep_until=int(entries.ends[int(positions[kept - 1])]),
+            keep_until=int(entries.ends[last]),
             last_time=float(times[kept - 1]),
+            last_report=last_report,
         )

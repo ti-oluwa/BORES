@@ -11,7 +11,6 @@ not stop the run. It is kept as an `OutputError`, logged once, and the write is 
 the next step.
 """
 
-import bisect
 import datetime
 import enum
 import logging
@@ -46,7 +45,7 @@ from bores.outputs.restart import (
     build_restart_layout,
     date_after,
 )
-from bores.outputs.resume import find_summary_cut
+from bores.outputs.resume import SummaryCut, find_summary_cut
 from bores.outputs.summary import (
     DEFAULT_START_DATE,
     SPECIFICATION_NAME_WIDTH,
@@ -205,6 +204,11 @@ class OutputPlan:
         return build_output_plan(deck_file=deck_file, directory=directory, name=name, **changes)
 
     @property
+    def restart_is_every_step(self) -> Boolean:
+        """Whether the restart file gets a group at every accepted step."""
+        return self.restart is not None and self.restart.mode is RestartMode.EVERY_STEP
+
+    @property
     def files(self) -> CaseFiles:
         """The names of the files of the run."""
         return CaseFiles(directory=self.directory, name=self.name)
@@ -296,6 +300,42 @@ def describe_vectors(layout: SummaryLayout) -> list[tuple[str, str, Integer, str
     ]
 
 
+def merge_report_times(
+    *, targets: "TimeTargets", until: Number, tolerance: Number
+) -> NumberArray[OneDimension]:
+    """
+    Lists the times a run is made to land on, up to a time, each once: the times of the case and
+    the occurrences of its recurring targets, with those within `tolerance` of each other taken as
+    one and the start left out, as it is not a report step.
+
+    :param targets: The times the case lands on.
+    :param until: The last time to list.
+    :param tolerance: How close two times must be to be one.
+    :returns: The times, ascending.
+    """
+    pieces = [np.asarray(targets.times, dtype=np.float64)]
+    for target in targets.periodic:
+        last = until if target.end is None or target.end > until else target.end
+        if last >= target.start:
+            count = int((last - target.start) // target.every) + 1
+            pieces.append(target.start + target.every * np.arange(count, dtype=np.float64))
+
+    times = np.sort(np.concatenate(pieces))
+    times = times[times > tolerance]
+    if times.shape[0] == 0:
+        return as_number_vector(times)
+
+    # A time that is within the tolerance of the one kept before it is the same time
+    kept = np.empty(times.shape[0], dtype=np.bool_)
+    kept[0] = True
+    last_kept = times[0]
+    for index in range(1, times.shape[0]):
+        kept[index] = times[index] - last_kept > tolerance
+        if kept[index]:
+            last_kept = times[index]
+    return as_number_vector(times[kept])
+
+
 def count_report_steps(*, targets: "TimeTargets", time: Number, tolerance: Number) -> Integer:
     """
     Counts the times a run is made to land on, up to a time. This is the number of the report
@@ -304,21 +344,12 @@ def count_report_steps(*, targets: "TimeTargets", time: Number, tolerance: Numbe
     :param targets: The times the case lands on.
     :param time: The elapsed time.
     :param tolerance: How close a target must be to count as reached.
-    :returns: The number of targets at or before `time`, repeats of one time counted once and
-        the occurrences of a recurring target counted each.
+    :returns: The number of distinct times of the targets at or before `time`: two targets at one
+        time count once, and the occurrences of a recurring target count each. A target at the
+        start does not count.
     """
-    reached = time + tolerance
-    # The start is not a report step, so a target at time 0 is not counted
-    count = bisect.bisect_right(targets.times, reached) - bisect.bisect_right(
-        targets.times, tolerance
-    )
-    for target in targets.periodic:
-        if reached < target.start:
-            continue
-
-        last = target.end if target.end is not None and target.end < reached else reached
-        count += int((last - target.start) // target.every) + 1
-    return count
+    times = merge_report_times(targets=targets, until=time + tolerance, tolerance=tolerance)
+    return int(np.searchsorted(times, time + tolerance, side="right"))
 
 
 def collect_summary_quantities(
@@ -422,9 +453,25 @@ class RunOutputs:
         self.resume_point: ResumePoint | None = None
         """Where the checkpoint is, for a run that continues."""
 
-        self.resume_cuts: dict[Path, tuple[Integer, Integer]] = {}
-        """For each restart file that continues, the step number it ends at and the byte offset to
-        cut it back to, found when the run starts."""
+        self.summary_cuts: dict[Path, SummaryCut] = {}
+        """For each summary file that continues, where it is cut back to, found when the run
+        starts."""
+
+        self.restart_cuts: dict[Path, tuple[Integer, Integer]] = {}
+        """For each restart file that continues, the number of the report step it ends at and the
+        byte offset to cut it back to, found when the run starts."""
+
+        self.report_times: NumberArray[OneDimension] = np.empty(0, dtype=np.float64)
+        """The times the case lands on, each once, up to `report_times_until`."""
+
+        self.report_times_until: Number = -1.0
+        """The time up to which `report_times` lists, `-1` before it is first made."""
+
+        self.report_times_of: TimeTargets | None = None
+        """The targets `report_times` was made from."""
+
+        self.last_row_is_report: Boolean = False
+        """Whether the last row given to `step` was at a time the case lands on."""
 
         self.closed = False
         """Whether the run has ended and the files are closed."""
@@ -505,6 +552,8 @@ class RunOutputs:
         resume_at: ResumePoint | None = None,
         reservoir: "Reservoir | None" = None,
         connections: "Connections | None" = None,
+        time_targets: "TimeTargets | None" = None,
+        time_tolerance: Number = 0.0,
     ) -> None:
         """
         Works out the layout and opens the files. A file that cannot be opened is tried again at
@@ -522,6 +571,10 @@ class RunOutputs:
         :param resume_at: Where the checkpoint is, for a run that continues.
         :param reservoir: The reservoir, for the grid and static properties files.
         :param connections: The connections the solver uses, for the transmissibilities in them.
+        :param time_targets: The times the case lands on. A run that continues drops the last group
+            of its restart file when it is not at one of them, which is where the run before it
+            was stopped.
+        :param time_tolerance: How close a time must be to a target to be at it.
         :raises ValidationError: If the run continues and a file that is there does not hold the
             vectors of the run, or ends before the checkpoint.
         """
@@ -549,7 +602,9 @@ class RunOutputs:
             wells=wells,
         )
         if self.resume and resume_at is not None:
-            self.check_resumable(resume_at=resume_at)
+            self.check_resumable(
+                resume_at=resume_at, time_targets=time_targets, time_tolerance=time_tolerance
+            )
 
         self.resume_point = resume_at
         self.open_files(step=0, time=0.0)
@@ -634,12 +689,20 @@ class RunOutputs:
                 except Exception as error:
                     self.fail(target=str(files.initial), error=error, step=0, time=0.0)
 
-    def check_resumable(self, *, resume_at: ResumePoint) -> None:
+    def check_resumable(
+        self,
+        *,
+        resume_at: ResumePoint,
+        time_targets: "TimeTargets | None",
+        time_tolerance: Number,
+    ) -> None:
         """
         Checks the files that are there against the run that continues, and finds where each is
         cut back to. A file that is not there is started new.
 
         :param resume_at: Where the checkpoint is.
+        :param time_targets: The times the case lands on, `None` to keep every group.
+        :param time_tolerance: How close a time must be to a target to be at it.
         :raises ValidationError: If a summary file does not hold the vectors of the run or ends
             before the checkpoint.
         """
@@ -671,15 +734,34 @@ class RunOutputs:
                         f"step at the checkpoint's time {file_time:g}, so a run cannot continue "
                         "it."
                     )
-                self.resume_cuts[files.summary] = (cut.rows, cut.keep_until)
+                self.summary_cuts[files.summary] = cut
 
             if files.restart is not None and files.restart.exists():
                 with RestartFile(files.restart) as restart:
                     kept, last, keep_until = restart.cut_after(time=file_time)
+                    if (
+                        kept
+                        and time_targets is not None
+                        and self.plan.restart is not None
+                        and not self.plan.restart_is_every_step
+                        and restart.times[kept - 1] > 0
+                        and time_targets.snap(
+                            restart.times[kept - 1]
+                            / to_file_factor(
+                                quantity=FileQuantity.TIME, unit_system=self.unit_system
+                            ),
+                            tolerance=time_tolerance,
+                        )
+                        is None
+                    ):
+                        # The last group is the end of the run that was stopped, not a report
+                        # step, so the report steps after it are numbered as in a whole run
+                        kept -= 1
+                        last, keep_until = restart.cut_at(kept=kept)
                     if kept:
                         date = self.date_of_file_time(time=restart.times[kept - 1])
                         self.last_period = (date.year, date.month)
-                self.resume_cuts[files.restart] = (last, keep_until)
+                self.restart_cuts[files.restart] = (last, keep_until)
 
     def open_files(self, *, step: Integer, time: Number) -> None:
         """
@@ -712,22 +794,22 @@ class RunOutputs:
         :param formatted: Whether they are text.
         """
         assert self.layout is not None and self.unit_system is not None
-        cut = self.resume_cuts.get(files.summary)
+        cut = self.summary_cuts.get(files.summary)
         write_records(
             path=files.specification,
             records=layout_records(self.layout),
             formatted=formatted,
         )
         if cut is not None:
-            rows, keep_until = cut
             files.writer = SummaryWriter(
                 layout=self.layout,
                 model_unit_system=self.unit_system,
                 path=files.summary,
                 formatted=formatted,
                 append=True,
-                keep_until=keep_until,
-                first_step=rows,
+                keep_until=cut.keep_until,
+                first_step=cut.rows,
+                first_report=cut.last_report,
                 sync_interval=self.plan.flush_interval,
             )
             return
@@ -773,7 +855,7 @@ class RunOutputs:
         :param formatted: Whether they are text.
         """
         assert self.restart_layout is not None and files.restart is not None
-        cut = self.resume_cuts.get(files.restart)
+        cut = self.restart_cuts.get(files.restart)
         if cut is not None:
             last, keep_until = cut
             files.restart_writer = RestartWriter(
@@ -837,22 +919,30 @@ class RunOutputs:
         model: "CompiledBlackOilModel",
         context: ScheduleContext,
         step: Integer,
+        is_report: Boolean,
+        report_steps: Integer,
     ) -> None:
         """
         Reads the vectors and appends their values as one row of each summary file. The row has
         the rates of the step that ended at `context.time` and the totals up to and including it.
+        The row belongs to the report step it ends, if it is at a time the case lands on, and
+        otherwise to the next one. The start belongs to the first.
 
         :param model: The model the vectors are read from.
         :param context: The context of the end of the step, which carries the run's workspace. Its
             extras should be those `get_extra` returns, so that the vectors share what they
             compute. They read the same values without, only more slowly.
         :param step: The number of accepted steps, 0 for the start.
+        :param is_report: Whether the step ended at a time the case lands on.
+        :param report_steps: How many such times are reached, this one included.
         """
         if self.closed or self.layout is None:
             return
 
         time = context.time
         self.last_row_step = step
+        self.last_row_is_report = is_report
+        report = report_steps if is_report and report_steps > 0 else report_steps + 1
         self.shared.clear()
 
         def note_unreadable(quantity: "Summary[CompiledBlackOilModel]", error: Exception) -> None:
@@ -874,9 +964,30 @@ class RunOutputs:
             if files.writer is None:
                 continue
             try:
-                files.writer.add_step(time=time, values=self.values)
+                files.writer.add_step(time=time, values=self.values, report=report)
             except Exception as error:
                 self.fail(target=str(files.summary), error=error, step=step, time=time)
+
+    def count_reports(self, *, targets: "TimeTargets", time: Number, tolerance: Number) -> Integer:
+        """
+        Counts the times the case lands on up to a time, as `count_report_steps` does, but from
+        a list that is kept and made longer only when the run passes its end, so that a run of
+        many steps does not list them again at every step.
+
+        :param targets: The times the case lands on.
+        :param time: The elapsed time.
+        :param tolerance: How close a target must be to count as reached.
+        :returns: The number of the report step the run is at.
+        """
+        reached = time + tolerance
+        if targets is not self.report_times_of or reached > self.report_times_until:
+            until = max(2.0 * reached, reached + 1.0)
+            self.report_times = merge_report_times(
+                targets=targets, until=until, tolerance=tolerance
+            )
+            self.report_times_until = until
+            self.report_times_of = targets
+        return int(np.searchsorted(self.report_times, reached, side="right"))
 
     def is_restart_due(
         self, *, time: Number, is_report: Boolean, report_steps: Integer
@@ -1086,6 +1197,7 @@ class RunOutputs:
             matrix = file.read_records(
                 columns=as_whole_vector(np.arange(len(self.layout.keys), dtype=np.int64))
             )
+            reports = file.read_report_numbers(last_ends_report=self.last_row_is_report)
 
         factors = factors_for(layout=self.layout, model_unit_system=self.unit_system)
         write_column_summary(
@@ -1094,4 +1206,5 @@ class RunOutputs:
             times=as_number_vector(matrix[:, 0] / factors[0]),
             values=as_matrix(matrix[:, 2:] / factors[2:]),
             path=self.column_path,
+            reports=reports,
         )

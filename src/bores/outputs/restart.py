@@ -906,6 +906,19 @@ class RestartFile:
         end = int(self.file.entries.ends[int(self.ends[kept - 1])])
         return kept, int(self.sequences[kept - 1]), end
 
+    def cut_at(self, *, kept: Integer) -> tuple[Integer, Integer]:
+        """
+        Finds where to cut the file back to keep a number of its groups.
+
+        :param kept: How many groups to keep.
+        :returns: The number of the report step of the last of them (`-1` if none), and the byte
+            offset where it ends (`0` if none).
+        """
+        if kept <= 0:
+            return -1, 0
+        end = int(self.file.entries.ends[int(self.ends[kept - 1])])
+        return int(self.sequences[kept - 1]), end
+
     def close(self) -> None:
         """Closes the file."""
         self.file.close()
