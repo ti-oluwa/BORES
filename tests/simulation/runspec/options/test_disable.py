@@ -1,9 +1,9 @@
-"""Tests for `bores.simulation.runspec.options.disabled`."""
+"""Tests for `bores.simulation.runspec.options.disable`."""
 
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.runspec.options.disabled import BOUNDARY_KINDS, DisabledComponents
+from bores.simulation.runspec.options.disable import BOUNDARY_KINDS, DisabledComponents
 
 
 class TestWhatIsGiven:

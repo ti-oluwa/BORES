@@ -6,7 +6,7 @@ import attrs
 from typing_extensions import Self
 
 from bores.constants import Constants
-from bores.simulation.runspec.options.disabled import DisabledComponents
+from bores.simulation.runspec.options.disable import DisabledComponents
 from bores.simulation.runspec.options.memory import MemoryOptions
 from bores.simulation.runspec.options.model import (
     EquilibrationOptions,

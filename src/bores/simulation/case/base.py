@@ -32,7 +32,7 @@ from bores.schedule.summary import SummaryReport
 from bores.simulation.case.disable import check_disabled
 from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.simulation.runspec.base import RunSpec
-from bores.simulation.runspec.options.disabled import DisabledComponents
+from bores.simulation.runspec.options.disable import DisabledComponents
 from bores.timestep import TimeTargets, TimeTargetSource
 from bores.types import (
     Boolean,

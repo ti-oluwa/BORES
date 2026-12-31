@@ -8,7 +8,7 @@ simulation/
   control.py        RunHandle, RunGroup, stop, is_running, active_runs
   runspec/          how a run is configured: base.py (RunSpec), deck.py (load_run_spec and every load_* of options), schedule.py (RetuneSolver, load_solver_schedule)
     options/        wells.py (WellSolveOptions, ConnectionPressureMode, UnitFactors), model.py (SaturationOptions, EquilibrationOptions, ModelDimensions), newton.py (NewtonOptions,
-                    StepLimitOptions), memory.py (MemoryOptions), physics.py (PhysicsOptions, PhaseOptions), output.py (MessageLimits, ReportRequest, OutputOptions, NonFiniteStateAction), disabled.py (DisabledComponents, BOUNDARY_KINDS)
+                    StepLimitOptions), memory.py (MemoryOptions), physics.py (PhysicsOptions, PhaseOptions), output.py (MessageLimits, ReportRequest, OutputOptions, NonFiniteStateAction), disable.py (DisabledComponents, BOUNDARY_KINDS)
   case/             what is simulated, and its run: base.py (SimulationCase, check_output_dtype), memory.py (estimate_memory, MemoryGuard), deck.py (load_case,
                     load_summary_schedule, check_deck_requirements, check_cell_counts), workspace.py, run.py (run_case, _run,
                     step-report helpers), results.py (RunSummary, RunUpdate, YieldStates; does not import the loop)

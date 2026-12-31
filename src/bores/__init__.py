@@ -49,7 +49,7 @@ from .simulation.monitoring.observers import RunObserver as RunObserver
 from .simulation.run import run as run
 from .simulation.run import states_of as states_of
 from .simulation.runspec.deck import load_run_spec as load_run_spec
-from .simulation.runspec.options.disabled import DisabledComponents as DisabledComponents
+from .simulation.runspec.options.disable import DisabledComponents as DisabledComponents
 from .simulation.runspec.options.newton import NewtonOptions as NewtonOptions
 from .timestep import Time as Time
 from .timestep import Timer as Timer

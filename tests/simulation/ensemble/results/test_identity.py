@@ -22,7 +22,7 @@ from bores.simulation.ensemble.results.identity import (
     make_plain,
 )
 from bores.simulation.runspec.base import RunSpec
-from bores.simulation.runspec.options.disabled import DisabledComponents
+from bores.simulation.runspec.options.disable import DisabledComponents
 from bores.types import Number, UnitSystem
 
 
