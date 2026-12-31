@@ -33,7 +33,6 @@ from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
 from bores.types import (
     Boolean,
-    FloatArray,
     IntArray,
     Integer,
     Number,
@@ -222,7 +221,7 @@ def gather(
     *,
     array: NumberArray[OneDimension],
     rows: IntArray[OneDimension],
-    out: FloatArray[OneDimension],
+    out: NumberArray[OneDimension],
 ) -> None:
     """
     Copies the entries of an array at some rows into `out`, with no array made when the array
@@ -495,7 +494,7 @@ class WellVector(Summary["CompiledBlackOilModel"]):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Reads this vector's value for many wells, the values `get_value` gives for each, before
@@ -581,7 +580,7 @@ class WellRate(WellVector):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Reads the rate of many wells with one gather.
@@ -675,7 +674,7 @@ class WellLiquidProductionRate(WellVector):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Sums the oil and water rates of many wells.
@@ -716,7 +715,7 @@ class WellWaterCut(WellVector):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Divides the water rate of many wells by their oil plus water rate.
@@ -758,7 +757,7 @@ class WellGasOilRatio(WellVector):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Divides the gas rate of many wells by their oil rate.
@@ -795,7 +794,7 @@ class WellBottomHolePressure(WellVector):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Reads the bottom-hole pressure of many wells with one gather.
@@ -830,7 +829,7 @@ class WellTubingHeadPressure(WellVector):
         *,
         well_rows: IntArray[OneDimension],
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
     ) -> None:
         """
         Reads the tubing-head pressure of many wells with one gather.

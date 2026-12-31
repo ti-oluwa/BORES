@@ -27,6 +27,7 @@ import numpy as np
 
 from bores.errors import ValidationError
 from bores.outputs.records import ElementType, RecordFile, RecordWriter
+from bores.outputs.records.shapes import as_whole_vector
 from bores.outputs.units import (
     FileQuantity,
     to_file_factor,
@@ -40,6 +41,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    TwoDimensions,
     UnitSystem,
 )
 
@@ -172,7 +174,7 @@ class RestartLayout:
     well_connections: tuple[IntArray[OneDimension], ...]
     """For each well, the rows of its connections in the compiled connections."""
 
-    well_heads: IntArray[OneDimension]
+    well_heads: IntArray[TwoDimensions]
     """Shape `(wells, 4)`: for each well, the `i` and `j` of its first connection and the first and
     last `k` of its connections, counted from 1. The compiled wells keep no head of their own."""
 
@@ -283,13 +285,13 @@ def build_restart_layout(
     }
     return RestartLayout(
         dimensions=(int(dimensions[0]), int(dimensions[1]), int(dimensions[2])),
-        active_cells=np.asarray(active_cells, dtype=np.int64),  # type: ignore[arg-type]
+        active_cells=as_whole_vector(np.asarray(active_cells, dtype=np.int64)),
         unit_system=unit_system,
         start_date=start_date,
         phases=phases,
         well_names=names,
         well_connections=tuple(connections),
-        well_heads=heads,  # type: ignore[arg-type]
+        well_heads=typing.cast("IntArray[TwoDimensions]", heads),
         connection_ijk=ijk,
         connection_directions=directions,
         most_connections=most,
@@ -453,7 +455,8 @@ class RestartWriter:
                 sequence=sequence, time=time, time_steps=time_steps, with_wells=writing_wells
             )
             if writing_wells:
-                self.write_wells(wells=wells, workspace=well_workspace)  # type: ignore[arg-type]
+                assert wells is not None and well_workspace is not None
+                self.write_wells(wells=wells, workspace=well_workspace)
 
             self.writer.add(name="STARTSOL", element_type=ElementType.MESSAGE)
             self.write_solution(reservoir=reservoir)
@@ -484,7 +487,7 @@ class RestartWriter:
         add = self.writer.add
         add(name="SEQNUM", values=[sequence], element_type=ElementType.INTEGER)
         add(name="INTEHEAD", values=integers, element_type=ElementType.INTEGER)
-        add(name="LOGIHEAD", values=logicals, element_type=ElementType.LOGICAL)  # type: ignore[arg-type]
+        add(name="LOGIHEAD", values=logicals, element_type=ElementType.LOGICAL)
         add(name="DOUBHEAD", values=doubles, element_type=ElementType.DOUBLE)
 
     def write_solution(self, *, reservoir: "ReservoirState") -> None:
@@ -521,8 +524,8 @@ class RestartWriter:
             values = self.solution[name]
             np.take(array, layout.active_cells, out=values, mode="clip")
             if factor != 1.0:
-                values *= factor
-            self.writer.add(name=name, values=values, element_type=ElementType.REAL)  # type: ignore[arg-type]
+                np.multiply(values, factor, out=values)
+            self.writer.add(name=name, values=values, element_type=ElementType.REAL)
 
     def write_wells(self, *, wells: "CompiledWellSystem", workspace: "WellsWorkspace") -> None:
         """
@@ -664,6 +667,7 @@ class RestartWriter:
         for name in layout.well_names:
             # Three words of 8 characters hold a name of up to 24, the first piece first
             names.extend(name[at : at + 8] for at in (0, 8, 16))
+
         add(name="IWEL", values=iwel, element_type=ElementType.INTEGER)
         add(name="SWEL", values=swel, element_type=ElementType.REAL)
         add(name="XWEL", values=xwel, element_type=ElementType.DOUBLE)
@@ -753,7 +757,7 @@ class RestartFile:
         position = self.find(name, group=group)
         if position is None:
             raise KeyError(f"Group {group} of the restart file has no record {name!r}.")
-        return self.file.read(self.file.entries[position])  # type: ignore[arg-type]
+        return self.file.read(self.file.entries[int(position)])
 
     def cut_after(
         self, *, time: Number, tolerance: Number = 1e-9

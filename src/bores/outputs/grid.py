@@ -18,6 +18,7 @@ from bores.errors import GridExportError
 from bores.grids.base import Grid
 from bores.grids.factories.corner_point import rederive_corner_point_arrays
 from bores.outputs.records import ElementType, Record, write_records
+from bores.outputs.records.shapes import as_number_vector
 from bores.types import (
     Boolean,
     IntArray,
@@ -71,7 +72,7 @@ def get_corner_point_arrays(
     if not stored:
         sizes = grid.cell_max_xyz - grid.cell_min_xyz
         boxes = np.prod(sizes, axis=1)
-        if not np.allclose(boxes, grid.cell_volumes, rtol=BOX_TOLERANCE):
+        if not np.allclose(boxes, np.asarray(grid.cell_volumes), rtol=BOX_TOLERANCE):
             raise GridExportError(
                 "The grid keeps no `COORD` and `ZCORN` and its cells are not boxes, so its "
                 "geometry cannot be written."
@@ -94,9 +95,9 @@ def get_cell_sizes(
 ]:
     """
     Gives the size and depth of every cell from its corners, as a deck's `DX`, `DY`, `DZ` and
-    `DEPTH` are: the mean horizontal length of the four edges along each axis, the mean vertical distance
-    between the corners of the top and the bottom, and the mean depth of the eight corners. The
-    bounding box of a cell would add the dip and the slope of its pillars.
+    `DEPTH` are: the mean horizontal length of the four edges along each axis, the mean vertical
+    distance between the corners of the top and the bottom, and the mean depth of the eight
+    corners. The bounding box of a cell would add the dip and the slope of its pillars.
 
     :param grid: The grid.
     :returns: `DX`, `DY`, `DZ` and the depth of each cell in natural order, in the unit of the grid.
@@ -116,22 +117,27 @@ def get_cell_sizes(
                 fraction = np.divide(z - top, span, out=np.zeros_like(z), where=np.abs(span) > 0)
                 x = pillar[..., 0] + (pillar[..., 3] - pillar[..., 0]) * fraction
                 y = pillar[..., 1] + (pillar[..., 4] - pillar[..., 1]) * fraction
-                corners[layer_side, row_side, column_side] = np.stack((x, y, z), axis=-1)
+                corners[layer_side, row_side, column_side] = typing.cast(
+                    "NumberArray[ThreeDimensions]", np.stack((x, y, z), axis=-1)
+                )
 
-    def mean_length(pairs: list[tuple[tuple[int, int, int], tuple[int, int, int]]]) -> typing.Any:
+    def mean_length(
+        pairs: list[tuple[tuple[int, int, int], tuple[int, int, int]]],
+    ) -> NumberArray[OneDimension]:
         total = sum(
             np.linalg.norm((corners[end] - corners[start])[..., :2], axis=-1)
             for start, end in pairs
         )
-        return (total / len(pairs)).reshape(-1)
+        return as_number_vector((total / len(pairs)).reshape(-1))  # type: ignore[attr-defined]
 
     dx = mean_length([((a, b, 0), (a, b, 1)) for a in (0, 1) for b in (0, 1)])
     dy = mean_length([((a, 0, c), (a, 1, c)) for a in (0, 1) for c in (0, 1)])
-    dz = np.abs(
-        sum(corners[1, b, c][..., 2] - corners[0, b, c][..., 2] for b in (0, 1) for c in (0, 1))
-        / 4
-    ).reshape(-1)
-    depth = (sum(corner[..., 2] for corner in corners.values()) / 8).reshape(-1)
+    vertical = np.stack([
+        corners[1, b, c][..., 2] - corners[0, b, c][..., 2] for b in (0, 1) for c in (0, 1)
+    ])
+    dz = as_number_vector(np.abs(vertical.mean(axis=0)).reshape(-1))
+    heights = np.stack([corner[..., 2] for corner in corners.values()])
+    depth = as_number_vector(heights.mean(axis=0).reshape(-1))
     return dx, dy, dz, depth
 
 
@@ -181,9 +187,10 @@ def build_grid_records(
             Record(
                 name="MAPAXES",
                 element_type=ElementType.REAL,
-                values=np.asarray(axes, dtype=np.float64),
+                values=as_number_vector(np.asarray(axes, dtype=np.float64)),
             )
         )
+
     records += [
         Record(
             name="GRIDUNIT",

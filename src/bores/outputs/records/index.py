@@ -22,6 +22,7 @@ from bores.outputs.records.formatted import (
     decode_header_line,
     formatted_data_bytes,
 )
+from bores.outputs.records.shapes import as_logical_vector, as_whole_vector
 from bores.outputs.records.source import PositionalFile
 from bores.outputs.records.types import (
     HEADER_BYTES,
@@ -142,14 +143,17 @@ class RecordIndex:
         """
         if not len(other):
             return
+
         self.names = np.concatenate((self.names, other.names))
-        self.codes = np.concatenate((self.codes, other.codes))  # type: ignore[arg-type]
-        self.sizes = np.concatenate((self.sizes, other.sizes))  # type: ignore[arg-type]
-        self.counts = np.concatenate((self.counts, other.counts))  # type: ignore[arg-type]
-        self.offsets = np.concatenate((self.offsets, other.offsets))  # type: ignore[arg-type]
-        self.data_offsets = np.concatenate((self.data_offsets, other.data_offsets))  # type: ignore[arg-type]
-        self.ends = np.concatenate((self.ends, other.ends))  # type: ignore[arg-type]
-        self.regular = np.concatenate((self.regular, other.regular))  # type: ignore[arg-type]
+        self.codes = as_whole_vector(np.concatenate((self.codes, other.codes)))
+        self.sizes = as_whole_vector(np.concatenate((self.sizes, other.sizes)))
+        self.counts = as_whole_vector(np.concatenate((self.counts, other.counts)))
+        self.offsets = as_whole_vector(np.concatenate((self.offsets, other.offsets)))
+        self.data_offsets = as_whole_vector(
+            np.concatenate((self.data_offsets, other.data_offsets))
+        )
+        self.ends = as_whole_vector(np.concatenate((self.ends, other.ends)))
+        self.regular = as_logical_vector(np.concatenate((self.regular, other.regular)))
 
     def truncate(self, *, records: Integer) -> None:
         """
@@ -159,13 +163,13 @@ class RecordIndex:
         """
         keep = int(records)
         self.names = self.names[:keep]
-        self.codes = self.codes[:keep]  # type: ignore[arg-type]
-        self.sizes = self.sizes[:keep]  # type: ignore[arg-type]
-        self.counts = self.counts[:keep]  # type: ignore[arg-type]
-        self.offsets = self.offsets[:keep]  # type: ignore[arg-type]
-        self.data_offsets = self.data_offsets[:keep]  # type: ignore[arg-type]
-        self.ends = self.ends[:keep]  # type: ignore[arg-type]
-        self.regular = self.regular[:keep]  # type: ignore[arg-type]
+        self.codes = as_whole_vector(self.codes[:keep])
+        self.sizes = as_whole_vector(self.sizes[:keep])
+        self.counts = as_whole_vector(self.counts[:keep])
+        self.offsets = as_whole_vector(self.offsets[:keep])
+        self.data_offsets = as_whole_vector(self.data_offsets[:keep])
+        self.ends = as_whole_vector(self.ends[:keep])
+        self.regular = as_logical_vector(self.regular[:keep])
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -343,23 +347,23 @@ def scan_records(
 
         names += name.ljust(NAME_WIDTH).encode("ascii")
         codes.append(TYPE_CODES[element_type])
-        sizes.append(element_bytes(element_type=element_type, element_size=element_size))
-        counts.append(count)
-        offsets.append(position)
-        data_offsets.append(data_offset)
-        ends.append(end)
+        sizes.append(int(element_bytes(element_type=element_type, element_size=element_size)))
+        counts.append(int(count))
+        offsets.append(int(position))
+        data_offsets.append(int(data_offset))
+        ends.append(int(end))
         regular.append(1 if is_regular else 0)
         position = end
 
     index = RecordIndex(
         names=np.frombuffer(bytes(names), dtype="S8"),
-        codes=np.frombuffer(codes, dtype=np.uint8),  # type: ignore[arg-type]
-        sizes=np.frombuffer(sizes, dtype=np.int16),  # type: ignore[arg-type]
-        counts=np.frombuffer(counts, dtype=np.int64),  # type: ignore[arg-type]
-        offsets=np.frombuffer(offsets, dtype=np.int64),  # type: ignore[arg-type]
-        data_offsets=np.frombuffer(data_offsets, dtype=np.int64),  # type: ignore[arg-type]
-        ends=np.frombuffer(ends, dtype=np.int64),  # type: ignore[arg-type]
-        regular=np.frombuffer(regular, dtype=np.bool_),  # type: ignore[arg-type]
+        codes=as_whole_vector(np.frombuffer(codes, dtype=np.uint8)),
+        sizes=as_whole_vector(np.frombuffer(sizes, dtype=np.int16)),
+        counts=as_whole_vector(np.frombuffer(counts, dtype=np.int64)),
+        offsets=as_whole_vector(np.frombuffer(offsets, dtype=np.int64)),
+        data_offsets=as_whole_vector(np.frombuffer(data_offsets, dtype=np.int64)),
+        ends=as_whole_vector(np.frombuffer(ends, dtype=np.int64)),
+        regular=as_logical_vector(np.frombuffer(regular, dtype=np.bool_)),
     )
     return ScanResult(
         index=index,

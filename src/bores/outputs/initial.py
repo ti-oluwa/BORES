@@ -17,9 +17,10 @@ import numpy as np
 from bores.outputs.connections import SortedConnections
 from bores.outputs.grid import get_cell_sizes
 from bores.outputs.records import ElementType, Record, write_records
+from bores.outputs.records.shapes import as_number_vector, as_whole_vector
 from bores.outputs.restart import RestartLayout, build_headers
 from bores.outputs.units import FileQuantity
-from bores.types import Boolean, IntArray, NumberArray, OneDimension
+from bores.types import Boolean, IntArray, Number, NumberArray, OneDimension
 
 __all__ = ["build_initial_records", "write_initial_file"]
 
@@ -45,7 +46,8 @@ def build_initial_records(
     """
     factors = layout.factors
     active = layout.active_cells
-    n_cells = int(np.prod(layout.dimensions))
+    nx, ny, nz = layout.dimensions
+    n_cells = int(nx * ny * nz)
     grid = reservoir.grid
     rock = reservoir.rock
     regions = reservoir.regions
@@ -61,22 +63,22 @@ def build_initial_records(
         Record(name="DOUBHEAD", element_type=ElementType.DOUBLE, values=doubles),
     ]
 
-    def real(name: str, values: typing.Any, factor: float = 1.0) -> None:
-        taken = np.asarray(values, dtype=np.float64)[active] * factor
+    def real(name: str, values: typing.Any, factor: Number = 1.0) -> None:
+        taken = as_number_vector(np.asarray(values, dtype=np.float64)[active] * factor)
         records.append(Record(name=name, element_type=ElementType.REAL, values=taken))
 
     def integer(name: str, values: IntArray[OneDimension] | None) -> None:
-        taken = (
+        taken = as_whole_vector(
             np.ones(active.shape[0], dtype=np.int32)
             if values is None
             else np.asarray(values, dtype=np.int32)[active]
         )
         records.append(Record(name=name, element_type=ElementType.INTEGER, values=taken))
 
-    everywhere = np.zeros(n_cells, dtype=np.float64)
+    everywhere = as_number_vector(np.zeros(n_cells, dtype=np.float64))
     everywhere[active] = np.asarray(pore_volumes, dtype=np.float64)[active] * volume_factor
     records.append(Record(name="PORV", element_type=ElementType.REAL, values=everywhere))
-    sizes_x, sizes_y, sizes_z, depths = get_cell_sizes(grid)  # type: ignore[arg-type]
+    sizes_x, sizes_y, sizes_z, depths = get_cell_sizes(grid)
     real("DEPTH", depths)
     real("DX", sizes_x)
     real("DY", sizes_y)
@@ -95,16 +97,16 @@ def build_initial_records(
         ("MULTZ", grid.positive_z_transmissibility_multipliers),
     ):
         real(name, np.ones(n_cells) if multipliers is None else multipliers)
-    integer("EQLNUM", regions.equilibrium_region)
-    integer("FIPNUM", regions.fluid_in_place_region)
-    integer("PVTNUM", regions.pvt_region)
-    integer("SATNUM", regions.saturation_region)
+    integer("EQLNUM", None if regions is None else regions.equilibrium_region)
+    integer("FIPNUM", None if regions is None else regions.fluid_in_place_region)
+    integer("PVTNUM", None if regions is None else regions.pvt_region)
+    integer("SATNUM", None if regions is None else regions.saturation_region)
     if connections.first_cells.shape[0]:
         records.append(
             Record(
                 name="TRANNNC",
                 element_type=ElementType.REAL,
-                values=connections.pair_transmissibility * flow,
+                values=as_number_vector(connections.pair_transmissibility * flow),
             )
         )
     return records

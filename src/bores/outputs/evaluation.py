@@ -15,6 +15,7 @@ import typing
 import attrs
 import numpy as np
 
+from bores.outputs.records.shapes import as_whole_vector
 from bores.reservoir.summary import BlockVector
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
@@ -149,8 +150,8 @@ class RowReader:
         self.well_groups = []
         self.wells = []
         self.singles = []
-        members: dict[type, list[tuple[int, BlockVector, int]]] = {}
-        well_members: dict[type, list[tuple[int, WellVector, int]]] = {}
+        members: dict[type[BlockVector], list[tuple[int, BlockVector, Integer]]] = {}
+        well_members: dict[type[WellVector], list[tuple[int, WellVector, Integer]]] = {}
         for position, quantity in enumerate(self.quantities):
             if isinstance(quantity, BlockVector):
                 try:
@@ -159,10 +160,10 @@ class RowReader:
                     # Read on its own, so that the vector raises and is recorded as it would be
                     self.singles.append(SingleEntry(position=position, quantity=quantity))
                 else:
-                    members.setdefault(type(quantity), []).append((position, quantity, cell))  # type: ignore[arg-type]
+                    members.setdefault(type(quantity), []).append((position, quantity, cell))
             elif isinstance(quantity, WellVector) and wells is not None:
                 try:
-                    well_row = typing.cast(Integer, wells.well_row(name=quantity.well_name))
+                    well_row = wells.well_row(name=quantity.well_name)
                 except Exception:
                     self.singles.append(SingleEntry(position=position, quantity=quantity))
                 else:
@@ -180,20 +181,25 @@ class RowReader:
                 self.singles.append(SingleEntry(position=position, quantity=quantity))
 
         for kind, found_wells in well_members.items():
-            kinds = wells.well_kinds  # type: ignore[union-attr]
-            well_rows = np.array([row for _, _, row in found_wells], dtype=np.intp)
+            assert wells is not None
+            kinds = wells.well_kinds
+            well_rows = as_whole_vector(
+                np.array([row for _, _, row in found_wells], dtype=np.intp)
+            )
             wanted = kind.kind
             self.well_groups.append(
                 WellGroup(
                     kind=kind,
                     members=[quantity for _, quantity, _ in found_wells],
-                    positions=np.array(
-                        [position for position, _, _ in found_wells], dtype=np.intp
+                    positions=as_whole_vector(
+                        np.array([position for position, _, _ in found_wells], dtype=np.intp)
                     ),
                     well_rows=well_rows,
-                    other_kind=np.flatnonzero(kinds[well_rows] != wanted.value).astype(np.intp)  # type: ignore[arg-type]
+                    other_kind=as_whole_vector(
+                        np.flatnonzero(kinds[well_rows] != wanted.value).astype(np.intp)
+                    )
                     if wanted is not None
-                    else np.empty(0, dtype=np.intp),
+                    else as_whole_vector(np.empty(0, dtype=np.intp)),
                     buffer=np.empty(len(found_wells), dtype=np.float64),
                 )
             )
@@ -203,8 +209,10 @@ class RowReader:
                 BlockGroup(
                     prototype=found[0][1],
                     members=[quantity for _, quantity, _ in found],
-                    positions=np.array([position for position, _, _ in found], dtype=np.intp),  # type: ignore[arg-type]
-                    cells=np.array([cell for _, _, cell in found], dtype=np.intp),  # type: ignore[arg-type]
+                    positions=as_whole_vector(
+                        np.array([position for position, _, _ in found], dtype=np.intp)
+                    ),
+                    cells=as_whole_vector(np.array([cell for _, _, cell in found], dtype=np.intp)),
                     buffer=np.empty(len(found), dtype=np.float64),
                 )
             )

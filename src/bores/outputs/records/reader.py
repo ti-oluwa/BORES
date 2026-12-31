@@ -23,6 +23,7 @@ from bores.outputs.records.binary import (
 )
 from bores.outputs.records.formatted import decode_values
 from bores.outputs.records.index import RecordIndex, scan_records
+from bores.outputs.records.shapes import as_number_vector
 from bores.outputs.records.source import PositionalFile
 from bores.outputs.records.types import (
     MARKER_BYTES,
@@ -342,13 +343,13 @@ class RecordFile:
                 raise OutputFormatError(f"The file ends inside the record {entry.name!r}.")
 
             if low >= first and high <= end:
-                target = out[low - first : high - first]
+                target = as_number_vector(out[low - first : high - first])
                 decode_numeric(
                     raw=raw,
                     element_type=entry.element_type,
                     byte_order=self.byte_order,
                     elements=high - low,
-                    out=target,  # type: ignore[arg-type]
+                    out=target,
                     name=entry.name,
                 )
             else:

@@ -33,6 +33,7 @@ from bores.outputs.keywords import (
 )
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile
 from bores.outputs.records import ElementType, Record, RecordFile, RecordWriter, write_records
+from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
 from bores.outputs.units import (
     FileQuantity,
     file_unit_system,
@@ -425,7 +426,7 @@ def collect_columns(*, report: SummaryReport, keys: typing.Sequence[str]) -> Rep
     for column, key in enumerate(keys):
         recorded, moments = report.column_arrays(report.key_ids[key])
         values[inverse[moments], column] = recorded
-    return ReportColumns(times=unique, values=values)  # type: ignore[arg-type]
+    return ReportColumns(times=as_number_vector(unique), values=values)
 
 
 def write_summary_files(
@@ -663,6 +664,7 @@ class SummaryFile:
                 self.open_columns()
                 return
             raise FileNotFoundError(f"There is no summary specification {spec_path}.")
+
         with RecordFile(spec_path) as spec:
             self.layout, count = read_layout(spec)
 
@@ -672,12 +674,14 @@ class SummaryFile:
             if candidate.exists():
                 sources = [candidate]
                 break
+
         if not sources:
             for text in (formatted, not formatted):
                 separate = self.files.separate_steps(SeparateFile.SUMMARY, formatted=text)
                 if separate:
                     sources = [path for _, path in separate]
                     break
+
         if not sources:
             raise FileNotFoundError(f"There are no summary values for {self.files.name!r}.")
 
@@ -705,17 +709,20 @@ class SummaryFile:
         for needed in ("START", "KEYCHECK", "UNITS"):
             if needed not in handle:
                 raise OutputFormatError(f"The file {str(path)!r} has no {needed} record.")
+
         start = typing.cast("IntArray[OneDimension]", handle["START"].read()).tolist()
         keys = [str(key) for key in handle["KEYCHECK"].read()]
         units = [str(unit).strip() for unit in handle["UNITS"].read()]
         if len(start) < 7 or len(units) != len(keys) or keys[:2] != [TIME_KEYWORD, YEARS_KEYWORD]:
-            raise OutputFormatError("The START, keys and units of an ESMRY do not agree.")
+            raise OutputFormatError("The `START`, keys and units of an `ESMRY` do not agree.")
+
         try:
             date = datetime.datetime(
                 start[2], start[1], start[0], start[3], start[4], start[5], start[6] * 1000
             )
         except ValueError as error:
-            raise OutputFormatError("The START date of an ESMRY is not a date.") from error
+            raise OutputFormatError("The `START` date of an `ESMRY` is not a date.") from error
+
         labelled = [
             (quantity, label)
             for key, label in zip(keys, units, strict=True)
@@ -743,15 +750,15 @@ class SummaryFile:
         columns = np.array([self.layout.columns[int(i)] for i in positions], dtype=np.int64)
         if self.column_file is not None:
             wanted = [self.column_file.find(f"V{int(column)}").read() for column in columns]
-            return np.column_stack(wanted).astype(np.float64)  # type: ignore[return-value]
+            return as_matrix(np.column_stack(wanted).astype(np.float64))
 
         parts = [
-            read_params(handle=handle, positions=found, columns=columns)  # type: ignore[arg-type]
+            read_params(handle=handle, positions=found, columns=as_whole_vector(columns))
             for handle, found in self.params
         ]
         if not parts:
             return np.empty((0, columns.shape[0]), dtype=np.float64)
-        return np.concatenate(parts, axis=0)  # type: ignore[return-value]
+        return as_matrix(np.concatenate(parts, axis=0))
 
     def read(self, key: str) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
         """
@@ -763,8 +770,11 @@ class SummaryFile:
         """
         if key not in self.layout.keys[2:]:
             raise KeyError(f"The summary has no vector {key!r}.")
-        matrix = self.read_matrix(np.array([0, self.layout.keys.index(key)], dtype=np.int64))  # type: ignore[arg-type]
-        return matrix[:, 0], matrix[:, 1]  # type: ignore[return-value]
+
+        matrix = self.read_matrix(
+            as_whole_vector(np.array([0, self.layout.keys.index(key)], dtype=np.int64))
+        )
+        return as_number_vector(matrix[:, 0]), as_number_vector(matrix[:, 1])
 
     def to_report(self, *, unit_system: UnitSystem | None = None) -> SummaryReport:
         """
@@ -790,6 +800,7 @@ class SummaryFile:
         for index, key in enumerate(self.layout.keys):
             if index < 2:
                 continue
+
             quantity = quantity_of(key.partition(":")[0])
             if quantity is not None:
                 factor = from_file_factor(
@@ -800,9 +811,11 @@ class SummaryFile:
             else:
                 left_out.append(key)
                 continue
+
             positions.append(index)
             keys.append(key)
             factors.append(factor)
+
         if left_out:
             logger.warning(
                 "The summary vectors %s have no known unit and are left out of a report in %s.",
@@ -810,7 +823,7 @@ class SummaryFile:
                 target.name,
             )
 
-        matrix = self.read_matrix(np.array(positions, dtype=np.int64))  # type: ignore[arg-type]
+        matrix = self.read_matrix(as_whole_vector(np.array(positions, dtype=np.int64)))
         times = matrix[:, 0] * from_file_factor(
             quantity=FileQuantity.TIME, file_system=file_system, unit_system=target
         )
@@ -824,6 +837,7 @@ class SummaryFile:
             later = np.ones(kept.shape[0], dtype=np.bool_)
             later[1:] = times[kept][1:] > np.maximum.accumulate(times[kept])[:-1]
             kept = kept[later]
+
         if kept.shape[0] != times.shape[0]:
             logger.warning(
                 "The summary of %s has %d steps at the time of a later step, or not later than "
@@ -831,6 +845,7 @@ class SummaryFile:
                 self.files.name,
                 times.shape[0] - kept.shape[0],
             )
+
         seconds = get_units(FileQuantity.TIME).file_si[file_system]
         dates = [
             self.layout.start_date + datetime.timedelta(seconds=float(value) * float(seconds))
@@ -838,8 +853,8 @@ class SummaryFile:
         ]
         return SummaryReport.from_columns(
             keys=keys,
-            times=times[kept],  # type: ignore[arg-type]
-            values=values[kept],  # type: ignore[arg-type]
+            times=as_number_vector(times[kept]),
+            values=as_matrix(values[kept]),
             dates=dates,
         )
 
@@ -871,6 +886,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
     for needed in ("DIMENS", "KEYWORDS", "STARTDAT", "UNITS"):
         if needed not in spec:
             raise OutputFormatError(f"The summary specification has no {needed} record.")
+
     head = (
         typing.cast("IntArray[OneDimension]", spec["INTEHEAD"].read())
         if "INTEHEAD" in spec
@@ -889,6 +905,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
     start = typing.cast("IntArray[OneDimension]", spec["STARTDAT"].read()).tolist()
     if (head is not None and head.shape[0] < 1) or dimens.shape[0] < 4 or len(start) < 3:
         raise OutputFormatError("A header record of the summary specification is too short.")
+
     # Some files hold only the day, month and year
     start += [0] * (6 - len(start))
     count = len(keywords)
@@ -897,6 +914,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
             f"The specification states {int(dimens[0])} vectors, but has {count} keywords and "
             f"{len(units)} units."
         )
+
     if (names is not None and len(names) != count) or (
         numbers is not None and len(numbers) != count
     ):
@@ -905,6 +923,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
         )
     if TIME_KEYWORD not in keywords:
         raise OutputFormatError("The summary specification has no TIME vector.")
+
     if head is None:
         if not any(label for word, label in zip(keywords, units, strict=True) if word != "TIME"):
             logger.warning(
@@ -925,6 +944,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
             unit_system = unit_system_of_code(int(head[0]))
         except ValidationError as error:
             raise OutputFormatError(str(error)) from error
+
     dimensions = (int(dimens[1]), int(dimens[2]), int(dimens[3]))
     try:
         seconds, microseconds = divmod(int(start[5]), 1_000_000)
@@ -945,6 +965,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
                 scope = VectorScope(word[:1])
             except ValueError:
                 continue
+
             vector = VectorName(
                 mnemonic=word,
                 scope=scope,
@@ -955,6 +976,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
                 key = build_key(vector=vector, dimensions=dimensions)
             except ZeroDivisionError:
                 continue
+
         if key in found:
             logger.warning("The summary has the vector %s twice. The first is kept.", key)
             continue
@@ -967,6 +989,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
             VectorName(mnemonic=YEARS_KEYWORD, scope=VectorScope.FIELD),
         )
         ordered.insert(1, YEARS_KEYWORD)
+
     leading = [TIME_KEYWORD, YEARS_KEYWORD]
     ordered = leading + [key for key in ordered if key not in leading]
     layout = SummaryLayout(
@@ -1002,6 +1025,7 @@ def read_params(
     out = np.empty((steps, columns.shape[0]), dtype=np.float64)
     if not steps or not columns.shape[0]:
         return out
+
     entries = handle.entries
     if handle.formatted:
         for row, position in enumerate(positions.tolist()):
@@ -1028,10 +1052,12 @@ def read_params(
         last = first
         while last + 1 < steps and ends[last + 1] - data_offsets[first] <= PIECE_BYTES:
             last += 1
+
         start = int(data_offsets[first])
         raw = handle.source.read_bytes(offset=start, size=int(ends[last]) - start)
         if len(raw) != int(ends[last]) - start:
             raise OutputFormatError("The file ends inside a PARAMS record.")
+
         words = np.frombuffer(raw, dtype=f"{order}f4")
         index = (data_offsets[first : last + 1, None] - start + inside[None, :]) // word
         out[first : last + 1] = words[index]

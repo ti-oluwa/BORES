@@ -10,6 +10,7 @@ pairs in the grid file and their transmissibilities in the properties file, in t
 import attrs
 import numpy as np
 
+from bores.outputs.records.shapes import as_number_vector, as_whole_vector
 from bores.types import (
     IntArray,
     Integer,
@@ -65,8 +66,8 @@ def sort_connections(
     """
     nx, ny, nz = dimensions
     n_cells = nx * ny * nz
-    first = row_to_cell[rows[:, 0]].astype(np.int64)
-    second = row_to_cell[rows[:, 1]].astype(np.int64)
+    first = as_whole_vector(row_to_cell[rows[:, 0]].astype(np.int64))
+    second = as_whole_vector(row_to_cell[rows[:, 1]].astype(np.int64))
     low = np.minimum(first, second)
     high = np.maximum(first, second)
     step = high - low
@@ -76,8 +77,8 @@ def sort_connections(
     along_k = (step == nx * ny) & ~along_j
 
     def accumulate(selected: IntArray[OneDimension]) -> NumberArray[OneDimension]:
-        return np.bincount(  # type: ignore[return-value]
-            low[selected], weights=transmissibility[selected], minlength=n_cells
+        return as_number_vector(
+            np.bincount(low[selected], weights=transmissibility[selected], minlength=n_cells)
         )
 
     neighbours = along_i | along_j | along_k
@@ -86,10 +87,10 @@ def sort_connections(
     unique, inverse = np.unique(pairs, return_inverse=True)
     sums = np.bincount(inverse, weights=transmissibility[others], minlength=unique.shape[0])
     return SortedConnections(
-        transmissibility_x=accumulate(np.flatnonzero(along_i)),  # type: ignore[arg-type]
-        transmissibility_y=accumulate(np.flatnonzero(along_j)),  # type: ignore[arg-type]
-        transmissibility_z=accumulate(np.flatnonzero(along_k)),  # type: ignore[arg-type]
-        first_cells=unique // n_cells,  # type: ignore[arg-type]
-        second_cells=unique % n_cells,  # type: ignore[arg-type]
-        pair_transmissibility=sums,  # type: ignore[arg-type]
+        transmissibility_x=accumulate(as_whole_vector(np.flatnonzero(along_i))),
+        transmissibility_y=accumulate(as_whole_vector(np.flatnonzero(along_j))),
+        transmissibility_z=accumulate(as_whole_vector(np.flatnonzero(along_k))),
+        first_cells=as_whole_vector(unique // n_cells),
+        second_cells=as_whole_vector(unique % n_cells),
+        pair_transmissibility=as_number_vector(sums),
     )
