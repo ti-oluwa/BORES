@@ -103,8 +103,35 @@ class LinearSolveMemory:
     iterations: Integer = 0
     """Iterations the last solve took."""
 
+    fresh_iterations: Integer = 0
+    """Iterations the last solve that set its preconditioner up in full took."""
+
     pattern: typing.Any = None
     """The workspace those setups belong to."""
+
+    switched: Integer = 0
+    """The rows that switched their primary variable since the last solve."""
+
+    recycle_baseline: Integer | None = None
+    """The iterations of the loop's last GCROT solve that started from no kept pairs, `None`
+    before the first."""
+
+    recycle_stopped: Boolean = False
+    """Whether kept pairs stopped saving more than they cost, for the rest of the loop."""
+
+
+RECYCLING_SWITCH_FRACTION = 0.01
+"""Kept Krylov pairs are dropped when more than this fraction of the rows switched their primary
+variable since they were made."""
+
+APPLY_COSTS: typing.Mapping[str, float] = {
+    "cpr": 4.0,
+    "amg": 6.0,
+    "block_ilu0": 1.5,
+    "block_jacobi": 0.3,
+}
+"""The time of one application of each preconditioner over that of one product, roughly. It decides
+when carrying kept pairs stops paying, and is a constant so that a run does not depend on timing."""
 
 
 class LinearSolveResult(typing.NamedTuple):
@@ -175,22 +202,27 @@ def build_coupling_matrix(
     ).tocsr()
 
 
-def build_scipy_matrices(
-    *, workspace: SolverWorkspace, aquifers: Boolean = True
+def convert_jacobian_to_matrix(*, blocked: sparse.bsr_array) -> sparse.csr_array:
+    """
+    Converts the block Jacobian to CSR, with the zeros its blocks hold.
+
+    :param blocked: The matrix in blocks.
+    :returns: A CSR copy.
+    """
+    return sparse.csr_array(blocked.tocsr())
+
+
+def add_coupling(
+    *, blocked: sparse.bsr_array, coupling: sparse.csr_array
 ) -> tuple[sparse.csr_array, sparse.bsr_array]:
     """
-    Builds the matrix of `J dx = -R` with the wells' cross entries by SciPy sums, for what the
-    merged pattern does not take.
+    Adds coupling entries to the block Jacobian by a SciPy sum, for what the merged pattern does not
+    take.
 
-    :param workspace: The solver workspace, assembled.
-    :param aquifers: Whether the aquifers' coupling is in the matrix, as `build_coupling_matrix`.
-    :returns: The CSR matrix and the same matrix as blocks.
+    :param blocked: The block Jacobian.
+    :param coupling: The entries to add.
+    :returns: The CSR matrix, without the entries that are zero, and the same matrix as blocks.
     """
-    blocked = build_jacobian_matrix(workspace=workspace)
-    coupling = build_coupling_matrix(workspace=workspace, aquifers=aquifers)
-    if coupling is None:
-        return sparse.csr_array(blocked.tocsr()), blocked
-
     size = blocked.blocksize[0]
     blocked = sparse.bsr_array(blocked + sparse.bsr_array(coupling, blocksize=(size, size)))
     matrix = sparse.csr_array(blocked.tocsr())
@@ -211,15 +243,23 @@ def build_blocked_system(
         workspace so are read, not changed, and a function that returns the CSR matrix.
     """
     blocked = build_merged_blocks(workspace=workspace, aquifers=aquifers)
+    convert: typing.Callable[..., sparse.csr_array] = convert_blocks_to_matrix
     if blocked is None:
-        matrix, blocked = build_scipy_matrices(workspace=workspace, aquifers=aquifers)
-        return blocked, lambda: matrix
+        coupling = build_coupling_matrix(workspace=workspace, aquifers=aquifers)
+        if coupling is not None:
+            matrix, blocked = add_coupling(
+                blocked=build_jacobian_matrix(workspace=workspace), coupling=coupling
+            )
+            return blocked, lambda: matrix
+
+        blocked = build_jacobian_matrix(workspace=workspace)
+        convert = convert_jacobian_to_matrix
 
     kept: list[sparse.csr_array] = []
 
     def get_matrix() -> sparse.csr_array:
         if not kept:
-            kept.append(convert_blocks_to_matrix(blocked=blocked))
+            kept.append(convert(blocked=blocked))
         return kept[0]
 
     return blocked, get_matrix
@@ -544,9 +584,10 @@ def solve_linear_system(
     Solves `J dx = -R` into `system.update`.
 
     The solvers of `newton_options.linear_solver` are tried in order with each preconditioner of
-    `linear_preconditioner`: every preconditioner is set up once (or kept from the last solve of
-    the Newton loop with `reuse_preconditioner`), and each solver runs on it before the next
-    preconditioner is tried. A solve that every attempt fails is solved directly if the system has
+    `linear_preconditioner`: every preconditioner is set up once, and each solver runs on it before
+    the next preconditioner is tried. With `reuse_preconditioner` a preconditioner of the last solve
+    of the Newton loop is kept, `"cpr"` keeping only its pressure solve; a kept one that does not
+    converge is set up again. A solve that every attempt fails is solved directly if the system has
     at most `DirectOptions.maximum_rows` unknowns, or if `"direct"` ends the chain, and otherwise
     fails with the attempts listed. `"direct"` alone sets up no preconditioner.
 
@@ -590,6 +631,7 @@ def solve_linear_system(
     direct_options = newton_options.linear_options.direct
     direct_last = solver_names[-1] == DIRECT
     iterative = tuple(name for name in solver_names if name != DIRECT)
+    gcrot_options = newton_options.linear_options.gcrot
 
     values = blocked.data
     prepared_rhs = rhs
@@ -652,18 +694,39 @@ def solve_linear_system(
         )
 
     for preconditioner_name in preconditioner_names if iterative else ():
+        solvers = tuple(
+            name
+            for name in newton_options.get_solver_chain(preconditioner=preconditioner_name)
+            if name != DIRECT
+        )
         preconditioner_parameters = parameters.get_preconditioner(preconditioner_name)
-        kept = None
-        if (
+        reusable = (
             memory is not None
             and newton_options.reuse_preconditioner
             and memory.pattern is linear
             and preconditioner_name in memory.setups
-            and memory.iterations <= newton_options.preconditioner_refresh_iterations
+        )
+        # CPR keeps its pressure solve alone and refreshes the second stage each time, as a kept
+        # second stage often does not converge; the others keep the whole setup
+        keep_pressure = (
+            reusable
+            and preconditioner_name == "cpr"
+            and memory.iterations < 2 * max(memory.fresh_iterations, 1)  # type: ignore[union-attr]
+        )
+        kept = None
+        if (
+            reusable
+            and preconditioner_name != "cpr"
+            and memory.iterations <= newton_options.preconditioner_refresh_iterations  # type: ignore[union-attr]
         ):
-            kept = memory.setups[preconditioner_name]
+            kept = memory.setups[preconditioner_name]  # type: ignore[union-attr]
 
-        for setup in (kept, None) if kept is not None else (None,):
+        plans: list[tuple[SetupResult | None, Boolean]] = [(None, False)]
+        if kept is not None or keep_pressure:
+            plans.insert(0, (kept, keep_pressure))
+
+        for kept_setup, keep in plans:
+            setup = kept_setup
             if setup is None:
                 setup = setup_preconditioner(
                     workspace=linear,
@@ -675,11 +738,12 @@ def solve_linear_system(
                         if preconditioner_name in MULTIGRID_PRECONDITIONERS
                         else None
                     ),
+                    keep_pressure=keep,
                 )
                 if setup.code != status.CONVERGED:
                     attempts.append(
                         status.Attempt(
-                            solver=iterative[0],
+                            solver=solvers[0],
                             preconditioner=preconditioner_name,
                             code=setup.code,
                             row=setup.row,
@@ -692,6 +756,7 @@ def solve_linear_system(
             if term is not None:
                 data = used.data
                 border_data = build_border(
+                    workspace=linear,
                     term=term,
                     size=n_unknowns,
                     apply_preconditioner=lambda vector, out, data=data: apply_preconditioner_to(
@@ -704,7 +769,16 @@ def solve_linear_system(
                     ),
                 )
 
-            for solver_name in iterative:
+            for solver_name in solvers:
+                recycled = (
+                    solver_name == "gcrot"
+                    and gcrot_options.recycling
+                    and memory is not None
+                    and memory.pattern is linear
+                    and memory.recycle_baseline is not None
+                    and not memory.recycle_stopped
+                    and memory.switched <= RECYCLING_SWITCH_FRACTION * linear.n_rows
+                )
                 result = krylov_solve(
                     workspace=linear,
                     matrix=matrix,
@@ -715,10 +789,18 @@ def solve_linear_system(
                     tolerance=tolerance,
                     maximum_iterations=maximum_iterations,
                     parameters=parameters.get_solver(solver_name),
+                    recycled=recycled,
                 )
                 total_iterations += result.iterations
                 if result.code == status.CONVERGED:
                     solved = result
+                    if solver_name == "gcrot" and memory is not None:
+                        if not recycled:
+                            memory.recycle_baseline = result.iterations
+                        elif (
+                            memory.recycle_baseline - result.iterations  # type: ignore[operator]
+                        ) * APPLY_COSTS[preconditioner_name] < gcrot_options.recycle:
+                            memory.recycle_stopped = True
                     break
                 attempts.append(
                     status.Attempt(
@@ -736,6 +818,9 @@ def solve_linear_system(
                     memory.setups[preconditioner_name] = used
                     memory.iterations = solved.iterations
                     memory.pattern = linear
+                    memory.switched = 0
+                    if kept_setup is None and not keep:
+                        memory.fresh_iterations = solved.iterations
                 break
         if solved is not None:
             break

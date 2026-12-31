@@ -7,7 +7,8 @@ aggregate. The aggregates, the pattern of every level and the place in a coarse 
 entry adds to are made once for a pattern. A refresh then only adds the fine values into the coarse
 ones (the Galerkin product of an unsmoothed aggregation is a sum), inverts the diagonals and, if the
 coarsest level is small, inverts it. A cycle is one forward Gauss-Seidel sweep down from zero and one
-backward sweep up, which makes it a fixed linear operator.
+backward sweep up, which makes it a fixed linear operator. The K-cycle (`apply_kcycle`) solves every
+level below the finest by two flexible Krylov steps instead, and is not linear.
 
 A level holds blocks of `b` by `b` values: one for the pressure stage of CPR, the model's block size
 when the hierarchy is a preconditioner of the coupled system. Every kernel takes the `block` tag of
@@ -22,7 +23,8 @@ References:
 
 Method: aggregation multigrid with unsmoothed aggregates found by pairing rows with their strongest
 negative coupling, twice per level, and a Galerkin product that is a sum of the fine values. The
-cycle is a symmetric Gauss-Seidel one, fixed so that the operator is linear.
+default cycle is a symmetric Gauss-Seidel V-cycle, a linear operator; the K-cycle of the paper is
+an option.
 """
 
 import typing
@@ -36,17 +38,21 @@ from bores.solvers.linear.dense import invert_block
 from bores.types import Integer, Number
 
 __all__ = [
+    "AMG_CYCLES",
     "AMG_SMOOTHERS",
     "COARSE_SWEEPS",
     "DENSE_COARSE_LIMIT",
     "GAUSS_SEIDEL_SMOOTHER",
     "JACOBI_DAMPING",
     "JACOBI_SMOOTHER",
+    "K_CYCLE",
     "MAXIMUM_LEVELS",
     "STALL_RATIO",
+    "V_CYCLE",
     "AmgData",
     "AmgLevels",
     "AmgParameters",
+    "apply_kcycle",
     "apply_vcycle",
     "build_amg_data",
     "build_empty_amg_data",
@@ -66,6 +72,18 @@ AMG_SMOOTHERS: typing.Mapping[str, int] = {
     "jacobi": JACOBI_SMOOTHER,
 }
 """The smoother kind of each smoother name this module supports."""
+
+V_CYCLE = 0
+"""The cycle that visits each level once on the way down and once on the way up."""
+
+K_CYCLE = 1
+"""The cycle that solves every level below the finest by two flexible Krylov steps."""
+
+AMG_CYCLES: typing.Mapping[str, int] = {
+    "v": V_CYCLE,
+    "k": K_CYCLE,
+}
+"""The kind of each cycle name."""
 
 JACOBI_DAMPING = 2.0 / 3.0
 """The factor a damped Jacobi sweep multiplies the inverted diagonal by."""
@@ -136,6 +154,9 @@ class AmgParameters(typing.NamedTuple):
     pairing_passes: int
     """The pairing passes of one level."""
 
+    cycle: int
+    """The cycle, a value of `AMG_CYCLES`."""
+
 
 def get_amg_parameters(
     *,
@@ -150,6 +171,7 @@ def get_amg_parameters(
     maximum_levels: Integer = MAXIMUM_LEVELS,
     stall_ratio: Number = STALL_RATIO,
     pairing_passes: Integer = PAIRING_PASSES,
+    cycle: str = "v",
 ) -> AmgParameters:
     """
     Makes the parameters of a hierarchy, each of the type the kernels are compiled for.
@@ -165,12 +187,18 @@ def get_amg_parameters(
     :param maximum_levels: See `AmgParameters.maximum_levels`.
     :param stall_ratio: See `AmgParameters.stall_ratio`.
     :param pairing_passes: See `AmgParameters.pairing_passes`.
+    :param cycle: A key of `AMG_CYCLES`.
     :returns: The parameters.
-    :raises ValidationError: If the smoother is not a key of `AMG_SMOOTHERS`.
+    :raises ValidationError: If the smoother is not a key of `AMG_SMOOTHERS`, or the cycle of
+        `AMG_CYCLES`.
     """
     if smoother not in AMG_SMOOTHERS:
         raise ValidationError(
             f"The smoother {smoother!r} is unknown: the smoothers are {list(AMG_SMOOTHERS)}."
+        )
+    if cycle not in AMG_CYCLES:
+        raise ValidationError(
+            f"The cycle {cycle!r} is unknown: the cycles are {list(AMG_CYCLES)}."
         )
     return AmgParameters(
         smoother=int(AMG_SMOOTHERS[smoother]),
@@ -184,6 +212,7 @@ def get_amg_parameters(
         maximum_levels=int(maximum_levels),
         stall_ratio=float(stall_ratio),
         pairing_passes=int(pairing_passes),
+        cycle=int(AMG_CYCLES[cycle]),
     )
 
 
@@ -250,6 +279,17 @@ class AmgData(typing.NamedTuple):
     scratch: npt.NDArray[np.float64]
     """Shape `(rows * b,)`. Work space of the Jacobi smoother."""
 
+    kwork: npt.NDArray[np.float64]
+    """Shape `(4, rows * b)` for the K-cycle, its two directions and their products on every level,
+    `(4, 0)` for the V-cycle."""
+
+    ksteps: npt.NDArray[np.int64]
+    """Shape `(levels,)`. The flexible steps the K-cycle has made on each level."""
+
+    kscalars: npt.NDArray[np.float64]
+    """Shape `(levels, 3)`. The square norm of each level's right-hand side, the K-cycle's first
+    step length and the square norm of its first product."""
+
     parameters: AmgParameters
     """The tunables the hierarchy was built with."""
 
@@ -292,6 +332,7 @@ def pair_rows(
             column = indices[entry]
             if column == row:
                 continue
+
             value = -strengths[entry]
             if value > strongest:
                 strongest = value
@@ -535,6 +576,9 @@ def build_amg_data(*, levels: AmgLevels, size: Integer, parameters: AmgParameter
         solution=np.zeros(rows * int(size)),
         rhs=np.zeros(rows * int(size)),
         scratch=np.zeros(rows * int(size)),
+        kwork=np.zeros((4, rows * int(size) if parameters.cycle == K_CYCLE else 0)),
+        ksteps=np.zeros(count, dtype=np.int64),
+        kscalars=np.zeros((count, 3)),
         parameters=parameters,
     )
 
@@ -560,6 +604,9 @@ def build_empty_amg_data() -> AmgData:
         solution=np.zeros(0),
         rhs=np.zeros(0),
         scratch=np.zeros(0),
+        kwork=np.zeros((4, 0)),
+        ksteps=np.zeros(0, dtype=np.int64),
+        kscalars=np.zeros((0, 3)),
         parameters=DEFAULT_PARAMETERS,
     )
 
@@ -1054,61 +1101,282 @@ def restrict_full_residual(block: tuple, data: AmgData, first: Integer, last: In
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def apply_vcycle(block: tuple, data: AmgData) -> None:
+def presmooth(block: tuple, data: AmgData, level: Integer) -> None:
     """
-    Runs one V-cycle from a zero start: the right-hand side of the finest level is in
-    `data.rhs`, and its solution is left in `data.solution`.
+    The way down through one level: a sweep from zero on its rows, and its residual added up into
+    the right-hand side of the next level.
+
+    :param block: The block size tag.
+    :param data: The hierarchy, refreshed.
+    :param level: The level, not the coarsest.
+    """
+    size = len(block)
+    first = data.row_offsets[level]
+    last = data.row_offsets[level + 1]
+    next_last = data.row_offsets[level + 2]
+    for k in range(last * size, next_last * size):
+        data.rhs[k] = 0.0
+
+    if data.parameters.smoother == JACOBI_SMOOTHER:
+        jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=True)
+        restrict_full_residual(block=block, data=data, first=first, last=last)
+    elif size == 1:
+        # One unknown per row, the pressure stage of CPR: each row's sum is kept in a local
+        indptr = data.indptr
+        indices = data.indices
+        diagonal = data.diagonal
+        aggregates = data.aggregates
+        values = data.values.reshape(-1)
+        inverses = data.inverses.reshape(-1)
+        x = data.solution
+        b = data.rhs
+        for row in range(first, last):
+            total = b[row]
+            for entry in range(indptr[row], diagonal[row]):
+                total -= values[entry] * x[indices[entry]]
+            x[row] = inverses[row] * total
+
+        for row in range(first, last):
+            total = 0.0
+            for entry in range(indptr[row + 1] - 1, diagonal[row], -1):
+                total += values[entry] * x[indices[entry]]
+            b[aggregates[row]] -= total
+    else:
+        for row in range(first, last):
+            solve_row(block=block, data=data, row=row, damping=1.0, include_upper=False)
+
+        for row in range(first, last):
+            restrict_upper_residual(block=block, data=data, row=row)
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def postsmooth(block: tuple, data: AmgData, level: Integer) -> None:
+    """
+    The way up through one level: the correction of the next level added to its rows, then the
+    sweeps after it.
+
+    :param block: The block size tag.
+    :param data: The hierarchy, refreshed.
+    :param level: The level, not the coarsest.
+    """
+    size = len(block)
+    first = data.row_offsets[level]
+    last = data.row_offsets[level + 1]
+    for row in range(first, last):
+        target = data.aggregates[row] * size
+        for a in range(size):
+            data.solution[row * size + a] += data.solution[target + a]
+
+    for _ in range(data.parameters.post_sweeps):
+        if data.parameters.smoother == JACOBI_SMOOTHER:
+            jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=False)
+        elif size == 1:
+            indptr = data.indptr
+            indices = data.indices
+            diagonal = data.diagonal
+            values = data.values.reshape(-1)
+            inverses = data.inverses.reshape(-1)
+            x = data.solution
+            b = data.rhs
+            for row in range(last - 1, first - 1, -1):
+                total = b[row]
+                for entry in range(indptr[row], diagonal[row]):
+                    total -= values[entry] * x[indices[entry]]
+
+                for entry in range(diagonal[row] + 1, indptr[row + 1]):
+                    total -= values[entry] * x[indices[entry]]
+                x[row] = inverses[row] * total
+        else:
+            for row in range(last - 1, first - 1, -1):
+                solve_row(block=block, data=data, row=row, damping=1.0, include_upper=True)
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def solve_coarsest(block: tuple, data: AmgData) -> None:
+    """
+    Solves the coarsest level, with its dense inverse when it has one and by sweeps otherwise.
 
     :param block: The block size tag.
     :param data: The hierarchy, refreshed.
     """
-    size = len(block)
-    levels = data.row_offsets.shape[0] - 1
-    for level in range(levels - 1):
-        first = data.row_offsets[level]
-        last = data.row_offsets[level + 1]
-        next_last = data.row_offsets[level + 2]
-        for k in range(last * size, next_last * size):
-            data.rhs[k] = 0.0
-
-        if data.parameters.smoother == JACOBI_SMOOTHER:
-            jacobi_sweep(block=block, data=data, first=first, last=last, from_zero=True)
-            restrict_full_residual(block=block, data=data, first=first, last=last)
-        else:
-            for row in range(first, last):
-                solve_row(block=block, data=data, row=row, damping=1.0, include_upper=False)
-
-            for row in range(first, last):
-                restrict_upper_residual(block=block, data=data, row=row)
-
     if data.coarse_inverse.shape[0] > 0:
         multiply_coarsest(block=block, data=data)
     else:
         sweep_coarsest(block=block, data=data)
 
-    for level in range(levels - 2, -1, -1):
-        first = data.row_offsets[level]
-        last = data.row_offsets[level + 1]
-        for row in range(first, last):
-            target = data.aggregates[row] * size
-            for a in range(size):
-                data.solution[row * size + a] += data.solution[target + a]
 
-        for _ in range(data.parameters.post_sweeps):
-            if data.parameters.smoother == JACOBI_SMOOTHER:
-                jacobi_sweep(
-                    block=block,
-                    data=data,
-                    first=first,
-                    last=last,
-                    from_zero=False,
-                )
-            else:
-                for row in range(last - 1, first - 1, -1):
-                    solve_row(
-                        block=block,
-                        data=data,
-                        row=row,
-                        damping=1.0,
-                        include_upper=True,
-                    )
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def multiply_level(
+    block: tuple, data: AmgData, level: Integer, x: npt.NDArray, out: npt.NDArray
+) -> None:
+    """
+    Writes the product of a level's matrix with `x` into `out`, both over the rows of every level.
+
+    :param block: The block size tag.
+    :param data: The hierarchy.
+    :param level: The level.
+    :param x: The vector, read at the rows of the level.
+    :param out: The product, written at the rows of the level.
+    """
+    size = len(block)
+    for row in range(data.row_offsets[level], data.row_offsets[level + 1]):
+        base = row * size
+        for a in range(size):
+            total = 0.0
+            for entry in range(data.indptr[row], data.indptr[row + 1]):
+                column_base = data.indices[entry] * size
+                for c in range(size):
+                    total += data.values[entry, a, c] * x[column_base + c]
+            out[base + a] = total
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def apply_kcycle(block: tuple, data: AmgData) -> None:
+    """
+    Runs one K-cycle from a zero start: every level below the finest is solved by at most two steps
+    of a flexible Krylov method (generalized conjugate residuals), each preconditioned by the
+    cycle of that level. The second step is left out when the first has cut the residual to a
+    quarter. It is written as a loop over the levels, not by recursion. The preconditioner it makes
+    is not linear, so it needs a flexible outer solver.
+
+    References:
+        Notay, Y. (2010). An aggregation-based algebraic multigrid method. Electronic
+            Transactions on Numerical Analysis 37, 123-146.
+
+    :param block: The block size tag.
+    :param data: The hierarchy, refreshed, with its K-cycle arrays.
+    """
+    size = len(block)
+    levels = data.row_offsets.shape[0] - 1
+    if levels == 1:
+        solve_coarsest(block=block, data=data)
+        return
+
+    first_direction = data.kwork[0]
+    first_product = data.kwork[1]
+    second_direction = data.kwork[2]
+    second_product = data.kwork[3]
+    # The steps made on each level, its right-hand side's square norm, the first step length and
+    # the square norm of the first product
+    steps = data.ksteps
+    scalars = data.kscalars
+    level = 0
+    descending = True
+    while True:
+        if descending:
+            presmooth(block=block, data=data, level=level)
+            if level + 1 == levels - 1:
+                solve_coarsest(block=block, data=data)
+                descending = False
+                continue
+
+            first = data.row_offsets[level + 1] * size
+            last = data.row_offsets[level + 2] * size
+            norm = 0.0
+            for k in range(first, last):
+                norm += data.rhs[k] * data.rhs[k]
+            if norm == 0.0:
+                for k in range(first, last):
+                    data.solution[k] = 0.0
+                descending = False
+                continue
+
+            steps[level + 1] = 0
+            scalars[level + 1, 0] = norm
+            level += 1
+            continue
+
+        postsmooth(block=block, data=data, level=level)
+        if level == 0:
+            return
+
+        # The cycle just run on this level is one step of its Krylov method
+        first = data.row_offsets[level] * size
+        last = data.row_offsets[level + 1] * size
+        if steps[level] == 0:
+            for k in range(first, last):
+                first_direction[k] = data.solution[k]
+
+            multiply_level(
+                block=block,
+                data=data,
+                level=level,
+                x=first_direction,
+                out=first_product,
+            )
+            product_norm = 0.0
+            projection = 0.0
+            for k in range(first, last):
+                product_norm += first_product[k] * first_product[k]
+                projection += first_product[k] * data.rhs[k]
+
+            length = projection / product_norm if product_norm > 0.0 else 0.0
+            norm = 0.0
+            for k in range(first, last):
+                data.rhs[k] -= length * first_product[k]
+                norm += data.rhs[k] * data.rhs[k]
+
+            if norm <= 0.0625 * scalars[level, 0] or product_norm == 0.0:
+                for k in range(first, last):
+                    data.solution[k] = length * first_direction[k]
+                level -= 1
+                continue
+
+            steps[level] = 1
+            scalars[level, 1] = length
+            scalars[level, 2] = product_norm
+            descending = True
+            continue
+
+        for k in range(first, last):
+            second_direction[k] = data.solution[k]
+
+        multiply_level(
+            block=block,
+            data=data,
+            level=level,
+            x=second_direction,
+            out=second_product,
+        )
+        overlap = 0.0
+        for k in range(first, last):
+            overlap += second_product[k] * first_product[k]
+        overlap /= scalars[level, 2]
+
+        product_norm = 0.0
+        projection = 0.0
+        for k in range(first, last):
+            second_product[k] -= overlap * first_product[k]
+            product_norm += second_product[k] * second_product[k]
+            projection += second_product[k] * data.rhs[k]
+
+        second_length = projection / product_norm if product_norm > 0.0 else 0.0
+        first_length = scalars[level, 1] - second_length * overlap
+        for k in range(first, last):
+            data.solution[k] = (
+                first_length * first_direction[k] + second_length * second_direction[k]
+            )
+        level -= 1
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def apply_vcycle(block: tuple, data: AmgData) -> None:
+    """
+    Runs one cycle from a zero start, the V-cycle or with `AmgParameters.cycle` the K-cycle: the
+    right-hand side of the finest level is in `data.rhs`, and its solution is left in
+    `data.solution`.
+
+    :param block: The block size tag.
+    :param data: The hierarchy, refreshed.
+    """
+    if data.parameters.cycle == K_CYCLE:
+        apply_kcycle(block=block, data=data)
+        return
+
+    levels = data.row_offsets.shape[0] - 1
+    for level in range(levels - 1):
+        presmooth(block=block, data=data, level=level)
+
+    solve_coarsest(block=block, data=data)
+    for level in range(levels - 2, -1, -1):
+        postsmooth(block=block, data=data, level=level)

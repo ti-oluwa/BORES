@@ -20,7 +20,7 @@ import numba
 import numpy as np
 import numpy.typing as npt
 
-from bores.solvers.linear.dense import invert_block
+from bores.solvers.linear.dense import compute_residual, invert_block
 from bores.solvers.linear.preconditioners.amg import apply_vcycle
 from bores.solvers.linear.preconditioners.data import (
     ILU0_SECOND_STAGE,
@@ -32,196 +32,155 @@ from bores.solvers.linear.preconditioners.jacobi import multiply_by_inverse_diag
 from bores.solvers.linear.workspace import MatrixData
 from bores.types import Integer
 
-__all__ = ["apply_cpr", "compute_weights", "write_pressure_matrix"]
+__all__ = ["apply_cpr", "build_pressure_system"]
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def compute_weights_range(
+def build_pressure_range(
     block: tuple,
+    indptr: npt.NDArray,
     values: npt.NDArray,
     diagonal_slots: npt.NDArray,
     inverses: npt.NDArray,
     weights: npt.NDArray,
+    column: npt.NDArray,
+    pressure: npt.NDArray,
     start: Integer,
     stop: Integer,
     unknown: Integer,
     pivots: npt.NDArray,
+    refresh: bool,
 ) -> Integer:
     """
-    Finds the pressure weights of the rows `start` to `stop`: the pressure row of the inverse of the
-    cell's diagonal block, divided by its largest entry. A block that cannot be inverted gives
-    weight one to each equation.
+    Builds the pressure system of the rows `start` to `stop` in one pass over their blocks: the
+    pressure weights of each row (the pressure row of the inverse of its diagonal block, divided by
+    its largest entry, one for each equation where the block cannot be inverted), the pressure
+    column of each block, packed, and the entry of the pressure matrix each block makes.
 
     :param block: The block size tag.
+    :param indptr: Row pointers of the blocks.
     :param values: Shape `(n_blocks, b, b)`, the blocks.
     :param diagonal_slots: The position of each row's diagonal block.
     :param inverses: Shape `(n_rows, b, b)`, the inverted diagonal blocks, written.
-    :param weights: Shape `(n_rows, b)`, written.
+    :param weights: Shape `(n_rows, b)`, the pressure weights, written.
+    :param column: Shape `(n_blocks, b)`, the pressure column of each block, written.
+    :param pressure: Shape `(n_blocks, 1, 1)`, the pressure matrix, written.
     :param start: The first row.
     :param stop: One past the last row.
     :param unknown: The position of the pressure among a cell's unknowns.
     :param pivots: Shape `(b,)`, work space.
+    :param refresh: Whether the weights and the pressure matrix are made. `False` writes the
+        pressure column alone, for a pressure solve that is kept from an earlier system.
     :returns: The first row whose weights could not be found, `-1` if none.
     """
     size = len(block)
     first = -1
     for row in range(start, stop):
-        failed = invert_block(
-            block=block,
-            source=values,
-            source_index=diagonal_slots[row],
-            out=inverses,
-            out_index=row,
-            pivots=pivots,
-        )
+        if refresh:
+            failed = invert_block(
+                block=block,
+                source=values,
+                source_index=diagonal_slots[row],
+                out=inverses,
+                out_index=row,
+                pivots=pivots,
+            )
 
-        largest = 0.0
-        for a in range(size):
-            largest = max(largest, abs(inverses[row, unknown, a]))
-
-        if failed != 0 or largest == 0.0 or not np.isfinite(largest):
+            largest = 0.0
             for a in range(size):
-                weights[row, a] = 1.0
+                largest = max(largest, abs(inverses[row, unknown, a]))
 
-            if first < 0:
-                first = row
-        else:
+            if failed != 0 or largest == 0.0 or not np.isfinite(largest):
+                for a in range(size):
+                    weights[row, a] = 1.0
+
+                if first < 0:
+                    first = row
+            else:
+                for a in range(size):
+                    weights[row, a] = inverses[row, unknown, a] / largest
+
+        for entry in range(indptr[row], indptr[row + 1]):
             for a in range(size):
-                weights[row, a] = inverses[row, unknown, a] / largest
+                column[entry, a] = values[entry, a, unknown]
+
+            if refresh:
+                total = 0.0
+                for a in range(size):
+                    total += weights[row, a] * column[entry, a]
+                pressure[entry, 0, 0] = total
     return first
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
-def compute_weights(
+def build_pressure_system(
     block: tuple,
+    indptr: npt.NDArray,
     values: npt.NDArray,
     diagonal_slots: npt.NDArray,
     inverses: npt.NDArray,
     weights: npt.NDArray,
+    column: npt.NDArray,
+    pressure: npt.NDArray,
     ranges: npt.NDArray,
     failures: npt.NDArray,
     unknown: Integer,
     pivots: npt.NDArray,
+    refresh: bool,
 ) -> None:
     """
-    Finds the pressure weights of every row.
+    Builds the pressure weights, the packed pressure column and the pressure matrix
+    `P_ij = w_i A_ij[:, pressure]`, which has the pattern of the blocks, of every row, as
+    `build_pressure_range` does.
 
     :param block: The block size tag.
+    :param indptr: Row pointers of the blocks.
     :param values: Shape `(n_blocks, b, b)`, the blocks.
     :param diagonal_slots: The position of each row's diagonal block.
     :param inverses: Shape `(n_rows, b, b)`, the inverted diagonal blocks, written.
     :param weights: Shape `(n_rows, b)`, written.
+    :param column: Shape `(n_blocks, b)`, written.
+    :param pressure: Shape `(n_blocks, 1, 1)`, written.
     :param ranges: The row ranges.
     :param failures: Shape `(n_ranges,)`, the first row of each range whose weights could not be
         found, written.
     :param unknown: The position of the pressure among a cell's unknowns.
     :param pivots: Shape `(n_ranges, b)`, work space.
+    :param refresh: Whether the weights and the pressure matrix are made, or the column alone.
     """
     if ranges.shape[0] == 2:
-        failures[0] = compute_weights_range(
+        failures[0] = build_pressure_range(
             block=block,
+            indptr=indptr,
             values=values,
             diagonal_slots=diagonal_slots,
             inverses=inverses,
             weights=weights,
+            column=column,
+            pressure=pressure,
             start=ranges[0],
             stop=ranges[1],
             unknown=unknown,
             pivots=pivots[0],
+            refresh=refresh,
         )
         return
 
     for q in numba.prange(ranges.shape[0] - 1):
-        failures[q] = compute_weights_range(
+        failures[q] = build_pressure_range(
             block=block,
+            indptr=indptr,
             values=values,
             diagonal_slots=diagonal_slots,
             inverses=inverses,
             weights=weights,
+            column=column,
+            pressure=pressure,
             start=ranges[q],
             stop=ranges[q + 1],
             unknown=unknown,
             pivots=pivots[q],
-        )
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def write_pressure_range(
-    block: tuple,
-    indptr: npt.NDArray,
-    values: npt.NDArray,
-    weights: npt.NDArray,
-    out: npt.NDArray,
-    start: Integer,
-    stop: Integer,
-    unknown: Integer,
-) -> None:
-    """
-    Writes the entries of the pressure matrix of the rows `start` to `stop`: each block's pressure
-    column, weighted by its row's weights.
-
-    :param block: The block size tag.
-    :param indptr: Row pointers of the blocks.
-    :param values: Shape `(n_blocks, b, b)`, the blocks.
-    :param weights: Shape `(n_rows, b)`, the pressure weights.
-    :param out: Shape `(n_blocks, 1, 1)`, written.
-    :param start: The first row.
-    :param stop: One past the last row.
-    :param unknown: The position of the pressure among a cell's unknowns.
-    """
-    size = len(block)
-    for row in range(start, stop):
-        for entry in range(indptr[row], indptr[row + 1]):
-            total = 0.0
-            for a in range(size):
-                total += weights[row, a] * values[entry, a, unknown]
-            out[entry, 0, 0] = total
-
-
-@numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
-def write_pressure_matrix(
-    block: tuple,
-    indptr: npt.NDArray,
-    values: npt.NDArray,
-    weights: npt.NDArray,
-    out: npt.NDArray,
-    ranges: npt.NDArray,
-    unknown: Integer,
-) -> None:
-    """
-    Writes the pressure matrix `P_ij = w_i A_ij[:, pressure]`, which has the pattern of the blocks.
-
-    :param block: The block size tag.
-    :param indptr: Row pointers of the blocks.
-    :param values: Shape `(n_blocks, b, b)`, the blocks.
-    :param weights: Shape `(n_rows, b)`, the pressure weights.
-    :param out: Shape `(n_blocks, 1, 1)`, written.
-    :param ranges: The row ranges.
-    :param unknown: The position of the pressure among a cell's unknowns.
-    """
-    if ranges.shape[0] == 2:
-        write_pressure_range(
-            block=block,
-            indptr=indptr,
-            values=values,
-            weights=weights,
-            out=out,
-            start=ranges[0],
-            stop=ranges[1],
-            unknown=unknown,
-        )
-        return
-
-    for q in numba.prange(ranges.shape[0] - 1):
-        write_pressure_range(
-            block=block,
-            indptr=indptr,
-            values=values,
-            weights=weights,
-            out=out,
-            start=ranges[q],
-            stop=ranges[q + 1],
-            unknown=unknown,
+            refresh=refresh,
         )
 
 
@@ -230,29 +189,44 @@ def subtract_pressure_range(
     block: tuple,
     indptr: npt.NDArray,
     indices: npt.NDArray,
-    values: npt.NDArray,
+    column: npt.NDArray,
     rhs: npt.NDArray,
     pressure: npt.NDArray,
     out: npt.NDArray,
     start: Integer,
     stop: Integer,
-    unknown: Integer,
 ) -> None:
     """
-    Writes `rhs - A[:, pressure] x_p` for the rows `start` to `stop`.
+    Writes `rhs - A[:, pressure] x_p` for the rows `start` to `stop`, from the packed pressure
+    column of the blocks.
 
     :param block: The block size tag.
     :param indptr: Row pointers of the blocks.
     :param indices: Block columns.
-    :param values: Shape `(n_blocks, b, b)`, the blocks.
+    :param column: Shape `(n_blocks, b)`, the pressure column of each block.
     :param rhs: The vector.
     :param pressure: The pressure correction, one value for each row.
     :param out: The result, written.
     :param start: The first row.
     :param stop: One past the last row.
-    :param unknown: The position of the pressure among a cell's unknowns.
     """
     size = len(block)
+    if size == 3:
+        for row in range(start, stop):
+            base = 3 * row
+            first = rhs[base]
+            second = rhs[base + 1]
+            third = rhs[base + 2]
+            for entry in range(indptr[row], indptr[row + 1]):
+                value = pressure[indices[entry]]
+                first -= column[entry, 0] * value
+                second -= column[entry, 1] * value
+                third -= column[entry, 2] * value
+            out[base] = first
+            out[base + 1] = second
+            out[base + 2] = third
+        return
+
     for row in range(start, stop):
         base = row * size
         for a in range(size):
@@ -261,40 +235,39 @@ def subtract_pressure_range(
         for entry in range(indptr[row], indptr[row + 1]):
             value = pressure[indices[entry]]
             for a in range(size):
-                out[base + a] -= values[entry, a, unknown] * value
+                out[base + a] -= column[entry, a] * value
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
 def subtract_pressure_product(
     block: tuple,
     matrix: MatrixData,
+    column: npt.NDArray,
     rhs: npt.NDArray,
     pressure: npt.NDArray,
     out: npt.NDArray,
-    unknown: Integer,
 ) -> None:
     """
     Writes `rhs - A[:, pressure] x_p` into `out`.
 
     :param block: The block size tag.
     :param matrix: The matrix.
+    :param column: Shape `(n_blocks, b)`, the pressure column of each block.
     :param rhs: The vector.
     :param pressure: The pressure correction, one value for each row.
     :param out: The result, written.
-    :param unknown: The position of the pressure among a cell's unknowns.
     """
     if matrix.ranges.shape[0] == 2:
         subtract_pressure_range(
             block=block,
             indptr=matrix.indptr,
             indices=matrix.indices,
-            values=matrix.values,
+            column=column,
             rhs=rhs,
             pressure=pressure,
             out=out,
             start=matrix.ranges[0],
             stop=matrix.ranges[1],
-            unknown=unknown,
         )
         return
 
@@ -303,14 +276,48 @@ def subtract_pressure_product(
             block=block,
             indptr=matrix.indptr,
             indices=matrix.indices,
-            values=matrix.values,
+            column=column,
             rhs=rhs,
             pressure=pressure,
             out=out,
             start=matrix.ranges[q],
             stop=matrix.ranges[q + 1],
-            unknown=unknown,
         )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def apply_second_stage(
+    block: tuple, matrix: MatrixData, data: PreconditionerData, rhs: npt.NDArray, out: npt.NDArray
+) -> None:
+    """
+    Writes the second stage applied to `rhs` into `out`: the block ILU(0) sweep, the block
+    diagonal, or nothing (zero).
+
+    :param block: The block size tag.
+    :param matrix: The matrix.
+    :param data: The preconditioner.
+    :param rhs: The vector.
+    :param out: The result, written. It may not be `rhs`.
+    """
+    if data.parameters.second_stage == ILU0_SECOND_STAGE:
+        apply_ilu0(
+            block=block,
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            factors=data.factors,
+            inverses=data.ilu_inverses,
+            rhs=rhs,
+            out=out,
+            scratch=data.scratch,
+            domains=data.domains,
+        )
+    elif data.parameters.second_stage == JACOBI_SECOND_STAGE:
+        multiply_by_inverse_diagonals(
+            block=block, inverses=data.inverses, rhs=rhs, out=out, ranges=matrix.ranges
+        )
+    else:
+        for k in range(out.shape[0]):
+            out[k] = 0.0
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -318,8 +325,9 @@ def apply_cpr(
     block: tuple, matrix: MatrixData, data: PreconditionerData, rhs: npt.NDArray, out: npt.NDArray
 ) -> None:
     """
-    Writes `x_p + ILU(0)^-1 (b - A[:, pressure] x_p)` into `out`, where `x_p` is the multigrid
-    solution of the pressure equations `W b`.
+    Writes `x_p + M^-1 (b - A[:, pressure] x_p)` into `out`, where `x_p` is the multigrid solution
+    of the pressure equations `W b` and `M` the second stage. With `pre_sweep` the second stage
+    also precedes the pressure solve: `z = M^-1 b`, then the same for `b - A z`, and `z` added.
 
     :param block: The block size tag.
     :param matrix: The matrix.
@@ -330,10 +338,27 @@ def apply_cpr(
     size = len(block)
     n = matrix.indptr.shape[0] - 1
     amg = data.amg
+    residual = data.work[0]
+    first = data.work[1]
+    source = rhs
+    if data.parameters.pre_sweep:
+        source = data.work[2]
+        apply_second_stage(block=block, matrix=matrix, data=data, rhs=rhs, out=first)
+        compute_residual(
+            block=block,
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            values=matrix.values,
+            rhs=rhs,
+            x=first,
+            out=source,
+            ranges=matrix.ranges,
+        )
+
     for row in range(n):
         total = 0.0
         for a in range(size):
-            total += data.weights[row, a] * rhs[row * size + a]
+            total += data.weights[row, a] * source[row * size + a]
         amg.rhs[row] = total
 
     apply_vcycle(block=(0.0,), data=amg)
@@ -341,30 +366,15 @@ def apply_cpr(
     subtract_pressure_product(
         block=block,
         matrix=matrix,
-        rhs=rhs,
+        column=data.pressure_column,
+        rhs=source,
         pressure=amg.solution,
-        out=data.work,
-        unknown=unknown,
+        out=residual,
     )
-    if data.parameters.second_stage == ILU0_SECOND_STAGE:
-        apply_ilu0(
-            block=block,
-            indptr=matrix.indptr,
-            indices=matrix.indices,
-            factors=data.factors,
-            inverses=data.ilu_inverses,
-            rhs=data.work,
-            out=out,
-            scratch=data.scratch,
-            domains=data.domains,
-        )
-    elif data.parameters.second_stage == JACOBI_SECOND_STAGE:
-        multiply_by_inverse_diagonals(
-            block=block, inverses=data.inverses, rhs=data.work, out=out, ranges=matrix.ranges
-        )
-    else:
-        for k in range(out.shape[0]):
-            out[k] = 0.0
-
+    apply_second_stage(block=block, matrix=matrix, data=data, rhs=residual, out=out)
     for row in range(n):
         out[row * size + unknown] += amg.solution[row]
+
+    if data.parameters.pre_sweep:
+        for k in range(out.shape[0]):
+            out[k] += first[k]

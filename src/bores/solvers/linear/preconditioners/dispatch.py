@@ -36,8 +36,7 @@ from bores.solvers.linear.preconditioners.amg import (
 )
 from bores.solvers.linear.preconditioners.cpr import (
     apply_cpr,
-    compute_weights,
-    write_pressure_matrix,
+    build_pressure_system,
 )
 from bores.solvers.linear.preconditioners.data import (
     AMG_KIND,
@@ -61,7 +60,7 @@ from bores.solvers.linear.preconditioners.jacobi import (
     multiply_by_inverse_diagonals,
 )
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
-from bores.types import Integer
+from bores.types import Boolean, Integer
 
 __all__ = [
     "apply_preconditioner",
@@ -127,6 +126,7 @@ def setup_preconditioner(
     domains: npt.NDArray | None = None,
     parameters: PreconditionerParameters = DEFAULT_PARAMETERS,
     strengths: npt.NDArray | None = None,
+    keep_pressure: Boolean = False,
 ) -> SetupResult:
     """
     Sets up a preconditioner for the blocks of a matrix.
@@ -145,6 +145,9 @@ def setup_preconditioner(
         aggregates are made once and kept for as long as the pattern is, so a result does not
         depend on the solves before it when these do not. `None` takes them from the pressure
         matrix of the first setup.
+    :param keep_pressure: For `"cpr"`, whether the pressure weights and the multigrid hierarchy
+        of the last setup of this pattern are kept, and only the second stage and the pressure
+        column are made from `matrix`. Ignored by the others.
     :returns: The data to apply, and how the setup ended.
     """
     n_rows = workspace.n_rows
@@ -174,7 +177,8 @@ def setup_preconditioner(
         markers=workspace.get_array(name="empty_markers", shape=(0,), dtype=np.int32),
         scratch=workspace.get_array(name="ilu_scratch", shape=(domain_count, size)),  # type: ignore[arg-type]
         weights=workspace.get_array(name="empty_weights", shape=(0, size)),  # type: ignore[arg-type]
-        work=workspace.get_array(name="empty_work", shape=(0,)),
+        work=workspace.get_array(name="empty_work", shape=(0, 0)),
+        pressure_column=workspace.get_array(name="empty_column", shape=(0, size)),  # type: ignore[arg-type]
         amg=workspace.empty_amg,
         parameters=parameters,
     )
@@ -217,69 +221,76 @@ def setup_preconditioner(
 
         if kind in (CPR_KIND, AMG_KIND):
             weights = workspace.get_array(name="pressure_weights", shape=(n_rows, size))  # type: ignore[arg-type]
-            compute_weights(
+            column = workspace.get_array(
+                name="pressure_column",
+                shape=(matrix.values.shape[0], size),  # type: ignore[arg-type]
+            )
+            pressure = workspace.get_array(
+                name="pressure_values", shape=(matrix.values.shape[0], 1, 1)
+            )
+            refresh = not (keep_pressure and kind == CPR_KIND and name in workspace.hierarchies)
+            build_pressure_system(
                 block=workspace.block,
+                indptr=matrix.indptr,
                 values=matrix.values,
                 diagonal_slots=matrix.diagonal_slots,
                 inverses=inverses,
                 weights=weights,
+                column=column,
+                pressure=pressure,
                 ranges=matrix.ranges,
                 failures=workspace.failures,
                 unknown=parameters.pressure_index,
                 pivots=pivots,
+                refresh=refresh,
             )
-            weight_row = get_first_failure(workspace.failures)
-            if weight_row >= 0:
-                notices |= status.PRESSURE_WEIGHT_NOTICE
-            pressure = workspace.get_array(
-                name="pressure_values", shape=(matrix.values.shape[0], 1, 1)
-            )
-            write_pressure_matrix(
-                block=workspace.block,
-                indptr=matrix.indptr,
-                values=matrix.values,
-                weights=weights,
-                out=pressure,
-                ranges=matrix.ranges,
-                unknown=parameters.pressure_index,
-            )
-            hierarchy_size = 1 if kind == CPR_KIND else size
-            hierarchy = get_hierarchy(
-                workspace=workspace,
-                name=name,
-                strengths=pressure[:, 0, 0] if strengths is None else strengths,
-                size=hierarchy_size,
-                matrix=matrix,
-                parameters=parameters.amg,
-            )
-            entries = int(matrix.values.shape[0])
-            hierarchy.values[:entries] = pressure if kind == CPR_KIND else matrix.values
-            hierarchy_failure, coarse_failed = refresh_hierarchy(
-                block=get_block_tag(size=hierarchy_size),
-                data=hierarchy,
-                work=workspace.get_array(
-                    name=f"{name}_coarse_work",
-                    shape=(
-                        hierarchy.coarse_inverse.shape[0],
-                        2 * hierarchy.coarse_inverse.shape[0],
-                    ),
-                ),
-                pivots=pivots[0],
-            )
-            if coarse_failed:
-                code = status.SINGULAR_COARSE_SYSTEM
-            elif hierarchy_failure >= 0:
-                code = (
-                    status.INVALID_PRESSURE_DIAGONAL if kind == CPR_KIND else status.SINGULAR_BLOCK
+            if refresh:
+                if get_first_failure(workspace.failures) >= 0:
+                    notices |= status.PRESSURE_WEIGHT_NOTICE
+
+                hierarchy_size = 1 if kind == CPR_KIND else size
+                hierarchy = get_hierarchy(
+                    workspace=workspace,
+                    name=name,
+                    strengths=pressure[:, 0, 0] if strengths is None else strengths,
+                    size=hierarchy_size,
+                    matrix=matrix,
+                    parameters=parameters.amg,
                 )
-                row = hierarchy_failure
+                entries = int(matrix.values.shape[0])
+                hierarchy.values[:entries] = pressure if kind == CPR_KIND else matrix.values
+                hierarchy_failure, coarse_failed = refresh_hierarchy(
+                    block=get_block_tag(size=hierarchy_size),
+                    data=hierarchy,
+                    work=workspace.get_array(
+                        name=f"{name}_coarse_work",
+                        shape=(
+                            hierarchy.coarse_inverse.shape[0],
+                            2 * hierarchy.coarse_inverse.shape[0],
+                        ),
+                    ),
+                    pivots=pivots[0],
+                )
+
+                if coarse_failed:
+                    code = status.SINGULAR_COARSE_SYSTEM
+                elif hierarchy_failure >= 0:
+                    code = (
+                        status.INVALID_PRESSURE_DIAGONAL
+                        if kind == CPR_KIND
+                        else status.SINGULAR_BLOCK
+                    )
+                    row = hierarchy_failure
+            else:
+                hierarchy = workspace.hierarchies[name]
 
             if hierarchy.coarse_inverse.shape[0] == 0:
                 notices |= status.COARSE_NOT_FACTORED_NOTICE
 
             data = data._replace(
                 weights=weights,
-                work=workspace.get_array(name="cpr_work", shape=(workspace.n_unknowns,)),  # type: ignore[arg-type]
+                work=workspace.get_array(name="cpr_work", shape=(3, workspace.n_unknowns)),  # type: ignore[arg-type]
+                pressure_column=column,
                 amg=hierarchy,
             )
 

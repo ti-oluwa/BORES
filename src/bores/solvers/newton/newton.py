@@ -374,6 +374,7 @@ def run_newton(
             profile[SWITCHES] += update.switches
 
         switched_last = update.switches
+        memory.switched = update.switches
         switches += update.switches
         maximum_pressure_change = max(maximum_pressure_change, update.maximum_pressure_change)
         maximum_saturation_change = max(

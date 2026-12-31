@@ -51,10 +51,11 @@ class TestStrictWellNewtonIterations:
 class TestLinearSolverChains:
     """The solver and preconditioner settings are names, or ordered chains of them."""
 
-    def test_the_default_is_the_compiled_solvers_on_the_block_ilu(self) -> None:
+    def test_the_default_is_the_compiled_solvers_on_cpr_then_the_block_ilu(self) -> None:
         options = NewtonOptions()
-        assert options.get_solver_chain() == ("bicgstab", "gmres")
-        assert options.get_preconditioner_chain() == ("block_ilu0",)
+        assert options.get_solver_chain(preconditioner="cpr") == ("bicgstab", "fgmres", "idrs")
+        assert options.get_solver_chain(preconditioner="block_ilu0") == ("gcrot",)
+        assert options.get_preconditioner_chain() == ("cpr", "block_ilu0")
 
     @pytest.mark.parametrize(
         ("setting", "value"),
@@ -87,3 +88,29 @@ class TestLinearSolverChains:
     def test_a_set_has_no_order_and_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="order"):
             NewtonOptions(linear_solver={"bicgstab", "gmres"})  # type: ignore[arg-type]
+
+
+class TestKCycle:
+    """A K-cycle changes from one application to the next."""
+
+    @pytest.mark.parametrize("solver", ["auto", "bicgstab", ("fgmres", "gmres")])
+    def test_it_is_refused_with_a_solver_that_needs_a_fixed_preconditioner(
+        self, solver: str | tuple[str, ...]
+    ) -> None:
+        with pytest.raises(ValidationError, match="K-cycle"):
+            NewtonOptions(
+                linear_solver=solver, linear_options={"cpr": {"pressure": {"cycle": "k"}}}
+            )
+
+    def test_it_is_accepted_with_a_flexible_solver_and_a_direct_fallback(self) -> None:
+        options = NewtonOptions(
+            linear_solver=("fgmres", "direct"),
+            linear_options={"cpr": {"pressure": {"cycle": "k"}}},
+        )
+
+        assert options.linear_options.cpr.pressure.cycle == "k"
+
+    def test_it_is_ignored_for_a_preconditioner_outside_the_chain(self) -> None:
+        options = NewtonOptions(linear_options={"amg": {"cycle": "k"}})
+
+        assert options.linear_options.amg.cycle == "k"

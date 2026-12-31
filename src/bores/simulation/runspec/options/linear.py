@@ -18,14 +18,32 @@ from bores.solvers.linear.krylov.bicgstab import (
     BiCGSTABParameters,
     get_bicgstab_parameters,
 )
+from bores.solvers.linear.krylov.fgmres import (
+    FGMRES_RESTART,
+    FGMRESParameters,
+    get_fgmres_parameters,
+)
+from bores.solvers.linear.krylov.gcrot import (
+    GCROT_RECYCLE,
+    GCROT_RESTART,
+    GCROTParameters,
+    get_gcrot_parameters,
+)
 from bores.solvers.linear.krylov.gmres import (
     GMRES_RESTART,
     REORTHOGONALIZATION_FACTOR,
     GMRESParameters,
     get_gmres_parameters,
 )
+from bores.solvers.linear.krylov.idrs import (
+    IDR_ANGLE,
+    IDR_SHADOWS,
+    IDRSParameters,
+    get_idrs_parameters,
+)
 from bores.solvers.linear.krylov.matvec import MAXIMUM_REPLACEMENTS, STAGNATION_WINDOW
 from bores.solvers.linear.preconditioners.amg import (
+    AMG_CYCLES,
     AMG_SMOOTHERS,
     COARSE_SWEEPS,
     DEFAULT_MAXIMUM_COARSE_ROWS,
@@ -46,11 +64,12 @@ from bores.solvers.linear.preconditioners.data import (
     PreconditionerParameters,
     get_preconditioner_parameters,
 )
-from bores.types import AMGSmootherStr, Integer, Number
+from bores.types import AMGCycleStr, AMGSmootherStr, Boolean, Integer, Number
 
 __all__ = [
     "DEFAULT_PRECONDITIONERS",
     "DIRECT_FALLBACK_ROW_LIMIT",
+    "FLEXIBLE_SOLVER_NAMES",
     "ITERATIVE_SOLVER_NAMES",
     "LINEAR_OPTION_NAMES",
     "PRECONDITIONER_NAMES",
@@ -60,7 +79,10 @@ __all__ = [
     "BlockJacobiOptions",
     "CPROptions",
     "DirectOptions",
+    "FGMRESOptions",
+    "GCROTOptions",
     "GMRESOptions",
+    "IDRSOptions",
     "KernelParameters",
     "LinearOptionSet",
     "LinearOptions",
@@ -68,34 +90,42 @@ __all__ = [
     "resolve_linear_options",
 ]
 
-DIRECT_FALLBACK_ROW_LIMIT = 50_000
+DIRECT_FALLBACK_ROW_LIMIT = 12_000
 """
 The default `DirectOptions.maximum_rows`: the most unknowns of a system that is solved directly
 when every iterative attempt failed. The cost of the factorization grows much faster than the
-unknowns, so above this a failed solve fails the Newton iteration and the step is cut.
+unknowns, about a second at this many, so above this a failed solve fails the Newton iteration and
+the step is cut.
 """
 
 MAXIMUM_GMRES_RESTART = 1000
-"""The largest `GMRESOptions.restart`: the basis holds `restart + 1` vectors of the system's size."""
+"""The largest restart of GMRES and FGMRES: the basis holds `restart + 1` vectors of the system's
+size, and FGMRES `restart` more."""
 
 MAXIMUM_SWEEPS = 100
 """The most sweeps a smoother makes where a count of them is set."""
 
-ITERATIVE_SOLVER_NAMES: tuple[str, ...] = ("bicgstab", "gmres")
-"""The Krylov solvers, in the order `"auto"` tries them."""
+ITERATIVE_SOLVER_NAMES: tuple[str, ...] = ("bicgstab", "fgmres", "gmres", "gcrot", "idrs")
+"""The Krylov solvers."""
+
+FLEXIBLE_SOLVER_NAMES: tuple[str, ...] = ("fgmres", "gcrot")
+"""The Krylov solvers that allow a preconditioner that changes from one application to the next."""
 
 PRECONDITIONER_NAMES: tuple[str, ...] = ("cpr", "amg", "block_ilu0", "block_jacobi")
 """The names `NewtonOptions.linear_preconditioner` takes."""
 
-DEFAULT_PRECONDITIONERS: tuple[str, ...] = ("block_ilu0",)
+DEFAULT_PRECONDITIONERS: tuple[str, ...] = ("cpr", "block_ilu0")
 """
-The default `NewtonOptions.linear_preconditioner`, in the order they are tried. `"cpr"` is not the
-default: on SPE9 and a 30,000-cell layered model it was not faster than `"block_ilu0"` by the
-margin the switch needed (see the commit that introduced it).
+The default `NewtonOptions.linear_preconditioner`, in the order they are tried. `"cpr"` comes
+first: its iteration count changes little from one model to another and its cost grows about in line
+with the cells. `"block_ilu0"` follows when CPR cannot be set up or no solver converges with it.
 """
 
 AMG_SMOOTHER_NAMES: tuple[str, ...] = tuple(AMG_SMOOTHERS)
 """The names `AMGOptions.smoother` takes."""
+
+AMG_CYCLE_NAMES: tuple[str, ...] = tuple(AMG_CYCLES)
+"""The names `AMGOptions.cycle` takes."""
 
 SECOND_STAGE_NAMES: tuple[str, ...] = tuple(SECOND_STAGES)
 """The names `CPROptions.second_stage` takes."""
@@ -244,6 +274,146 @@ class GMRESOptions:
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class FGMRESOptions:
+    """Settings of the compiled restarted flexible GMRES solver."""
+
+    restart: Integer = attrs.field(
+        default=FGMRES_RESTART,
+        validator=bounded(minimum=1, maximum=MAXIMUM_GMRES_RESTART, whole=True),
+    )
+    """The Krylov steps of one cycle. It holds `2 * restart + 1` vectors of the system's size."""
+
+    reorthogonalization_factor: Number = attrs.field(
+        default=REORTHOGONALIZATION_FACTOR,
+        validator=bounded(minimum=0.0, maximum=1.0, open_minimum=True, open_maximum=True),
+    )
+    """A vector that keeps less of its norm than this fraction through orthogonalization is
+    orthogonalized a second time."""
+
+    maximum_replacements: Integer = attrs.field(
+        default=MAXIMUM_REPLACEMENTS, validator=bounded(minimum=0, whole=True)
+    )
+    """The most times the residual of a cycle's estimate is replaced by the true one after the
+    estimate met the target and the true one did not."""
+
+    stagnation_window: Integer = attrs.field(
+        default=STAGNATION_WINDOW, validator=bounded(minimum=1, whole=True)
+    )
+    """The steps over which the residual must at least halve for a solve to be making progress."""
+
+    def to_kernel_parameters(self) -> FGMRESParameters:
+        """
+        The settings as the kernel reads them.
+
+        :returns: The parameters, built from numbers of the types the kernel is compiled for.
+        """
+        return get_fgmres_parameters(
+            restart=self.restart,
+            reorthogonalization_factor=self.reorthogonalization_factor,
+            maximum_replacements=self.maximum_replacements,
+            stagnation_window=self.stagnation_window,
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class GCROTOptions:
+    """Settings of the compiled flexible GCROT(m,k) solver."""
+
+    restart: Integer = attrs.field(
+        default=GCROT_RESTART,
+        validator=bounded(minimum=1, maximum=MAXIMUM_GMRES_RESTART, whole=True),
+    )
+    """The Krylov steps of one cycle, `m`. It holds `2 * restart + 2 * recycle + 4` vectors of the
+    system's size."""
+
+    recycle: Integer = attrs.field(
+        default=GCROT_RECYCLE,
+        validator=bounded(minimum=1, maximum=MAXIMUM_GMRES_RESTART, whole=True),
+    )
+    """The pairs kept from cycle to cycle, `k`."""
+
+    recycling: Boolean = False
+    """
+    Whether the kept pairs are also carried from one Newton iteration's solve to the next in the
+    same step, at one product for each pair. They are dropped when many rows switch their primary
+    variable, and not carried for the rest of the step once they save less than they cost.
+    """
+
+    reorthogonalization_factor: Number = attrs.field(
+        default=REORTHOGONALIZATION_FACTOR,
+        validator=bounded(minimum=0.0, maximum=1.0, open_minimum=True, open_maximum=True),
+    )
+    """A vector that keeps less of its norm than this fraction through orthogonalization is
+    orthogonalized a second time."""
+
+    maximum_replacements: Integer = attrs.field(
+        default=MAXIMUM_REPLACEMENTS, validator=bounded(minimum=0, whole=True)
+    )
+    """The most times the residual of a cycle's estimate is replaced by the true one after the
+    estimate met the target and the true one did not."""
+
+    stagnation_window: Integer = attrs.field(
+        default=STAGNATION_WINDOW, validator=bounded(minimum=1, whole=True)
+    )
+    """The steps over which the residual must at least halve for a solve to be making progress."""
+
+    def to_kernel_parameters(self) -> GCROTParameters:
+        """
+        The settings as the kernel reads them.
+
+        :returns: The parameters, built from numbers of the types the kernel is compiled for.
+        """
+        return get_gcrot_parameters(
+            restart=self.restart,
+            recycle=self.recycle,
+            reorthogonalization_factor=self.reorthogonalization_factor,
+            maximum_replacements=self.maximum_replacements,
+            stagnation_window=self.stagnation_window,
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class IDRSOptions:
+    """Settings of the compiled IDR(s) solver."""
+
+    shadows: Integer = attrs.field(
+        default=IDR_SHADOWS, validator=bounded(minimum=1, maximum=32, whole=True)
+    )
+    """The `s` of IDR(s). It holds `3 * shadows + 4` vectors of the system's size."""
+
+    angle: Number = attrs.field(
+        default=IDR_ANGLE, validator=bounded(minimum=0.0, maximum=1.0, open_maximum=True)
+    )
+    """The least cosine between the preconditioned product of the residual and the residual before
+    the minimizing step length is raised."""
+
+    maximum_replacements: Integer = attrs.field(
+        default=MAXIMUM_REPLACEMENTS, validator=bounded(minimum=0, whole=True)
+    )
+    """The most times the tracked residual is replaced by the true one after it met the target and
+    the true one did not."""
+
+    stagnation_window: Integer = attrs.field(
+        default=2 * STAGNATION_WINDOW, validator=bounded(minimum=1, whole=True)
+    )
+    """The iterations over which the residual must at least halve for a solve to be making
+    progress."""
+
+    def to_kernel_parameters(self) -> IDRSParameters:
+        """
+        The settings as the kernel reads them.
+
+        :returns: The parameters, built from numbers of the types the kernel is compiled for.
+        """
+        return get_idrs_parameters(
+            shadows=self.shadows,
+            angle=self.angle,
+            maximum_replacements=self.maximum_replacements,
+            stagnation_window=self.stagnation_window,
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class DirectOptions:
     """Settings of the direct (sparse LU) solve."""
 
@@ -363,6 +533,13 @@ class AMGOptions:
     """The rows of one chunk of a Jacobi sweep. A sweep is the same on any chunk size and any
     number of threads."""
 
+    cycle: AMGCycleStr = attrs.field(default="v", validator=one_of(AMG_CYCLE_NAMES))  # type: ignore
+    """
+    The cycle: `"v"`, or `"k"`, which solves every level below the finest by at most two flexible
+    Krylov steps (Notay, 2010). A K-cycle is not a linear operator, so it needs a flexible solver
+    (`linear_solver="fgmres"`).
+    """
+
     def to_kernel_parameters(self) -> AmgParameters:
         """
         The settings as the kernels read them.
@@ -381,6 +558,7 @@ class AMGOptions:
             maximum_levels=self.maximum_levels,
             stall_ratio=self.stall_ratio,
             pairing_passes=self.pairing_passes,
+            cycle=self.cycle,
         )
 
 
@@ -406,6 +584,13 @@ class CPROptions:
     pressure: AMGOptions = attrs.field(factory=AMGOptions, converter=convert_amg_options)
     """The multigrid that solves the pressure equations. A mapping of its fields is accepted."""
 
+    pre_sweep: Boolean = False
+    """
+    Whether the second stage is also swept before the pressure solve (full, pressure, full), with
+    the residual formed in between. It takes about one and a half times the work of an application
+    and fewer iterations on hard systems.
+    """
+
     def to_kernel_parameters(self, *, pressure_index: Integer = 0) -> PreconditionerParameters:
         """
         The settings as the kernels read them.
@@ -415,6 +600,7 @@ class CPROptions:
         """
         return get_preconditioner_parameters(
             second_stage=self.second_stage,
+            pre_sweep=self.pre_sweep,
             pressure_index=pressure_index,
             amg=self.pressure.to_kernel_parameters(),
         )
@@ -422,6 +608,9 @@ class CPROptions:
 
 LinearOptions = (
     BiCGSTABOptions
+    | FGMRESOptions
+    | GCROTOptions
+    | IDRSOptions
     | GMRESOptions
     | DirectOptions
     | BlockJacobiOptions
@@ -433,7 +622,10 @@ LinearOptions = (
 
 OPTION_CLASSES: typing.Mapping[str, type] = {
     "bicgstab": BiCGSTABOptions,
+    "fgmres": FGMRESOptions,
     "gmres": GMRESOptions,
+    "gcrot": GCROTOptions,
+    "idrs": IDRSOptions,
     "direct": DirectOptions,
     "block_jacobi": BlockJacobiOptions,
     "block_ilu0": BlockILU0Options,
@@ -479,8 +671,17 @@ class LinearOptionSet(typing.NamedTuple):
     bicgstab: BiCGSTABOptions = BiCGSTABOptions()
     """The settings of `"bicgstab"`."""
 
+    fgmres: FGMRESOptions = FGMRESOptions()
+    """The settings of `"fgmres"`."""
+
     gmres: GMRESOptions = GMRESOptions()
     """The settings of `"gmres"`."""
+
+    gcrot: GCROTOptions = GCROTOptions()
+    """The settings of `"gcrot"`."""
+
+    idrs: IDRSOptions = IDRSOptions()
+    """The settings of `"idrs"`."""
 
     direct: DirectOptions = DirectOptions()
     """The settings of `"direct"`."""
@@ -536,8 +737,17 @@ class KernelParameters(typing.NamedTuple):
     bicgstab: BiCGSTABParameters
     """The parameters of `"bicgstab"`."""
 
+    fgmres: FGMRESParameters
+    """The parameters of `"fgmres"`."""
+
     gmres: GMRESParameters
     """The parameters of `"gmres"`."""
+
+    gcrot: GCROTParameters
+    """The parameters of `"gcrot"`."""
+
+    idrs: IDRSParameters
+    """The parameters of `"idrs"`."""
 
     block_jacobi: PreconditionerParameters
     """The parameters of `"block_jacobi"`."""
@@ -551,19 +761,31 @@ class KernelParameters(typing.NamedTuple):
     cpr: PreconditionerParameters
     """The parameters of `"cpr"`."""
 
-    def get_solver(self, name: str) -> BiCGSTABParameters | GMRESParameters:
+    def get_solver(
+        self, name: str
+    ) -> (
+        BiCGSTABParameters | FGMRESParameters | GCROTParameters | GMRESParameters | IDRSParameters
+    ):
         """
         The parameters of a Krylov solver.
 
-        :param name: `"bicgstab"` or `"gmres"`.
+        :param name: One of `ITERATIVE_SOLVER_NAMES`.
         :returns: Its parameters.
         :raises ValidationError: If the name is not a Krylov solver.
         """
         if name == "bicgstab":
             return self.bicgstab
+        if name == "fgmres":
+            return self.fgmres
         if name == "gmres":
             return self.gmres
-        raise ValidationError(f"There is no Krylov solver {name!r}: they are 'bicgstab', 'gmres'.")
+        if name == "gcrot":
+            return self.gcrot
+        if name == "idrs":
+            return self.idrs
+        raise ValidationError(
+            f"There is no Krylov solver {name!r}: they are {list(ITERATIVE_SOLVER_NAMES)}."
+        )
 
     def get_preconditioner(self, name: str) -> PreconditionerParameters:
         """
@@ -599,7 +821,10 @@ def make_kernel_parameters(
     """
     return KernelParameters(
         bicgstab=options.bicgstab.to_kernel_parameters(),
+        fgmres=options.fgmres.to_kernel_parameters(),
         gmres=options.gmres.to_kernel_parameters(),
+        gcrot=options.gcrot.to_kernel_parameters(),
+        idrs=options.idrs.to_kernel_parameters(),
         block_jacobi=options.block_jacobi.to_kernel_parameters(pressure_index=pressure_index),
         block_ilu0=options.block_ilu0.to_kernel_parameters(pressure_index=pressure_index),
         amg=get_preconditioner_parameters(

@@ -14,24 +14,31 @@ SMOOTHERS = pytest.mark.parametrize("smoother", sorted(amg.AMG_SMOOTHERS))
 
 
 def build_hierarchy(
-    *, matrix: BlockMatrix, smoother: str = "gauss_seidel", maximum_coarse_rows: int = 20
+    *,
+    matrix: BlockMatrix,
+    smoother: str = "gauss_seidel",
+    maximum_coarse_rows: int = 20,
+    cycle: str = "v",
 ) -> tuple[amg.AmgLevels, amg.AmgData]:
-    """A refreshed hierarchy of a matrix of one unknown per cell."""
-    parameters = amg.get_amg_parameters(smoother=smoother, maximum_coarse_rows=maximum_coarse_rows)
+    """A refreshed hierarchy of a matrix, coarsened on its first unknown."""
+    size = matrix.values.shape[1]
+    parameters = amg.get_amg_parameters(
+        smoother=smoother, maximum_coarse_rows=maximum_coarse_rows, cycle=cycle
+    )
     levels = amg.build_levels(
         indptr=matrix.indptr,
         indices=matrix.indices,
         strengths=matrix.values[:, 0, 0],
         parameters=parameters,
     )
-    data = amg.build_amg_data(levels=levels, size=1, parameters=parameters)
+    data = amg.build_amg_data(levels=levels, size=size, parameters=parameters)
     data.values[: matrix.values.shape[0]] = matrix.values
     unknowns = data.coarse_inverse.shape[0]
     amg.refresh_hierarchy(
-        block=dense.get_block_tag(size=1),
+        block=dense.get_block_tag(size=size),
         data=data,
         work=np.zeros((unknowns, 2 * unknowns)),
-        pivots=np.zeros(1),
+        pivots=np.zeros(size),
     )
     return levels, data
 
@@ -190,3 +197,28 @@ class TestVCycle:
             rtol=1e-10,
             atol=1e-12,
         )
+
+
+class TestKCycle:
+    """The cycle that solves the coarse levels by flexible Krylov steps."""
+
+    @pytest.mark.parametrize("size", [1, 3])
+    def test_it_shrinks_the_error_more_than_the_v_cycle(self, size: int) -> None:
+        matrix = make_grid_matrix(shape=(16, 16, 4), size=size, seed=6)
+        scipy_matrix = matrix.to_scipy()
+        rows = scipy_matrix.shape[0]
+        exact = np.random.default_rng(7).standard_normal(rows)
+        rhs = scipy_matrix @ exact
+        errors = {}
+
+        for cycle in ("v", "k"):
+            _, data = build_hierarchy(matrix=matrix, cycle=cycle, maximum_coarse_rows=8)
+            x = np.zeros(rows)
+            for _ in range(3):
+                data.rhs[:rows] = rhs - scipy_matrix @ x
+                amg.apply_vcycle(block=dense.get_block_tag(size=size), data=data)
+                x += data.solution[:rows]
+            errors[cycle] = np.linalg.norm(x - exact)
+
+        assert data.row_offsets.shape[0] > 3
+        assert errors["k"] < errors["v"]

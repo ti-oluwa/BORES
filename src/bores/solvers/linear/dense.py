@@ -93,6 +93,7 @@ def build_row_ranges(
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def invert_block_gauss_jordan(
+    block: tuple,
     source: npt.NDArray,
     source_index: Integer,
     out: npt.NDArray,
@@ -104,6 +105,8 @@ def invert_block_gauss_jordan(
     `out`, with the pivots kept in a buffer the caller supplies. It is for the sizes that have no
     written out formula.
 
+    :param block: The block size tag. Its length is known when the kernel is compiled, so the loops
+        over a block are unrolled for the size.
     :param source: Shape `(n, b, b)`, the blocks.
     :param source_index: The block to invert.
     :param out: Shape `(m, b, b)`, where the inverse is written.
@@ -112,7 +115,7 @@ def invert_block_gauss_jordan(
     :returns: `0`, or `1` if the block is singular or its inverse is not finite, in which case
         `out[out_index]` holds the identity.
     """
-    n = source.shape[1]
+    n = len(block)
     for i in range(n):
         for j in range(n):
             out[out_index, i, j] = source[source_index, i, j]
@@ -227,6 +230,7 @@ def invert_block(
         return 0
 
     return invert_block_gauss_jordan(
+        block=block,
         source=source,
         source_index=source_index,
         out=out,

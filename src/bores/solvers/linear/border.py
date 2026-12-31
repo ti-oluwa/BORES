@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 from scipy import sparse
 
+from bores.solvers.linear.workspace import LinearWorkspace
 from bores.types import Integer
 
 __all__ = [
@@ -120,9 +121,9 @@ def is_well_conditioned(
 
     singular_values = np.linalg.svd(schur, compute_uv=False)
     scale = max(
-        float(singular_values[0]),
-        float(np.abs(rate_inverses).max()),
-        float(np.abs(projected).max()),
+        singular_values[0],
+        np.abs(rate_inverses).max(),
+        np.abs(projected).max(),
     )
     return bool(singular_values[-1] > np.sqrt(np.finfo(float).eps) * scale)
 
@@ -135,6 +136,7 @@ def build_border(
         [npt.NDArray[np.float64], npt.NDArray[np.float64]], None
     ],
     maximum_entries: Integer = BORDER_SIZE_LIMIT,
+    workspace: LinearWorkspace | None = None,
 ) -> Border:
     """
     Builds the arrays the kernels read for a low-rank term: `U` and `V^T` as sparse rows, `Λ`,
@@ -145,6 +147,8 @@ def build_border(
     :param size: The number of unknowns.
     :param apply_preconditioner: Writes `M^-1` of its first argument into its second.
     :param maximum_entries: The most entries of `Y` to hold.
+    :param workspace: Where `Y` and the dense column of `U` are kept between solves. The border
+        is then valid until the next one is built on it.
     :returns: The border. When `Y` would be larger than `maximum_entries`, or `S` is singular or not
         finite or has cancelled to rounding error, it has no correction (`Y` of no rows) and holds
         the product alone: the preconditioner is then that of the matrix without the term.
@@ -159,10 +163,17 @@ def build_border(
     y_rows = np.zeros((0, int(size)))
     schur_inverse = np.zeros((0, 0))
     if terms * int(size) <= maximum_entries:
-        corrected_rows = np.zeros((terms, int(size)))
-        dense_u = u.toarray()
+        if workspace is None:
+            corrected_rows = np.zeros((terms, int(size)))
+            column = np.zeros(int(size))
+        else:
+            corrected_rows = workspace.get_array(name="border_y_rows", shape=(terms, int(size)))
+            column = workspace.get_array(name="border_column", shape=(int(size),))
+
+        indptr, indices, values = u.indptr, u.indices, np.asarray(u.data, dtype=np.float64)
         for k in range(terms):
-            apply_preconditioner(np.ascontiguousarray(dense_u[:, k]), corrected_rows[k])
+            write_column(indptr=indptr, indices=indices, values=values, column=k, out=column)
+            apply_preconditioner(column, corrected_rows[k])
 
         projected = np.asarray(v_transpose @ corrected_rows.T)
         schur = np.diag(1.0 / rates) + projected
@@ -185,6 +196,31 @@ def build_border(
         schur_inverse=schur_inverse,  # type: ignore[arg-type]
         scratch=np.zeros(terms),
     )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def write_column(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    values: npt.NDArray,
+    column: Integer,
+    out: npt.NDArray,
+) -> None:
+    """
+    Writes one column of a sparse matrix of rows into a dense vector.
+
+    :param indptr: The row pointers.
+    :param indices: The column of each entry.
+    :param values: The value of each entry.
+    :param column: The column.
+    :param out: Shape `(n_rows,)`, written.
+    """
+    for row in range(indptr.shape[0] - 1):
+        total = 0.0
+        for entry in range(indptr[row], indptr[row + 1]):
+            if indices[entry] == column:
+                total += values[entry]
+        out[row] = total
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

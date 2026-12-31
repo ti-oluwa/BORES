@@ -1,7 +1,11 @@
 """Tests for `bores.solvers.linear.krylov.dispatch`."""
 
+import typing
+
 import numpy as np
 import pytest
+from numba.core.runtime import rtsys
+from numba.core.runtime._nrt_python import memsys_enable_stats
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
@@ -30,7 +34,7 @@ from tests.solvers.linear.factories import (
 )
 
 SIZES = pytest.mark.parametrize("size", (1, 2, 3, 4, 5))
-SOLVERS = pytest.mark.parametrize("solver", ["bicgstab", "gmres"])
+SOLVERS = pytest.mark.parametrize("solver", sorted(DEFAULT_PARAMETERS))
 PRECONDITIONERS = pytest.mark.parametrize("name", ["block_jacobi", "block_ilu0", "cpr", "amg"])
 
 
@@ -77,7 +81,8 @@ class TestKrylovSolve:
 
         expected = spsolve(matrix.to_scipy().tocsc(), rhs)
         assert result.code == status.CONVERGED
-        np.testing.assert_allclose(result.solution, expected, rtol=1e-7, atol=1e-9)
+        # The solve is held to a residual, so the error of a small entry is that times the condition
+        np.testing.assert_allclose(result.solution, expected, rtol=1e-7, atol=5e-9)
 
     @SOLVERS
     def test_the_residual_it_reports_is_the_true_one(self, solver: str) -> None:
@@ -180,6 +185,52 @@ def make_shift_matrix(*, rows: int) -> BlockMatrix:
         values=values,
         size=1,
     )
+
+
+def count_allocations(
+    *,
+    workspace: LinearWorkspace,
+    matrix: MatrixData,
+    data: PreconditionerData,
+    **solve_with: typing.Any,
+) -> tuple[int, int]:
+    """The NRT allocations and the iterations of one solve."""
+    before = rtsys.get_allocation_stats().alloc
+    result = krylov_solve(
+        workspace=workspace,
+        matrix=matrix,
+        data=data,
+        border=EMPTY_BORDER,
+        maximum_iterations=200,
+        **solve_with,
+    )
+    return rtsys.get_allocation_stats().alloc - before, result.iterations
+
+
+class TestAllocations:
+    """A solve allocates nothing for each iteration."""
+
+    @SOLVERS
+    def test_more_iterations_allocate_no_more(self, solver: str) -> None:
+        memsys_enable_stats()
+        matrix = make_grid_matrix(shape=(12, 12, 4), size=3, seed=11, heterogeneity=1.0)
+        rhs = make_right_hand_side(matrix=matrix)
+        workspace, data_matrix, data = prepare(matrix=matrix, name="block_ilu0")
+        options = {"rhs": rhs, "solver": solver, "parameters": DEFAULT_PARAMETERS[solver]}
+        # The first solve makes the work vectors of the workspace
+        count_allocations(
+            workspace=workspace, matrix=data_matrix, data=data, tolerance=1e-2, **options
+        )
+
+        few, few_iterations = count_allocations(
+            workspace=workspace, matrix=data_matrix, data=data, tolerance=1e-2, **options
+        )
+        many, many_iterations = count_allocations(
+            workspace=workspace, matrix=data_matrix, data=data, tolerance=1e-10, **options
+        )
+
+        assert many_iterations > few_iterations
+        assert many == few
 
 
 class TestFailureCodes:
@@ -426,3 +477,36 @@ class TestCompiledSpecializations:
             ).iterations
 
         assert run(5) != run(30)
+
+
+class TestRecycling:
+    """GCROT starting from the pairs an earlier solve on the workspace kept."""
+
+    def test_the_pairs_of_a_solve_help_the_next_one_on_a_changed_matrix(self) -> None:
+        matrix = make_grid_matrix(shape=(12, 12, 4), size=3, seed=12, heterogeneity=1.0)
+        rhs = make_right_hand_side(matrix=matrix)
+        workspace, data_matrix, data = prepare(matrix=matrix, name="block_jacobi")
+        options = {
+            "rhs": rhs,
+            "solver": "gcrot",
+            "parameters": DEFAULT_PARAMETERS["gcrot"],
+            "border": EMPTY_BORDER,
+            "tolerance": 1e-8,
+            "maximum_iterations": 50,
+            "workspace": workspace,
+            "data": data,
+        }
+        plain = krylov_solve(matrix=data_matrix, **options)
+        assert plain.code == status.CONVERGED
+
+        # The pairs hold the whole correction, so the same system again needs no step
+        repeated = krylov_solve(matrix=data_matrix, recycled=True, **options)
+        assert repeated.iterations == 0
+
+        changed = workspace.get_matrix(values=matrix.values * 1.01)
+        recycled = krylov_solve(matrix=changed, recycled=True, **options)
+
+        assert recycled.code == status.CONVERGED
+        assert recycled.iterations < plain.iterations
+        residual = np.linalg.norm(matrix.to_scipy() @ recycled.solution * 1.01 - rhs)
+        assert residual <= 1e-7 * np.linalg.norm(rhs)

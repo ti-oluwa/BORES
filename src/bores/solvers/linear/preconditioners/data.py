@@ -12,7 +12,7 @@ from bores.solvers.linear.preconditioners.amg import (
     DEFAULT_PARAMETERS as DEFAULT_AMG_PARAMETERS,
 )
 from bores.solvers.linear.preconditioners.amg import AmgData, AmgParameters
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = [
     "AMG_KIND",
@@ -85,6 +85,9 @@ class PreconditionerParameters(typing.NamedTuple):
     pressure_index: int
     """The position of the pressure among a cell's unknowns, for CPR."""
 
+    pre_sweep: int
+    """1 if CPR also sweeps the second stage before the pressure solve, 0 if not."""
+
     amg: AmgParameters
     """The tunables of the multigrid hierarchy of CPR and of the multigrid preconditioner."""
 
@@ -93,6 +96,7 @@ def get_preconditioner_parameters(
     *,
     damping: Number = DEFAULT_DAMPING,
     second_stage: str = "block_ilu0",
+    pre_sweep: Boolean = False,
     pressure_index: Integer = DEFAULT_PRESSURE_INDEX,
     amg: AmgParameters = DEFAULT_AMG_PARAMETERS,
 ) -> PreconditionerParameters:
@@ -101,6 +105,7 @@ def get_preconditioner_parameters(
 
     :param damping: See `PreconditionerParameters.damping`.
     :param second_stage: A key of `SECOND_STAGES`.
+    :param pre_sweep: See `PreconditionerParameters.pre_sweep`.
     :param pressure_index: See `PreconditionerParameters.pressure_index`.
     :param amg: The multigrid parameters.
     :returns: The parameters.
@@ -114,6 +119,7 @@ def get_preconditioner_parameters(
         damping=float(damping),
         second_stage=int(SECOND_STAGES[second_stage]),
         pressure_index=int(pressure_index),
+        pre_sweep=int(pre_sweep),
         amg=amg,
     )
 
@@ -152,7 +158,10 @@ class PreconditionerData(typing.NamedTuple):
     equation, for CPR."""
 
     work: npt.NDArray[np.float64]
-    """Shape `(n_unknowns,)`. Work vector of CPR."""
+    """Shape `(3, n_unknowns)`. Work vectors of CPR."""
+
+    pressure_column: npt.NDArray[np.float64]
+    """Shape `(n_blocks, b)`. The pressure column of each block, for CPR."""
 
     amg: AmgData
     """The multigrid hierarchy of CPR and of the multigrid preconditioner."""

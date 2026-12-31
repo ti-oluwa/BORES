@@ -340,10 +340,11 @@ Name of a preconditioner of the linear solver: `"cpr"` (the constrained pressure
 preconditioner), `"amg"` (multigrid on the coupled system), `"block_ilu0"` or `"block_jacobi"`.
 """
 
-SolverStr = typing.Literal["auto", "bicgstab", "gmres", "direct"]
+SolverStr = typing.Literal["auto", "bicgstab", "fgmres", "gmres", "gcrot", "idrs", "direct"]
 """
-Name of a linear solver: `"bicgstab"`, `"gmres"` or `"direct"`, or `"auto"`, which
-`NewtonOptions.linear_solver` takes to mean BiCGSTAB then GMRES.
+Name of a linear solver: `"bicgstab"`, `"fgmres"`, `"gmres"`, `"gcrot"`, `"idrs"` or `"direct"`,
+or `"auto"`, which `NewtonOptions.linear_solver` takes to mean the solvers of `AUTOMATIC_SOLVERS`
+for each preconditioner.
 """
 
 ScalingStr = typing.Literal["row", "column", "diagonal"]
@@ -354,6 +355,9 @@ LinearScaling = typing.Literal[False] | ScalingStr | tuple[ScalingStr, ...]
 
 AMGSmootherStr = typing.Literal["gauss_seidel", "jacobi"]
 """Name of the smoother of a multigrid cycle."""
+
+AMGCycleStr = typing.Literal["v", "k"]
+"""Name of a multigrid cycle: the V-cycle `"v"` or the K-cycle `"k"`."""
 
 
 class MixingRuleFunc(typing.Protocol):
