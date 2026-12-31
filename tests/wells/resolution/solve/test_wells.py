@@ -199,6 +199,25 @@ class TestCompiledResolution:
         resolved = resolve_well_workspace(build())
         assert float(resolved.bhps[0]) == pytest.approx(1000.0, rel=5e-3)
 
+    @pytest.mark.parametrize("injected", [FluidPhase.WATER, FluidPhase.GAS])
+    def test_an_injector_held_below_the_pressure_of_every_connection_injects_nothing(
+        self, injected: FluidPhase
+    ) -> None:
+        resolved = resolve_well_workspace(
+            make_well(kind="injector", correlation=None, bhp=100.0, injected=injected)
+        )
+        for name in (
+            "oil_rates",
+            "water_rates",
+            "gas_rates",
+            "surface_oil_rates",
+            "surface_water_rates",
+            "surface_gas_rates",
+            "connection_water_rates",
+            "connection_gas_rates",
+        ):
+            np.testing.assert_array_equal(getattr(resolved, name), 0.0, err_msg=name)
+
     @pytest.mark.parametrize("mode", [mode for mode, _ in PRODUCER_MODES])
     def test_a_producer_held_to_a_zero_rate_is_stopped_as_the_reference_stops_it(
         self, mode: ProducerControlModeTag

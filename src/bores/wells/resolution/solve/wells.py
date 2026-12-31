@@ -879,11 +879,23 @@ def resolve_well_once(
     if shut_in:
         governing_row = economic_row
 
+    # An injector whose pressure is held below the reservoir's in every connection would draw fluid
+    # in from the reservoir and give it back to the surface. It injects nothing instead, as a well
+    # that is shut does, though no limit has shut it. One that still injects in some connection
+    # keeps the flow between its connections.
+    drawing_in = False
+    if is_injector and not shut_in and not is_stopped:
+        drawing_in = (
+            workspace.connection_oil_rates.max() <= 0.0
+            and workspace.connection_water_rates.max() <= 0.0
+            and workspace.connection_gas_rates.max() <= 0.0
+        )
+
     reported_oil, reported_water, reported_gas = rates.oil, rates.water, rates.gas
     reported_surface_oil = surface_rates.oil
     reported_surface_water = surface_rates.water
     reported_surface_gas = surface_rates.gas
-    if shut_in:
+    if shut_in or drawing_in:
         reported_oil, reported_water, reported_gas = 0.0, 0.0, 0.0
         reported_surface_oil, reported_surface_water, reported_surface_gas = 0.0, 0.0, 0.0
     elif is_injector and workspace.allows_crossflow:
@@ -931,7 +943,7 @@ def resolve_well_once(
         thp_connection_oil = workspace.connection_oil_rates
         thp_connection_water = workspace.connection_water_rates
         thp_connection_gas = workspace.connection_gas_rates
-        if shut_in:
+        if shut_in or drawing_in:
             thp_oil, thp_water, thp_gas = 0.0, 0.0, 0.0
             thp_surface_oil, thp_surface_water, thp_surface_gas = 0.0, 0.0, 0.0
             nominal_oil[:] = 0.0
@@ -1012,7 +1024,8 @@ def resolve_well_once(
     outputs.active_limit_rows[row] = governing_row
     if settings.enforce_economic_limits:
         outputs.economic_shutins[row] = 1 if shut_in else 0
-    if shut_in:
+
+    if shut_in or drawing_in:
         workspace.connection_oil_rates[:] = 0.0
         workspace.connection_water_rates[:] = 0.0
         workspace.connection_gas_rates[:] = 0.0
