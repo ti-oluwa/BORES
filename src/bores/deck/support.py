@@ -232,8 +232,6 @@ def build_table(
 
 
 ALTERNATIVES: Mapping[str, str] = {
-    "MINPORV": "Use `MINPV`, which gives one limit for every cell.",
-    "MINPVV": "Use `MINPV`, which gives one limit for every cell.",
     "RESTART": "Give `initial_state` to `load_case`.",
     "SLGOF": "Write the same table as `SGOF`.",
     "STONE1": "Pass `mixing_rule` to `load_case`.",
@@ -253,8 +251,8 @@ SUPPORTED_KEYWORDS: str = (
     "FOIPG FOIPL FOIR FOIT FOPR FOPT FPORV FPR FPRH FPRP FWCT FWIP FWIPG FWIPL FWIR FWIT FWPR "
     "FWPT GAS GASWAT GDORIENT GRAVITY GRID GRIDUNIT GRUPTREE IKRG IKRGR IKRO IKRORG IKRORW IKRW "
     "IKRWR IMBNUM IPCG IPCW ISGCR ISGL ISGLPC ISGU ISOGCR ISOWCR ISWCR ISWL ISWLPC ISWU JFUNC KRG "
-    "KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS MAXVALUE METRIC MINPV MINVALUE MULTFLT "
-    "MULTIPLY MULTNUM MULTREGT MULTX MULTX- MULTY MULTY- MULTZ MULTZ- NEWTON NOSIM NTG OIL "
+    "KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS MAXVALUE METRIC MINPORV MINPV MINPVV MINVALUE MULTFLT "
+    "MULTIPLY MULTNUM MULTPV MULTREGT MULTX MULTX- MULTY MULTY- MULTZ MULTZ- NEWTON NOSIM NTG OIL "
     "OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO PORV PRESSURE PROPS PVCDO PVCO "
     "PVDG PVDO PVTG PVTGW PVTNUM PVTO PVTW REGIONS RGIP RGIPG RGIPL ROCK ROCKNUM ROCKTAB ROIP "
     "ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD RWIP "
@@ -338,14 +336,9 @@ HARMLESS_GROUPS: tuple[tuple[str, str], ...] = (
 
 CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
     ("Its transmissibility values are not applied.", "TRANX TRANY TRANZ"),
-    ("Its pore volume multipliers are not applied.", "MULTPV"),
     (
         "Its edits to the transmissibility of non-neighbour connections are not applied.",
         "EDITNNC EDITNNCR",
-    ),
-    (
-        "Its minimum pore volume is not applied, so cells that it would remove stay in the flow.",
-        "MINPORV MINPVV",
     ),
     (
         "Threshold pressures between regions are not applied, so flow starts at any pressure difference.",

@@ -24,6 +24,7 @@ from bores.simulation.runspec.deck import (
     get_scheduled_at_start,
     load_dissolution_limits,
     load_equilibration_options,
+    load_minimum_pore_volume,
     load_model_dimensions,
     load_run_spec,
     load_saturation_options,
@@ -135,6 +136,25 @@ class TestRunSettings:
             assert not load_run_spec(
                 deck_output_and_dissolution_options("NOECHO\n")
             ).output_options.echo_input
+
+    class TestMinimumPoreVolume:
+        def test_a_scalar_keyword_is_in_the_pore_volume_unit_of_the_deck(self) -> None:
+            metric = load_minimum_pore_volume(deck("MINPV\n 40 /\n"))
+            field = load_minimum_pore_volume(deck("MINPORV\n 40 /\n", head=FIELD_HEAD))
+            assert metric == 40.0
+            assert field == pytest.approx(40.0 * c.BARRELS_TO_CUBIC_FEET)
+
+        def test_a_vector_replaces_the_scalar_and_is_converted(self) -> None:
+            limits = load_minimum_pore_volume(
+                deck("MINPV\n 99 /\nMINPVV\n 1 2 3 4 /\n", head=FIELD_HEAD)
+            )
+            np.testing.assert_allclose(
+                limits, np.array([1.0, 2.0, 3.0, 4.0]) * c.BARRELS_TO_CUBIC_FEET
+            )
+
+        def test_a_deck_with_both_scalar_spellings_is_refused(self) -> None:
+            with pytest.raises(ValidationError, match="MINPORV"):
+                load_minimum_pore_volume(deck("MINPV\n 1 /\nMINPORV\n 2 /\n"))
 
     class TestDissolutionLimits:
         def test_drsdt_and_drvdt_at_the_start(self) -> None:

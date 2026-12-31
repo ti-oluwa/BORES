@@ -34,8 +34,11 @@ from bores.deck.keywords.grid import (
     JFUNC,
     MAPAXES,
     MAPUNITS,
+    MINPORV,
     MINPV,
+    MINPVV,
     MULTFLT,
+    MULTPV,
     MULTREGT,
     MULTX,
     MULTX_MINUS,
@@ -434,6 +437,9 @@ GRID_KEYWORDS = frozenset({
     TOPS,
     ZCORN,
     ADDZCORN,
+    MULTPV,
+    MINPORV,
+    MINPVV,
 })
 """The keywords of the `GRID` section."""
 

@@ -14,7 +14,14 @@ from bores.reservoir.transmissibility import (
     ConnectionTransmissibilities,
     compute_connection_transmissibilities,
 )
-from bores.types import BooleanCellArray, CellArray, Number, UnitSystem
+from bores.types import (
+    BooleanCellArray,
+    CellArray,
+    Number,
+    NumberArray,
+    OneDimension,
+    UnitSystem,
+)
 from bores.units import (
     UnitConversionTable,
     build_unit_conversion_table,
@@ -52,6 +59,7 @@ def validate_rock(rock: Rock, n_cells: int) -> Rock:
         ("rock.maximum_water_saturation", rock.maximum_water_saturation),
         ("rock.capillary_connate_water_saturation", rock.capillary_connate_water_saturation),
         ("rock.capillary_connate_gas_saturation", rock.capillary_connate_gas_saturation),
+        ("rock.pore_volume_multipliers", rock.pore_volume_multipliers),
     ):
         if optional_array is not None:
             checks[name] = optional_array
@@ -222,8 +230,8 @@ class Reservoir:
         """
         Returns shape `(n_cells,)` - bulk pore volume of each active cell.
 
-        Computed as `φ x NTG x Vcell`. This is the pore volume at the rock's reference
-        pressure. Use `compute_pore_volumes` for the pore volume at another pressure.
+        Computed as `φ x NTG x Vcell`, times the rock's pore volume multipliers (`MULTPV`) where it
+        has them. This is the pore volume at the rock's reference pressure. Use `compute_pore_volumes` for the pore volume at another pressure.
 
         Units: ft³ (FIELD), m³ (METRIC / SI), cm³ (LAB).
         """
@@ -231,27 +239,40 @@ class Reservoir:
             "`grid.cell_volumes` is None; the grid was constructed without "
             "pre-computed volumes and the divergence-theorem computation failed."
         )
-        return (  # type: ignore[return-value]
-            self.rock.porosity * self.rock.net_to_gross * self.grid.cell_volumes
-        )
+        pore_volumes = self.rock.porosity * self.rock.net_to_gross * self.grid.cell_volumes
+        if self.rock.pore_volume_multipliers is not None:
+            pore_volumes *= self.rock.pore_volume_multipliers
+        return pore_volumes  # type: ignore[return-value]
 
-    def compute_flow_mask(self, minimum_pore_volume: Number | None) -> BooleanCellArray:
+    def compute_flow_mask(
+        self, minimum_pore_volume: Number | NumberArray[OneDimension] | None
+    ) -> BooleanCellArray:
         """
-        Finds which cells are large enough in pore volume to take part in the flow (`MINPV`).
+        Finds which cells are large enough in pore volume to take part in the flow (`MINPORV`,
+        `MINPV` or `MINPVV`).
 
         A cell whose pore volume is below `minimum_pore_volume` is left out. The
-        comparison is made on `pore_volumes`, the pore volume at the rock's reference pressure,
-        and not on the pore volume at the current pressure. The mask is therefore fixed for the
-        whole run: a cell does not drop out and come back as compaction changes its pore volume.
-        The grid's own cell statuses are left as they are, so this is a mask to apply on top of
-        them where the cells are solved for.
+        comparison is made on `pore_volumes`, the pore volume at the rock's reference pressure
+        (with its `MULTPV` multiplier), and not on the pore volume at the current pressure. The
+        mask is therefore fixed for the whole run: a cell does not drop out and come back as
+        compaction changes its pore volume. The grid's own cell statuses are left as they are, so
+        this is a mask to apply on top of them where the cells are solved for.
 
         :param minimum_pore_volume: Smallest pore volume a cell may have, in the unit of
-            `pore_volumes`. `None` keeps every cell.
+            `pore_volumes`: one number for every cell, or an array with one for each cell. `None`
+            keeps every cell.
         :returns: Shape `(n_cells,)`, `True` for the cells that take part in the flow.
+        :raises ValidationError: If an array does not have a value for every cell.
         """
         if minimum_pore_volume is None:
             return typing.cast("BooleanCellArray", np.ones(self.grid.n_cells, dtype=np.bool_))
+        if np.ndim(minimum_pore_volume) > 0 and np.shape(minimum_pore_volume) != (
+            self.grid.n_cells,
+        ):
+            raise ValidationError(
+                f"The minimum pore volume has {np.size(minimum_pore_volume)} values for "
+                f"{self.grid.n_cells} cells."
+            )
         return typing.cast("BooleanCellArray", self.pore_volumes >= minimum_pore_volume)
 
     def compute_pore_volumes(self, pressure: CellArray) -> CellArray:

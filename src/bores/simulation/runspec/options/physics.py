@@ -6,7 +6,7 @@ import attrs
 import numpy as np
 from typing_extensions import Self
 
-from bores.types import Boolean, MiscibilityModel, Number
+from bores.types import Boolean, MiscibilityModel, Number, NumberArray, OneDimension
 from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
@@ -47,13 +47,13 @@ class PhysicsOptions:
     point or dew point.
     """
 
-    minimum_pore_volume: Number | None = attrs.field(
-        default=None,
-        validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
+    minimum_pore_volume: Number | NumberArray[OneDimension] | None = attrs.field(
+        default=None, eq=attrs.cmp_using(eq=np.array_equal), hash=False
     )
     """
-    Pore volume below which a cell takes no part in the flow (`MINPV`), in the pore volume unit of
-    `unit_system` (m³, ft³ or cm³). `None` when the deck sets none.
+    Pore volume below which a cell takes no part in the flow (`MINPORV`, `MINPV` or `MINPVV`), in
+    the pore volume unit of `unit_system` (m³, ft³ or cm³). One number for every cell, or an array
+    with one for each cell. `None` when the deck sets none.
 
     Pore volumes here are the ones at the rock's reference pressure, so the cells this excludes
     are fixed for the whole run and do not change as pressure moves the pore volume.
@@ -164,7 +164,7 @@ class PhysicsOptions:
         ):
             value = getattr(self, name)
             report.require(
-                condition=value is None or 0.0 <= value < np.inf,
+                condition=value is None or bool(np.all((value >= 0.0) & (value < np.inf))),
                 source=self,
                 message=f"`{name}` must be finite and not negative, or `None`, not {value}.",
             )

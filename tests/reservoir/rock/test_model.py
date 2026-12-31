@@ -460,3 +460,27 @@ class TestRockCompressibilityTableQuery:
 
         assert np.isnan(result[[0, 2]]).all()
         np.testing.assert_allclose(result[[1, 3, 4]], expected)
+
+
+class TestPoreVolumeMultipliers:
+    """`MULTPV` scales the pore volume of a cell and nothing else."""
+
+    def test_the_pore_volume_is_scaled_and_the_porosity_is_not(self) -> None:
+        from types import SimpleNamespace
+
+        from bores.reservoir.model import Reservoir
+
+        scaled = rock("MULTPV\n 3 0.5 /\n")
+        reservoir = SimpleNamespace(
+            rock=scaled, grid=SimpleNamespace(cell_volumes=np.array([100.0, 100.0]))
+        )
+        volumes = Reservoir.pore_volumes.fget(reservoir)  # type: ignore[attr-defined, arg-type]
+        np.testing.assert_allclose(volumes, [60.0, 10.0])
+        np.testing.assert_array_equal(scaled.porosity, [0.2, 0.2])
+
+    def test_a_deck_without_the_keyword_has_no_multipliers(self) -> None:
+        assert rock("").pore_volume_multipliers is None
+
+    def test_a_negative_multiplier_is_an_error(self) -> None:
+        with pytest.raises(ValidationError, match="pore_volume_multipliers"):
+            rock("MULTPV\n -1 1 /\n").validate()

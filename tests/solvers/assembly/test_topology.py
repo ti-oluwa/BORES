@@ -26,7 +26,7 @@ from bores.solvers.assembly.topology import (
     build_row_connections,
     split_rows,
 )
-from bores.types import UnitSystem
+from bores.types import Number, NumberArray, OneDimension, UnitSystem
 
 DARCY = 0.5
 GAMMA = 2.0
@@ -316,7 +316,10 @@ class TestActiveMask:
 
     @staticmethod
     def mask(
-        *, statuses: list[int] | None, pore_volumes: list[float], minimum: float | None
+        *,
+        statuses: list[int] | None,
+        pore_volumes: list[float],
+        minimum: Number | NumberArray[OneDimension] | None,
     ) -> list[bool]:
         from types import SimpleNamespace
 
@@ -352,6 +355,14 @@ class TestActiveMask:
         assert self.mask(statuses=None, pore_volumes=[5.0, 0.5, 5.0], minimum=1.0) == [
             True,
             False,
+            True,
+        ]
+
+    def test_a_minimum_for_each_cell_is_compared_with_that_cell(self) -> None:
+        minimum = np.array([6.0, 0.5, 5.0])
+        assert self.mask(statuses=None, pore_volumes=[5.0, 0.5, 5.0], minimum=minimum) == [
+            False,
+            True,
             True,
         ]
 

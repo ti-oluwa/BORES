@@ -44,8 +44,11 @@ __all__ = [
     "INIT",
     "MAPAXES",
     "MAPUNITS",
+    "MINPORV",
     "MINPV",
+    "MINPVV",
     "MULTFLT",
+    "MULTPV",
     "MULTREGT",
     "MULTX",
     "MULTX_MINUS",
@@ -456,6 +459,27 @@ A cell whose pore volume is below `minpv` is made inactive. The value is a reser
 the deck's unit system. The default, `1e-6`, is the metric (reservoir m3) value.
 """
 
+MINPORV = RecordKeyword[float](
+    "MINPORV",
+    fields=[Field("minpv", np.float64, required=False, default=1e-6)],
+)
+"""
+`MINPORV VALUE /` - minimum pore volume for a cell to take part in the flow. It is the same limit
+as `MINPV`, and a deck gives one of the two, not both.
+
+A cell whose pore volume is below the value is made inactive. The value is a reservoir volume in
+the deck's unit system. The default, `1e-6`, is the metric (reservoir m3) value.
+"""
+
+MINPVV = ArrayKeyword("MINPVV", dtype=np.float64, default_value=0.0)
+"""
+`MINPVV` - minimum pore volume of each cell. A cell whose pore volume is below its value is made
+inactive. It replaces the limit of `MINPORV` or `MINPV`: a cell the array leaves unset has a
+limit of `0`, not that of the scalar keyword.
+
+The values are reservoir volumes in the deck's unit system.
+"""
+
 NEWTRAN = FlagKeyword("NEWTRAN")
 """
 `NEWTRAN` - calculate transmissibilities with the newer method rather than the older one
@@ -838,6 +862,15 @@ Fields:
   flow; `None` if omitted.
 - `velocity_dependent_flow_permeability`: permeability of the connection for velocity dependent
   (non-Darcy) flow; `None` if omitted.
+"""
+
+MULTPV = ArrayKeyword("MULTPV", is_multiplier=True)
+"""
+`MULTPV` - pore volume multiplier of each cell (default `1`).
+
+It multiplies the pore volume the cell has from `PORO`, `NTG` and its volume, or from `PORV`. It
+changes nothing else: the transmissibilities and the rock's porosity, as `PORO` gives it, are left
+as they are.
 """
 
 PORV = ArrayKeyword("PORV", dtype=np.float64, default_value=0.0)

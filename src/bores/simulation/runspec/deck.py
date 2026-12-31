@@ -9,6 +9,7 @@ import numpy as np
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
+from bores.errors import ValidationError
 from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.options.model import (
     EquilibrationOptions,
@@ -19,7 +20,7 @@ from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOpti
 from bores.simulation.runspec.options.output import MessageLimits, OutputOptions, ReportRequest
 from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
-from bores.types import Number, UnitSystem
+from bores.types import Number, NumberArray, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 
 __all__ = [
@@ -128,26 +129,41 @@ def load_model_dimensions(deck_file: DeckFile) -> ModelDimensions | None:
     return ModelDimensions(**values)
 
 
-def load_minimum_pore_volume(deck_file: DeckFile) -> Number | None:
+def load_minimum_pore_volume(
+    deck_file: DeckFile,
+) -> Number | NumberArray[OneDimension] | None:
     """
-    Reads `MINPV`, the pore volume below which a cell takes no part in the flow.
+    Reads the pore volume below which a cell takes no part in the flow: `MINPVV` for each cell,
+    or `MINPORV` or `MINPV` for all of them.
 
     The deck gives it in reservoir volume: cubic metres (`METRIC`), reservoir barrels (`FIELD`) or
     cubic centimetres (`LAB`). It is returned in the volume unit pore volumes have here (m³, ft³
-    or cm³), so the two can be compared directly.
+    or cm³), so the two can be compared directly. `MINPVV` replaces the scalar limit, and the cells
+    it leaves unset have none.
 
     :param deck_file: The deck to read.
-    :returns: The minimum pore volume, or `None` if the deck has no `MINPV` (the simulator's own
-        default then applies).
+    :returns: The minimum pore volume of every cell as an array when the deck has `MINPVV`,
+        otherwise the one value, or `None` if the deck has neither (the simulator's own default
+        then applies).
+    :raises ValidationError: If the deck gives both `MINPORV` and `MINPV`.
     """
-    record = deck_file.get("MINPV")
-    if record is None:
-        return None
+    factor = c.BARRELS_TO_CUBIC_FEET if deck_file.unit_system == UnitSystem.FIELD else 1.0
+    vector = deck_file.get("MINPVV")
+    if vector is not None:
+        return np.asarray(vector, dtype=np.float64) * factor
 
-    minimum = float(record["minpv"])
-    if deck_file.unit_system == UnitSystem.FIELD:
-        minimum *= c.BARRELS_TO_CUBIC_FEET
-    return minimum
+    scalars = [
+        float(record["minpv"])
+        for record in (deck_file.get("MINPORV"), deck_file.get("MINPV"))
+        if record is not None
+    ]
+    if len(scalars) > 1:
+        raise ValidationError(
+            "The deck gives both `MINPORV` and `MINPV`, which are the same limit. Give one."
+        )
+    if not scalars:
+        return None
+    return scalars[0] * factor
 
 
 def get_scheduled_at_start(deck_file: DeckFile, keyword: str) -> dict[str, typing.Any] | None:
@@ -277,7 +293,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     - `dimensions`: `TABDIMS`, `EQLDIMS`, `REGDIMS`, `WELLDIMS`, `FAULTDIM`, `PIMTDIMS`, `VFPPDIMS`
       and `VFPIDIMS`.
     - `data_check_only`: whether the deck has `NOSIM`.
-    - `physics_options.minimum_pore_volume`: `MINPV`, in pore volume units.
+    - `physics_options.minimum_pore_volume`: `MINPORV`, `MINPV` or `MINPVV`, in pore volume units.
     - `physics_options.well_index_regime_constant`: 0, since a deck's well index has none.
     - `physics_options` limits on how fast gas dissolves and oil vaporizes: `DRSDT` and `DRVDT`
       (the ones at the start).

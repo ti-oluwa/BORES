@@ -369,6 +369,14 @@ class Rock:
     Use `get_compressibility(...)` to get a `RockCompressibility` for given pressures
     """
 
+    pore_volume_multipliers: CellArray | None = None
+    """
+    Shape (n_cells,) - what the pore volume of each cell is multiplied by (`MULTPV`), or `None` for
+    none. It scales the pore volume only: the porosity, the transmissibilities and the quantities
+    that depend on porosity (such as a J-function capillary pressure) are not changed, so a
+    multiplier may take a cell's pore volume past its bulk volume.
+    """
+
     unit_system: UnitSystem = UnitSystem.FIELD
     """
     Unit system in which all dimensional quantities on this object are expressed.
@@ -662,6 +670,14 @@ class Rock:
         ):
             if values.size and not np.isfinite(values).all():
                 report.error(source=self, message=f"`{name}` contains NaN or infinite values.")
+
+        multipliers = self.pore_volume_multipliers
+        if multipliers is not None:
+            report.require(
+                condition=bool((np.isfinite(multipliers) & (multipliers >= 0.0)).all()),
+                source=self,
+                message="`pore_volume_multipliers` must be finite and not negative in every cell.",
+            )
 
         porosity, net_to_gross = self.porosity, self.net_to_gross
         if report.require(
@@ -1185,6 +1201,7 @@ class Rock:
             absolute_permeability=permeability,
             net_to_gross=net_to_gross,
             compressibility=compressibility,
+            pore_volume_multipliers=load_cell_array(deck_file, "MULTPV", n_cells, dtype=dtype),
             connate_water_saturation=connate_water_saturation,
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=get_saturation_endpoint(

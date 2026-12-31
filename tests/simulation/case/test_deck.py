@@ -320,7 +320,7 @@ def deck_with(tmp_path: Path, extra: str) -> DeckFile:
 class TestKeywordStrictness:
     """A keyword that is not supported and changes the results stops the load by default."""
 
-    @pytest.mark.parametrize("keyword", ["TRANX", "MULTPV", "THPRES", "MINPVV"])
+    @pytest.mark.parametrize("keyword", ["THPRES", "GRAVDR", "WELLSTRE", "FOAM"])
     def test_a_critical_keyword_stops_the_load_and_is_named(
         self, tmp_path: Path, keyword: str
     ) -> None:

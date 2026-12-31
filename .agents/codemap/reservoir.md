@@ -4,7 +4,7 @@
 
 Ctor: `Reservoir(grid, rock, regions=None, faults=None, unit_system=None)`: validates array lengths vs `grid.n_cells` (`validate_rock/validate_regions`),
 converts grid+rock to the target unit system, applies faults to the grid (`apply_faults`). Methods: `n_cells/n_faces/n_nnc…`, `depth/elevation`, `pore_volumes`/`compute_pore_volumes`
-(pressure-dependent via rock compressibility), `hydrocarbon_pore_volumes`, `compute_flow_mask`, `transmissibilities()` (lazy `ConnectionTransmissibilities`), `invalidate_transmissibilities`,
+(pressure-dependent via rock compressibility; `pore_volumes` is `phi x NTG x V` times `Rock.pore_volume_multipliers` (`MULTPV`, scales the pore volume only, never the porosity)), `hydrocarbon_pore_volumes`, `compute_flow_mask(minimum_pore_volume)` (one number, or one per cell from `MINPVV`; a cell strictly below its limit is out, the comparison uses the pore volume with its `MULTPV`; `PhysicsOptions.minimum_pore_volume` is `Number | NumberArray | None`, loaded by `simulation/runspec/deck.py:load_minimum_pore_volume`: `MINPVV` replaces the scalar and a cell it leaves unset has no limit, `MINPORV` and `MINPV` are one limit and a deck with both is refused), `transmissibilities()` (lazy `ConnectionTransmissibilities`), `invalidate_transmissibilities`,
 `get_face_transmissibility`, `validate`, `convert`, `summary`.
 
 ## rock/
