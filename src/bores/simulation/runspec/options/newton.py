@@ -402,9 +402,10 @@ class NewtonOptions:
     maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))
     """
     The most work of each attempt of a linear solve, in the unit of the solver. BiCGSTAB makes at
-    most this many iterations, each of two matrix products and two preconditioner applications.
-    GMRES and FGMRES make at most this many restart cycles, each of at most `restart` Krylov
-    steps, so at most `maximum_linear_iterations * restart` steps. An attempt that reaches its
+    most this many iterations, each of two matrix products and two preconditioner applications,
+    and IDR(s) twice as many iterations of one each. GMRES, FGMRES and GCROT make at most this
+    many restart cycles, each of at most `restart` Krylov steps, so at most
+    `maximum_linear_iterations * restart` steps. An attempt that reaches its
     limit has failed, and the next attempt or the direct solve follows. A deck's `LITMAX` sets
     this.
     """

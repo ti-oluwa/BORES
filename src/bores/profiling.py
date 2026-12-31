@@ -26,8 +26,10 @@ __all__ = [
     "CONTROL",
     "CONVERGENCE",
     "COUNTER_NAMES",
+    "DIRECT_SOLVES",
     "LINEARIZATIONS",
     "LINEAR_ITERATIONS",
+    "LINEAR_PRODUCTS",
     "LINEAR_SETUP",
     "LINEAR_SOLVE",
     "NANOSECONDS",
@@ -37,6 +39,7 @@ __all__ = [
     "NUMBER_OF_SOLVER_PHASES",
     "OUTPUT",
     "PHASE_LABELS",
+    "PRECONDITIONER_APPLICATIONS",
     "PROFILE_ENVIRONMENT_VARIABLE",
     "SCHEDULE",
     "STEP_BOUNDARY",
@@ -102,7 +105,9 @@ NEWTON_ITERATIONS = NUMBER_OF_PHASES + 1
 """Newton iterations, each of which solved a linear system."""
 
 LINEAR_ITERATIONS = NUMBER_OF_PHASES + 2
-"""Iterations of the linear solvers (restart cycles of the restarted Krylov solvers)."""
+"""Krylov iterations of every attempt at every linear solve, those that failed included. A
+restarted solver counts its steps, not its cycles. See `KrylovResult.iterations` for the work of
+one."""
 
 SWITCHES = NUMBER_OF_PHASES + 3
 """Cells that changed their primary variable."""
@@ -111,7 +116,18 @@ ATTEMPTS = NUMBER_OF_PHASES + 4
 """Solve attempts: the accepted steps in `RunProfile.accepted`, the cut attempts in
 `RunProfile.wasted`."""
 
-NUMBER_OF_ENTRIES = NUMBER_OF_PHASES + 5
+LINEAR_PRODUCTS = NUMBER_OF_PHASES + 5
+"""Products of a linear system with a vector made by the compiled solvers."""
+
+PRECONDITIONER_APPLICATIONS = NUMBER_OF_PHASES + 6
+"""Applications of a preconditioner, those that build the correction of a low-rank term
+included."""
+
+DIRECT_SOLVES = NUMBER_OF_PHASES + 7
+"""Linear systems solved by a sparse factorization, as the only solver or after every iterative
+attempt failed."""
+
+NUMBER_OF_ENTRIES = NUMBER_OF_PHASES + 8
 """The length of a profile: the phases, then the counters."""
 
 NANOSECONDS = 1e-9
@@ -161,6 +177,9 @@ COUNTER_NAMES: tuple[str, ...] = (
     "linear_iterations",
     "switches",
     "attempts",
+    "linear_products",
+    "preconditioner_applications",
+    "direct_solves",
 )
 """The name of each counter, in order after the phases."""
 
@@ -315,6 +334,14 @@ class RunProfile:
             "Variable switches",
         )):
             index = NUMBER_OF_PHASES + offset
+            count = self.count(index)
+            rows.append((label, f"{count}", "", share(self.wasted[index], count)))
+
+        for label, index in (
+            ("Matrix products", LINEAR_PRODUCTS),
+            ("Preconditioner uses", PRECONDITIONER_APPLICATIONS),
+            ("Direct solves", DIRECT_SOLVES),
+        ):
             count = self.count(index)
             rows.append((label, f"{count}", "", share(self.wasted[index], count)))
 

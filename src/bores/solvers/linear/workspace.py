@@ -51,6 +51,11 @@ class MatrixData(typing.NamedTuple):
     ranges: npt.NDArray[np.int32]
     """The block rows where each range of a parallel loop starts."""
 
+    counts: npt.NDArray[np.int64]
+    """Shape `(2,)`. The products of the system with a vector and the preconditioner applications
+    the kernels have made with this workspace. Each adds to it and none sets it, so a caller takes
+    the difference over the work it measures."""
+
 
 @attrs.define(slots=True, eq=False)
 class LinearWorkspace:
@@ -139,6 +144,7 @@ class LinearWorkspace:
             values=values,
             diagonal_slots=self.diagonal_slots,
             ranges=self.ranges,
+            counts=self.get_array(name="counts", shape=(2,), dtype=np.int64),  # type: ignore[arg-type]
         )
 
     def get_array(

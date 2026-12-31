@@ -1,5 +1,6 @@
 """Tests for `bores.solvers.linear.krylov.dispatch`."""
 
+import importlib
 import typing
 
 import numpy as np
@@ -11,6 +12,7 @@ from scipy.sparse.linalg import spsolve
 
 from bores.solvers.linear import status
 from bores.solvers.linear.border import EMPTY_BORDER, LowRankTerm, build_border
+from bores.solvers.linear.krylov import dispatch as dispatch_module
 from bores.solvers.linear.krylov.bicgstab import (
     get_bicgstab_parameters,
     solve_bicgstab,
@@ -509,6 +511,64 @@ class TestCompressedBasis:
         assert workspace.arrays[f"{solver}_basis"].dtype == dtype
         residual = np.linalg.norm(matrix.to_scipy() @ result.solution - rhs)
         assert residual <= tolerance * np.linalg.norm(rhs)
+
+
+class TestReportedCounts:
+    """The reported products and applications are those of an independent count."""
+
+    @SOLVERS
+    @PRECONDITIONERS
+    def test_they_are_the_calls_the_solver_makes(
+        self, solver: str, name: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        matrix = make_grid_matrix(shape=(8, 8, 4), size=3, seed=3, heterogeneity=1.0)
+        rhs = make_right_hand_side(matrix=matrix)
+        workspace, data_matrix, data = prepare(matrix=matrix, name=name)
+        options = {
+            "workspace": workspace,
+            "matrix": data_matrix,
+            "data": data,
+            "border": EMPTY_BORDER,
+            "rhs": rhs,
+            "solver": solver,
+            "tolerance": 1e-8,
+            "maximum_iterations": 100,
+            "parameters": DEFAULT_PARAMETERS[solver],
+        }
+        reported = krylov_solve(**options)
+
+        # The same solve with the kernel run as Python, every call it makes counted
+        module = importlib.import_module(f"bores.solvers.linear.krylov.{solver}")
+        calls = {"products": 0, "applications": 0}
+
+        def counted(function: typing.Callable, key: str) -> typing.Callable:
+            def wrapper(**kwargs: typing.Any) -> typing.Any:
+                calls[key] += 1
+                return function(**kwargs)
+
+            return wrapper
+
+        monkeypatch.setattr(module, "apply_system", counted(module.apply_system, "products"))
+        if hasattr(module, "compute_true_residual"):
+            monkeypatch.setattr(
+                module,
+                "compute_true_residual",
+                counted(module.compute_true_residual, "products"),
+            )
+
+        monkeypatch.setattr(
+            module,
+            "apply_preconditioner",
+            counted(module.apply_preconditioner, "applications"),
+        )
+        kernel = getattr(module, f"solve_{solver}")
+        monkeypatch.setattr(dispatch_module, f"solve_{solver}", kernel.py_func)
+        independent = krylov_solve(**options)
+
+        assert independent.iterations == reported.iterations
+        assert reported.products == calls["products"]
+        assert reported.applications == calls["applications"]
+        assert reported.products >= reported.iterations
 
 
 class TestRecycling:

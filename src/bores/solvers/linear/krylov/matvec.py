@@ -67,6 +67,7 @@ def apply_system(
     :param x: The vector.
     :param out: The product, written.
     """
+    matrix.counts[0] += 1
     multiply_blocks(
         block=block,
         indptr=matrix.indptr,

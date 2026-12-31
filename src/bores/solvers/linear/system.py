@@ -33,7 +33,14 @@ import numpy.typing as npt
 import scipy.sparse as sparse
 
 from bores.errors import SimulationError, SolverError
-from bores.profiling import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
+from bores.profiling import (
+    DIRECT_SOLVES,
+    LINEAR_ITERATIONS,
+    LINEAR_PRODUCTS,
+    LINEAR_SETUP,
+    LINEAR_SOLVE,
+    PRECONDITIONER_APPLICATIONS,
+)
 from bores.simulation.runspec.options.linear import KernelParameters, make_kernel_parameters
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.boundary import (
@@ -141,7 +148,8 @@ class LinearSolveResult(typing.NamedTuple):
     """`|J dx + R|` relative to `|R|`, zero for a zero right-hand side."""
 
     iterations: Integer
-    """Krylov iterations, 0 for a direct solve."""
+    """Krylov iterations of every attempt, the failed ones included. 0 for a direct solve with no
+    attempt before it."""
 
     finished: Integer = 0
     """The `time.perf_counter_ns()` reading taken when the solve ended, for the caller to start
@@ -603,8 +611,8 @@ def solve_linear_system(
     :param profile: Where the time of the matrix build (`LINEAR_SETUP`), of the solve
         (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.profiling.new_profile`
         makes it. `None` takes no reading.
-    :returns: The relative residual, the iterations of the attempt that solved and the clock reading
-        at its end.
+    :returns: The relative residual, the iterations of every attempt and the clock reading at its
+        end.
     :raises SimulationError: If the system cannot be solved.
     """
     started = clock.perf_counter_ns() if profile is not None else 0
@@ -682,6 +690,22 @@ def solve_linear_system(
     attempts: list[status.Attempt] = []
     solved = None
     total_iterations = 0
+    counts = matrix.counts
+    products_before, applications_before = counts
+
+    def record(*, direct: Boolean) -> Integer:
+        """Adds what the solve did to the profile, however it ended, and reads the clock."""
+        if profile is None:
+            return 0
+
+        now = clock.perf_counter_ns()
+        profile[LINEAR_SOLVE] += now - prepared
+        profile[LINEAR_ITERATIONS] += total_iterations
+        profile[LINEAR_PRODUCTS] += int(counts[0] - products_before)
+        profile[PRECONDITIONER_APPLICATIONS] += int(counts[1] - applications_before)
+        profile[DIRECT_SOLVES] += int(direct)
+        return now
+
     if iterative:
         check_solve_arguments(
             workspace=linear,
@@ -825,16 +849,17 @@ def solve_linear_system(
         if solved is not None:
             break
 
-    iterations = 0
     if solved is not None:
         solution = solved.solution
         if column_scale is not None:
             unscale_solution(solution=solution, column_scale=column_scale)
 
-        iterations = int(solved.iterations)
         residual = (
             compute_assembled_residual(
-                get_matrix=get_matrix, border=border, solution=solution, rhs=rhs
+                get_matrix=get_matrix,
+                border=border,
+                solution=solution,
+                rhs=rhs,
             )
             if scaled
             else float(solved.residual)
@@ -842,6 +867,7 @@ def solve_linear_system(
     else:
         allowed = direct_last or not iterative or n_unknowns <= direct_options.maximum_rows
         if not allowed:
+            record(direct=False)
             status.raise_linear_failure(attempts=attempts, size=n_unknowns)
         try:
             solution = solve_directly(
@@ -851,6 +877,7 @@ def solve_linear_system(
             attempts.append(
                 status.Attempt(solver=DIRECT, preconditioner=None, code=status.SINGULAR_MATRIX)
             )
+            record(direct=False)
             raise SimulationError(
                 f"The linear solve of {n_unknowns} unknowns failed, and so did the direct solve: "
                 f"{exc}"
@@ -860,9 +887,7 @@ def solve_linear_system(
         )
 
     system.update[:] = solution.reshape(system.update.shape)
-    finished = 0
-    if profile is not None:
-        finished = clock.perf_counter_ns()
-        profile[LINEAR_SOLVE] += finished - prepared
-        profile[LINEAR_ITERATIONS] += total_iterations
-    return LinearSolveResult(residual_norm=residual, iterations=iterations, finished=finished)
+    finished = record(direct=solved is None)
+    return LinearSolveResult(
+        residual_norm=residual, iterations=total_iterations, finished=finished
+    )

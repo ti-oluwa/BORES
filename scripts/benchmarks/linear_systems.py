@@ -321,7 +321,7 @@ def compare(*, arguments: argparse.Namespace) -> None:
     :param arguments: The parsed command line.
     """
     print(
-        f"{'system':22s} {'precond':>11s} {'solver':>9s} {'its':>5s} {'setup ms':>9s} "
+        f"{'system':22s} {'precond':>11s} {'solver':>9s} {'its':>5s} {'prods':>5s} {'applies':>7s} {'setup ms':>9s} "
         f"{'apply ms':>9s} {'solve ms':>9s} {'total ms':>9s} {'MB':>6s} {'residual':>9s} code"
     )
     for path in sorted(arguments.files):
@@ -352,7 +352,8 @@ def compare(*, arguments: argparse.Namespace) -> None:
                 residual = true_residual(system=system, solution=result.solution)  # type: ignore[attr-defined]
                 print(
                     f"{system.name:22s} {preconditioner:>11s} {solver:>9s} "
-                    f"{result.iterations:5d} {setup_ms:9.2f} {apply_ms:9.3f} {solve_ms:9.2f} "  # type: ignore[attr-defined]
+                    f"{result.iterations:5d} {result.products:5d} {result.applications:7d} "  # type: ignore[attr-defined]
+                    f"{setup_ms:9.2f} {apply_ms:9.3f} {solve_ms:9.2f} "  # type: ignore[attr-defined]
                     f"{setup_ms + solve_ms:9.2f} "
                     f"{count_bytes(workspace=system.workspace) / 1e6:6.1f} "
                     f"{residual:9.1e} {result.code}",  # type: ignore[attr-defined]

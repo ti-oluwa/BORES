@@ -344,6 +344,7 @@ def apply_preconditioner(
     :param rhs: The vector.
     :param out: The result, written. It may not be `rhs`.
     """
+    matrix.counts[1] += 1
     if data.kind == BLOCK_JACOBI_KIND:
         multiply_by_inverse_diagonals(
             block=block,

@@ -92,13 +92,23 @@ class KrylovResult(typing.NamedTuple):
     """`CONVERGED`, or a failure code of `status`."""
 
     iterations: Integer
-    """The BiCGSTAB iterations made, or the GMRES steps over all its cycles."""
+    """The iterations made. A BiCGSTAB iteration holds two products and two preconditioner
+    applications. A step of GMRES, FGMRES or GCROT, over all the cycles, and an iteration of
+    IDR(s) hold one of each."""
 
     residual: Number
     """`|b - A x|` relative to `|b|`, computed from the solution, `NaN` if it could not be."""
 
     notices: Integer
     """The notice bits of `status` the solve set."""
+
+    products: Integer = 0
+    """The products of the system with a vector the solve made: those of the iterations, of each
+    true residual and of bringing kept pairs up to date."""
+
+    applications: Integer = 0
+    """The preconditioner applications the solve made: those of the iterations and, for GMRES, the
+    one that ends each cycle."""
 
 
 def krylov_solve(
@@ -134,6 +144,7 @@ def krylov_solve(
     :returns: The solution, in a vector of the workspace, and how the solve ended.
     """
     n = workspace.n_unknowns
+    products_before, applications_before = matrix.counts
     solution = workspace.get_vector("solution")
     basis_dtype = np.float32 if tolerance >= COMPRESSED_BASIS_TOLERANCE else np.float64
     if solver == "bicgstab":
@@ -263,4 +274,6 @@ def krylov_solve(
         iterations=int(iterations),
         residual=float(residual),
         notices=int(notices),
+        products=int(matrix.counts[0] - products_before),
+        applications=int(matrix.counts[1] - applications_before),
     )

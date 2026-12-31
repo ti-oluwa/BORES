@@ -1,5 +1,6 @@
 """Tests for `bores.solvers.linear.system`."""
 
+import contextlib
 import typing
 
 import attrs
@@ -8,6 +9,14 @@ import pytest
 from scipy import sparse
 
 from bores.errors import SimulationError
+from bores.profiling import (
+    DIRECT_SOLVES,
+    LINEAR_ITERATIONS,
+    LINEAR_PRODUCTS,
+    LINEAR_SOLVE,
+    PRECONDITIONER_APPLICATIONS,
+    new_profile,
+)
 from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.assembly import assemble_system, begin_step
@@ -180,7 +189,8 @@ class TestChainOfAttempts:
         self, assembled: SolverWorkspace
     ) -> None:
         update, result = solve_update(workspace=assembled, options=NewtonOptions(**self.HARD))
-        assert result.iterations == 0
+        # The one iteration of the attempt that failed
+        assert result.iterations == 1
         assert result.residual_norm < 1e-8
         direct, _ = solve_update(workspace=assembled, options=DIRECT)
         np.testing.assert_allclose(update, direct, rtol=1e-8, atol=1e-10 * np.abs(direct).max())
@@ -200,7 +210,28 @@ class TestChainOfAttempts:
         with pytest.raises(SimulationError):
             solve_linear_system(workspace=assembled, newton_options=options)
         options = NewtonOptions(**self.HARD, linear_options={"direct": {"maximum_rows": rows}})
-        assert solve_linear_system(workspace=assembled, newton_options=options).iterations == 0
+        assert solve_linear_system(workspace=assembled, newton_options=options).iterations == 1
+
+    @pytest.mark.parametrize("direct", [True, False], ids=["solved-directly", "failed"])
+    def test_the_profile_holds_the_work_of_the_attempts_that_failed(
+        self, assembled: SolverWorkspace, direct: bool
+    ) -> None:
+        rows = assembled.system.update.size
+        options = NewtonOptions(
+            **self.HARD,
+            linear_options={"direct": {"maximum_rows": rows if direct else 0}},
+        )
+        profile = new_profile()
+
+        with contextlib.suppress(SimulationError):
+            solve_linear_system(workspace=assembled, newton_options=options, profile=profile)
+
+        assert profile[LINEAR_ITERATIONS] == 1
+        # One BiCGSTAB iteration makes two products and two applications
+        assert profile[PRECONDITIONER_APPLICATIONS] == 2
+        assert profile[LINEAR_PRODUCTS] >= 2
+        assert profile[DIRECT_SOLVES] == int(direct)
+        assert profile[LINEAR_SOLVE] > 0
 
     def test_a_gmres_limit_counts_restart_cycles(self, assembled: SolverWorkspace) -> None:
         unlimited = NewtonOptions(
