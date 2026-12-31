@@ -681,12 +681,11 @@ def update_closest(closest: Closest, trial: Number, value: Number, target: Numbe
 def get_rate_band(rate_tolerance: Number, target: Number, scale: Number) -> Number:
     """
     Gives how far a rate may be from its target and still match it. The band is relative to the
-    target, or to the largest rate the search has seen when the target is zero, since a rate
-    cannot be a fraction of nothing.
+    target, or to `scale` when the target is zero, since a rate cannot be a fraction of nothing.
 
     :param rate_tolerance: Relative tolerance on the match.
     :param target: The total rate to match.
-    :param scale: The largest rate magnitude the search has solved so far.
+    :param scale: The rate magnitude a target of zero is a fraction of.
     :returns: The widest gap that counts as a match.
     """
     if target == 0.0:
@@ -835,14 +834,20 @@ def bisect_uniform(
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
         if is_idle:
             gap = -2.0 * rate_tolerance
+
         if result.converged and math.isfinite(gap):
             if not is_idle:
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
 
+            # A producer held to nothing must flow nothing: its zero is matched to the resolution
+            # the rates have against the largest one seen, not to a fraction of that rate, which
+            # a loose tolerance would turn into a flow. An injector's zero is a net of flows that
+            # may be large, and keeps the fraction.
+            zero_scale = scale if is_injector else scale * bracket_closure_tolerance
             if not is_idle and abs(gap) <= get_rate_band(
-                rate_tolerance=rate_tolerance, target=target, scale=scale
+                rate_tolerance=rate_tolerance, target=target, scale=zero_scale
             ):
                 target_hit = True
                 break
