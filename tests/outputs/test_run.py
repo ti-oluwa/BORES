@@ -272,7 +272,7 @@ class TestReportStepNumbers:
 
     def test_the_column_file_names_the_report_step_each_one_ends(self, written: Path) -> None:
         with RecordFile(written / "CASE.ESMRY") as file:
-            ended = [int(value) for value in file.read(file.entries["RSTEP"])]
+            ended = [int(value) for value in file["RSTEP"].read()]
         assert [value for value in ended if value] == [1, 2, 3]
         assert ended[-1] == 3
         assert ended[0] == 0
@@ -282,18 +282,18 @@ class TestReportStepNumbers:
     ) -> None:
         times, _ = SummaryFile(written / "CASE.UNSMRY").read("FOPR")
         with RecordFile(written / "CASE.ESMRY") as file:
-            ended = np.array(file.read(file.entries["RSTEP"]))
+            ended = np.array(file["RSTEP"].read())
         assert times[ended > 0] == pytest.approx([3.0, 6.0, 10.0], rel=1e-6)
 
 
 class TestReportStepCountOfARun:
     def test_a_run_counts_each_time_once_and_the_count_does_not_depend_on_how_it_asks(
-        self,
+        self, tmp_path: Path
     ) -> None:
         targets = TimeTargets(
             times=(5.0, 10.0), periodic=(PeriodicTarget(every=5.0, start=5.0, end=100.0),)
         )
-        outputs = RunOutputs(plan=OutputPlan(directory=Path("unused")))
+        outputs = RunOutputs(plan=OutputPlan(directory=tmp_path))
         asked = [0.0, 4.9, 5.0, 7.0, 10.0, 12.0, 50.0, 100.0, 40.0, 5000.0]
         for time in asked:
             assert outputs.count_reports(
