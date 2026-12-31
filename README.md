@@ -14,12 +14,12 @@
 
 BORES is a black-oil reservoir simulator written in Python.
 
-You tell it about a field (its rock, its fluids, its wells and what you plan to do with them), and it steps that field forward in time. What you get back are pressures, saturations, well rates and material balances, as plain arrays and tables you can work with. It handles the three fluids of the black-oil model (oil, water and gas), including gas that dissolves in oil.
+You can define a field (its rock, its fluids, its wells and what you plan to do with them), and it steps that field forward in time. What you get back are pressures, saturations, well rates and material balances, as plain arrays and tables you can work with. It handles the three fluids of the black-oil model (oil, water and gas), including gas that dissolves in oil.
 
-It's made for students, researchers and engineers who want to see how a simulator works, change it, and script it. You can try an idea in minutes, or set a few hundred cases running overnight.
+It is made for students, researchers and engineers who want to see how a simulator works, change it, and script it. You can try an idea in minutes, or set a few hundred cases running overnight.
 
 > [!IMPORTANT]
-> BORES is for **education, research and prototyping**. It isn't production-grade, and its results have only been compared with another simulator on a limited set of cases. Please don't use it for business or regulatory decisions.
+> BORES is for **education, research and prototyping**. It isn't production-grade, and its results have only been compared with another established simulator on a limited set of cases. Please don't use it for business or regulatory decisions.
 
 **Documentation:** [https://ti-oluwa.github.io/BORES](https://ti-oluwa.github.io/BORES)
 
@@ -50,7 +50,7 @@ from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 deck = DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 tubing = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
 
-case = bores.SimulationCase.from_deck(deck, tubing_performance=tubing, temperature=200.0)
+case = bores.load_case(deck, tubing_performance=tubing, temperature=200.0)
 
 for update in bores.run(case, yield_states=True):
     state = update.state
@@ -364,7 +364,7 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 
 **Not there yet:**
 
-- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, compositional, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). A deck that restarts from a restart file isn't read either, unless you give the case its own initial state. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `keyword_strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.support.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
+- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). A deck that restarts from a restart file isn't read either, unless you give the case its own initial state. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `keyword_strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.support.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results have been compared with another proven simulator on the SPE1, SPE3 and SPE9 comparison cases, the Egg model and many small decks, one keyword at a time. Pressures and rates mostly agree to a fraction of a percent, but that covers only those cases, and not every feature has a comparison. Use the results to learn, to explore, and to compare cases with each other, not as the final answer.
 
