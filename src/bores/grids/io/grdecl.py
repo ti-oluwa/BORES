@@ -1032,6 +1032,7 @@ def assemble_cartesian_grid(
             pairs.disconnected,
             pairs.total,
         )
+
     coord, zcorn = cartesian_corner_point_arrays(dx_1d, dy_1d, cell_tops, dz_cells)
     zcorn = apply_zcorn_shifts(deck_file, zcorn.ravel(), nx, ny, nz).reshape(
         2 * nz, 2 * ny, 2 * nx

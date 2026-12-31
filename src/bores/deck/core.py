@@ -1165,8 +1165,10 @@ class Deck:
         lines = [record.line for record in self.get_records_for(keyword) if record.line > 0]
         if not lines:
             return ""
+
         if len(lines) == 1:
             return f"line {lines[0]}"
+
         shown = ", ".join(str(line) for line in lines[:limit])
         extra = f" and {len(lines) - limit} more" if len(lines) > limit else ""
         return f"lines {shown}{extra}"

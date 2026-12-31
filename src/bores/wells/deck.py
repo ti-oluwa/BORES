@@ -2967,7 +2967,8 @@ def load_well_schedule(
     # the start of the run is applied when the schedule first advances. It comes last among the
     # items of its date, so the index is of the wells as the date's other keywords leave them.
     welspecs_phases = {
-        record["well"]: str(record["phase"]) for record in deck_file.get_shared("WELSPECS") or empty
+        record["well"]: str(record["phase"])
+        for record in deck_file.get_shared("WELSPECS") or empty
     }
     injector_names = {record["well"] for record in get_injector_records(deck_file)}
     for record in deck_file.get_shared("WELPI") or empty:
@@ -3001,15 +3002,17 @@ def load_well_schedule(
                 if preferred == "GAS"
                 else factors["liquid_surface_rate"]
             )
+
         index = record["productivity_index"]
         if phases == (FluidPhase.GAS,):
             index = from_deck_gas_rate(index, deck_unit_system)
+
         items.append(
             ScheduleItem(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetProductivityIndex(
                     well_name=well_name,
-                    productivity_index=index * surface_rate_factor / factors["pressure"],
+                    productivity_index=index * surface_rate_factor / factors["pressure"],  # type: ignore[operator]
                     phases=phases,
                 ),
                 name=f"welpi:{well_name}@{schedule_time}",

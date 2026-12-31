@@ -1556,7 +1556,9 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
         return results or None
 
 
-def get_given_default(deck: Deck, keyword: str, *, item: Integer, before: Integer) -> Number | None:
+def get_given_default(
+    deck: Deck, keyword: str, *, item: Integer, before: Integer
+) -> Number | None:
     """
     Reads an item of the latest occurrence of a keyword before a place in the deck. An item the
     latest occurrence leaves out is not taken from an earlier one.
