@@ -255,7 +255,7 @@ SUPPORTED_KEYWORDS: str = (
     "RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2 "
     "SOF3 SOGCR SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL "
     "SWLPC SWOF SWOFLET SWU TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP "
-    "WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR "
+    "WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLIST WLPR WOIR WOIT WOPR "
     "WOPT WPIMULT WTHP WWCT WWIR WWIT WWPR WWPT ZCORN"
 )
 """The keywords that are read and acted on in full, separated by spaces."""
@@ -437,7 +437,6 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
         "Segment devices (inflow control and valves) are not applied.",
         "WSEGAICD WSEGHEAT WSEGSICD WSEGVALV",
     ),
-    ("Well lists are not expanded, so records that name them are not applied.", "WLIST"),
     ("Well trajectories are not applied.", "COMPTRAJ WELTRAJ"),
     ("Satellite production and injection are not applied.", "GSATINJE GSATPROD GSATPTAB"),
     (

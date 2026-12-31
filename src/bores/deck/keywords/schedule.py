@@ -57,6 +57,9 @@ from bores.deck.keywords.base import (
     RecordKeyword,
     ScheduledRecordKeyword,
     SettingsKeyword,
+    get_defined_wells,
+    get_schedule_times,
+    get_well_list_edits,
 )
 from bores.deck.keywords.parsers import preferred_phase, uppercase, yes_no
 from bores.deck.operators import Operation
@@ -89,6 +92,7 @@ __all__ = [
     "WELTARG",
     "WGRUPCON",
     "WLIFT",
+    "WLIST",
     "WPAVE",
     "WPIMULT",
     "WTEST",
@@ -1326,6 +1330,66 @@ Fields:
 - `d_factor`: non-Darcy flow coefficient assigned to the well.
 """
 
+
+class WellListKeyword(Keyword[list[dict[str, typing.Any]]]):
+    """
+    The `WLIST` keyword: `'*LIST' ACTION 'WELL' 'WELL' ... /` edits a named list of wells.
+
+    `parse` returns one dict per record, in deck order, with `"name"`, `"action"`, `"wells"` (a
+    tuple, each well name pattern replaced by the wells defined by then that it fits) and
+    `"schedule_time"`, or `None` when the keyword is absent. The wells of a list are applied
+    wherever a keyword that expands well name patterns names the list.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("WLIST")
+
+    def parse(
+        self,
+        deck: Deck,
+        dims: GridDimensions | None,
+        *,
+        operations: list[Operation] | None = None,
+        schedule_times: dict[int, float] | None = None,
+        time_unit: typing.Literal["days", "hours", "seconds"] = "days",
+    ) -> list[dict[str, typing.Any]] | None:
+        times = (
+            schedule_times if schedule_times is not None else get_schedule_times(deck, time_unit)
+        )
+        edits = get_well_list_edits(deck, times, defined_wells=get_defined_wells(deck, times))
+        if not edits:
+            return None
+
+        start_times = {
+            record.start: times.get(record.start, 0.0)
+            for record in deck.get_records_for("WLIST") or []
+        }
+        return [
+            {
+                "name": edit.name,
+                "action": edit.action,
+                "wells": edit.wells,
+                "schedule_time": start_times[edit.position],
+            }
+            for edit in edits
+        ]
+
+
+WLIST = WellListKeyword()
+"""
+`WLIST '*LIST' ACTION 'WELL' ... / ... /`
+- create and edit a named list of wells.
+
+Fields, in order:
+
+- the list's name, which begins with `*`;
+- `ACTION`: `NEW` makes the list of the wells given, `ADD` appends wells to it, `DEL` takes wells
+  out and `MOV` appends wells while taking them out of every other list;
+- the wells, each of which may be a name pattern.
+
+A keyword that names a well (`WCONPROD`, `WELOPEN`, `WPIMULT`, ...) may name a list in its place,
+and then applies to the wells the list holds at that place in the deck.
+"""
 
 WLIFT = ScheduledRecordKeyword[str | float](
     "WLIFT",

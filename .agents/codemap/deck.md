@@ -26,7 +26,8 @@ Per-section files:
 - (`blackoil/satfunc/deck.py`, see the satfunc map) reads `SWOF`/`SGOF` from the keyword a deck writes in their place: `SLGOF` (`Sg = 1 - Sl`, rows reversed), `SWOFLET` and `SGOFLET` (rows computed from the LET parameters of each region; `SGOFLET` takes its connate water from the region's `SWOFLET` or `SWOF`). `TABLE_SOURCES` is read by `DeckFile.has`, `has_many` and `get`, so the satfunc loaders see the tables under their usual names.
 - `regions.py`: SATNUM PVTNUM EQLNUM FIPNUM MULTNUM FLUXNUM OPERNUM ROCKNUM IMBNUM
 - `solution.py`: SWAT SOIL SGAS PRESSURE RS RSW RV RVW EQUIL RTEMP TEMPVD RSVD RVVD RVW RVWVD PBVD PDVD AQUCT AQUFETP AQUANCON AQUFLUX RESTART
-- `schedule.py` (1814L): DATES TSTEP WELSPECS COMPDAT WELSEGS COMPSEGS WCONPROD WCONINJE WELOPEN WELTARG DRSDT DRVDT WPIMULT GRUPTREE GCONPROD GCONINJE WECON GECON WTEST WGRUPCON WELPI WPAVE WCONHIST WCONINJH WDFAC WLIFT VFPPROD VFPINJ TUNING (+ZIPPY2)
+- `schedule.py` (1814L): DATES TSTEP WELSPECS COMPDAT WELSEGS COMPSEGS WCONPROD WCONINJE WELOPEN WELTARG DRSDT DRVDT WPIMULT GRUPTREE GCONPROD GCONINJE WECON GECON WTEST WGRUPCON WELPI WPAVE WCONHIST WCONINJH WDFAC WLIFT WLIST VFPPROD VFPINJ TUNING (+ZIPPY2)
+- Well name patterns and well lists: a `ScheduledRecordKeyword` made with `expands_well_patterns` turns each record whose well is a pattern (`P*`) or a `WLIST` list (`*PRODS`) into one record per well, as of the record's place in the deck (`base.expand_well_patterns`, `get_well_list_edits`, `get_well_list`: `NEW` makes, `ADD` appends, `DEL` removes, `MOV` appends and takes the wells out of the other lists; a name that is not a list is still a pattern). `WLIST` itself parses to `{name, action, wells, schedule_time}` records.
 - `summary.py`: field/well/region/block mnemonics (FOPR…, WBHP, BPR, ROIP, …), report requests RPTRST/RPTSCHED/RPTPROPS/RPTSOL, NEWTON, TIMESTEP, MLINEARS, RUNSUM
 
 ## Who reads what

@@ -1515,6 +1515,7 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
             schedule_times if schedule_times is not None else get_schedule_times(deck, time_unit)
         )
         results: list[dict[str, T | float | None]] = []
+        positions: list[Integer] = []
         for record in records:
             schedule_time = times.get(record.start, 0.0)
             for line in split_segments(record.body):
@@ -1525,9 +1526,15 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
                 parsed = self.parse_tokens(tokens)
                 parsed["schedule_time"] = schedule_time
                 results.append(parsed)
+                positions.append(record.start)
         if self.expands_well_patterns:
+            defined_wells = get_defined_wells(deck, times)
             results = expand_well_patterns(
-                results, keyword=self.name, defined_wells=get_defined_wells(deck, times)
+                results,
+                keyword=self.name,
+                defined_wells=defined_wells,
+                well_lists=get_well_list_edits(deck, times, defined_wells=defined_wells),
+                positions=positions,
             )
         return results or None
 
@@ -1550,32 +1557,160 @@ def get_defined_wells(deck: Deck, schedule_times: dict[int, float]) -> list[tupl
     return wells
 
 
+@attrs.frozen(slots=True)
+class WellListEdit:
+    """One `WLIST` record: a change to a well list."""
+
+    position: Integer
+    """Where in the deck the keyword that holds the record starts."""
+
+    name: str
+    """The list's name, which starts with `*`."""
+
+    action: str
+    """`NEW`, `ADD`, `DEL` or `MOV`."""
+
+    wells: tuple[str, ...]
+    """The wells the record names, each well name pattern already replaced by the wells it fits."""
+
+
+WELL_LIST_ACTIONS: frozenset[str] = frozenset({"NEW", "ADD", "DEL", "MOV"})
+"""What a `WLIST` record may do to a well list."""
+
+
+def get_well_list_edits(
+    deck: Deck,
+    schedule_times: dict[int, float],
+    *,
+    defined_wells: typing.Sequence[tuple[str, float]],
+) -> list[WellListEdit]:
+    """
+    Reads the records of every `WLIST` in the deck.
+
+    :param deck: The deck to read.
+    :param schedule_times: Schedule time of each record, by where it starts.
+    :param defined_wells: `(well name, schedule time)` of each well, from `get_defined_wells`.
+    :returns: The edits in deck order. A well name pattern in a record is replaced by the wells
+        defined by the record's time that it fits.
+    :raises DeckParseError: If a record has no list name or action, or an action that is not one
+        of `WELL_LIST_ACTIONS`.
+    """
+    edits: list[WellListEdit] = []
+    for record in deck.get_records_for("WLIST") or []:
+        time = schedule_times.get(record.start, 0.0)
+        for line in split_segments(record.body):
+            tokens = tokenize(line, expand_repeats=True)
+            if not tokens:
+                continue
+
+            if len(tokens) < 2:
+                raise DeckParseError("WLIST record: the list name and the action are required.")
+            action = tokens[1].upper()
+            if action not in WELL_LIST_ACTIONS:
+                raise DeckParseError(
+                    f"WLIST record: got unrecognised action {tokens[1]!r}. Action should be one "
+                    f"of {', '.join(sorted(WELL_LIST_ACTIONS))}."
+                )
+            known = [well for well, defined_at in defined_wells if defined_at <= time]
+            wells: list[str] = []
+            for token in tokens[2:]:
+                if "*" in token or "?" in token:
+                    wells.extend(well for well in known if fnmatch.fnmatchcase(well, token))
+                else:
+                    wells.append(token)
+            edits.append(
+                WellListEdit(
+                    position=record.start,
+                    name=tokens[0],
+                    action=action,
+                    wells=tuple(dict.fromkeys(wells)),
+                )
+            )
+    return edits
+
+
+def get_well_list(
+    edits: typing.Sequence[WellListEdit], *, name: str, position: Integer
+) -> tuple[str, ...] | None:
+    """
+    Replays the edits of the well lists up to a place in the deck.
+
+    `NEW` makes the list of the wells given, `ADD` appends the wells it lacks, `DEL` takes wells
+    out and `MOV` appends them while taking them out of every other list.
+
+    :param edits: Every edit of the deck, in deck order, from `get_well_list_edits`.
+    :param name: The list's name.
+    :param position: Where the keyword that uses the list starts. Only the edits before it count.
+    :returns: The wells of the list, or `None` when no list of that name exists there.
+    """
+    lists: dict[str, dict[str, None]] = {}
+    for edit in edits:
+        if edit.position >= position:
+            break
+
+        members = lists.get(edit.name)
+        if edit.action == "NEW":
+            lists[edit.name] = dict.fromkeys(edit.wells)
+        elif edit.action == "ADD":
+            if members is None:
+                members = lists[edit.name] = {}
+            members.update(dict.fromkeys(edit.wells))
+        elif edit.action == "DEL":
+            if members is not None:
+                for well in edit.wells:
+                    members.pop(well, None)
+        else:
+            for other_name, other in lists.items():
+                if other_name != edit.name:
+                    for well in edit.wells:
+                        other.pop(well, None)
+            if members is None:
+                members = lists[edit.name] = {}
+            members.update(dict.fromkeys(edit.wells))
+    found = lists.get(name)
+    return None if found is None else tuple(found)
+
+
 def expand_well_patterns(
     records: list[dict[str, typing.Any]],
     *,
     keyword: str,
     defined_wells: typing.Sequence[tuple[str, float]],
+    well_lists: typing.Sequence[WellListEdit] = (),
+    positions: typing.Sequence[Integer] | None = None,
 ) -> list[dict[str, typing.Any]]:
     """
-    Replaces each record whose well name is a pattern by one record for every well it fits.
+    Replaces each record whose well name is a pattern or a well list by one record for every well
+    it fits.
 
     A pattern that fits no well defined by the record's time is dropped with a warning, since it
-    would otherwise fail the lookup of a well that does not exist.
+    would otherwise fail the lookup of a well that does not exist. A name that begins with `*` and
+    is a list as of the record's place in the deck takes the list's wells, which are not matched
+    against the defined wells, as a list may be named before its wells are defined.
 
     :param records: The keyword's parsed records, in deck order.
     :param keyword: The keyword's name, for the warning.
     :param defined_wells: `(well name, schedule time)` of each well, from `get_defined_wells`.
-    :returns: The records, with each pattern expanded in place.
+    :param well_lists: The `WLIST` edits of the deck, from `get_well_list_edits`.
+    :param positions: Where in the deck each record's keyword starts, for the lists. Without it
+        no name is taken for a list.
+    :returns: The records, with each pattern or list expanded in place.
     :raises DeckParseError: If the expanded records are more than `MAXIMUM_EXPANDED_RECORDS`.
     """
     expanded: list[dict[str, typing.Any]] = []
     wells_by_time: dict[float, list[str]] = {}
     fitted_by_pattern: dict[tuple[str, float], list[str]] = {}
-    for record in records:
+    for index, record in enumerate(records):
         name = record.get("well")
         if not (isinstance(name, str) and ("*" in name or "?" in name)):
             expanded.append(record)
             continue
+
+        if well_lists and positions is not None and name.startswith("*"):
+            members = get_well_list(well_lists, name=name, position=positions[index])
+            if members is not None:
+                expanded.extend({**record, "well": well} for well in members)
+                continue
 
         time = record["schedule_time"]
         fitted = fitted_by_pattern.get((name, time))

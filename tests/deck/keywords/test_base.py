@@ -976,6 +976,43 @@ class TestExpandWellPatterns:
             self.expand(["P*", "P*", "*"])
 
 
+class TestWellLists:
+    """A well list named by a keyword stands for the wells it holds at that place in the deck."""
+
+    DECK = "METRIC\nSCHEDULE\nWELSPECS\n P1 G 1 1 1* OIL /\n P2 G 2 1 1* OIL /\n I1 G 3 1 1* WATER /\n/\n"
+
+    def wells_of(self, body: str, keyword: str = "WELOPEN") -> list[tuple[str, float]]:
+        deck = DeckFile(self.DECK + body)
+        return [(record["well"], record["schedule_time"]) for record in deck.get_shared(keyword)]
+
+    def test_a_list_is_replaced_by_its_wells_in_deck_order(self) -> None:
+        body = "WLIST\n *PRODS NEW P2 P1 /\n/\nWELOPEN\n *PRODS SHUT /\n/\n"
+        assert self.wells_of(body) == [("P2", 0.0), ("P1", 0.0)]
+
+    def test_each_action_edits_the_list_as_of_the_place_that_names_it(self) -> None:
+        body = (
+            "WLIST\n *L NEW P* /\n/\nWELOPEN\n *L SHUT /\n/\nTSTEP\n 5 /\n"
+            "WLIST\n *L DEL P1 /\n *L ADD I1 /\n/\nWELOPEN\n *L OPEN /\n/\nTSTEP\n 5 /\n"
+            "WLIST\n *M MOV I1 /\n/\nWELOPEN\n *L OPEN /\n *M OPEN /\n/\n"
+        )
+        assert self.wells_of(body) == [
+            ("P1", 0.0),
+            ("P2", 0.0),
+            ("P2", 5.0),
+            ("I1", 5.0),
+            ("P2", 10.0),
+            ("I1", 10.0),
+        ]
+
+    def test_a_name_that_is_not_a_list_is_still_a_pattern(self) -> None:
+        body = "WLIST\n *L NEW P1 /\n/\nWELOPEN\n *1 SHUT /\n/\n"
+        assert self.wells_of(body) == [("P1", 0.0), ("I1", 0.0)]
+
+    def test_an_action_that_does_not_exist_is_refused(self) -> None:
+        with pytest.raises(DeckParseError, match="unrecognised action"):
+            DeckFile(self.DECK + "WLIST\n *L MAKE P1 /\n/\n").get_shared("WLIST")
+
+
 class TestFieldNonFinite:
     """A number field takes finite numbers, and infinity only when it declares it."""
 
