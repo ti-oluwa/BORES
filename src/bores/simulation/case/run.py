@@ -59,6 +59,11 @@ from bores.simulation.case.disabled import apply_disabled, describe_disabled
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
+from bores.simulation.case.well_changes import (
+    is_logging_changes,
+    log_well_changes,
+    read_open_statuses,
+)
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
@@ -836,6 +841,9 @@ def _run(
         )
         logs.set_log_fields(**log_fields)
         step_wall_started = clock.perf_counter()
+        # One check a step, and no reading of the wells unless the debug log wants them
+        watching_wells = is_logging_changes() and workspace.wells is not None
+        statuses_before = read_open_statuses(workspace=workspace) if watching_wells else None
         step_started = tick()
         accepted_totals[CONTROL] += step_started - loop_mark
         cuts = 0
@@ -1015,8 +1023,29 @@ def _run(
             # The states a metric built are inside this interval, so they are not added twice
             accepted_totals[OUTPUT] = states_before + (tick() - accepted)
 
+        statuses_solved = None
+        if statuses_before is not None:
+            statuses_solved = read_open_statuses(workspace=workspace)
+            assert statuses_solved is not None
+            log_well_changes(
+                workspace=workspace,
+                before=statuses_before,
+                after=statuses_solved,
+                time=timer.elapsed_time * days_per_unit,
+                by_solver=True,
+            )
         scheduling = tick()
         stopped = advance_schedule(timer.elapsed_time)
+        if statuses_solved is not None:
+            statuses_scheduled = read_open_statuses(workspace=workspace)
+            assert statuses_scheduled is not None
+            log_well_changes(
+                workspace=workspace,
+                before=statuses_solved,
+                after=statuses_scheduled,
+                time=timer.elapsed_time * days_per_unit,
+                by_solver=False,
+            )
         loop_mark = tick()
         accepted_totals[SCHEDULE] += loop_mark - scheduling
         if outputs is not None:

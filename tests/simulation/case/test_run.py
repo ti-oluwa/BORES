@@ -2,6 +2,7 @@
 
 import collections.abc
 import itertools
+import logging
 import re
 import threading
 import time as clock
@@ -46,7 +47,7 @@ from tests.simulation.factories import (
     timer_of,
     with_action,
 )
-from tests.solvers.factories import make_case_with_tubing_limit, make_fresh_case
+from tests.solvers.factories import make_case_with_tubing_limit, make_fresh_case, make_tiny_case
 
 
 def drain(
@@ -1585,3 +1586,28 @@ class TestTimerBalanceLimits:
             pore_volume=1e6,
         )
         assert same is options
+
+
+class TestWellChangesLog:
+    def make_limited_case(self) -> SimulationCase:
+        case, _, _ = make_tiny_case(name="three_phase_economic_limit")
+        return case.update(
+            runspec=lambda runspec: runspec.update(
+                timer=lambda timer: timer and timer.update(simulation_time=10.0)
+            )
+        )
+
+    def test_a_well_shut_by_an_economic_limit_is_logged_with_the_limit_it_breached(self, caplog):
+        with caplog.at_level(logging.DEBUG, logger="bores.simulation.case.well_changes"):
+            list(run_case(self.make_limited_case()))
+        messages = [record.getMessage() for record in caplog.records]
+        shut = [message for message in messages if "shut by an economic limit" in message]
+        assert len(shut) == 1
+        assert re.fullmatch(
+            r"Well PROD shut by an economic limit \(oil rate .* < .*\) at t=.* d\.", shut[0]
+        )
+
+    def test_nothing_is_logged_when_debug_is_off(self, caplog):
+        with caplog.at_level(logging.INFO, logger="bores.simulation.case.well_changes"):
+            list(run_case(self.make_limited_case()))
+        assert not [r for r in caplog.records if r.name.endswith("well_changes")]
