@@ -490,9 +490,9 @@ def _run(
     initial_volumes = compute_in_place_volumes(workspace=workspace)
     if restart is not None:
         apply_workspace_arrays(workspace=workspace, arrays=restart.arrays)
-        # The schedule is not replayed, so the reservoir still has the multipliers of the start.
-        # Those in force at the checkpoint are the last of the actions dated up to then. Only the
-        # reservoir is changed: the connections of the workspace hold them from the checkpoint.
+        # The schedule is not replayed, and a checkpoint does not hold the topology, so the
+        # reservoir and the connections still have the multipliers of the start. Those in force at
+        # the checkpoint are the last of the actions dated up to then.
         in_force = [
             item
             for item in case.schedule.items
@@ -504,7 +504,11 @@ def _run(
             latest = max(in_force, key=lambda item: item.event.at)  # type: ignore[attr-defined]
             latest.action(  # type: ignore[call-arg]
                 case.model,
-                ScheduleContext(time=restart.time, unit_system=case.model.unit_system),
+                ScheduleContext(
+                    time=restart.time,
+                    unit_system=case.model.unit_system,
+                    extra={"solver_workspace": workspace},
+                ),
             )
         # The caches the checkpoint leaves out are empty, so the first step evaluates in full
         workspace.state.evaluated[0] = False

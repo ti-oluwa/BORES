@@ -40,7 +40,7 @@ class SetRegionMultipliers(Action["CompiledBlackOilModel"]):
     """The multipliers in effect from the moment the action fires, one table per region array."""
 
     carried_by_checkpoint: typing.ClassVar[bool] = True
-    """What this changes is the transmissibility of the solver workspace, which a checkpoint holds."""
+    """A restart applies the last such action dated up to the checkpoint: it holds no topology."""
 
     def __call__(
         self, model: "CompiledBlackOilModel", context: ScheduleContext

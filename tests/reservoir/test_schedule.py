@@ -73,27 +73,40 @@ class TestRegionMultipliersUnderRestart:
     """A run restarted from a checkpoint has the multipliers a continuous run has at that time."""
 
     @staticmethod
-    def finish(*, restart: RunCheckpoint | None = None, at_step: int | None = None):
-        """Runs to the end, or to `at_step` and returns the checkpoint taken there."""
+    def finish(*, restart: RunCheckpoint | None = None, at_time: float | None = None):
+        """
+        Runs to the end, or to the first step at or after `at_time` and returns the checkpoint taken there.
+
+        :returns: The checkpoint, or the end pressure, water saturation and the interior
+            transmissibilities of the reservoir the run left.
+        """
         case = make_case(records="MULTREGT\n   1 2 0 /\n/\n")
         last = None
         for update in run_case(case, yield_states=True, restart=restart):
             last = update
             summary = update.summary
-            if at_step is not None and summary.steps == at_step:
+            if at_time is not None and summary.time >= at_time:
                 assert summary.capture_checkpoint is not None
                 return summary.capture_checkpoint()
         assert last is not None
-        return np.array(last.state.reservoir.pressure), np.array(
-            last.state.reservoir.water_saturation
+        return (
+            np.array(last.state.reservoir.pressure),
+            np.array(last.state.reservoir.water_saturation),
+            np.array(case.model.reservoir.transmissibilities.interior),
         )
 
-    @pytest.mark.parametrize("checkpoint_step", [3, 8])
+    @pytest.mark.parametrize("checkpoint_time", [3.0, 8.0])
     def test_a_restart_before_or_after_the_date_equals_the_continuous_run(
-        self, checkpoint_step: int
+        self, checkpoint_time: float
     ) -> None:
-        pressure, water = self.finish()
-        checkpoint = self.finish(at_step=checkpoint_step)
-        restarted_pressure, restarted_water = self.finish(restart=checkpoint)
+        pressure, water, transmissibility = self.finish()
+        checkpoint = self.finish(at_time=checkpoint_time)
+        assert checkpoint.time >= checkpoint_time
+        restarted_pressure, restarted_water, restarted_transmissibility = self.finish(
+            restart=checkpoint
+        )
         np.testing.assert_array_equal(restarted_pressure, pressure)
         np.testing.assert_array_equal(restarted_water, water)
+        # Without the multipliers in force at the checkpoint the reservoir of a restart after the
+        # date is left with those of the start
+        np.testing.assert_array_equal(restarted_transmissibility, transmissibility)
