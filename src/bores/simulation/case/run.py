@@ -57,10 +57,10 @@ from bores.simulation.case.checkpoint import (
     collect_workspace_arrays,
 )
 from bores.simulation.case.disabled import apply_disabled, describe_disabled
+from bores.simulation.case.limit_log import log_limit_changes, read_open_statuses
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
-from bores.simulation.case.well_changes import log_well_changes, read_open_statuses
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
@@ -1037,7 +1037,7 @@ def _run(
         if statuses_before is not None:
             statuses_solved = read_open_statuses(workspace=workspace)
             assert statuses_solved is not None
-            log_well_changes(
+            log_limit_changes(
                 workspace=workspace,
                 before=statuses_before,
                 after=statuses_solved,

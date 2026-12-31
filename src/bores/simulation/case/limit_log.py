@@ -14,7 +14,7 @@ from bores.wells.runtime.compile import (
     get_well_open_status,
 )
 
-__all__ = ["log_well_changes", "read_open_statuses"]
+__all__ = ["log_limit_changes", "read_open_statuses"]
 
 STATUS_VERBS = {
     CompletionStatus.OPEN: "opened",
@@ -77,7 +77,7 @@ def describe_limit_violation(*, workspace: SolverWorkspace, row: Integer) -> str
     return f"{QUANTITY_LABELS[quantity]} {value:g} > {float(limits.max_values[limit_row]):g}"
 
 
-def log_well_changes(
+def log_limit_changes(
     *,
     workspace: SolverWorkspace,
     before: IntArray[OneDimension],
