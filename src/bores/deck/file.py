@@ -339,10 +339,7 @@ T = TypeVar("T")
 
 DIMENSION_KEYWORDS = ("SPECGRID", "DIMENS")
 
-# TODO: Spilit into section-based frozensets (may be 6 or more), and then DEFAULT_KEYWORDS will be a union of them all.
-# For example; SUMMARY_KEYWORDS, SCHEDULE_KEYWORDS, PROPS_KEYWORDS, etc.
-DEFAULT_KEYWORDS = frozenset({
-    # SECTIONS ###
+SECTION_KEYWORDS = frozenset({
     EDIT,
     GRID,
     PROPS,
@@ -351,7 +348,10 @@ DEFAULT_KEYWORDS = frozenset({
     SCHEDULE,
     SOLUTION,
     SUMMARY,
-    # RUNSPEC ###
+})
+"""The keywords that open a section of a deck."""
+
+RUNSPEC_KEYWORDS = frozenset({
     ENDSCALE,
     EQLOPTS,
     FAULTDIM,
@@ -386,7 +386,10 @@ DEFAULT_KEYWORDS = frozenset({
     VAPOIL,
     WATER,
     WELLDIMS,
-    # GRID ###
+})
+"""The keywords of the `RUNSPEC` section."""
+
+GRID_KEYWORDS = frozenset({
     GDORIENT,
     GRIDFILE,
     MINPV,
@@ -429,7 +432,10 @@ DEFAULT_KEYWORDS = frozenset({
     SPECGRID,
     TOPS,
     ZCORN,
-    # REGIONS ###
+})
+"""The keywords of the `GRID` section."""
+
+REGIONS_KEYWORDS = frozenset({
     EQLNUM,
     FIPNUM,
     FLUXNUM,
@@ -439,7 +445,10 @@ DEFAULT_KEYWORDS = frozenset({
     PVTNUM,
     ROCKNUM,
     SATNUM,
-    # PROPS ###
+})
+"""The keywords of the `REGIONS` section."""
+
+PROPS_KEYWORDS = frozenset({
     ISGCR,
     IKRG,
     IKRGR,
@@ -507,7 +516,10 @@ DEFAULT_KEYWORDS = frozenset({
     SOF3,
     SWFN,
     SWOF,
-    # SOLUTION ###
+})
+"""The keywords of the `PROPS` section."""
+
+SOLUTION_KEYWORDS = frozenset({
     AQUANCON,
     AQUCT,
     AQUFETP,
@@ -530,7 +542,10 @@ DEFAULT_KEYWORDS = frozenset({
     RVVD,
     RVW,
     RVWVD,
-    # SCHEDULE ###
+})
+"""The keywords of the `SOLUTION` section."""
+
+SCHEDULE_KEYWORDS = frozenset({
     TUNING,
     ZIPPY2,
     COMPDAT,
@@ -561,7 +576,10 @@ DEFAULT_KEYWORDS = frozenset({
     WCONHIST,
     WCONINJH,
     WDFAC,
-    # SUMMARY ###
+})
+"""The keywords of the `SCHEDULE` section."""
+
+SUMMARY_KEYWORDS = frozenset({
     MLINEARS,
     RUNSUM,
     NEWTON,
@@ -649,6 +667,20 @@ DEFAULT_KEYWORDS = frozenset({
     WWPR,
     WWPT,
 })
+"""The keywords of the `SUMMARY` section."""
+
+DEFAULT_KEYWORDS = (
+    SECTION_KEYWORDS
+    | RUNSPEC_KEYWORDS
+    | GRID_KEYWORDS
+    | REGIONS_KEYWORDS
+    | PROPS_KEYWORDS
+    | SOLUTION_KEYWORDS
+    | SCHEDULE_KEYWORDS
+    | SUMMARY_KEYWORDS
+)
+"""Every keyword the deck reads by default: the union of the keywords of each section."""
+
 
 logger = logging.getLogger(__name__)
 
