@@ -90,8 +90,8 @@ WORD_READ_ROW_BYTES: Integer = 64 * 1024
 BATCH_STEPS: Integer = 256
 """How many steps are handed to the system together when a finished report is written."""
 
-REPORT_STRING_WIDTH: Integer = 99
-"""The most characters of a key, a unit or a well name that a record of a file can hold."""
+SPECIFICATION_NAME_WIDTH: Integer = 8
+"""The most characters of a well, group or other name that a specification file holds."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -204,23 +204,18 @@ def layout_records(layout: SummaryLayout) -> list[Record]:
 
     :param layout: The vectors of the file.
     :returns: The records, in order.
-    :raises ValidationError: If a well name is longer than a record can hold.
     """
-    names = [vector.name for vector in layout.vectors]
-    widest = max((len(name) for name in names), default=0)
-    if widest > REPORT_STRING_WIDTH:
-        raise ValidationError(
-            f"A well name of {widest} characters is too long for a summary file."
+    names = [vector.name[:SPECIFICATION_NAME_WIDTH] for vector in layout.vectors]
+    cut = [vector.name for vector in layout.vectors if len(vector.name) > SPECIFICATION_NAME_WIDTH]
+    if cut:
+        logger.warning(
+            "The names of %d vectors are longer than %d characters. The specification file "
+            "holds them cut to that length, as other programs do, and only the column summary "
+            "(ESMRY) holds them whole.",
+            len(cut),
+            SPECIFICATION_NAME_WIDTH,
         )
-    # A name of more than 8 characters would be cut and could make two wells one, so those files
-    # hold the names in a wider record
-    names_record = (
-        Record(name="WGNAMES", element_type=ElementType.CHARACTER, values=names)
-        if widest <= 8
-        else Record(
-            name="WGNAMES", element_type=ElementType.STRING, values=names, element_size=widest
-        )
-    )
+    names_record = Record(name="WGNAMES", element_type=ElementType.CHARACTER, values=names)
     nx, ny, nz = layout.dimensions
     return [
         Record(

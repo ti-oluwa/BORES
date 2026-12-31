@@ -111,13 +111,18 @@ class TestFileContent:
         assert numbers[keywords.index("BPR")] == 304
         assert numbers[keywords.index("ROIP")] == 2
 
-    def test_a_well_name_over_eight_characters_is_kept_whole(self, tmp_path: Path) -> None:
+    def test_a_well_name_over_eight_characters_is_cut_in_the_specification_only(
+        self, tmp_path: Path
+    ) -> None:
         report = SummaryReport()
-        for key in ("WBHP:PRODUCER_ONE", "WBHP:PRODUCER_TWO"):
+        for key in ("WBHP:PRODUCER-WELL-1", "WBHP:INJECTOR_2"):
             report.record(key=key, time=1.0, value=3000.0)
-        path = write(directory=tmp_path, report=report)
-        with SummaryFile(path) as summary:
-            assert summary.keys == ("WBHP:PRODUCER_ONE", "WBHP:PRODUCER_TWO")
+        path = write(directory=tmp_path, report=report, column_summary=True)
+        with RecordFile(path) as spec:
+            assert spec["WGNAMES"].entry.element_size == 8
+            assert spec["WGNAMES"].read()[2:] == ["PRODUCER", "INJECTOR"]
+        with SummaryFile(tmp_path / "CASE.ESMRY") as summary:
+            assert summary.keys == ("WBHP:PRODUCER-WELL-1", "WBHP:INJECTOR_2")
 
     def test_a_vector_with_no_known_unit_is_left_out_with_a_warning(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
