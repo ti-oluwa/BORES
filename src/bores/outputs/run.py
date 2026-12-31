@@ -344,7 +344,7 @@ class RunOutputs:
     """
     The files one run writes. Make it before the run, `start` it when the case is built, call
     `step` after each accepted step, and `finish` it when the run ends. Nothing here raises after
-    the files are opened: a failure is kept in `errors`.
+    the files are opened. Failures are kept in `errors`.
     """
 
     def __init__(self, *, plan: OutputPlan, resume: Boolean = False) -> None:
@@ -425,11 +425,11 @@ class RunOutputs:
         """The claim on writing the files of this name in the directory."""
 
         names = plan.files
-        for form in plan.formats:
-            formatted = form is OutputFormat.FORMATTED
+        for format in plan.formats:
+            formatted = format is OutputFormat.FORMATTED
             self.files.append(
                 FormatFiles(
-                    format=form,
+                    format=format,
                     specification=names.path(OutputFile.SMSPEC, formatted=formatted),
                     summary=names.path(OutputFile.UNSMRY, formatted=formatted),
                     restart=names.path(OutputFile.UNRST, formatted=formatted)
@@ -461,6 +461,7 @@ class RunOutputs:
             ]
             if self.column_path is not None and self.column_path.exists():
                 there.append(self.column_path)
+
             there.extend(
                 path
                 for path in (names.path(kind) for kind in self.get_report_files())
@@ -471,6 +472,7 @@ class RunOutputs:
                     f"The files {', '.join(str(path) for path in there)} are there already. Give "
                     "`overwrite=True` to replace them, or another directory or name."
                 )
+
         plan.directory.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(path=plan.directory / f".{plan.name}.outputs.writer").acquire(wait=0)
 
@@ -632,7 +634,7 @@ class RunOutputs:
                 with RestartFile(files.restart) as restart:
                     kept, last, keep_until = restart.cut_after(time=file_time)
                     if kept:
-                        date = self.date_of_file_time(time=float(restart.times[kept - 1]))
+                        date = self.date_of_file_time(time=restart.times[kept - 1])
                         self.last_period = (date.year, date.month)
                 self.resume_cuts[files.restart] = (last, keep_until)
 
@@ -715,6 +717,7 @@ class RunOutputs:
         values = np.full((table.times.shape[0], len(self.layout.keys) - 2), np.nan)
         for column, key in enumerate(present):
             values[:, self.layout.keys[2:].index(key)] = table.values[:, column]
+        
         for row in range(table.times.shape[0]):
             writer.add_step(time=table.times[row], values=values[row], commit=False)
         writer.commit()
