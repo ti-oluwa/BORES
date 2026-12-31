@@ -75,6 +75,20 @@ class TestSummaryFilesOfARun:
                 assert file_times[row] == pytest.approx(time, rel=1e-6)
                 assert file_values[row] == pytest.approx(recorded, rel=1e-6)
 
+    def test_the_first_row_has_no_rates_and_the_pressure_of_the_wells_cell_for_a_well(
+        self, written
+    ) -> None:
+        case, directory, _ = written
+        file = SummaryFile(directory / "CASE.UNSMRY")
+        assert file.read("FOPR")[1][0] == 0.0
+        wells = case.model.wells
+        assert wells is not None
+        first = wells.perforations.connection_rows(well_row=wells.well_row(name="PROD"))[0]
+        cell = wells.perforations.get_cell_index(row=first)
+        assert file.read("WBHP:PROD")[1][0] == pytest.approx(
+            case.initial_state.pressure[cell], rel=1e-6
+        )
+
     def test_the_specification_names_the_vectors_with_their_units(self, written) -> None:
         _, directory, _ = written
         file = SummaryFile(directory / "CASE.SMSPEC")

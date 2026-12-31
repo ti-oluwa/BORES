@@ -29,7 +29,7 @@ from bores.outputs.summary import (
     layout_records,
 )
 from bores.schedule.base import ScheduleContext, ScheduleItem
-from bores.schedule.summary import SHARED_VALUES_KEY, RecordSummary, Summary
+from bores.schedule.summary import SHARED_VALUES_KEY, RecordSummary, Summary, get_workspace
 from bores.types import Boolean, FloatArray, Integer, Number, OneDimension, UnitSystem
 
 __all__ = [
@@ -278,6 +278,7 @@ class RunOutputs:
         for files in self.files:
             if files.writer is not None:
                 continue
+
             formatted = files.format is OutputFormat.FORMATTED
             try:
                 write_records(
@@ -313,9 +314,11 @@ class RunOutputs:
         """
         if self.closed or self.layout is None:
             return
+
         time = context.time
         if self.extra is None:
             self.extra = {**context.extra, SHARED_VALUES_KEY: self.shared}
+
         context = attrs.evolve(context, extra=self.extra)
         self.shared.clear()
         values = self.values
@@ -328,10 +331,14 @@ class RunOutputs:
                 # cannot be read, and a file holds 0 for it as for a vector that is not defined
                 if step > 0:
                     self.fail(target=quantity.key, error=error, step=step, time=time)
-        self.shared.clear()
 
+        if step == 0:
+            self.fill_initial_well_pressures(model=model, context=context)
+
+        self.shared.clear()
         if any(files.writer is None for files in self.files):
             self.open_files(step=step, time=time)
+
         for files in self.files:
             if files.writer is None:
                 continue
@@ -339,6 +346,45 @@ class RunOutputs:
                 files.writer.add_step(time=time, values=values)
             except Exception as error:
                 self.fail(target=str(files.summary), error=error, step=step, time=time)
+
+    def fill_initial_well_pressures(
+        self, *, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> None:
+        """
+        Gives the bottom-hole pressure vectors of the first row the value a well holds before
+        it flows: the pressure of the cell of its first open connection at the initial state.
+        The rates of that row stay `0`, as nothing has flowed yet. A well that is not in effect
+        or has no open connection keeps `0`.
+
+        :param model: The model the vectors are read from.
+        :param context: The context of the start, which carries the run's workspace.
+        """
+        from bores.wells.summary import WellBottomHolePressure
+
+        wells = model.wells
+        if wells is None:
+            return
+
+        workspace = get_workspace(context=context)
+        pressures = workspace.reservoir.pressure
+        perforations = wells.perforations
+        for position, quantity in enumerate(self.quantities):
+            if not isinstance(quantity, WellBottomHolePressure) or not np.isnan(
+                self.values[position]
+            ):
+                continue
+
+            well_row = typing.cast(Integer, wells.well_row(name=quantity.well_name))
+            if wells.schedule_statuses[well_row] != 1:
+                continue
+
+            for row in perforations.connection_rows(well_row=well_row):
+                if (
+                    perforations.completion_statuses[row] == 1
+                    and perforations.row_statuses[row] == 1
+                ):
+                    self.values[position] = pressures[perforations.get_cell_index(row=row)]
+                    break
 
     def fail(self, *, target: str, error: BaseException, step: Integer, time: Number) -> None:
         """
@@ -355,6 +401,7 @@ class RunOutputs:
             known.count += 1
             known.last_step = step
             return
+
         failure = OutputError(
             step=step,
             time=time,
@@ -383,6 +430,7 @@ class RunOutputs:
         """
         if self.closed:
             return
+
         self.closed = True
         for files in self.files:
             writer, files.writer = files.writer, None

@@ -78,7 +78,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   once (sharing values as `RecordSummary` does) and appends one row; `finish(step=, time=)` closes (never
   raises, idempotent). Nothing after the constructor raises: a failure is an `OutputError`, logged once
   as a warning, and the open or write is tried again at the next step. A vector that raises is written as
-  0 (NaN), and recorded as an error except at step 0, where wells have no rates yet.
+  0 (NaN), and recorded as an error except at step 0, where wells have no rates yet (rates are 0 there).
 - The run loop (`simulation/case/run.py`) takes `outputs: OutputPlan | None`: `run_case` makes the
   `RunOutputs` (so the refusal comes before any step), `_run` calls `start` after the workspaces are
   built, `write_outputs(0.0)` after the first `advance_schedule`, and `write_outputs(time)` after every
@@ -87,6 +87,12 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   that breaks or is closed leaves readable files. `RunSummary.output_errors` is the live list. The time
   goes to the `OUTPUT` phase. `outputs=None` costs one comparison a step. `outputs` with `restart` is
   refused (`ValidationError`), and an ensemble refuses `outputs`.
+- The first row (time 0) holds what the reference runs hold in theirs (SPE1, SPE3, SPE9_CP): every rate and
+  total `0`, the pressures and fluids in place of the initial state, and for a well in effect with an open
+  connection `WBHP` equal to the pressure of the cell of its first open connection (SPE1: the injector 4782.3
+  psia, the producer 4800, which are the `BPR` of their cells). The wells are not resolved before the first
+  step, so this is read from the initial pressures by `RunOutputs.fill_initial_well_pressures`; nothing is
+  solved and the run is unchanged (SPE1, SPE3, SPE9_CP step hashes are the same with `outputs` on and off).
 - The rows are written at every accepted step, which is not what the case records in `RunSummary.report`
   (its schedule's report times): the hook reads the same vectors, and writes nothing into the report.
 - `SummaryWriter.add_step` drops a step that failed to add or commit, and its step number is reused.
