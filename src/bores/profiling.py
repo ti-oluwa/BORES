@@ -18,7 +18,7 @@ import attrs
 
 from bores.errors import ValidationError
 from bores.types import Boolean, Integer, Number
-from bores.utils import TABLE_WIDTH
+from bores.utils import TABLE_WIDTH, format_duration, render_table
 
 __all__ = [
     "ASSEMBLY",
@@ -306,8 +306,6 @@ class RunProfile:
             setup, the counters and the steps. A row is its label, its time or count, its share of
             the run and its wasted share, with an empty cell where it has none.
         """
-        from bores.utils import format_duration
-
         total = max(wall_time, self.timed_seconds())
 
         def share(part: Number, whole: Number) -> str:
@@ -370,8 +368,6 @@ class RunProfile:
         """
         rows = self.describe_rows(wall_time=wall_time)
         if table:
-            from bores.utils import render_table
-
             return render_table(
                 title="Where the run's time went",
                 columns=("", "time or count", "of run", "wasted"),
