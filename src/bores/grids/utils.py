@@ -302,11 +302,11 @@ def resolve_boundary_faces_for_box(
         causes = []
         if len(interior_rows):
             causes.append(
-                f"{len(interior_rows)} have an active neighbour across the {face_direction!r} "
+                f"{len(interior_rows)} with an active neighbour across the {face_direction!r} "
                 f"face (first: {describe(interior_rows)})"
             )
         if len(inactive_rows):
-            causes.append(f"{len(inactive_rows)} are inactive (first: {describe(inactive_rows)})")
+            causes.append(f"{len(inactive_rows)} inactive (first: {describe(inactive_rows)})")
         logger.info(
             "%s: %d of %d cells skipped: %s",
             label,

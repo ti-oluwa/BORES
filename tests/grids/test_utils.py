@@ -160,10 +160,10 @@ class TestResolveBoundaryFacesForBox:
                 quiet = not skipped["neighbour"] and not skipped["inactive"]
                 assert len(records) == (0 if quiet else 1), (name, box)
                 if records:
-                    assert count_in(records[0], "have an active neighbour") == len(
+                    assert count_in(records[0], "with an active neighbour") == len(
                         skipped["neighbour"]
                     )
-                    assert count_in(records[0], "are inactive") == len(skipped["inactive"])
+                    assert count_in(records[0], "inactive") == len(skipped["inactive"])
 
 
 class TestFaceNextToAnInactiveCell:
