@@ -12,7 +12,7 @@ key types/functions, how it connects to neighbours, conventions and gotchas.
 
 ## What BORES is
 
-`bores-framework` 0.1.0 (Python ≥3.10, Apache-2.0, author ti-oluwa). Black-oil (oil/water/gas, optional dissolved gas,
+`bores-framework` 0.1.0 (Python ≥3.10, AGPL-3.0, author ti-oluwa). Black-oil (oil/water/gas, optional dissolved gas,
 vaporized oil, CO2-storage gas-water) reservoir simulation framework. **Mid-rewrite (~9 months)** from a Cartesian-only
 design to a free-form face-based polyhedral grid (corner-point, Voronoi, NNC, faults), deck-first (Eclipse/GRDECL),
 numba-compiled hot paths. The legacy `*.old` modules are gone.
