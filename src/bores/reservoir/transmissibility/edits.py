@@ -20,6 +20,7 @@ import typing
 import warnings
 
 import attrs
+import numba
 import numpy as np
 from typing_extensions import Self
 
@@ -391,6 +392,50 @@ def replace_face_transmissibilities(
         interior_transmissibilities[faces] = target * share
 
 
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def apply_edit_records(
+    flow: NumberArray[OneDimension],
+    order: IntArray[OneDimension],
+    lower: IntArray[OneDimension],
+    upper: IntArray[OneDimension],
+    edit_values: NumberArray[OneDimension],
+    edit_replaces: BooleanArray[OneDimension],
+) -> Integer:
+    """
+    Applies the records one after the other, so that a pair edited twice gets both edits in order.
+
+    :param flow: Shape `(n_connections,)` flow transmissibility of each connection. Changed in
+        place.
+    :param order: Shape `(n_connections,)` the connections sorted by the pair of cells they join.
+    :param lower: Shape `(n_edits,)` first position in `order` of the connections of each record.
+    :param upper: Shape `(n_edits,)` position in `order` after the last of them.
+    :param edit_values: Shape `(n_edits,)` multiplier or replacement of each record.
+    :param edit_replaces: Shape `(n_edits,)` `True` for a replacement, `False` for a multiplier.
+    :returns: The number of records that matched no connection.
+    """
+    unmatched = 0
+    for edit in range(edit_values.shape[0]):
+        count = upper[edit] - lower[edit]
+        if count == 0:
+            unmatched += 1
+            continue
+
+        if not edit_replaces[edit]:
+            for position in range(lower[edit], upper[edit]):
+                flow[order[position]] *= edit_values[edit]
+            continue
+
+        total = 0.0
+        for position in range(lower[edit], upper[edit]):
+            total += flow[order[position]]
+        for position in range(lower[edit], upper[edit]):
+            if total > 0.0:
+                flow[order[position]] *= edit_values[edit] / total
+            else:
+                flow[order[position]] = edit_values[edit] / count
+    return unmatched
+
+
 def edit_connections(
     edits: TransmissibilityEdits,
     *,
@@ -467,22 +512,14 @@ def edit_connections(
     lower = np.searchsorted(sorted_keys, pair_keys, side="left")
     upper = np.searchsorted(sorted_keys, pair_keys, side="right")
 
-    unmatched = 0
-    for edit in range(n_edits):
-        if lower[edit] == upper[edit]:
-            unmatched += 1
-            continue
-
-        members = order[lower[edit] : upper[edit]]
-        if not edits.edit_replaces[edit]:
-            flow[members] *= edits.edit_values[edit]
-            continue
-
-        total = flow[members].sum()
-        if total > 0.0:
-            flow[members] *= edits.edit_values[edit] / total
-        else:
-            flow[members] = edits.edit_values[edit] / len(members)
+    unmatched = apply_edit_records(
+        flow=flow,
+        order=order,
+        lower=lower,
+        upper=upper,
+        edit_values=np.ascontiguousarray(edits.edit_values, dtype=np.float64),
+        edit_replaces=np.ascontiguousarray(edits.edit_replaces, dtype=np.bool_),
+    )
 
     interior_transmissibilities[faces] = flow[:n_faces] / darcy_constant
     if n_nnc and nnc_transmissibilities is not None:
