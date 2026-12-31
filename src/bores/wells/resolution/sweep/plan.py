@@ -206,12 +206,8 @@ def select_wells(
         if not (
             all(a is b for a, b in zip(tubings_now, plan.tubings, strict=True))
             and all(
-                kept.dtype == now.dtype
-                and kept.shape == now.shape
-                and hold_the_same_bytes(
-                    first=np.ravel(kept).view(np.uint8), second=np.ravel(now).view(np.uint8)
-                )
-                for kept, now in zip(plan.inputs, inputs_now, strict=True)
+                dtype_then == now.dtype and shape == now.shape and values == now.tobytes()
+                for (dtype_then, shape, values), now in zip(plan.inputs, inputs_now, strict=True)
             )
         ):
             plan = None
@@ -272,8 +268,8 @@ class WellPlan(typing.NamedTuple):
     calls while they stay equal to what it was made from.
     """
 
-    inputs: tuple[NumberArray[OneDimension], ...]
-    """Copies of the arrays the plan was made from."""
+    inputs: tuple[tuple[np.dtype, tuple[int, ...], bytes], ...]
+    """The type, shape and bytes of each array the plan was made from."""
 
     tubings: list[typing.Any]
     """What `get_tubing_performance` gave for each candidate, compared by identity."""
@@ -421,22 +417,6 @@ def get_plan_buffers(*, compiled_system: CompiledWellSystem, plan: "WellPlan") -
     )
     plan.memo["buffers"] = buffers
     return buffers
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def hold_the_same_bytes(first: npt.NDArray, second: npt.NDArray) -> Boolean:
-    """
-    Whether two arrays of bytes of the same length are equal, so that a value that is not a
-    number equals itself and a negative zero differs from zero.
-
-    :param first: An array.
-    :param second: An array.
-    :returns: Whether every byte is equal.
-    """
-    for i in range(first.shape[0]):
-        if first[i] != second[i]:
-            return False
-    return True
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -594,7 +574,7 @@ def plan_wells(
         if tubing.vfp_table is not None and tubing.vfp_table.warn_on_extrapolation:
             warning_tables.append((row, tubing.vfp_table))
     return WellPlan(
-        inputs=tuple(array.copy() for array in inputs_now),
+        inputs=tuple((array.dtype, array.shape, array.tobytes()) for array in inputs_now),
         tubings=tubings,
         options=options,
         dtype=dtype,

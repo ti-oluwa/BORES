@@ -1477,9 +1477,8 @@ def compute_gas_liquid_surface_tension(
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def compute_mean_surface_tension(
     *,
-    oil_densities: FloatArray[OneDimension],
-    temperatures: FloatArray[OneDimension],
-    row_to_cell: IntArray[OneDimension],
+    density_sum: Number,
+    temperature_sum: Number,
     pressures: FloatArray[OneDimension],
     density_factor: Number,
     temperature_factor: Number,
@@ -1489,9 +1488,8 @@ def compute_mean_surface_tension(
     """
     The gas-liquid surface tension at the mean oil density, temperature and pressure of the rows.
 
-    :param oil_densities: Shape `(n_rows,)` stock-tank oil density of each row.
-    :param temperatures: Shape `(n_cells,)` temperature of each cell.
-    :param row_to_cell: Shape `(n_rows,)` the cell of each row.
+    :param density_sum: The stock-tank oil densities of the rows added up.
+    :param temperature_sum: The temperatures of the cells of the rows added up.
     :param pressures: Shape `(n_rows,)` oil pressure of each row.
     :param density_factor: Turns a density in the model's unit system into lb/ft³, which the
         correlation is in.
@@ -1500,18 +1498,14 @@ def compute_mean_surface_tension(
     :param pressure_factor: Turns a pressure into psia.
     :returns: The surface tension (dyn/cm).
     """
-    n_rows = row_to_cell.shape[0]
-    density = 0.0
-    temperature = 0.0
+    n_rows = pressures.shape[0]
     pressure = 0.0
     for row in range(n_rows):
-        density += oil_densities[row]
-        temperature += temperatures[row_to_cell[row]]
         pressure += pressures[row]
     # The conversions are affine, so they commute with the mean
     return _compute_surface_tension(
-        density / n_rows * density_factor,
-        temperature / n_rows * temperature_factor + temperature_offset,  # type: ignore[arg-type]
+        density_sum / n_rows * density_factor,
+        temperature_sum / n_rows * temperature_factor + temperature_offset,  # type: ignore[arg-type]
         pressure / n_rows * pressure_factor,
     )  # type: ignore[arg-type]
 
@@ -1524,9 +1518,8 @@ def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
     :returns: The surface tension (dyn/cm).
     """
     return compute_mean_surface_tension(
-        oil_densities=workspace.static.surface_densities[:, OIL],  # type: ignore[arg-type]
-        temperatures=workspace.inputs.temperature.reshape(-1),  # type: ignore[arg-type]
-        row_to_cell=workspace.topology.active.row_to_cell,
+        density_sum=workspace.static.oil_surface_density_sum,
+        temperature_sum=workspace.static.temperature_sum,
         pressures=workspace.state.x[:, 0],  # type: ignore[arg-type]
         density_factor=workspace.static.to_field_units["density"],
         temperature_factor=workspace.static.to_field_units["temperature"],

@@ -201,6 +201,12 @@ class StaticTerms(typing.NamedTuple):
     """Factors that turn a value in the model's unit system into FIELD units, for correlations
     that are only defined in them (the surface tension)."""
 
+    oil_surface_density_sum: Number
+    """The stock-tank oil densities of the rows added up in row order, for their mean."""
+
+    temperature_sum: Number
+    """The temperatures of the cells of the rows added up in row order, for their mean."""
+
     solution_gor_rate: Number = np.inf
     """The fastest `Rs` may rise (`DRSDT`), per time unit of the model. Infinite when the deck sets no limit."""
 
@@ -947,9 +953,14 @@ def build_solver_workspace(
         reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
         row_to_cell=row_to_cell,
     )
+    surface_densities = get_surface_densities(case=case, row_to_cell=row_to_cell)
+    # A running sum, as `np.sum` adds in pairs and rounds differently
+    oil_surface_density_sum = np.cumsum(surface_densities[:, OIL], dtype=np.float64)[-1]
+    temperatures = np.asarray(case.initial_state.temperature, dtype=FLOAT).reshape(-1)
+    temperature_sum = np.cumsum(temperatures[row_to_cell], dtype=np.float64)[-1]
     static = StaticTerms(
         reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
-        surface_densities=get_surface_densities(case=case, row_to_cell=row_to_cell),
+        surface_densities=surface_densities,
         reference_densities=reference_densities,
         inverse_reference_densities=1.0 / reference_densities,  # type: ignore[arg-type]
         critical_water_saturation=get_critical_saturation(
@@ -974,6 +985,8 @@ def build_solver_workspace(
         stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
         minimum_pressure=get_minimum_valid_pressure(unit_system),
         to_field_units=get_conversion_factors(unit_system, UnitSystem.FIELD),
+        oil_surface_density_sum=float(oil_surface_density_sum),
+        temperature_sum=float(temperature_sum),
         solution_gor_rate=(
             np.inf
             if physics_options.maximum_solution_gor_increase_rate is None

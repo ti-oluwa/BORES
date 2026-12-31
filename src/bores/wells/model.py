@@ -1,5 +1,6 @@
 """The wells sub-system bundle."""
 
+import collections.abc
 import typing
 
 import attrs
@@ -116,11 +117,14 @@ class WellSystem:
             (`None` counts as named), else the mapping's `"*"` entry, else, if it is a single
             item, that item. `None` if the well has none.
         """
-        if isinstance(self.tubing_performance, typing.Mapping):
-            if well_name in self.tubing_performance:
-                return self.tubing_performance[well_name]
-            return self.tubing_performance.get("*")
-        return self.tubing_performance
+        tubing = self.tubing_performance
+        # Asked for every well at every Newton iteration: a plain dict is told apart without the
+        # instance check of the abstract `Mapping`, which is slow
+        if type(tubing) is dict or isinstance(tubing, collections.abc.Mapping):
+            if well_name in tubing:
+                return tubing[well_name]
+            return tubing.get("*")
+        return tubing  # type: ignore[return-value]
 
     def get_wells_in_group(self, group_name: str) -> tuple[str, ...]:
         """

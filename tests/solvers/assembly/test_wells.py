@@ -965,13 +965,11 @@ class TestSurfaceTensionInTheModelsUnits:
     ) -> None:
         field = get_conversion_factors(UnitSystem.FIELD, unit_system)
         back = get_conversion_factors(unit_system, UnitSystem.FIELD)
-        row_to_cell = np.array([0, 1], dtype=np.int32)
 
         def tension(*, factors, density, temperature, pressure) -> float:
             return compute_mean_surface_tension(
-                oil_densities=np.array([density, density]),
-                temperatures=np.array([temperature, temperature]),
-                row_to_cell=row_to_cell,
+                density_sum=2 * density,
+                temperature_sum=2 * temperature,
                 pressures=np.array([pressure, pressure]),
                 density_factor=factors["density"],
                 temperature_factor=factors["temperature"],
