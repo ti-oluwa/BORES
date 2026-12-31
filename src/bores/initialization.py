@@ -61,7 +61,7 @@ from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
 from bores.errors import ValidationError
 from bores.grids.base import CellStatus, Grid
 from bores.precision import get_compute_dtype
-from bores.reservoir.equilibrium import (
+from bores.reservoir.equilibrium.regions import (
     DepthTable,
     Equilibrium,
     EquilibriumRegion,

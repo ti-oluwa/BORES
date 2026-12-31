@@ -33,7 +33,7 @@ from bores.initialization import (
     integrate_hydrostatic_pressure,
     invert_capillary_pressure_curves,
 )
-from bores.reservoir.equilibrium import Equilibrium
+from bores.reservoir.equilibrium.regions import Equilibrium
 from bores.reservoir.model import Reservoir
 from bores.reservoir.state import ReservoirState
 from bores.simulation.case.base import SimulationCase
@@ -1275,7 +1275,7 @@ class TestEquilibrium:
 
         @pytest.fixture(scope="class")
         def arrays(self) -> tuple[EquilibriumArrays, typing.Any, Number]:
-            from bores.reservoir.equilibrium import EquilibriumRegion
+            from bores.reservoir.equilibrium.regions import EquilibriumRegion
             from tests.blackoil.pvt.test_regions import DENSITY, PVTG, PVTO, PVTW, make_deck
 
             deck = make_deck(PVTO + PVTG + PVTW + DENSITY)
@@ -1348,7 +1348,7 @@ class TestEquilibrium:
             with_capillary_pressure: bool = True,
             subdivisions: int = 0,
         ) -> EquilibriumArrays:
-            from bores.reservoir.equilibrium import EquilibriumRegion
+            from bores.reservoir.equilibrium.regions import EquilibriumRegion
 
             _, case = spe1
             tables = case.model.fluid.pvt.region(1).tables
@@ -1958,7 +1958,7 @@ class TestSharpGasWaterContact:
 
     def equilibrate(self, tables: PVTTables, *, capillary_pressure: object = None) -> tuple:
         from bores.initialization import initialize_gas_water_center_point_equilibrium
-        from bores.reservoir.equilibrium import EquilibriumRegion
+        from bores.reservoir.equilibrium.regions import EquilibriumRegion
 
         depths = np.array([7900.0, 7950.0, 8000.0, 8050.0, 8100.0, 8200.0])
         arrays = initialize_gas_water_center_point_equilibrium(
@@ -2053,7 +2053,7 @@ class TestScaledGasWaterCapillaryInversion:
 
     def equilibrate(self, tables: PVTTables, *, maximum_pressure: float | None) -> typing.Any:
         from bores.initialization import initialize_gas_water_center_point_equilibrium
-        from bores.reservoir.equilibrium import EquilibriumRegion
+        from bores.reservoir.equilibrium.regions import EquilibriumRegion
         from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
             make_endpoints,
             make_gas_water,
@@ -2110,7 +2110,7 @@ class TestSwatinitHonoured:
         import attrs
 
         from bores.initialization import initialize_state_and_rock
-        from bores.reservoir.equilibrium import Equilibrium
+        from bores.reservoir.equilibrium.regions import Equilibrium
 
         path = make_capillary_deck(tmp_path_factory.mktemp("deck") / "swatinit.DATA")
         with warnings.catch_warnings():
@@ -2399,7 +2399,7 @@ class TestMaximumWaterSaturation:
     def test_the_oil_left_below_the_contact_carries_the_dissolved_gas_of_its_depth(
         self, spe1: tuple[DeckFile, SimulationCase], with_capillary_pressure: bool
     ) -> None:
-        from bores.reservoir.equilibrium import EquilibriumRegion
+        from bores.reservoir.equilibrium.regions import EquilibriumRegion
 
         _, case = spe1
         tables = case.model.fluid.pvt.region(1).tables
@@ -2439,7 +2439,7 @@ class TestMaximumWaterSaturation:
         self, tables: PVTTables, with_capillary_pressure: bool
     ) -> None:
         from bores.initialization import initialize_gas_water_center_point_equilibrium
-        from bores.reservoir.equilibrium import EquilibriumRegion
+        from bores.reservoir.equilibrium.regions import EquilibriumRegion
 
         depths = np.array([7900.0, 8100.0, 8200.0])
         n = len(depths)

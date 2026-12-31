@@ -183,7 +183,7 @@ def compute_masses(
     # `solution_gor` (Rs) and `gas_solubility_in_water` (Rsw) are in SCF/STB, while
     # `vaporized_oil_gas_ratio` (Rv) is the inverse family, STB/SCF (the deck's STB/Mscf
     # is rescaled by 1/1000 on load: see `build_gas_data_from_pvtg` and the `RVVD` handling
-    # in `reservoir.equilibrium`). Turning `Rs * rho_g_sc` (or `Rsw * rho_g_sc`) into a
+    # in `reservoir.equilibrium.regions`). Turning `Rs * rho_g_sc` (or `Rsw * rho_g_sc`) into a
     # gas-mass-per-STB term therefore divides by 5.614583 ft3/STB
     # (`volume_correction`), and turning `Rv * rho_o_sc` into an oil-mass-per-SCF term
     # multiplies by it (`inverse_volume_correction`). Skipping either misstates the mass by

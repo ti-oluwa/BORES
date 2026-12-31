@@ -1,4 +1,4 @@
-"""Tests for `bores.reservoir.threshold_pressures`."""
+"""Tests for `bores.reservoir.equilibrium.threshold_pressures`."""
 
 import numpy as np
 import pytest
@@ -6,7 +6,7 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.regions import Regions
-from bores.reservoir.threshold_pressures import (
+from bores.reservoir.equilibrium.threshold_pressures import (
     build_region_threshold_pressures,
     get_pair_keys,
 )

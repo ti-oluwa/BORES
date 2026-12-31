@@ -39,7 +39,7 @@ from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.boundary.deck import load_boundary_conditions
 from bores.reservoir.deck import load_summary_quantities as load_reservoir_summary_quantities
-from bores.reservoir.equilibrium import Equilibrium
+from bores.reservoir.equilibrium.regions import Equilibrium
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock.model import ROCK_POROSITY_KEYWORDS, ROCK_REQUIRED_KEYWORDS, Rock

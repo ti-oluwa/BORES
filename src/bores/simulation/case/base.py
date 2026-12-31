@@ -22,7 +22,7 @@ from bores.grids.base import Grid
 from bores.grids.factories.corner_point import InvertedCellPolicy
 from bores.precision import get_compute_dtype, get_dtype
 from bores.reservoir.boundary.conditions import BoundaryConditions
-from bores.reservoir.equilibrium import Equilibrium
+from bores.reservoir.equilibrium.regions import Equilibrium
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock.model import Rock
 from bores.reservoir.state import Hysteresis, ReservoirState

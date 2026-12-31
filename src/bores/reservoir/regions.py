@@ -7,7 +7,7 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.reservoir.threshold_pressures import (
+from bores.reservoir.equilibrium.threshold_pressures import (
     RegionThresholdPressures,
     build_region_threshold_pressures,
 )

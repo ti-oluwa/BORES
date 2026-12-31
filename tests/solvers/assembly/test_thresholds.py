@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from bores.reservoir.threshold_pressures import RegionThresholdPressures, get_pair_keys
+from bores.reservoir.equilibrium.threshold_pressures import RegionThresholdPressures, get_pair_keys
 from bores.solvers.assembly.assembly import assemble_interior, begin_step
 from bores.solvers.assembly.thresholds import build_threshold_pressures
 from bores.solvers.assembly.topology import ActiveCells, Connections

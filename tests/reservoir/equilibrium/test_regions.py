@@ -1,4 +1,4 @@
-"""Tests for `bores.reservoir.equilibrium`."""
+"""Tests for `bores.reservoir.equilibrium.regions`."""
 
 import typing
 
@@ -6,7 +6,7 @@ import pytest
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.reservoir.equilibrium import Equilibrium, EquilibriumRegion
+from bores.reservoir.equilibrium.regions import Equilibrium, EquilibriumRegion
 
 HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 4 1 2 1 F /\nPROPS\nSOLUTION\n"
 TABLES = """RSVD
@@ -75,7 +75,7 @@ class TestGasOilContactOfADeckWithoutGas:
     def test_the_contact_is_kept_only_when_there_is_a_gas_phase(
         self, has_gas: bool, goc_depth: float | None, pcgo_at_goc: float
     ) -> None:
-        from bores.reservoir.equilibrium import load_equilibrium_region
+        from bores.reservoir.equilibrium.regions import load_equilibrium_region
         from bores.types import UnitSystem
 
         region = load_equilibrium_region(self.RECORD, 1, UnitSystem.FIELD, has_gas=has_gas)
@@ -86,7 +86,7 @@ class TestGasOilContactOfADeckWithoutGas:
     def test_a_contact_at_depth_zero_is_real_only_without_oil(
         self, has_oil: bool, expected: float | None
     ) -> None:
-        from bores.reservoir.equilibrium import load_equilibrium_region
+        from bores.reservoir.equilibrium.regions import load_equilibrium_region
         from bores.types import UnitSystem
 
         record = {**self.RECORD, "woc_depth": 0.0, "goc_depth": 0.0, "pcgo_at_goc": 0.0}

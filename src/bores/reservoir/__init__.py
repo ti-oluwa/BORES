@@ -15,7 +15,7 @@ from bores.reservoir.boundary import (
     make_boundary_conditions,
     make_boundary_region,
 )
-from bores.reservoir.equilibrium import (
+from bores.reservoir.equilibrium.regions import (
     DepthTable,
     Equilibrium,
     EquilibriumRegion,

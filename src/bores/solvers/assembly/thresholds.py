@@ -13,7 +13,7 @@ import typing
 
 import numpy as np
 
-from bores.reservoir.threshold_pressures import RegionThresholdPressures, get_pair_keys
+from bores.reservoir.equilibrium.threshold_pressures import RegionThresholdPressures, get_pair_keys
 from bores.solvers.assembly.topology import ActiveCells, Connections
 from bores.types import (
     IntCellArray,
