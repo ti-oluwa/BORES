@@ -313,7 +313,7 @@ def run_case(
         each accepted step and the vectors the case's schedule records, and the restart file,
         in the unit labels the files use. `None` (the default) writes no files and costs the run
         nothing. A write that fails does not stop the run: it is listed in
-        `RunSummary.output_errors` and tried again at the next step. The files are closed when
+        `RunSummary.output_errors`, and the step it failed at is left out of the file. The files are closed when
         the run ends, however it ends, so a run that is cut short leaves files that read. With
         `restart`, the files that are there are cut back to the checkpoint's time and appended
         to, so that the files of a run that was stopped and continued equal those of a whole run.
@@ -383,6 +383,7 @@ def run_case(
     except BaseException:
         if run_outputs is not None:
             run_outputs.finish(step=0, time=0.0)
+            run_outputs.release()
         raise
 
     constants = ConstantsContext(case.runspec.constants)
@@ -500,6 +501,9 @@ def run_case(
                 **summary.profile_totals(),
             )
         notify(all_observers, "on_run_end", summary, failure if failed else None)
+        if run_outputs is not None:
+            # Held until the reports have written the end of the run
+            run_outputs.release()
 
 
 def _run(

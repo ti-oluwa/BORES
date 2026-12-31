@@ -3,10 +3,13 @@
 import numpy as np
 import pytest
 
+from bores.deck import DeckFile
 from bores.errors import GridExportError
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.outputs.grid import build_grid_records, get_cell_sizes
+from bores.simulation.case.base import SimulationCase
 from bores.types import UnitSystem
+from tests.factories import DATA_DIR, SPE1_DECK
 
 
 class TestCellSizes:
@@ -63,3 +66,29 @@ class TestGridRecords:
                 first_cells=np.zeros(0, dtype=np.int64),
                 second_cells=np.zeros(0, dtype=np.int64),
             )
+
+
+class TestAgainstTheReferenceFile:
+    @pytest.mark.parametrize("name", ["COORD", "ZCORN", "ACTNUM"])
+    def test_the_geometry_of_spe1_is_the_reference_geometry(self, name: str) -> None:
+        resfo = pytest.importorskip("resfo")
+        path = DATA_DIR / "spe1" / "SPE1CASE1.EGRID"
+        if not path.exists():
+            pytest.skip(f"{path.name} is not in this checkout")
+
+        reference = {key.strip(): np.asarray(values) for key, values in resfo.read(path)}
+        case = SimulationCase.from_deck(DeckFile(SPE1_DECK, encoding="latin-1"), temperature=200.0)
+        records = {
+            record.name: record
+            for record in build_grid_records(
+                grid=case.model.reservoir.grid,
+                active_cells=np.arange(300, dtype=np.int64),
+                first_cells=np.zeros(0, dtype=np.int64),
+                second_cells=np.zeros(0, dtype=np.int64),
+            )
+        }
+        np.testing.assert_allclose(
+            np.asarray(records[name].values, dtype=np.float64),
+            reference[name].astype(np.float64),
+            rtol=1e-6,
+        )

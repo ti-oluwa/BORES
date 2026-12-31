@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from bores.errors import FileLockError
 from bores.logs import MemorySink, attach_sinks
 from bores.outputs.reports import (
     BalanceReport,
@@ -17,7 +18,7 @@ from bores.outputs.reports import (
     WellTable,
 )
 from bores.outputs.reports.tables import format_cell, format_step_header, format_well_rows
-from bores.outputs.run import OutputPlan
+from bores.outputs.run import OutputPlan, RunOutputs
 from bores.simulation.control import RunHandle
 from bores.simulation.monitoring.reports import WellReport
 from bores.simulation.run import run
@@ -279,6 +280,26 @@ class TestReportsOfAContinuedRun:
         assert text.count("Solver workspace") == 1
         assert text.count(f"RUN CONTINUED from step {checkpoint.steps}") == 1
         assert text.index("RUN CONTINUED") < text.rindex("COMPLETED")
+
+
+class TestFilesAreHeldUntilTheReportsEnd:
+    def test_no_other_run_can_take_the_files_while_the_end_of_the_run_is_written(
+        self, tmp_path: Path
+    ) -> None:
+        taken: list[str] = []
+
+        class TriesToTakeThem(RunReport):
+            def finish(self, *, summary, error, write) -> None:  # type: ignore[no-untyped-def]
+                try:
+                    RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True))
+                except FileLockError:
+                    taken.append("refused")
+                super().finish(summary=summary, error=error, write=write)
+
+        plan = OutputPlan(directory=tmp_path, reports=(TriesToTakeThem(),))
+        list(run(build_case(days=3.0), outputs=plan, yield_states=False))
+        assert taken == ["refused"]
+        RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True)).release()
 
 
 class TestRunsInOneProcess:

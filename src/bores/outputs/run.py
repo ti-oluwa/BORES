@@ -7,8 +7,8 @@ vectors the case's schedule records, writes the specification file, appends one 
 accepted step to the summary file, appends a group to the restart file at the steps its cadence
 asks for, and closes the files when the run ends, for any reason. A run that is continued from a
 checkpoint cuts the files back to the checkpoint's time and appends to them. A failed write does
-not stop the run. It is kept as an `OutputError`, logged once, and the write is tried again at
-the next step.
+not stop the run. It is kept as an `OutputError`, logged once, and the step it failed at is left
+out of the file: the next step is written.
 """
 
 import datetime
@@ -1216,8 +1216,8 @@ class RunOutputs:
         self.failures[target, failure.kind, message] = failure
         self.errors.append(failure)
         logger.warning(
-            "Could not write %s at step %d: %s: %s. The run goes on and the write is tried again "
-            "at the next step.",
+            "Could not write %s at step %d: %s: %s. The run goes on. That step is left out of the "
+            "file; the next one is written.",
             target,
             step,
             failure.kind,
@@ -1226,8 +1226,9 @@ class RunOutputs:
 
     def finish(self, *, step: Integer, time: Number) -> None:
         """
-        Forces the files to disk and closes them, writes the column summary if the plan asks for
-        it, and lets go of the claim on the files. It is safe to call twice and never raises.
+        Forces the files to disk and closes them, and writes the column summary if the plan asks
+        for it. The claim on the files is held until `release`. It is safe to call twice and never
+        raises.
 
         :param step: The step to name in a failure.
         :param time: The time to name in a failure.
@@ -1261,6 +1262,11 @@ class RunOutputs:
             except Exception as error:
                 self.fail(target=str(self.column_path), error=error, step=step, time=time)
 
+    def release(self) -> None:
+        """
+        Lets go of the claim on the files, which `finish` leaves held so that the reports can
+        write the end of the run before another run can take the files. Safe to call twice.
+        """
         lock, self.lock = self.lock, None
         if lock is not None:
             lock.release()

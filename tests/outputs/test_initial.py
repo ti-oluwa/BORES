@@ -1,6 +1,7 @@
 """Tests for `bores.outputs.initial`: the static properties of a case in the units of a file."""
 
 import datetime
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from bores.simulation.case.base import SimulationCase
 from bores.solvers.assembly.topology import build_active_cell_map, build_connections
 from bores.types import UnitSystem
 from bores.units import get_darcy_flow_constant
-from tests.factories import SPE1_DECK
+from tests.factories import DATA_DIR, SPE1_DECK
 from tests.outputs.factories import make_phases
 
 DIMENSIONS = (10, 10, 3)
@@ -87,3 +88,56 @@ class TestPermeabilityAndTransmissibility:
         metric = build_records(case=case, unit_system=UnitSystem.METRIC)
         si = build_records(case=case, unit_system=UnitSystem.SI)
         np.testing.assert_allclose(si[name].values, metric[name].values, rtol=1e-5)
+
+
+REFERENCE_DIRECTORY = DATA_DIR / "spe1"
+"""Where the files the reference simulator wrote for SPE1 are kept, which a checkout may not have."""
+
+REFERENCE_STATIC_ARRAYS = (
+    "PORV",
+    "DEPTH",
+    "DX",
+    "DY",
+    "DZ",
+    "PORO",
+    "PERMX",
+    "PERMY",
+    "PERMZ",
+    "NTG",
+    "TRANX",
+    "TRANY",
+    "TRANZ",
+    "MULTX",
+    "MULTY",
+    "MULTZ",
+    "EQLNUM",
+)
+"""The arrays of the static file that both files hold. The tables, whose layout follows the other
+simulator's own, are left out, as are the headers, which carry its settings."""
+
+
+def read_reference_arrays(*, path: Path) -> dict[str, np.ndarray]:
+    """Reads every array of a reference file by its keyword."""
+    resfo = pytest.importorskip("resfo")
+    if not path.exists():
+        pytest.skip(f"{path.name} is not in this checkout")
+    return {name.strip(): np.asarray(values) for name, values in resfo.read(path)}
+
+
+class TestAgainstTheReferenceFiles:
+    @pytest.fixture(scope="class")
+    def records(self) -> dict[str, Record]:
+        case = SimulationCase.from_deck(DeckFile(SPE1_DECK, encoding="latin-1"), temperature=200.0)
+        return build_records(case=case, unit_system=UnitSystem.FIELD)
+
+    @pytest.mark.parametrize("name", REFERENCE_STATIC_ARRAYS)
+    def test_each_array_of_the_static_file_is_the_reference_array_within_single_precision(
+        self, records: dict[str, Record], name: str
+    ) -> None:
+        reference = read_reference_arrays(path=REFERENCE_DIRECTORY / "SPE1CASE1.INIT")
+        np.testing.assert_allclose(
+            np.asarray(records[name].values, dtype=np.float64),
+            reference[name].astype(np.float64),
+            rtol=1e-4,
+            atol=1e-6,
+        )

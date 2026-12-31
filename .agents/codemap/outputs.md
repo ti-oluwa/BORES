@@ -106,8 +106,8 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   and makes the directory; `start(quantities=, unit_system=, dimensions=, start_date=)` builds the layout
   and writes SMSPEC and opens UNSMRY for each format; `get_extra(extra=)` gives the run's context extras with the dict the vectors share within a row (made once, so a row's context is not copied; the run builds each row's context with it); `step(model=, context=, step=)` reads every vector
   once (sharing values as `RecordSummary` does) and appends one row; `finish(step=, time=)` closes (never
-  raises, idempotent). Nothing after the constructor raises: a failure is an `OutputError`, logged once
-  as a warning, and the open or write is tried again at the next step. A vector that raises is written as
+  raises, idempotent) and `release()` lets go of the claim on the files, which the run does after the reports have written its end. Nothing after the constructor raises: a failure is an `OutputError`, logged once
+  as a warning; a file that could not be opened is tried again at the next step, a row that could not be written is left out and the next one is written. A vector that raises is written as
   0 (NaN), and recorded as an error except at step 0, where wells have no rates yet (rates are 0 there).
 - `evaluation.py`: `RowReader(quantities=)` reads a row. At its first row it finds each block vector's cell and each
   well vector's row once, groups block vectors by class (one `np.take` from `get_cells` into a reused buffer, then one

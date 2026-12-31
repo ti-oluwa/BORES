@@ -1,6 +1,7 @@
 """Tests for `bores.outputs.run`: the summary files a run writes as it goes."""
 
 import datetime
+import hashlib
 import shutil
 import types
 import typing
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 
 import bores.outputs.run as outputs_run
+from bores.deck import DeckFile
 from bores.errors import FileLockError, SimulationCaseError
 from bores.outputs.records import RecordFile, writer
 from bores.outputs.restart import RestartCadence, RestartFile, RestartMode
@@ -31,6 +33,7 @@ from bores.wells.summary import (
     WellBottomHolePressure,
     WellOilProductionRate,
 )
+from tests.factories import DATA_DIR, SPE1_DECK, SPE3_DECK
 from tests.outputs.factories import make_phases
 from tests.simulation.factories import build_case, raise_in_the_schedule, with_action
 
@@ -148,11 +151,14 @@ class TestFilesThatAreThere:
                 RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True))
         finally:
             first.finish(step=0, time=0.0)
-        RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True)).finish(step=0, time=0.0)
+            first.release()
+        second = RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True))
+        second.finish(step=0, time=0.0)
+        second.release()
 
 
 class TestFailedWrites:
-    def test_a_write_that_fails_is_recorded_and_tried_again_at_the_next_step(
+    def test_a_write_that_fails_is_recorded_and_the_next_step_is_written(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         write_record = writer.write_record
@@ -284,6 +290,46 @@ class TestReportStepNumbers:
         with RecordFile(written / "CASE.ESMRY") as file:
             ended = np.array(file["RSTEP"].read())
         assert times[ended > 0] == pytest.approx([3.0, 6.0, 10.0], rel=1e-6)
+
+
+SPE9_DECK = DATA_DIR / "spe9" / "SPE9_CP.DATA"
+"""The corner-point SPE9 deck, which has the most wells and the least regular grid of the three."""
+
+
+def digest_states(*, case: SimulationCase, plan: OutputPlan | None) -> str:
+    """Hashes the pressure and saturations of every state a run yields."""
+    digest = hashlib.sha256()
+    for update in run(case, outputs=plan, yield_states=True):
+        assert update.state is not None
+        reservoir = update.state.reservoir
+        for array in (
+            reservoir.pressure,
+            reservoir.water_saturation,
+            reservoir.oil_saturation,
+            reservoir.gas_saturation,
+        ):
+            digest.update(np.ascontiguousarray(array).tobytes())
+    return digest.hexdigest()
+
+
+class TestOutputsDoNotChangeTheRun:
+    @pytest.mark.parametrize(
+        "deck",
+        [
+            pytest.param(SPE1_DECK, id="spe1"),
+            pytest.param(SPE3_DECK, id="spe3"),
+            pytest.param(SPE9_DECK, id="spe9-cp", marks=pytest.mark.slow),
+        ],
+    )
+    def test_every_state_of_a_run_is_the_same_bit_for_bit_with_the_files_on_and_off(
+        self, tmp_path: Path, deck: Path
+    ) -> None:
+        def make_case() -> SimulationCase:
+            return SimulationCase.from_deck(DeckFile(deck, encoding="latin-1"), temperature=200.0)
+
+        without = digest_states(case=make_case(), plan=None)
+        plan = OutputPlan(directory=tmp_path, column_summary=True, initial=True)
+        assert digest_states(case=make_case(), plan=plan) == without
 
 
 class TestSummaryAtReportStepsOnly:
@@ -527,6 +573,7 @@ def write_fixed_run(*, directory: Path, values: dict[str, float]) -> Path:
             model=model, context=context, step=step, is_report=step > 0, report_steps=step
         )
     outputs.finish(step=2, time=2.0)
+    outputs.release()
     assert outputs.errors == []
     return directory
 
