@@ -26,6 +26,8 @@ from bores.deck.keywords.grid import (
     DYV,
     DZ,
     DZV,
+    EDITNNC,
+    EDITNNCR,
     FAULTS,
     GDORIENT,
     GRIDFILE,
@@ -59,6 +61,9 @@ from bores.deck.keywords.grid import (
     PORV,
     SPECGRID,
     TOPS,
+    TRANX,
+    TRANY,
+    TRANZ,
     ZCORN,
 )
 from bores.deck.keywords.props import (
@@ -440,6 +445,11 @@ GRID_KEYWORDS = frozenset({
     MULTPV,
     MINPORV,
     MINPVV,
+    TRANX,
+    TRANY,
+    TRANZ,
+    EDITNNC,
+    EDITNNCR,
 })
 """The keywords of the `GRID` section."""
 

@@ -37,6 +37,8 @@ __all__ = [
     "DYV",
     "DZ",
     "DZV",
+    "EDITNNC",
+    "EDITNNCR",
     "FAULTS",
     "GDORIENT",
     "GRIDFILE",
@@ -69,6 +71,9 @@ __all__ = [
     "PORV",
     "SPECGRID",
     "TOPS",
+    "TRANX",
+    "TRANY",
+    "TRANZ",
     "ZCORN",
 ]
 
@@ -871,6 +876,87 @@ MULTPV = ArrayKeyword("MULTPV", is_multiplier=True)
 It multiplies the pore volume the cell has from `PORO`, `NTG` and its volume, or from `PORV`. It
 changes nothing else: the transmissibilities and the rock's porosity, as `PORO` gives it, are left
 as they are.
+"""
+
+TRANX = ArrayKeyword("TRANX", dtype=np.float64, default_value=float("nan"))
+"""
+`TRANX` - transmissibility between each cell and its neighbour in the positive x direction, in the
+deck's flow transmissibility unit (cP.rb/day/psi in `FIELD`). A cell that is not given a value
+(left as `NaN`) keeps the transmissibility that is computed from the grid and the permeability.
+
+A value is the transmissibility of the connection. It replaces what is computed and the
+multipliers (`MULTX`, `MULTX-`, `MULTFLT`, `MULTREGT`), none of which is applied to it. A deck
+gives the keyword in the `EDIT` section.
+"""
+
+TRANY = ArrayKeyword("TRANY", dtype=np.float64, default_value=float("nan"))
+"""
+`TRANY` - transmissibility between each cell and its neighbour in the positive y direction. See
+`TRANX`.
+"""
+
+TRANZ = ArrayKeyword("TRANZ", dtype=np.float64, default_value=float("nan"))
+"""
+`TRANZ` - transmissibility between each cell and its neighbour in the positive z direction (the
+next layer down). See `TRANX`.
+"""
+
+EDITNNC = RepeatedRecordKeyword[int | float](
+    "EDITNNC",
+    fields=[
+        Field("i1", int),
+        Field("j1", int),
+        Field("k1", int),
+        Field("i2", int),
+        Field("j2", int),
+        Field("k2", int),
+        Field("transmissibility_multiplier", np.float64),
+        Field("diffusivity_multiplier", np.float64, required=False, default=1.0),
+    ],
+)
+"""
+`EDITNNC I1 J1 K1 I2 J2 K2 MULTIPLIER DIFFUSIVITY_MULTIPLIER / ... /` - multiplies the
+transmissibility of the non-neighbour connection between two cells. The records are applied in
+order, so two records for one pair multiply together.
+
+A non-neighbour connection is one that `NNC` gives, or one the grid makes between cells that are
+not next to each other in the grid's indices (across a fault). A pair of cells that are
+neighbours in the grid, or that have no connection, is left alone. The multiplier is applied
+after `MULTREGT`. A deck gives the keyword in the `EDIT` section.
+
+Fields:
+
+- `i1` / `j1` / `k1` and `i2` / `j2` / `k2`: 1-based indices of the two cells, in either order.
+- `transmissibility_multiplier`: what the transmissibility of the connection is multiplied by.
+- `diffusivity_multiplier`: not used, as diffusion is not modelled.
+"""
+
+EDITNNCR = RepeatedRecordKeyword[int | float](
+    "EDITNNCR",
+    fields=[
+        Field("i1", int),
+        Field("j1", int),
+        Field("k1", int),
+        Field("i2", int),
+        Field("j2", int),
+        Field("k2", int),
+        Field("transmissibility", np.float64),
+        Field("diffusivity", np.float64, required=False, default=0.0),
+    ],
+)
+"""
+`EDITNNCR I1 J1 K1 I2 J2 K2 TRANSMISSIBILITY DIFFUSIVITY / ... /` - sets the transmissibility of the
+non-neighbour connection between two cells, in the deck's flow transmissibility unit. See
+`EDITNNC` for what is a non-neighbour connection. The records are applied in order, after every
+`EDITNNC` record, wherever they are written, so a connection that has both ends up with the value
+of its last `EDITNNCR` record. The value is the transmissibility of the connection: the region
+multipliers are not applied to it.
+
+Fields:
+
+- `i1` / `j1` / `k1` and `i2` / `j2` / `k2`: 1-based indices of the two cells, in either order.
+- `transmissibility`: the transmissibility the connection is given.
+- `diffusivity`: not used, as diffusion is not modelled.
 """
 
 PORV = ArrayKeyword("PORV", dtype=np.float64, default_value=0.0)

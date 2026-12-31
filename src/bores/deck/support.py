@@ -236,9 +236,6 @@ ALTERNATIVES: Mapping[str, str] = {
     "SLGOF": "Write the same table as `SGOF`.",
     "STONE1": "Pass `mixing_rule` to `load_case`.",
     "STONE2": "Pass `mixing_rule` to `load_case`.",
-    "TRANX": "Use `MULTX`, which scales the computed transmissibility.",
-    "TRANY": "Use `MULTY`, which scales the computed transmissibility.",
-    "TRANZ": "Use `MULTZ`, which scales the computed transmissibility.",
     "WELPI": "Scale a well's connections with `WPIMULT`.",
 }
 """What to write or pass instead of a keyword that is not supported, where there is a way."""
@@ -258,13 +255,15 @@ SUPPORTED_KEYWORDS: str = (
     "ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD RWIP "
     "RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGU SGWFN SOF2 "
     "SOF3 SOGCR SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL "
-    "SWLPC SWOF SWU TEMPVD TIMESTEP TITLE TOPS TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP "
+    "SWLPC SWOF SWU TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP "
     "WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR "
     "WOPT WPIMULT WTHP WWCT WWIR WWIT WWPR WWPT ZCORN"
 )
 """The keywords that are read and acted on in full, separated by spaces."""
 
 SUPPORTED_NOTES: Mapping[str, str] = {
+    "EDITNNC": "The multiplier of the diffusivity is outside the model and is not used.",
+    "EDITNNCR": "The diffusivity is outside the model and is not used.",
     "FLUXNUM": "It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.",
     "AQUCT": "The initial salt concentration is outside the model and is not used.",
     "EQUIL": "The compositional items and the option for initializing the gas phase are outside the model and are not used.",
@@ -335,11 +334,6 @@ HARMLESS_GROUPS: tuple[tuple[str, str], ...] = (
 """The keywords that cannot change the results, with why."""
 
 CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
-    ("Its transmissibility values are not applied.", "TRANX TRANY TRANZ"),
-    (
-        "Its edits to the transmissibility of non-neighbour connections are not applied.",
-        "EDITNNC EDITNNCR",
-    ),
     (
         "Threshold pressures between regions are not applied, so flow starts at any pressure difference.",
         "THPRES THPRESFT",
@@ -873,6 +867,7 @@ def check_keyword_support(
             KeywordSupportWarning,
             stacklevel=stacklevel,
         )
+
     if report.partial:
         warnings.warn(
             f"The deck sets {len(report.partial)} items that are not used:\n"
@@ -880,6 +875,7 @@ def check_keyword_support(
             KeywordSupportWarning,
             stacklevel=stacklevel,
         )
+
     if report.unknown:
         warnings.warn(
             f"The deck holds {len(report.unknown)} keywords that are not known and are ignored, "

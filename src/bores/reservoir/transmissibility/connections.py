@@ -20,6 +20,10 @@ from typing_extensions import Self
 
 from bores.grids.base import Grid
 from bores.precision import get_compute_dtype
+from bores.reservoir.transmissibility.edits import (
+    edit_connections,
+    replace_face_transmissibilities,
+)
 from bores.reservoir.transmissibility.region_multipliers import apply_region_multipliers
 from bores.types import (
     IntArray,
@@ -33,7 +37,11 @@ from bores.types import (
     UnitConversionTable,
     UnitSystem,
 )
-from bores.units import build_unit_conversion_table, get_conversion_factors
+from bores.units import (
+    build_unit_conversion_table,
+    get_conversion_factors,
+    get_darcy_flow_constant,
+)
 from bores.utils import scale
 
 if typing.TYPE_CHECKING:
@@ -136,6 +144,10 @@ def compute_connection_transmissibilities(
     - `MULTFLT` is applied to face-based fault connections only.
     - `MULTREGT` (from `regions`) is applied to interior faces and NNCs, never to boundary
       faces, after the directional and fault multipliers.
+    - The deck's own transmissibilities (`rock.transmissibility_edits`) come last. `TRANX`,
+      `TRANY` and `TRANZ` replace an interior face's value and no multiplier is applied to it.
+      `EDITNNC` multiplies and `EDITNNCR` replaces the NNCs and the interior faces between cells
+      that are not neighbours in the grid's indices.
 
     Note: On construction the transmissibilities are normalised to the
         declared `unit_system` (defaults to the grid's own unit system).
@@ -277,6 +289,36 @@ def compute_connection_transmissibilities(
                 and grid.dimensions.nx * grid.dimensions.ny * grid.dimensions.nz == n_cells
                 else None
             ),
+        )
+
+    edits = rock.transmissibility_edits
+    if edits is not None and (edits.has_cell_transmissibilities or edits.n_edits > 0):
+        if n_columns == 0:
+            raise ValueError(
+                "`TRANX`, `TRANY`, `TRANZ`, `EDITNNC` and `EDITNNCR` need a grid whose cell index "
+                "is `i + j * nx + k * nx * ny`, and this grid's dimensions do not say so."
+            )
+        darcy_constant = get_darcy_flow_constant(target_unit_system)
+        interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
+        face_cells = grid.face_cell_indices[interior_face_indices]
+        # The deck's transmissibility is the connection's own: no multiplier is applied to it
+        replace_face_transmissibilities(
+            edits,
+            interior_transmissibilities=interior_transmissibilities,
+            face_cells=face_cells,  # type: ignore[arg-type]
+            n_columns=n_columns,
+            n_rows=n_rows,
+            darcy_constant=darcy_constant,
+        )
+        edit_connections(
+            edits,
+            interior_transmissibilities=interior_transmissibilities,
+            face_cells=face_cells,  # type: ignore[arg-type]
+            nnc_transmissibilities=nnc_transmissibilities,
+            nnc_cells=grid.nnc_cell_indices if nnc_transmissibilities is not None else None,
+            n_columns=n_columns,
+            n_rows=n_rows,
+            darcy_constant=darcy_constant,
         )
 
     return ConnectionTransmissibilities(

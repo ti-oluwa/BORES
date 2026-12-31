@@ -2,12 +2,10 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 262, partial 25, harmless 85, critical 277
+Counts: supported 267, partial 25, harmless 85, critical 272
 
 ## CRITICAL (effort to support in brackets)
 
-- [small] Its transmissibility values are not applied. `TRANX TRANY TRANZ`
-- [small] Its edits to the transmissibility of non-neighbour connections are not applied. `EDITNNC EDITNNCR`
 - [medium] Threshold pressures between regions are not applied, so flow starts at any pressure difference. `THPRES THPRESFT`
 - [medium] The older transmissibility calculation is not available, and it differs on a corner-point grid (`COORD` and `ZCORN`). `OLDTRAN`
 - [large] Radial grids are not supported. `DR DRV DTHETA DTHETAV INRAD OUTRAD PERMR RADIAL SPIDER`
@@ -131,6 +129,8 @@ Counts: supported 262, partial 25, harmless 85, critical 277
 
 ## SUPPORTED with a note
 
+- `EDITNNC`: The multiplier of the diffusivity is outside the model and is not used.
+- `EDITNNCR`: The diffusivity is outside the model and is not used.
 - `FLUXNUM`: It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.
 - `AQUCT`: The initial salt concentration is outside the model and is not used.
 - `EQUIL`: The compositional items and the option for initializing the gas phase are outside the model and are not used.
@@ -150,6 +150,6 @@ OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO PORV PRESSURE PROPS PV
 PVTNUM PVTO PVTW REGIONS RGIP RGIPG RGIPL ROCK ROCKNUM ROCKTAB ROIP ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD
 RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD RWIP RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN
 SGL SGLPC SGOF SGU SGWFN SOF2 SOF3 SOGCR SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR
-SWCRIT SWFN SWL SWLPC SWOF SWU TEMPVD TIMESTEP TITLE TOPS TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP
-WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR WOPT WPIMULT WTHP
-WWCT WWIR WWIT WWPR WWPT ZCORN
+SWCRIT SWFN SWL SWLPC SWOF SWU TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD
+WATER WBHP WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR WOPT
+WPIMULT WTHP WWCT WWIR WWIT WWPR WWPT ZCORN

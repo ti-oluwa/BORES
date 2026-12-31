@@ -12,6 +12,7 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.precision import get_compute_dtype
 from bores.reservoir.regions import load_region_array
+from bores.reservoir.transmissibility.edits import TransmissibilityEdits
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
 from bores.validation import ValidationReport, validator
 
@@ -375,6 +376,13 @@ class Rock:
     none. It scales the pore volume only: the porosity, the transmissibilities and the quantities
     that depend on porosity (such as a J-function capillary pressure) are not changed, so a
     multiplier may take a cell's pore volume past its bulk volume.
+    """
+
+    transmissibility_edits: TransmissibilityEdits | None = None
+    """
+    The transmissibilities the deck gives (`TRANX`, `TRANY`, `TRANZ`) and the edits it makes to
+    connections (`EDITNNC`, `EDITNNCR`), or `None` when it has none. They take the place of
+    what the permeability and the geometry give, in `compute_connection_transmissibilities`.
     """
 
     unit_system: UnitSystem = UnitSystem.FIELD
@@ -820,6 +828,9 @@ class Rock:
             compressibility=self.compressibility.convert(target, table=table)
             if self.compressibility is not None
             else None,
+            transmissibility_edits=self.transmissibility_edits.convert(target, table=table)
+            if self.transmissibility_edits is not None
+            else None,
             connate_water_saturation=self.connate_water_saturation,
             irreducible_water_saturation=self.irreducible_water_saturation,
             residual_oil_saturation_water=self.residual_oil_saturation_water,
@@ -1202,6 +1213,9 @@ class Rock:
             net_to_gross=net_to_gross,
             compressibility=compressibility,
             pore_volume_multipliers=load_cell_array(deck_file, "MULTPV", n_cells, dtype=dtype),
+            transmissibility_edits=TransmissibilityEdits.from_deck(
+                deck_file, dimensions=deck_file.dimensions, unit_system=unit_system
+            ),
             connate_water_saturation=connate_water_saturation,
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=get_saturation_endpoint(
