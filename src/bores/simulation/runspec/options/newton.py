@@ -419,6 +419,9 @@ class NewtonOptions:
     others keep everything, and set up again after a solve of more than
     `preconditioner_refresh_iterations` iterations. A kept preconditioner that fails is set up
     again once before the next attempt.
+
+    It is off, as whole runs are slower with it: a kept preconditioner costs more in iterations
+    than its setup saves, and more so the larger the model.
     """
 
     preconditioner_refresh_iterations: Integer = attrs.field(

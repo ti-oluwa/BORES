@@ -372,3 +372,21 @@ measurement to base it on.
   like taking over an hour.
 - **L3. The 30,400-cell synthetic model** takes more Newton iterations with the new defaults (170
   against 123). Explain it or fix it.
+
+## Q4 result: reuse of preconditioners
+
+Whole runs, one process per case, wall seconds. `none` is the default (a setup for every solve), `loop`
+is `reuse_preconditioner` as it is (kept within a Newton loop), `hierarchy` keeps it across steps and
+`whole` keeps both stages across steps. Kept setups were dropped after a step that did not converge.
+
+| Case | none | loop | hierarchy | whole |
+| --- | --- | --- | --- | --- |
+| SPE1 | 1.2 | 1.1 | 1.1 | 1.3 |
+| SPE3 | 1.8 | 1.5 | 1.4 | 1.8 |
+| SPE9 | 11.2 | 11.5 | 11.0 | 31.5 |
+| Synthetic 30,400 | 15.7 | 15.8 | 15.5 | 20.4 |
+| SPE10 model 1 | 44.0 | 48.8 | 54.1 | 61.1 |
+| Norne, first 30 steps | 37.0 | 71.9 | 60.7 | 297.8 |
+
+Nothing was adopted and reuse stays off. Only the two smallest cases gain, by 0.3 s at most, and Norne
+takes up to eight times as long.
