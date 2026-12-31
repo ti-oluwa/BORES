@@ -16,6 +16,7 @@ from bores.types import (
     BooleanArray,
     IntArray,
     Integer,
+    Number,
     NumberArray,
     OneDimension,
     Side,
@@ -234,6 +235,50 @@ def resolve_boundary_faces_for_box(
     ).boundary_positions
 
 
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def find_first_faces_in_direction(
+    face_values: IntArray[OneDimension],
+    face_offsets: IntArray[OneDimension],
+    cells: IntArray[OneDimension],
+    face_cell_indices: IntArray[TwoDimensions],
+    face_unit_normals: NumberArray[TwoDimensions],
+    axis: Integer,
+    sign: Number,
+    matched_face: IntArray[OneDimension],
+) -> None:
+    """
+    Finds, for each cell, the first of its faces whose outward normal points mostly along `axis`
+    in the direction of `sign`.
+
+    :param face_values: The faces of every cell, one cell after the other.
+    :param face_offsets: Shape `(n_cells + 1,)` where the faces of each cell start in `face_values`.
+    :param cells: The cells.
+    :param face_cell_indices: Shape `(n_faces, 2)` owner and neighbour of each face.
+    :param face_unit_normals: Shape `(n_faces, 3)` unit normal of each face, outward from its
+        owner.
+    :param axis: The axis the normal must point mostly along.
+    :param sign: `1.0` or `-1.0`, the direction along `axis`.
+    :param matched_face: Filled with the face found for each cell, `-1` when it has none.
+    """
+    for position in range(cells.shape[0]):
+        matched_face[position] = -1
+        for entry in range(face_offsets[position], face_offsets[position + 1]):
+            face = face_values[entry]
+            flip = 1.0 if face_cell_indices[face, 0] == cells[position] else -1.0
+            dominant = 0
+            largest = abs(face_unit_normals[face, 0])
+            for direction in range(1, 3):
+                magnitude = abs(face_unit_normals[face, direction])
+                if magnitude > largest:
+                    largest = magnitude
+                    dominant = direction
+            value = face_unit_normals[face, dominant] * flip
+            along = 1.0 if value > 0.0 else (-1.0 if value < 0.0 else 0.0)
+            if dominant == axis and along == sign:
+                matched_face[position] = face
+                break
+
+
 def resolve_faces_for_box(
     grid: Grid,
     *,
@@ -329,19 +374,17 @@ def resolve_faces_for_box(
     # The first face of each cell whose outward normal points mostly along `axis` in the
     # direction of `sign`. All the cells' faces are examined in one pass.
     faces_of_cells = grid.get_cells_face_indices(candidate_cells)
-    faces_per_cell = np.diff(faces_of_cells.offsets)
-    face_owner_position = np.repeat(np.arange(len(candidate_cells)), faces_per_cell)
-    normals = grid.get_face_normals_for_cells(
-        faces_of_cells.values,  # type: ignore[arg-type]
-        candidate_cells[face_owner_position],
+    matched_face = np.empty(len(candidate_cells), dtype=np.int64)
+    find_first_faces_in_direction(
+        faces_of_cells.values,
+        faces_of_cells.offsets,
+        candidate_cells,
+        np.asarray(grid.face_cell_indices),
+        np.asarray(grid.face_unit_normals, dtype=np.float64),
+        axis,
+        sign,
+        matched_face,
     )
-    dominant_axis = np.argmax(np.abs(normals), axis=1)
-    dominant_sign = np.sign(normals[np.arange(len(normals)), dominant_axis])
-    faces_match = (dominant_axis == axis) & (dominant_sign == sign)
-    matching = np.flatnonzero(faces_match)
-    cells_with_a_match, first_match = np.unique(face_owner_position[matching], return_index=True)
-    matched_face = np.full(len(candidate_cells), -1, dtype=np.int64)
-    matched_face[cells_with_a_match] = faces_of_cells.values[matching[first_match]]
 
     boundary_position_of_face = np.full(grid.n_faces, -1, dtype=np.int64)
     boundary_position_of_face[grid.boundary_face_indices] = np.arange(
@@ -394,7 +437,10 @@ def resolve_faces_for_box(
             "; ".join(causes),
         )
 
-    pairs = np.unique(np.stack([interior_faces, interior_owners], axis=1), axis=0)
+    # One entry per pair of face and owner, ordered by face and then by owner
+    owner_span = int(interior_owners.max()) + 1 if len(interior_owners) else 1
+    pair_keys = np.unique(interior_faces * owner_span + interior_owners)
+    pairs = np.stack([pair_keys // owner_span, pair_keys % owner_span], axis=1)
     return BoxFaces(
         boundary_positions=typing.cast(
             "IntArray[OneDimension]", np.unique(position[position >= 0]).astype(np.int32)
