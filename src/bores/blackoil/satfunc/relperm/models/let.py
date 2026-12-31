@@ -2311,6 +2311,39 @@ def compute_let_phase_curve(
     return relperm, slope  # type: ignore[return-value]
 
 
+def compute_let_capillary_curve(
+    *,
+    normalized_saturation: NumberOrArray[NDimension],
+    parameters: LETParameters,
+    value_at_zero: Number,
+    value_at_one: Number,
+) -> NumberArray[NDimension]:
+    """
+    Returns a capillary pressure that runs from `value_at_zero` to `value_at_one` along the LET
+    shape of the normalized saturation: `value_at_zero + (value_at_one - value_at_zero) * S^L /
+    (S^L + E (1 - S)^T)`.
+
+    References:
+        Lomeland, F. (2018). Overview of the LET family of versatile correlations for flow
+        functions. Paper SCA2018-056, International Symposium of the Society of Core Analysts.
+        (to verify)
+
+    :param normalized_saturation: Saturation scaled to `[0, 1]` along the direction in which the
+        pressure rises from `value_at_zero`. It is clipped to `[0, 1]`.
+    :param parameters: LET shape parameters of the capillary pressure curve.
+    :param value_at_zero: Capillary pressure at a normalized saturation of 0.
+    :param value_at_one: Capillary pressure at a normalized saturation of 1.
+    :return: The capillary pressure at each saturation.
+    """
+    shape = _let_relperm(
+        normalized_saturation=np.clip(normalized_saturation, 0.0, 1.0),
+        L=parameters.L,
+        E=parameters.E,
+        T=parameters.T,
+    )
+    return value_at_zero + (value_at_one - value_at_zero) * shape  # type: ignore[return-value]
+
+
 def compute_let_declining_curve(
     *,
     remaining_saturation: NumberOrArray[NDimension],

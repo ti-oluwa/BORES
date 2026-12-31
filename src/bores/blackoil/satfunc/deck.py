@@ -6,10 +6,10 @@ the `SWOF` and `SGOF` tables they stand for.
 - `SWOFLET` and `SGOFLET` give the parameters of the LET correlation of each region, from which
   the `SWOF` and `SGOF` rows are computed.
 
-The LET correlation writes a relative permeability, from a normalized saturation `x` in `[0, 1]`
-and the parameters `L`, `E` and `T`, as `x**L / (x**L + E * (1 - x)**T)`, scaled by the end
-point relative permeability. The capillary pressure uses the same shape between two end point
-pressures.
+The curves are evaluated by the LET model of `bores.blackoil.satfunc.relperm.models.let`, which
+writes a relative permeability from a normalized saturation `x` in `[0, 1]` and the parameters
+`L`, `E` and `T` as `x**L / (x**L + E * (1 - x)**T)`, scaled by the end point relative
+permeability. The capillary pressure uses the same shape between two end point pressures.
 
 References:
     Lomeland, F., Ebeltoft, E., Thomas, W. H. (2005). A new versatile relative permeability
@@ -28,8 +28,13 @@ import typing
 
 import numpy as np
 
+from bores.blackoil.satfunc.relperm.models.let import (
+    LETParameters,
+    compute_let_capillary_curve,
+    compute_let_phase_curve,
+)
 from bores.deck.core import DeckParseError
-from bores.types import FloatArray, Number, OneDimension
+from bores.types import Number, NumberArray, OneDimension
 
 if typing.TYPE_CHECKING:
     from bores.deck.file import DeckFile
@@ -37,7 +42,6 @@ if typing.TYPE_CHECKING:
 __all__ = [
     "LET_POINTS",
     "TABLE_SOURCES",
-    "let_function",
     "read_table_source",
     "sgof_rows_from_let",
     "sgof_rows_from_slgof",
@@ -57,29 +61,71 @@ Row = dict[str, Number]
 """One row of a table, by the name of its columns."""
 
 
-def let_function(
-    x: FloatArray[OneDimension], *, l_parameter: Number, e_parameter: Number, t_parameter: Number
-) -> FloatArray[OneDimension]:
+def get_curve(
+    record: Row,
+    prefix: str,
+    *,
+    saturation: NumberArray[OneDimension],
+    lower: Number,
+    mobile: Number,
+) -> NumberArray[OneDimension]:
     """
-    Evaluates the LET shape `x**l / (x**l + e * (1 - x)**t)`.
+    Evaluates the relative permeability curve of one phase of a LET record.
 
-    :param x: Normalized saturations, which are clipped to `[0, 1]`.
-    :param l_parameter: The L parameter.
-    :param e_parameter: The E parameter.
-    :param t_parameter: The T parameter.
-    :returns: The values, `0` at `x = 0` and `1` at `x = 1`.
+    :param record: The row of the record.
+    :param prefix: `water`, `gas` or `oil`, the start of the names of the curve's items.
+    :param saturation: Saturation at which the curve is read, counted so that the phase is
+        mobile above `lower`.
+    :param lower: Saturation below which the phase does not flow.
+    :param mobile: Width of the saturation interval over which the phase flows.
+    :returns: The relative permeability at each saturation.
     """
-    x = np.clip(x, 0.0, 1.0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        low = np.power(x, l_parameter)
-        high = e_parameter * np.power(1.0 - x, t_parameter)
-        value = low / (low + high)
-    return np.where(x >= 1.0, 1.0, np.where(x <= 0.0, 0.0, value))
+    relperm, _ = compute_let_phase_curve(
+        saturation=saturation,
+        lower_saturation=lower,
+        mobile_range=mobile,
+        parameters=LETParameters(
+            L=record[f"{prefix}_l"], E=record[f"{prefix}_e"], T=record[f"{prefix}_t"]
+        ),
+        maximum_relperm=record[f"{prefix}_end_point_relative_permeability"],
+        minimum_mobile_pore_space=0.0,
+        zeros=np.zeros_like(saturation),
+    )
+    return relperm
+
+
+def get_capillary_pressure(
+    record: Row,
+    *,
+    normalized: NumberArray[OneDimension],
+    value_at_zero: Number,
+    value_at_one: Number,
+) -> NumberArray[OneDimension]:
+    """
+    Evaluates the capillary pressure curve of a LET record.
+
+    :param record: The row of the record.
+    :param normalized: Saturations scaled to `[0, 1]` along the direction the pressure rises from
+        `value_at_zero`.
+    :param value_at_zero: Pressure at a normalized saturation of 0.
+    :param value_at_one: Pressure at a normalized saturation of 1.
+    :returns: The capillary pressure at each saturation.
+    """
+    return compute_let_capillary_curve(
+        normalized_saturation=normalized,
+        parameters=LETParameters(
+            L=record["capillary_pressure_l"],
+            E=record["capillary_pressure_e"],
+            T=record["capillary_pressure_t"],
+        ),
+        value_at_zero=value_at_zero,
+        value_at_one=value_at_one,
+    )
 
 
 def saturation_grid(
     lower: Number, upper: Number, breakpoints: typing.Iterable[Number]
-) -> FloatArray[OneDimension]:
+) -> NumberArray[OneDimension]:
     """
     Builds the saturations of a LET table: evenly spaced from `lower` to `upper`, with the
     breakpoints of the curves added where they fall between.
@@ -91,7 +137,7 @@ def saturation_grid(
     """
     points = [np.linspace(lower, upper, LET_POINTS + 1)]
     points.append(np.array([point for point in breakpoints if lower < point < upper]))
-    return np.unique(np.concatenate(points))
+    return np.unique(np.concatenate(points))  # type: ignore[return-value]
 
 
 def check_denominator(value: Number, *, keyword: str, region: int, what: str) -> None:
@@ -140,24 +186,14 @@ def swof_rows_from_let(record: Row, *, region: int) -> list[Row]:
     grid = saturation_grid(swco, upper, (swcr, 1.0 - sowcr))
     if upper < 1.0:
         grid = np.append(grid, 1.0)
-    water = (grid - swcr) / mobile
-    oil = (1.0 - grid - sowcr) / mobile
-    krw = record["water_end_point_relative_permeability"] * let_function(
-        water,
-        l_parameter=record["water_l"],
-        e_parameter=record["water_e"],
-        t_parameter=record["water_t"],
-    )
-    krow = record["oil_end_point_relative_permeability"] * let_function(
-        oil, l_parameter=record["oil_l"], e_parameter=record["oil_e"], t_parameter=record["oil_t"]
-    )
-    pcir = record["capillary_pressure_at_connate_water"]
-    pct = record["capillary_pressure_at_residual_oil"]
-    pcow = pct + (pcir - pct) * let_function(
-        1.0 - (grid - swco) / span,
-        l_parameter=record["capillary_pressure_l"],
-        e_parameter=record["capillary_pressure_e"],
-        t_parameter=record["capillary_pressure_t"],
+
+    krw = get_curve(record, "water", saturation=grid, lower=swcr, mobile=mobile)  # type: ignore[arg-type]
+    krow = get_curve(record, "oil", saturation=1.0 - grid - sowcr, lower=0.0, mobile=mobile)  # type: ignore[arg-type]
+    pcow = get_capillary_pressure(
+        record,
+        normalized=1.0 - (grid - swco) / span,  # type: ignore[arg-type]
+        value_at_zero=record["capillary_pressure_at_residual_oil"],
+        value_at_one=record["capillary_pressure_at_connate_water"],
     )
     return [
         {"sw": float(a), "krw": float(b), "krow": float(c), "pcow": float(d)}
@@ -191,25 +227,19 @@ def sgof_rows_from_let(record: Row, *, connate_water: Number, region: int) -> li
     check_denominator(span, keyword="SGOFLET", region=region, what="1 - Sgl - Swco - Sorg")
 
     grid = saturation_grid(sgl, 1.0 - connate_water - sorg, (sgcr, 1.0 - connate_water - sogcr))
-    krg = record["gas_end_point_relative_permeability"] * let_function(
-        (grid - sgcr) / mobile,
-        l_parameter=record["gas_l"],
-        e_parameter=record["gas_e"],
-        t_parameter=record["gas_t"],
+    krg = get_curve(record, "gas", saturation=grid, lower=sgcr, mobile=mobile)
+    krog = get_curve(
+        record,
+        "oil",
+        saturation=1.0 - grid - connate_water - sogcr,  # type: ignore[arg-type]
+        lower=0.0,
+        mobile=mobile,
     )
-    krog = record["oil_end_point_relative_permeability"] * let_function(
-        (1.0 - grid - connate_water - sogcr) / mobile,
-        l_parameter=record["oil_l"],
-        e_parameter=record["oil_e"],
-        t_parameter=record["oil_t"],
-    )
-    high = record["capillary_pressure_at_largest_gas"]
-    low = record["capillary_pressure_at_smallest_gas"]
-    pcog = low + (high - low) * let_function(
-        (grid - sgl) / span,
-        l_parameter=record["capillary_pressure_l"],
-        e_parameter=record["capillary_pressure_e"],
-        t_parameter=record["capillary_pressure_t"],
+    pcog = get_capillary_pressure(
+        record,
+        normalized=(grid - sgl) / span,  # type: ignore[arg-type]
+        value_at_zero=record["capillary_pressure_at_smallest_gas"],
+        value_at_one=record["capillary_pressure_at_largest_gas"],
     )
     return [
         {"sg": float(a), "krg": float(b), "krog": float(c), "pcog": float(d)}
