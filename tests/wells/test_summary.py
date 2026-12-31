@@ -190,10 +190,10 @@ class TestFieldVectors:
     def test_the_key_is_the_mnemonic(self, mnemonic: str) -> None:
         assert getattr(well_summary, mnemonic)().key == mnemonic
 
-    def test_a_model_without_wells_is_an_error(self, run: Run) -> None:
+    @pytest.mark.parametrize("mnemonic", list(FIELD_EXPECTED))
+    def test_a_model_without_wells_totals_zero(self, run: Run, mnemonic: str) -> None:
         run.model.wells = None
-        with pytest.raises(SummaryError, match="need a model with wells"):
-            read(well_summary.FOPR(), run)
+        assert read(getattr(well_summary, mnemonic)(), run) == 0.0
 
     def test_the_field_is_the_sum_of_its_wells(self, run: Run) -> None:
         per_well = sum(read(well_summary.WOPR(well_name=name), run) for name in NAMES)

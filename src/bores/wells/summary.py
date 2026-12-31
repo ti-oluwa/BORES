@@ -245,8 +245,10 @@ class FieldRate(Summary["CompiledBlackOilModel"]):
 
         :param model: The model to read wells from.
         :param context: The current moment's context, carrying the workspace.
-        :returns: The field's total rate.
+        :returns: The field's total rate, `0` for a model with no wells.
         """
+        if model.wells is None:
+            return 0.0
         return sum_rates(
             wells=get_wells(model=model),
             workspace=get_workspace(context=context),
@@ -318,8 +320,10 @@ class FieldLiquidProductionRate(FieldRate):
 
         :param model: The model to read wells from.
         :param context: The current moment's context, carrying the workspace.
-        :returns: The field's total liquid production rate.
+        :returns: The field's total liquid production rate, `0` for a model with no wells.
         """
+        if model.wells is None:
+            return 0.0
         wells = get_wells(model=model)
         workspace = get_workspace(context=context)
         oil_rate = sum_rates(
@@ -349,8 +353,10 @@ class FieldWaterCut(FieldRate):
 
         :param model: The model to read wells from.
         :param context: The current moment's context, carrying the workspace.
-        :returns: The field's water cut, between `0` and `1`.
+        :returns: The field's water cut, between `0` and `1`, and `0` for a model with no wells.
         """
+        if model.wells is None:
+            return 0.0
         wells = get_wells(model=model)
         workspace = get_workspace(context=context)
         oil_rate = sum_rates(
@@ -380,8 +386,11 @@ class FieldGasOilRatio(FieldRate):
 
         :param model: The model to read wells from.
         :param context: The current moment's context, carrying the workspace.
-        :returns: The field's gas-oil ratio, in the model's unit system.
+        :returns: The field's gas-oil ratio, in the model's unit system, and `0` for a model with
+            no wells.
         """
+        if model.wells is None:
+            return 0.0
         wells = get_wells(model=model)
         workspace = get_workspace(context=context)
         oil_rate = sum_rates(

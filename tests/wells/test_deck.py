@@ -1231,12 +1231,17 @@ class TestLoadSummaryQuantities:
     @pytest.mark.parametrize("mnemonic", sorted(WELL_SUMMARY_VECTORS))
     def test_a_well_mnemonic_builds_the_vector_it_names(self, mnemonic: str) -> None:
         deck = DeckFile(
-            self.HEADER + f"SUMMARY\n{mnemonic}\n 'P1' /\nSCHEDULE\nTSTEP\n 1 /\n",
+            self.HEADER + f"SUMMARY\n{mnemonic}\n 'P1' /\nSCHEDULE\n{self.WELSPECS}TSTEP\n 1 /\n",
             encoding="utf-8",
         )
         (quantity,) = load_summary_quantities(deck)
         assert type(quantity) is WELL_SUMMARY_VECTORS[mnemonic]
         assert quantity.well_name == "P1"
+
+    def test_a_well_the_deck_does_not_define_is_warned_about_and_not_recorded(self) -> None:
+        with pytest.warns(UserWarning, match=r"does not define with `WELSPECS`.*P9: WOPR"):
+            keys = self.load("WOPR\n 'P1' 'P9' /\n")
+        assert keys == ["WOPR:P1"]
 
     def test_field_vectors_come_before_well_vectors(self) -> None:
         assert self.load("WOPR\n 'P1' /\nFOPR\n") == ["FOPR", "WOPR:P1"]

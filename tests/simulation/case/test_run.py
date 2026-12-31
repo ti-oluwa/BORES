@@ -47,7 +47,12 @@ from tests.simulation.factories import (
     timer_of,
     with_action,
 )
-from tests.solvers.factories import make_case_with_tubing_limit, make_fresh_case, make_tiny_case
+from tests.solvers.factories import (
+    DECKS,
+    make_case_with_tubing_limit,
+    make_fresh_case,
+    make_tiny_case,
+)
 
 
 def drain(
@@ -1611,3 +1616,21 @@ class TestWellChangesLog:
         with caplog.at_level(logging.INFO, logger="bores.simulation.case.well_changes"):
             list(run_case(self.make_limited_case()))
         assert not [r for r in caplog.records if r.name.endswith("well_changes")]
+
+
+class TestRunWithoutWells:
+    def test_a_deck_with_no_wells_loads_and_runs_with_zero_field_vectors(self, tmp_path):
+        text = DECKS["three_phase"]()
+        path = tmp_path / "NO_WELLS.DATA"
+        path.write_text(text[: text.index("WELSPECS")] + "TSTEP\n31 28 31 30 /\n\nEND\n")
+
+        with pytest.warns(UserWarning, match="does not define with `WELSPECS`"):
+            case = SimulationCase.from_deck(
+                DeckFile(str(path), encoding="utf-8"), temperature=200.0
+            )
+        assert case.model.wells is None
+
+        summary = list(run_case(case))[-1]
+        assert summary.steps > 0
+        assert summary.report is not None
+        assert {record.value for record in summary.report.get("FOPR")} == {0.0}

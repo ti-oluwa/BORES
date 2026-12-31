@@ -890,7 +890,7 @@ def apply_well_segments(
         for branch in tuple(used):
             parent = segments.get_junction(branch).branch
             while parent != MAIN_BORE and parent not in used:
-                used.add(parent)
+                used.add(parent)  # type: ignore[arg-type]
                 parent = segments.get_junction(parent).branch
 
         well = attrs.evolve(
@@ -2166,7 +2166,8 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary["CompiledBlackO
 
     A field vector (`FOPR`, `FWCT`, ...) takes no object list. A well vector (`WOPR`, `WBHP`, ...)
     requests one vector per listed well, or one per well the deck's `WELSPECS` mentions when it
-    lists none.
+    lists none. A listed well that `WELSPECS` does not define is warned about and not recorded, so a
+    deck with no wells loads and runs.
 
     :param deck_file: The deck to read the `SUMMARY` section from.
     :returns: The requested vectors, field vectors first. Empty if the deck requests none.
@@ -2174,6 +2175,7 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary["CompiledBlackO
     well_names = [record["well"] for record in deck_file.get_shared("WELSPECS") or []]
 
     quantities: list[Summary[CompiledBlackOilModel]] = []
+    undefined: dict[str, list[str]] = {}
     for mnemonic, field_summary_cls in FIELD_SUMMARY_VECTORS.items():
         if deck_file.has(mnemonic):
             quantities.append(field_summary_cls())
@@ -2182,7 +2184,20 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary["CompiledBlackO
         requested = deck_file.get(mnemonic)
         if requested is None:
             continue
-        quantities.extend(well_summary_cls(well_name=name) for name in (requested or well_names))
+
+        for name in requested or well_names:
+            if name in well_names:
+                quantities.append(well_summary_cls(well_name=name))
+            else:
+                undefined.setdefault(name, []).append(mnemonic)
+
+    if undefined:
+        listed = "; ".join(f"{name}: {', '.join(found)}" for name, found in undefined.items())
+        warnings.warn(
+            "The summary asks for wells the deck does not define with `WELSPECS`, so these vectors "
+            f"are not recorded ({listed}).",
+            stacklevel=2,
+        )
     return quantities
 
 
