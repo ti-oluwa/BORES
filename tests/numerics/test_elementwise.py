@@ -6,8 +6,8 @@ import numba
 import numpy as np
 import pytest
 
-from bores.correlations.elementwise import elementwise
 from bores.errors import ValidationError
+from bores.numerics.elementwise import elementwise
 from bores.types import FloatArray, IntArray, Number, OneDimension
 
 
@@ -116,7 +116,7 @@ def test_unknown_checked_argument_is_rejected_at_definition() -> None:
 
 class TestResultDtype:
     def test_resolve_result_dtype_follows_numpy_promotion(self) -> None:
-        from bores.correlations.elementwise import resolve_result_dtype
+        from bores.numerics.elementwise import resolve_result_dtype
 
         f32 = np.ones(2, dtype=np.float32)
         assert resolve_result_dtype(f32, 2.0) == np.float32

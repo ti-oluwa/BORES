@@ -32,7 +32,7 @@ import numba  # type: ignore[import-untyped]
 import numpy as np
 
 from bores.constants import c
-from bores.correlations.elementwise import elementwise
+from bores.numerics.elementwise import elementwise
 from bores.types import AnyDimension, Number, NumberOrArray
 
 logger = logging.getLogger(__name__)

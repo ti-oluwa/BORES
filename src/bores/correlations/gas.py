@@ -43,8 +43,8 @@ from bores.correlations.core import (
     fahrenheit_to_kelvin,
     is_CoolProp_fluid,
 )
-from bores.correlations.elementwise import elementwise
 from bores.errors import ValidationError
+from bores.numerics.elementwise import elementwise
 from bores.types import AnyDimension, Number, NumberOrArray
 
 logger = logging.getLogger(__name__)

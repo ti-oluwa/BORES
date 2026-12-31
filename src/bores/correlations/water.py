@@ -42,9 +42,9 @@ from bores.correlations.core import (
     fahrenheit_to_kelvin,
     get_gas_symbol,
 )
-from bores.correlations.elementwise import elementwise, resolve_result_dtype
 from bores.correlations.gas import compute_co2_fugacity_coefficient
 from bores.errors import ComputationError, ValidationError
+from bores.numerics.elementwise import elementwise, resolve_result_dtype
 from bores.types import AnyDimension, Number, NumberOrArray
 
 logger = logging.getLogger(__name__)

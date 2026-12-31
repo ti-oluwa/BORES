@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import bores.correlations as correlations
-from bores.correlations.elementwise import Elementwise
+from bores.numerics.elementwise import Elementwise
 
 N = 12
 

@@ -28,11 +28,6 @@ from bores.correlations.core import (
     validate_input_pressure,
     validate_input_temperature,
 )
-from bores.correlations.elementwise import (
-    Elementwise,
-    elementwise,
-    resolve_result_dtype,
-)
 from bores.correlations.gas import (
     compute_co2_fugacity_coefficient,
     compute_gas_compressibility,
@@ -107,7 +102,6 @@ __all__ = [
     "HENRY_CONSTANTS",
     "HENRY_REFERENCE_TEMPERATURE",
     "SETSCHENOW_CONSTANTS",
-    "Elementwise",
     "PropsSI",
     "clip_pressure",
     "clip_temperature",
@@ -175,7 +169,6 @@ __all__ = [
     "compute_water_viscosity",
     "compute_water_viscosity_batzle",
     "correct_oil_fvf_for_pressure",
-    "elementwise",
     "estimate_bubble_point_pressure_standing",
     "estimate_solution_gor",
     "evaluate_coolprop",
@@ -187,7 +180,6 @@ __all__ = [
     "get_vazquez_beggs_oil_fvf_coefficients",
     "is_CoolProp_fluid",
     "kelvin_to_fahrenheit",
-    "resolve_result_dtype",
     "validate_input_pressure",
     "validate_input_temperature",
 ]

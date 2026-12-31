@@ -19,8 +19,8 @@ import numba  # type: ignore[import-untyped]
 import numpy as np
 
 from bores.constants import c
-from bores.correlations.elementwise import resolve_result_dtype
 from bores.errors import ValidationError
+from bores.numerics.elementwise import resolve_result_dtype
 from bores.types import NDimension, Number, NumberOrArray
 
 logger = logging.getLogger(__name__)
