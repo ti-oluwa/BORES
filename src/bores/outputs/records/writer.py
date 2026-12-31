@@ -9,6 +9,7 @@ old file or the complete new one.
 """
 
 import contextlib
+import io
 import os
 import time as clock
 import typing
@@ -38,6 +39,9 @@ from bores.outputs.records.types import (
 from bores.types import Boolean, Integer, Number
 
 __all__ = ["RecordWriter", "write_records"]
+
+GROUP_FLUSH_BYTES = 4 * 1024 * 1024
+"""Bytes of a group gathered in memory before they are handed to the file."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -237,6 +241,12 @@ class RecordWriter:
         self.committed_end: Integer = 0
         """Where the last committed group ends."""
 
+        self.group = io.BytesIO()
+        """The bytes of the group being committed that are not yet handed to the file."""
+
+        self.damaged: Boolean = False
+        """Whether the last failed commit could not cut the file back to `committed_end`."""
+
         self.file: typing.BinaryIO | None = None
         """The open file, `None` once closed."""
 
@@ -247,7 +257,7 @@ class RecordWriter:
             if overwrite:
                 with contextlib.suppress(FileNotFoundError):
                     self.path.unlink()
-            self.file = open_new_binary_file(self.path)
+            self.file = open_new_binary_file(self.path, buffering=0)
 
         self.file = typing.cast("typing.BinaryIO", self.file)
 
@@ -287,7 +297,7 @@ class RecordWriter:
                         )
                     cut = min(cut, int(keep_until))
 
-        file = open_binary_file_for_update(self.path)
+        file = open_binary_file_for_update(self.path, buffering=0)
         try:
             file.truncate(cut)
             file.seek(cut)
@@ -331,30 +341,69 @@ class RecordWriter:
         Writes the group that was gathered, in order, and flushes it. The file is forced to disk
         if `sync_interval` seconds have passed since it last was. If a write fails, the file is
         cut back to the end of the last group and the error is raised, so no partial group stays.
+        If the cut itself fails, the next commit tries it again before writing, or raises.
 
         :raises ValidationError: If a value does not fit the type of the file.
         :raises OSError: If the disk refuses the write.
         """
         file = self.get_file()
         records, self.pending = self.pending, []
+        if self.damaged:
+            self.cut_back(file=file)
+
         try:
             for record in records:
                 write_record(
-                    file=file,
+                    file=typing.cast("typing.BinaryIO", self.group),
                     record=record,
                     formatted=self.formatted,
                     buffers=self.buffers,
                 )
-            file.flush()
+                if self.group.tell() >= GROUP_FLUSH_BYTES:
+                    self.hand_over(file=file)
+            self.hand_over(file=file)
         except BaseException:
-            with contextlib.suppress(OSError):
-                file.seek(int(self.committed_end))
-                file.truncate(int(self.committed_end))
+            self.group.seek(0)
+            self.group.truncate(0)
+            try:
+                self.cut_back(file=file)
+            except OSError:
+                self.damaged = True
             raise
 
         self.committed_end = file.tell()
         if clock.monotonic() - self.last_sync >= self.sync_interval:
             self.sync()
+
+    def hand_over(self, *, file: typing.BinaryIO) -> None:
+        """
+        Writes the bytes gathered for the group to the file, all of them, and empties the
+        gathered bytes. The file is not buffered, so a failure leaves nothing in memory.
+
+        :param file: The open file.
+        :raises OSError: If the disk refuses the write.
+        """
+        with self.group.getbuffer() as view:
+            written = 0
+            while written < len(view):
+                with view[written:] as rest:
+                    count = file.write(rest)
+                if not count:
+                    raise OSError(f"The write to {str(self.path)!r} made no progress.")
+                written += count
+        self.group.seek(0)
+        self.group.truncate(0)
+
+    def cut_back(self, *, file: typing.BinaryIO) -> None:
+        """
+        Cuts the file back to the end of the last committed group and clears `damaged`.
+
+        :param file: The open file.
+        :raises OSError: If the file cannot be cut, in which case `damaged` stays set.
+        """
+        os.ftruncate(file.fileno(), int(self.committed_end))
+        file.seek(int(self.committed_end))
+        self.damaged = False
 
     def sync(self) -> None:
         """Forces what was written to disk."""

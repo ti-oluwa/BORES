@@ -1,6 +1,10 @@
 """Tests for `bores.outputs.records.writer`: what is written, read back by a reader of our own."""
 
+import json
 import struct
+import subprocess
+import sys
+import textwrap
 import tracemalloc
 from pathlib import Path
 
@@ -288,6 +292,65 @@ class TestAppend:
         )
         with pytest.raises(OutputFormatError, match="text"):
             RecordWriter(path, append=True)
+
+
+SIZE_LIMIT_SCRIPT = textwrap.dedent(
+    """
+    import json, os, resource, signal, sys
+    import numpy as np
+    from bores.outputs.records import ElementType, RecordFile, RecordWriter
+
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    path, count, room = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    writer = RecordWriter(path, overwrite=True)
+
+    def commit(number):
+        writer.add(name="SEQHDR", values=[number], element_type=ElementType.INTEGER)
+        writer.add(
+            name="PARAMS", values=np.full(count, float(number)), element_type=ElementType.REAL
+        )
+        try:
+            writer.commit()
+        except OSError:
+            return False
+        return True
+
+    outcome = {"first": commit(0)}
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (writer.committed_end + room, hard))
+    outcome["failed"] = [commit(1), commit(2)]
+    outcome["size_after_failure"] = os.path.getsize(path)
+    outcome["committed_after_failure"] = writer.committed_end
+    resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    outcome["later"] = commit(3)
+    writer.close()
+    with RecordFile(path) as file:
+        outcome["numbers"] = [int(file.read(entry)[0]) for entry in file.entries if entry.name == "SEQHDR"]
+    print(json.dumps(outcome))
+    """
+)
+"""A run of the writer under a limit on the size of a file, to be run in a process of its own."""
+
+
+class TestWriteThatFails:
+    """A commit the disk refuses leaves nothing of its group, buffered or not."""
+
+    @pytest.mark.parametrize("count", [10, 300000])
+    def test_a_failed_group_is_not_written_when_the_disk_has_room_again(
+        self, tmp_path: Path, count: Integer
+    ) -> None:
+        path = tmp_path / "limited.UNSMRY"
+        done = subprocess.run(
+            [sys.executable, "-c", SIZE_LIMIT_SCRIPT, str(path), str(count), "40"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        outcome = json.loads(done.stdout.splitlines()[-1])
+        assert outcome["failed"] == [False, False]
+        assert outcome["size_after_failure"] == outcome["committed_after_failure"]
+        assert outcome["later"] is True
+        assert outcome["numbers"] == [0, 3]
 
 
 class TestMemory:

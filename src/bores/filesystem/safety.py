@@ -98,17 +98,18 @@ def _open_new_descriptor(path: Path) -> int:
     return os.open(path, flags, 0o666)
 
 
-def open_new_binary_file(path: Path) -> typing.BinaryIO:
+def open_new_binary_file(path: Path, *, buffering: Integer = -1) -> typing.BinaryIO:
     """
     Opens a file for writing bytes. It must not exist yet, and a link of its name is not followed.
 
     :param path: The file.
+    :param buffering: As for `open`: `0` for a file whose every write goes straight to the system.
     :returns: The open file, which the caller closes.
     :raises FileExistsError: If something is there, a link included.
     """
     descriptor = _open_new_descriptor(path)
     try:
-        return os.fdopen(descriptor, "wb")
+        return os.fdopen(descriptor, "wb", buffering=int(buffering))
     except BaseException:
         with contextlib.suppress(OSError):
             os.close(descriptor)
@@ -134,12 +135,13 @@ def open_new_text_file(path: Path, *, encoding: str, buffering: Integer = -1) ->
         raise
 
 
-def open_binary_file_for_update(path: Path) -> typing.BinaryIO:
+def open_binary_file_for_update(path: Path, *, buffering: Integer = -1) -> typing.BinaryIO:
     """
     Opens a file for reading and writing bytes, without truncating it. It is made if it does not
     exist, and a link of its name is not followed.
 
     :param path: The file.
+    :param buffering: As for `open`: `0` for a file whose every write goes straight to the system.
     :returns: The open file, positioned at its start, which the caller closes.
     :raises OSError: If the file cannot be opened, or is a link.
     """
@@ -149,7 +151,7 @@ def open_binary_file_for_update(path: Path) -> typing.BinaryIO:
     )
     descriptor = os.open(path, flags, 0o666)
     try:
-        return os.fdopen(descriptor, "r+b")
+        return os.fdopen(descriptor, "r+b", buffering=int(buffering))
     except BaseException:
         with contextlib.suppress(OSError):
             os.close(descriptor)
