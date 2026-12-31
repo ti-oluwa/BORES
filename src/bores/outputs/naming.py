@@ -2,6 +2,7 @@
 
 import enum
 import re
+import unicodedata
 from pathlib import Path
 
 import attrs
@@ -10,10 +11,31 @@ from bores.errors import ValidationError
 from bores.filesystem.safety import check_name
 from bores.types import Boolean, Integer
 
-__all__ = ["CaseFiles", "OutputFile", "SeparateFile"]
+__all__ = ["CaseFiles", "OutputFile", "SeparateFile", "to_file_text"]
 
 STEP_DIGITS: Integer = 4
 """How many digits the number of a separate file has in its extension."""
+
+
+def to_file_text(text: str) -> str:
+    """
+    Gives a name as the files can hold it: printable ASCII only. A letter with a mark (`Ñ`)
+    becomes its letter without the mark (`N`), and any other character becomes `?`.
+
+    :param text: The name.
+    :returns: The name, the same text if it is printable ASCII already.
+    """
+    if text.isascii() and text.isprintable():
+        return text
+
+    kept = "".join(
+        character
+        for character in unicodedata.normalize("NFKD", text)
+        if not unicodedata.combining(character)
+    )
+    return "".join(
+        character if character.isascii() and character.isprintable() else "?" for character in kept
+    )
 
 
 class OutputFile(enum.Enum):

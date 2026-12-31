@@ -28,9 +28,9 @@ from bores.outputs.connections import sort_connections
 from bores.outputs.evaluation import RowReader
 from bores.outputs.grid import write_grid_file
 from bores.outputs.initial import write_initial_file
-from bores.outputs.naming import CaseFiles, OutputFile
+from bores.outputs.naming import CaseFiles, OutputFile, to_file_text
 from bores.outputs.records import RecordFile, write_records
-from bores.outputs.records.shapes import as_matrix, as_number_vector
+from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
 from bores.outputs.reports.formats import (
     BalanceReport,
     ReportFormat,
@@ -44,6 +44,7 @@ from bores.outputs.restart import (
     RestartMode,
     RestartWriter,
     build_restart_layout,
+    date_after,
 )
 from bores.outputs.resume import find_summary_cut
 from bores.outputs.summary import (
@@ -286,7 +287,7 @@ def describe_vectors(layout: SummaryLayout) -> list[tuple[str, str, Integer, str
     return [
         (
             vector.mnemonic,
-            vector.name[:SPECIFICATION_NAME_WIDTH].strip(),
+            to_file_text(vector.name)[:SPECIFICATION_NAME_WIDTH].strip(),
             vector.number,
             unit,
         )
@@ -411,6 +412,12 @@ class RunOutputs:
         self.last_period: tuple[Integer, Integer] | None = None
         """The year and month of the last group written to the restart file."""
 
+        self.last_row_step: Integer = -1
+        """The accepted steps of the run at the last row given to `step`."""
+
+        self.last_restart_step: Integer = -1
+        """The accepted steps of the run at the last group written to the restart file."""
+
         self.resume_point: ResumePoint | None = None
         """Where the checkpoint is, for a run that continues."""
 
@@ -525,6 +532,7 @@ class RunOutputs:
             start_date=start_date,
         )
         self.start_date = self.layout.start_date
+        self.warn_of_identical_vectors(layout=self.layout)
         self.quantities = [quantities[key] for key in self.layout.keys[2:]]
         self.values = np.empty(len(self.quantities), dtype=np.float64)
         self.reader = RowReader(quantities=self.quantities)
@@ -547,6 +555,25 @@ class RunOutputs:
         if reservoir is not None and connections is not None:
             self.write_static(reservoir=reservoir, connections=connections)
 
+    def warn_of_identical_vectors(self, *, layout: SummaryLayout) -> None:
+        """
+        Warns if two vectors cannot be told apart in the specification file, as the names of
+        two wells share their first 8 characters.
+
+        :param layout: The vectors of the run.
+        """
+        described = describe_vectors(layout)
+        if len(set(described)) == len(described):
+            return
+
+        logger.warning(
+            "Two vectors have the same keyword, name and number in the specification file, as "
+            "it cuts names to %d characters (such as wells of the same first characters), so a "
+            "program that reads it cannot tell them apart. The column summary (ESMRY) holds "
+            "them whole.",
+            SPECIFICATION_NAME_WIDTH,
+        )
+
     def write_static(self, *, reservoir: "Reservoir", connections: "Connections") -> None:
         """
         Writes the grid file and the static properties file, which are whole when the run starts.
@@ -557,12 +584,27 @@ class RunOutputs:
         """
         assert self.restart_layout is not None
         layout = self.restart_layout
-        sorted_connections = sort_connections(
-            rows=connections.rows,
-            transmissibility=connections.transmissibility,
-            row_to_cell=layout.active_cells,
-            dimensions=layout.dimensions,
-        )
+        asked = [
+            path
+            for files in self.files
+            for path in (files.grid, files.initial)
+            if path is not None
+        ]
+        if not asked:
+            return
+
+        try:
+            sorted_connections = sort_connections(
+                rows=connections.rows,
+                transmissibility=connections.transmissibility,
+                row_to_cell=layout.active_cells,
+                dimensions=layout.dimensions,
+            )
+        except Exception as error:
+            for path in asked:
+                self.fail(target=str(path), error=error, step=0, time=0.0)
+            return
+
         for files in self.files:
             formatted = files.format is OutputFormat.FORMATTED
             if files.grid is not None:
@@ -717,7 +759,7 @@ class RunOutputs:
         values = np.full((table.times.shape[0], len(self.layout.keys) - 2), np.nan)
         for column, key in enumerate(present):
             values[:, self.layout.keys[2:].index(key)] = table.values[:, column]
-        
+
         for row in range(table.times.shape[0]):
             writer.add_step(time=table.times[row], values=values[row], commit=False)
         writer.commit()
@@ -773,7 +815,7 @@ class RunOutputs:
         """
         assert self.unit_system is not None
         seconds = get_units(FileQuantity.TIME).file_si[file_unit_system(self.unit_system)]
-        return self.start_date + datetime.timedelta(seconds=float(time) * float(seconds))
+        return date_after(start=self.start_date, seconds=float(time) * float(seconds))
 
     def get_extra(self, *, extra: typing.Mapping[str, object]) -> typing.Mapping[str, object]:
         """
@@ -809,6 +851,7 @@ class RunOutputs:
             return
 
         time = context.time
+        self.last_row_step = step
         self.shared.clear()
 
         def note_unreadable(quantity: "Summary[CompiledBlackOilModel]", error: Exception) -> None:
@@ -912,6 +955,7 @@ class RunOutputs:
                 self.fail(target=str(files.restart), error=error, step=step, time=time)
 
         if wrote:
+            self.last_restart_step = step
             self.last_sequence = sequence
             date = self.date_at(time=time)
             self.last_period = (date.year, date.month)
@@ -1036,7 +1080,12 @@ class RunOutputs:
             return
 
         with SummaryFile(source) as file:
-            matrix = file.read_matrix(np.arange(len(file.layout.keys), dtype=np.int64))
+            # By place in the record, as the keys of two wells that share their first 8
+            # characters are one in the file
+            matrix = file.read_records(
+                columns=as_whole_vector(np.arange(len(self.layout.keys), dtype=np.int64))
+            )
+
         factors = factors_for(layout=self.layout, model_unit_system=self.unit_system)
         write_column_summary(
             layout=self.layout,

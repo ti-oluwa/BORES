@@ -51,13 +51,13 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 - `keywords.py`: `VECTOR_QUANTITIES` (mnemonic to quantity, every vector BORES records), `VectorScope`
   (first letter), `parse_key`/`build_key` (`WBHP:PROD`, `ROIP:2`, `BPR:7,7,4` to keyword, name and number,
   a cell is `i + nx*(j-1) + nx*ny*(k-1)`).
-- `naming.py`: `OutputFile` (extension and text twin), `SeparateFile` (`.S0001`/`.A0001`, `.X0001`/`.F0001`),
+- `naming.py`: `to_file_text` (a name as printable ASCII: marks dropped, the rest `?`; used for the vector names of the specification and the keys of the ESMRY, and the well names of the restart file), `OutputFile` (extension and text twin), `SeparateFile` (`.S0001`/`.A0001`, `.X0001`/`.F0001`),
   `CaseFiles(directory, name)` with `path`, `step_path`, `separate_steps`, `from_path`.
 - `summary.py`: `write_summary_files(report=, directory=, name=, unit_system=, dimensions=, start_date=, ...)`
   writes SMSPEC and UNSMRY (and ESMRY with `column_summary=True`); every time of the report is a report step;
   an unknown vector is left out with a warning; NaN and a vector not recorded at a time are written as 0.
   `SummaryWriter` appends steps to an UNSMRY for a live run (`add_step`, `commit`, `append=True` cuts a
-  step that was cut off). `SummaryFile(path)` reads an SMSPEC with UNSMRY, FUNSMRY or the separate
+  step that was cut off). `SummaryFile(path)` (`read_records(columns=)` reads words of every `PARAMS` by place, which the ESMRY of two wells with the same first 8 characters needs) reads an SMSPEC with UNSMRY, FUNSMRY or the separate
   `.S0001` files, or an ESMRY: `keys`, `units`, `read(key)` (file units, bulk read of one vector in 8 MB
   pieces), `to_report(unit_system=)` (converts to the model's units, keeps the last of steps at one
   float32 time and drops steps that do not rise, with one warning). `SummaryReport.from_columns(keys=,
@@ -71,7 +71,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   heads and connections, unit factors), `RestartWriter.add_group(sequence=, time=, time_steps=, reservoir=, wells=, well_workspace=)` (SEQNUM, INTEHEAD 411, LOGIHEAD 121, DOUBHEAD 229,
   then for a group with wells IWEL SWEL XWEL ZWEL ICON SCON XCON, then STARTSOL, PRESSURE RS RV SGAS SWAT over the active cells, ENDSOL; a group is whole or cut off; header item 94 = 100 and
   102 = 1 mark a file that cannot be restarted from; the well head is the first connection, a connection reads as vertical, the codes of a producer's control other than gas rate are unconfirmed;
-  XCON holds only the connection pressure), `RestartFile` (`sequences`, `times`, `read(name, group=)`, `cut_after(time=)`), `day_number`.
+  XCON holds only the connection pressure), `RestartFile` (`sequences`, `times`, `read(name, group=)`, `cut_after(time=)`), `day_number`, `date_after` (a date past the year 9999 becomes the last date there is, with one warning; `DOUBHEAD` keeps the exact time).
 - `resume.py`: `find_summary_cut(path=, time=)` (the steps up to a time and the byte offset they end at).
 - `run.py` adds `OutputPlan.restart` (default every report step; `None` for none), `column_summary`, `ResumePoint`, `count_report_steps` (the report step number is the count of targets reached,
   forced to rise), and `RunOutputs(plan=, resume=)`: a lock `.NAME.outputs.writer` in the directory (`FileLockError`), `write_restart`, `is_restart_due`, ESMRY written in `finish` from the UNSMRY read back.

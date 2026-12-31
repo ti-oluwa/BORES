@@ -1,14 +1,18 @@
 """Tests for `bores.outputs.run`: the summary files a run writes as it goes."""
 
+import datetime
 import shutil
+import types
 import typing
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+import bores.outputs.run as outputs_run
 from bores.errors import FileLockError, SimulationCaseError
 from bores.outputs.records import RecordFile, writer
+from bores.outputs.restart import RestartCadence, RestartFile, RestartMode
 from bores.outputs.run import OutputFormat, OutputPlan, RunOutputs, count_report_steps
 from bores.outputs.summary import SummaryFile
 from bores.reservoir.summary import BlockGasSaturation, BlockPressure
@@ -17,8 +21,10 @@ from bores.schedule.summary import build_summary_items
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.case.results import RunSummary
+from bores.simulation.control import RunHandle
 from bores.simulation.run import run
 from bores.timestep.targets import PeriodicTarget, TimeTargets
+from bores.types import UnitSystem
 from bores.wells.summary import (
     FieldOilProductionRate,
     FieldOilProductionTotal,
@@ -306,3 +312,119 @@ class TestStaticFiles:
             "CASE.SMSPEC",
             "CASE.UNSMRY",
         ]
+
+
+class TestRunsThatTheOutputsMustNotBreak:
+    def test_a_failure_in_sorting_the_connections_is_kept_for_both_static_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def failing(**options: typing.Any) -> typing.NoReturn:
+            raise ValueError("no structured order")
+
+        monkeypatch.setattr(outputs_run, "sort_connections", failing)
+        summary = run_to_end(
+            case=build_stepped_case(), plan=OutputPlan(directory=tmp_path, reports=())
+        )
+        targets = {Path(error.target).name for error in summary.output_errors}
+        assert targets == {"CASE.EGRID", "CASE.INIT"}
+        assert not (tmp_path / "CASE.EGRID").exists()
+        assert len(SummaryFile(tmp_path / "CASE.UNSMRY").read("FOPR")[0]) == summary.steps + 1
+
+    @pytest.mark.parametrize("mode", list(RestartMode))
+    def test_dates_past_the_year_9999_do_not_stop_the_run_or_its_restart_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: RestartMode
+    ) -> None:
+        start = RunOutputs.start
+
+        def starting_late(self: RunOutputs, **options: typing.Any) -> None:
+            options["start_date"] = datetime.datetime(9999, 12, 28)
+            start(self, **options)
+
+        monkeypatch.setattr(RunOutputs, "start", starting_late)
+        plan = OutputPlan(directory=tmp_path, reports=(), restart=RestartCadence(mode=mode))
+        summary = run_to_end(case=build_stepped_case(), plan=plan)
+        assert summary.output_errors == []
+        with RestartFile(tmp_path / "CASE.UNRST") as restart:
+            assert restart.times[0] == 0.0
+            assert restart.times[-1] == pytest.approx(10.0, rel=1e-6)
+
+    def test_a_run_that_was_refused_leaves_the_files_free_for_the_next(
+        self, tmp_path: Path
+    ) -> None:
+        plan = OutputPlan(directory=tmp_path, reports=())
+        with pytest.raises(Exception, match="display") as refused:
+            next(run(build_stepped_case(), outputs=plan, display="nonsense"))  # type: ignore[arg-type]
+        assert refused.value is not None
+        summary = run_to_end(case=build_stepped_case(), plan=plan)
+        assert summary.output_errors == []
+
+    def test_a_stop_asked_between_report_times_still_writes_the_end_of_the_run(
+        self, tmp_path: Path
+    ) -> None:
+        handle = RunHandle()
+        plan = OutputPlan(directory=tmp_path, reports=())
+        last = None
+        for last in run(build_stepped_case(), outputs=plan, yield_states=False, handle=handle):
+            if last.steps == 1:
+                handle.stop("the user")
+        assert last is not None
+        assert last.time not in (3.0, 6.0, 10.0)
+        with RestartFile(tmp_path / "CASE.UNRST") as restart:
+            assert restart.times[-1] == pytest.approx(last.time, rel=1e-6)
+
+
+class FixedVector:
+    """A summary vector that reads one number, for runs that need no simulation."""
+
+    def __init__(self, *, key: str, value: float) -> None:
+        self.key = key
+        self.value = value
+
+    def __call__(self, model: object, context: object) -> float:
+        return self.value
+
+
+def write_fixed_run(*, directory: Path, values: dict[str, float]) -> Path:
+    """Writes the summary files of three steps of vectors that read the numbers given."""
+    quantities = {key: FixedVector(key=key, value=value) for key, value in values.items()}
+    outputs = RunOutputs(
+        plan=OutputPlan(directory=directory, column_summary=True, reports=(), restart=None)
+    )
+    outputs.start(
+        quantities=quantities,  # type: ignore[arg-type]
+        unit_system=UnitSystem.FIELD,
+        dimensions=(2, 2, 2),
+        start_date=None,
+    )
+    model = typing.cast("typing.Any", types.SimpleNamespace(wells=None))
+    for step in range(3):
+        context = typing.cast("typing.Any", types.SimpleNamespace(time=float(step), extra={}))
+        outputs.step(model=model, context=context, step=step)
+    outputs.finish(step=2, time=2.0)
+    assert outputs.errors == []
+    return directory
+
+
+class TestVectorsOfAwkwardNames:
+    def test_two_wells_that_share_their_first_eight_characters_keep_their_own_columns(
+        self, tmp_path: Path
+    ) -> None:
+        write_fixed_run(
+            directory=tmp_path,
+            values={"FOPR": 10.0, "WOPR:PRODUCER-1": 1.0, "WOPR:PRODUCER-2": 2.0},
+        )
+        with RecordFile(tmp_path / "CASE.ESMRY") as file:
+            columns = {name: np.asarray(file[name].read()) for name in ("V2", "V3", "V4")}
+            keys = [str(key) for key in file["KEYCHECK"].read()]
+        assert keys[2:] == ["FOPR", "WOPR:PRODUCER-1", "WOPR:PRODUCER-2"]
+        assert columns["V2"].tolist() == [10.0] * 3
+        assert columns["V3"].tolist() == [1.0] * 3
+        assert columns["V4"].tolist() == [2.0] * 3
+
+    def test_a_well_name_with_a_letter_that_has_a_mark_is_written_without_it(
+        self, tmp_path: Path
+    ) -> None:
+        write_fixed_run(directory=tmp_path, values={"WOPR:PUÑO-1": 1.0})
+        with RecordFile(tmp_path / "CASE.SMSPEC") as file:
+            names = [str(name).strip() for name in file["WGNAMES"].read()]
+        assert "PUNO-1" in names

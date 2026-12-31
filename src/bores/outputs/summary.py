@@ -22,6 +22,7 @@ import numpy as np
 
 from bores.constants import c
 from bores.errors import OutputFormatError, ValidationError
+from bores.logs.utils import warn_once
 from bores.outputs.keywords import (
     NO_NAME,
     NO_NUMBER,
@@ -31,7 +32,7 @@ from bores.outputs.keywords import (
     parse_key,
     quantity_of,
 )
-from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile
+from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
 from bores.outputs.records import ElementType, Record, RecordFile, RecordWriter, write_records
 from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
 from bores.outputs.units import (
@@ -206,7 +207,18 @@ def layout_records(layout: SummaryLayout) -> list[Record]:
     :param layout: The vectors of the file.
     :returns: The records, in order.
     """
-    names = [vector.name[:SPECIFICATION_NAME_WIDTH] for vector in layout.vectors]
+    names = [to_file_text(vector.name)[:SPECIFICATION_NAME_WIDTH] for vector in layout.vectors]
+    changed = [
+        vector.name for vector in layout.vectors if to_file_text(vector.name) != vector.name
+    ]
+    if changed:
+        warn_once(
+            logger,
+            "specification-names-changed",
+            "The names %s hold characters a file cannot hold, so the specification file holds "
+            "them as plain ASCII.",
+            ", ".join(sorted(set(changed))[:10]),
+        )
     cut = [vector.name for vector in layout.vectors if len(vector.name) > SPECIFICATION_NAME_WIDTH]
     if cut:
         logger.warning(
@@ -549,11 +561,12 @@ def write_column_summary(
                 date.microsecond // 1000,
             ],
         )
+        keys = [to_file_text(key) for key in layout.keys]
         yield Record(
             name="KEYCHECK",
             element_type=ElementType.STRING,
-            values=list(layout.keys),
-            element_size=max(len(key) for key in layout.keys),
+            values=keys,
+            element_size=max(len(key) for key in keys),
         )
         yield Record(
             name="UNITS",
@@ -752,8 +765,19 @@ class SummaryFile:
             wanted = [self.column_file.find(f"V{int(column)}").read() for column in columns]
             return as_matrix(np.column_stack(wanted).astype(np.float64))
 
+        return self.read_records(columns=as_whole_vector(columns))
+
+    def read_records(self, *, columns: IntArray[OneDimension]) -> NumberArray[TwoDimensions]:
+        """
+        Reads words of every `PARAMS` record by their place in the record, whatever the
+        specification calls them. A vector two keys of which are the same in the specification
+        (wells whose names share their first 8 characters) is read by its place.
+
+        :param columns: The places in a `PARAMS` record, `TIME` being 0.
+        :returns: The values shaped `(steps, columns)`, 32-bit floats made into doubles.
+        """
         parts = [
-            read_params(handle=handle, positions=found, columns=as_whole_vector(columns))
+            read_params(handle=handle, positions=found, columns=columns)
             for handle, found in self.params
         ]
         if not parts:

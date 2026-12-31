@@ -26,6 +26,8 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.logs.utils import warn_once
+from bores.outputs.naming import to_file_text
 from bores.outputs.records import ElementType, RecordFile, RecordWriter
 from bores.outputs.records.shapes import as_whole_vector
 from bores.outputs.units import (
@@ -53,6 +55,7 @@ __all__ = [
     "RestartWriter",
     "build_headers",
     "build_restart_layout",
+    "date_after",
     "day_number",
 ]
 
@@ -87,6 +90,9 @@ cannot be restarted from."""
 
 HOURS_PER_DAY: Number = 24.0
 """Hours in one day."""
+
+SECONDS_PER_DAY: Number = 86400.0
+"""Seconds in one day."""
 
 PRODUCER_CONTROL_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 7, 6: 6, 7: 8, 9: 5}
 """The code of a producer's control by the tag of the compiled control mode: oil, water, gas,
@@ -212,6 +218,31 @@ def day_number(date: datetime.datetime) -> Number:
     return float(int(365.25 * date.year) + day_of_year) + seconds / 86400.0
 
 
+def date_after(*, start: datetime.datetime, seconds: Number) -> datetime.datetime:
+    """
+    Gives the date a time after a start. A date past the year 9999 cannot be written in a file's
+    header, so the last date there is stands in for it, and a warning is logged once for the run.
+    The exact time stays in the `DOUBHEAD` record. With a yearly or monthly cadence no group
+    is written after the last date, as the period of every later step is the same.
+
+    :param start: The date of time zero.
+    :param seconds: The time after the start, in seconds.
+    :returns: The date, or `datetime.datetime.max` if it is past it.
+    """
+    try:
+        return start + datetime.timedelta(seconds=float(seconds))
+    except (OverflowError, ValueError):
+        warn_once(
+            logger,
+            "date-past-the-last",
+            "A time of %g seconds after the start is past the year 9999, so the files give the "
+            "date as 9999-12-31. Their elapsed time is exact, and a yearly or monthly restart "
+            "cadence writes no group after that date.",
+            float(seconds),
+        )
+        return datetime.datetime.max
+
+
 def build_restart_layout(
     *,
     dimensions: tuple[Integer, Integer, Integer],
@@ -320,7 +351,7 @@ def build_headers(
     factors = layout.factors
     file_time = time * factors[FileQuantity.TIME]
     days = file_time if layout.unit_system is not UnitSystem.LAB else file_time / HOURS_PER_DAY
-    date = layout.start_date + datetime.timedelta(days=float(days))
+    date = date_after(start=layout.start_date, seconds=float(days) * SECONDS_PER_DAY)
     nx, ny, nz = layout.dimensions
     n_wells = layout.n_wells if with_wells else 0
 
@@ -665,8 +696,17 @@ class RestartWriter:
         add = self.writer.add
         names: list[str] = []
         for name in layout.well_names:
+            text = to_file_text(name)
+            if text != name:
+                warn_once(
+                    logger,
+                    "well-names-changed",
+                    "A well name holds characters a file cannot hold (%r), so the restart file "
+                    "holds it as plain ASCII.",
+                    name,
+                )
             # Three words of 8 characters hold a name of up to 24, the first piece first
-            names.extend(name[at : at + 8] for at in (0, 8, 16))
+            names.extend(text[at : at + 8] for at in (0, 8, 16))
 
         add(name="IWEL", values=iwel, element_type=ElementType.INTEGER)
         add(name="SWEL", values=swel, element_type=ElementType.REAL)

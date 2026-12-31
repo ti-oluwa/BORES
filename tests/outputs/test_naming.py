@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from bores.errors import ValidationError
-from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile
+from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
 
 
 class TestCaseFiles:
@@ -34,3 +34,22 @@ class TestCaseFiles:
         (tmp_path / "OTHER.S0001").write_bytes(b"")
         found = CaseFiles(directory=tmp_path, name="CASE").separate_steps(SeparateFile.SUMMARY)
         assert [step for step, _ in found] == [1, 2, 10]
+
+
+class TestFileText:
+    """A name goes into a file as printable ASCII."""
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("PROD-1", "PROD-1"),
+            ("PUÑO-1", "PUNO-1"),
+            ("ÉTÉ", "ETE"),
+            ("WELL\u4e2d", "WELL?"),
+            ("A\tB", "A?B"),
+        ],
+    )
+    def test_a_name_loses_its_marks_and_what_has_no_ascii_letter_becomes_a_question_mark(
+        self, name: str, text: str
+    ) -> None:
+        assert to_file_text(name) == text

@@ -355,13 +355,8 @@ def run_case(
     check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
-    run_outputs = (
-        RunOutputs(plan=outputs, resume=restart is not None) if outputs is not None else None
-    )
     handle = handle if handle is not None else RunHandle()
     all_observers = list(observers)
-    if run_outputs is not None and run_outputs.plan.reports:
-        all_observers.append(ReportObserver(outputs=run_outputs))
     
     display_observer = build_display_observer(display, every=every)
     if display_observer is not None:
@@ -374,10 +369,23 @@ def run_case(
         else Timer.load_state(restart.timer, time_targets=case.runspec.timer.time_targets)
     )
     summary = RunSummary()
-    if run_outputs is not None:
-        summary.output_errors = run_outputs.errors
+    # The files are claimed last, after everything that can refuse the run, so a refused run
+    # leaves no claim behind
+    run_outputs = (
+        RunOutputs(plan=outputs, resume=restart is not None) if outputs is not None else None
+    )
+    try:
+        if run_outputs is not None:
+            summary.output_errors = run_outputs.errors
+            if run_outputs.plan.reports:
+                all_observers.append(ReportObserver(outputs=run_outputs))
 
-    handle.start(summary=summary)
+        handle.start(summary=summary)
+    except BaseException:
+        if run_outputs is not None:
+            run_outputs.finish(step=0, time=0.0)
+        raise
+
     constants = ConstantsContext(case.runspec.constants)
     # What every log record of the run carries, kept up to date by the loop
     fields: dict[str, typing.Any] = {"run_id": handle.id, "step": 0, "elapsed_time_days": 0.0}
@@ -842,28 +850,36 @@ def _run(
             ),
             step=summary.steps,
         )
-        is_start = summary.steps == 0
-        if outputs.plan.restart is not None:
-            tolerance = timer.time_tolerance
-            is_report = case.time_targets.snap(at, tolerance=tolerance) is not None
-            report_steps = count_report_steps(
-                targets=case.time_targets, time=at, tolerance=tolerance
-            )
-            if (
-                is_start
-                or final
-                or outputs.is_restart_due(time=at, is_report=is_report, report_steps=report_steps)
-            ):
-                with_wells = not is_start
-                outputs.write_restart(
-                    reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
-                    wells=case.model.wells if with_wells else None,
-                    well_workspace=simulation_workspace.wells if with_wells else None,
-                    time=at,
-                    step=summary.steps,
-                    report_steps=report_steps,
-                )
+        write_restart_group(at, final=final)
         accepted_totals[OUTPUT] += tick() - writing
+
+    def write_restart_group(at: Number, *, final: Boolean) -> None:
+        """
+        Appends a group to the restart files if the cadence asks for one at the accepted step
+        the run is at, `at`.
+        """
+        assert outputs is not None
+        if outputs.plan.restart is None:
+            return
+
+        is_start = summary.steps == 0
+        tolerance = timer.time_tolerance
+        is_report = case.time_targets.snap(at, tolerance=tolerance) is not None
+        report_steps = count_report_steps(targets=case.time_targets, time=at, tolerance=tolerance)
+        if (
+            is_start
+            or final
+            or outputs.is_restart_due(time=at, is_report=is_report, report_steps=report_steps)
+        ):
+            with_wells = not is_start
+            outputs.write_restart(
+                reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
+                wells=case.model.wells if with_wells else None,
+                well_workspace=simulation_workspace.wells if with_wells else None,
+                time=at,
+                step=summary.steps,
+                report_steps=report_steps,
+            )
 
     recorder = MetricRecorder(metrics)
     run_info = RunInfo(
@@ -1164,17 +1180,20 @@ def _run(
 
         scheduling = tick()
         stopped = advance_schedule(timer.elapsed_time)
+        # Read once, so the end of the run is written for a stop that was asked for here and the
+        # run stops at this step
+        stop_asked = handle.stop_requested
         loop_mark = tick()
         accepted_totals[SCHEDULE] += loop_mark - scheduling
         if outputs is not None:
-            write_outputs(timer.elapsed_time, final=stopped or timer.done())
+            write_outputs(timer.elapsed_time, final=stopped or stop_asked or timer.done())
             loop_mark = tick()
 
         if memory_guard is not None and memory_guard.is_due(step=summary.steps):
             memory_guard.check(summary=summary, time=timer.elapsed_time * days_per_unit)
 
         scheduled_stop = stopped
-        stopped = stopped or handle.stop_requested
+        stopped = stopped or stop_asked
         summary.stopped_by_schedule = scheduled_stop
         summary.wall_time = clock.perf_counter() - started - held
         summary.held_seconds = held
@@ -1215,6 +1234,18 @@ def _run(
             loop_mark = tick()
         else:
             loop_mark = tick()
+
+    if (
+        outputs is not None
+        and summary.steps > 0
+        and outputs.last_row_step == summary.steps
+        and outputs.last_restart_step != summary.steps
+    ):
+        # A stop asked for between two steps ends the run at the step it asked after, which is
+        # then the end of the run and gets its group, as the end of every run does
+        ending = tick()
+        write_restart_group(timer.elapsed_time, final=True)
+        accepted_totals[OUTPUT] += tick() - ending
 
     summary.stopped_by_schedule = scheduled_stop
     if not timer.done():
