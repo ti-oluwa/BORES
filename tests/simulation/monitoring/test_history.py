@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bores.simulation.monitoring.history import HistoryObserver
-from tests.simulation.monitoring.factories import run_with
+from tests.simulation.monitoring.factories import make_step, run_with
 from tests.solvers.factories import make_fresh_case
 
 
@@ -72,30 +72,6 @@ class TestHistoryObserver:
         assert "steps to day" in history.describe()
 
 
-def make_step(*, step: int, worst_cell: int | None, wells: tuple = (), **metrics: float):
-    from bores.simulation.monitoring.reports import StepReport
-
-    return StepReport(
-        step=step,
-        time=float(step) * 2.0,
-        step_size=2.0,
-        cuts=step % 2,
-        newton_iterations=3 + step,
-        switches=0,
-        maximum_pressure_change=1.5,
-        maximum_saturation_change=0.01,
-        cnv=(1e-4 * step, 2e-4 * step),
-        mass_balance=(1e-6 * step, 2e-6 * step),
-        worst_cell=worst_cell,
-        average_pressure=3000.0,
-        minimum_pressure=2900.0,
-        maximum_pressure=3100.0,
-        wall_time=0.5,
-        wells=wells,
-        metrics=metrics,
-    )
-
-
 def make_history(*, steps=(), rejections=()) -> HistoryObserver:
     from bores.simulation.monitoring.metrics import Metric
     from bores.simulation.monitoring.reports import RunInfo
@@ -107,7 +83,6 @@ def make_history(*, steps=(), rejections=()) -> HistoryObserver:
             n_cells=4,
             n_active_cells=4,
             components=("oil", "water"),
-            precision="float64",
             metrics=(Metric(name="load", compute=lambda context: 1.0),),
         )
     )
@@ -301,3 +276,4 @@ class TestWellsKeptAsColumns:
         # The reports still hand out their wells, rebuilt from the columns
         assert history.steps[7].wells == wells
         assert history.steps[-1].wells[3].name == "W3"
+

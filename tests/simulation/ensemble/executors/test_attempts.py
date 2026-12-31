@@ -28,9 +28,7 @@ from tests.simulation.factories import drain, fail_to_build
 class TestGateObserver:
     """A member that is started while the pilot compiles waits before its first solve."""
 
-    INFO = RunInfo(
-        simulation_time=1.0, n_cells=1, n_active_cells=1, components=(), precision="float64"
-    )
+    INFO = RunInfo(simulation_time=1.0, n_cells=1, n_active_cells=1, components=())
 
     def test_it_holds_the_run_until_the_gate_opens(self) -> None:
         handle = AttemptHandle(id="e/a", is_gated=True)

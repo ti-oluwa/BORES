@@ -72,9 +72,7 @@ class ClosedConnection:
 
 
 def make_started() -> MemberStarted:
-    info = RunInfo(
-        simulation_time=1.0, n_cells=1, n_active_cells=1, components=("oil",), precision="float64"
-    )
+    info = RunInfo(simulation_time=1.0, n_cells=1, n_active_cells=1, components=("oil",))
     return MemberStarted(member_id="a", attempt=1, info=info)
 
 

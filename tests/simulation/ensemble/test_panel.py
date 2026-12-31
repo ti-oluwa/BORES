@@ -20,9 +20,7 @@ from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.reports import RunInfo, StepReport
 
 METRIC = Metric(name="load", compute=lambda context: 2.0, unit="kW")
-RUN = RunInfo(
-    simulation_time=100.0, n_cells=1, n_active_cells=1, components=("oil",), precision="float64"
-)
+RUN = RunInfo(simulation_time=100.0, n_cells=1, n_active_cells=1, components=("oil",))
 
 
 class Clock:

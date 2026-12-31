@@ -424,7 +424,7 @@ class TestPanelSections:
 
     MARKERS: typing.ClassVar[dict[str, str]] = {
         "run": "elapsed",
-        "setup": "precision",
+        "setup": "memory",
         "solver": "newton total",
         "convergence": "Convergence",
         "reservoir": "Reservoir",

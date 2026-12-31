@@ -1,12 +1,15 @@
 """Tests for `bores.simulation.monitoring.displays`."""
 
+import os
+import shutil
 import typing
 
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.monitoring.displays import Display
+from bores.simulation.monitoring.displays import Display, ProgressObserver
 from bores.simulation.monitoring.history import HistoryObserver
+from tests.simulation.monitoring.factories import make_info, make_step
 from tests.solvers.factories import make_fresh_case
 
 
@@ -23,3 +26,29 @@ class TestRunDisplay:
         case, _, _ = make_fresh_case(name="three_phase")
         with pytest.raises(ValidationError, match="display"):
             next(case.run(display=typing.cast("Display", "window")))
+
+
+class TestProgressBarLayout:
+    """The figures of a step sit on the line below the bar, which they never narrow."""
+
+    @pytest.mark.parametrize("columns", [20, 40, 120])
+    def test_the_figures_are_cut_to_the_terminal_and_the_bar_has_none_of_them(
+        self, monkeypatch: pytest.MonkeyPatch, columns: int
+    ) -> None:
+        monkeypatch.setattr(
+            shutil,
+            "get_terminal_size",
+            lambda fallback=(80, 24): os.terminal_size((columns, 24)),
+        )
+        observer = ProgressObserver()
+        observer.on_run_start(make_info())
+        observer.on_step_accepted(make_step(step=1, worst_cell=None, load=5.0))
+        try:
+            assert observer.status is not None
+            figures = observer.status.desc
+            assert figures.startswith("step 1")
+            assert len(figures) <= columns - 1
+            assert "{postfix}" not in ProgressObserver.BAR_FORMAT
+            assert ("load 5" in figures) == (columns == 120)
+        finally:
+            observer.on_run_end(None, None)

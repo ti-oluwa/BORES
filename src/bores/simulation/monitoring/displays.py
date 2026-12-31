@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import typing
 
 from bores.errors import ValidationError
@@ -10,6 +11,7 @@ from bores.simulation.monitoring.metrics import render_metrics
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.panel import LivePanelObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
+from bores.simulation.monitoring.safety import cut_note
 from bores.types import Integer
 from bores.utils import format_duration
 
@@ -75,7 +77,7 @@ class LogObserver(RunObserver):
         self.logger.log(
             self.level,
             f"Run starts: {info.n_active_cells} cells, components {', '.join(info.components)}, "
-            f"{info.simulation_time:g} days, {info.precision} states.",
+            f"{info.simulation_time:g} days.",
         )
 
     def on_step_accepted(self, report: StepReport) -> None:
@@ -111,25 +113,42 @@ class LogObserver(RunObserver):
 
 class ProgressObserver(RunObserver):
     """
-    Displays simulated-time progress and a compact summary in a terminal progress bar.
+    Displays simulated-time progress in a terminal progress bar, with the step's figures on the
+    line below it.
 
     The bar tracks elapsed simulation time, with its colour changing to yellow after a rejected
-    step and red if the run fails. It closes when the run ends and prints the final run statistics
-    and any stop reason.
+    step and red if the run fails, and keeps its width whatever the figures say. The line below it
+    is cut to the width of the terminal. Both close when the run ends, and the final run
+    statistics and any stop reason are printed.
     """
 
     BAR_FORMAT = (
-        "{desc} {percentage:3.0f}%|{bar}| {n:.1f}/{total:.0f} {unit} "
-        "[{elapsed}<{remaining}]{postfix}"
+        "{desc} {percentage:3.0f}%|{bar}| {n:.1f}/{total:.0f} {unit} [{elapsed}<{remaining}]"
     )
+    """The bar itself: the figures of the step are not part of it, so that they cannot narrow it."""
+
+    STATUS_FORMAT = "{desc}"
+    """The line below the bar, which says only what is set as its description."""
 
     def __init__(self, *, description: str = "Simulating") -> None:
         from tqdm import tqdm
 
         self.description = description
         self.bar: tqdm | None = None
+        self.status: tqdm | None = None
         self.last_time = 0.0
         self.cuts = 0
+
+    @staticmethod
+    def fit_status(*, text: str, width: Integer) -> str:
+        """
+        Cuts the figures of a step to the width of the terminal.
+
+        :param text: The figures on one line.
+        :param width: Columns of the terminal.
+        :returns: The text, with an ellipsis where it was cut, so that it never wraps.
+        """
+        return cut_note(text, limit=max(1, int(width) - 1))
 
     def on_run_start(self, info: RunInfo) -> None:
         from tqdm import tqdm
@@ -141,6 +160,14 @@ class ProgressObserver(RunObserver):
             bar_format=self.BAR_FORMAT,
             colour="green",
             dynamic_ncols=True,
+            position=0,
+        )
+        self.status = tqdm(
+            total=0,
+            bar_format=self.STATUS_FORMAT,
+            desc="",
+            dynamic_ncols=True,
+            position=1,
         )
 
     def on_step_rejected(self, report: RejectionReport) -> None:
@@ -153,21 +180,28 @@ class ProgressObserver(RunObserver):
             return
         self.bar.update(float(report.time - self.last_time))
         self.last_time = report.time
-        self.bar.set_postfix(
-            step=report.step,
-            dt=f"{report.step_size:.3g}d",
-            newton=report.newton_iterations,
-            cuts=self.cuts,
-            p=f"{report.average_pressure:.0f}",
-            **{name: f"{value:.4g}" for name, value in report.metrics.items()},  # type: ignore[arg-type]
-            refresh=False,
-        )
+        if self.status is not None:
+            figures = [
+                f"step {report.step}",
+                f"dt {report.step_size:.3g}d",
+                f"newton {report.newton_iterations}",
+                f"cuts {self.cuts}",
+                f"p {report.average_pressure:.0f}",
+                *(f"{name} {value:.4g}" for name, value in report.metrics.items()),
+            ]
+            width = shutil.get_terminal_size(fallback=(80, 24)).columns
+            self.status.set_description_str(
+                self.fit_status(text=" ".join(figures), width=width), refresh=False
+            )
 
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
         if self.bar is None:
             return
 
         self.bar.colour = "red" if error is not None else "green"
+        if self.status is not None:
+            self.status.refresh()
+            self.status.close()
         self.bar.refresh()
         self.bar.close()
         if summary is not None:
@@ -180,3 +214,4 @@ class ProgressObserver(RunObserver):
             if summary.profile is not None and summary.steps:
                 print(summary.describe_profile())
         self.bar = None
+        self.status = None

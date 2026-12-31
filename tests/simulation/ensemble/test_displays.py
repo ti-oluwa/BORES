@@ -50,9 +50,7 @@ class TestEnsembleDisplays:
     INFO = EnsembleInfo(
         name="sweep", member_ids=("a", "b", "c"), resumed_ids=("c",), metrics=(METRIC,)
     )
-    RUN = RunInfo(
-        simulation_time=100.0, n_cells=1, n_active_cells=1, components=(), precision="float64"
-    )
+    RUN = RunInfo(simulation_time=100.0, n_cells=1, n_active_cells=1, components=())
 
     def start(self, observer: EnsembleObserver) -> None:
         observer.on_ensemble_start(self.INFO)
@@ -221,3 +219,4 @@ class TestTextFromAFile:
         summary = EnsembleSummary(name="e", member_ids=("a",), results_by_id={"a": result})
         assert "\r" not in summary.describe_failures()
         assert "\\x1b[2Kforged" in summary.describe_failures()
+

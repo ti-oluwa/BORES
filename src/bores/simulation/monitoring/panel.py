@@ -97,7 +97,7 @@ PanelSection = typing.Literal[
 ]
 """
 The sections of the live panel: `"run"` (the progress bar with elapsed and remaining time),
-`"setup"` (units, cells, wells, precision and memory), `"solver"` (the step's Newton work and
+`"setup"` (units, cells, wells and memory), `"solver"` (the step's Newton work and
 cuts), `"convergence"` (CNV and mass balance by component), `"reservoir"` (pressures and changes),
 `"time"` (where the solver's time goes, and the run's profile once it ends), `"metrics"` (the
 run's metrics), `"wells"` (producers and injectors) and `"cuts"` (the last cut step).
@@ -642,13 +642,12 @@ class LivePanelObserver(RunObserver):
 
             if SETUP_SECTION in shown:
                 setup = Table(title="Run", title_justify="left", box=None, pad_edge=False)
-                headers = ("units", "cells", "active", "wells", "precision", "memory", "CNV tol.")
+                headers = ("units", "cells", "active", "wells", "memory", "CNV tol.")
                 cells = (
                     cut_note(info.unit_system, limit=NAME_LIMIT) or "-",
                     f"{info.n_cells:,}",
                     f"{info.n_active_cells:,}",
                     f"{info.n_wells}",
-                    cut_note(info.precision, limit=NAME_LIMIT),
                     f"{info.workspace_bytes / 2**20:,.0f} MiB",
                     f"{tolerance:g}",
                 )
@@ -854,7 +853,7 @@ class LivePanelObserver(RunObserver):
                     parts.append("")
                 parts.append(block)
 
-            border, subtitle = "cyan", f"{info.n_active_cells} active cells, {info.precision}"
+            border, subtitle = "cyan", f"{info.n_active_cells} active cells"
             if error is not None:
                 border, subtitle = "red", f"failed: {type(error).__name__}"
             elif summary is not None:

@@ -22,9 +22,8 @@ COMPONENTS = ("oil", "water", "gas")
 class RunInfo:
     """Describes the simulation passed to an observer when a run starts.
 
-    It includes the target duration, grid and active-cell sizes, solved components, state precision,
-    run spec, solver workspace size, and configured metrics. The duration is in days; the
-    solve itself uses double precision regardless of the precision used for yielded states.
+    It includes the target duration, grid and active-cell sizes, solved components, run spec,
+    solver workspace size, and configured metrics. The duration is in days.
     """
 
     simulation_time: Number
@@ -38,9 +37,6 @@ class RunInfo:
 
     components: tuple[str, ...]
     """The components solved for, in the order of the equations (`"oil"`, `"water"`, `"gas"`)."""
-
-    precision: str
-    """Name of the precision of the states the run yields (the solve itself is double)."""
 
     runspec: RunSpec = attrs.field(factory=RunSpec)
     """The run spec in effect when the run starts: its timer is the run's own copy and its

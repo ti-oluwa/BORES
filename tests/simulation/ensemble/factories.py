@@ -23,9 +23,7 @@ def make_ensemble(*ids: str, **options: typing.Any) -> Ensemble:
 
 
 def make_info() -> RunInfo:
-    return RunInfo(
-        simulation_time=DAYS, n_cells=1, n_active_cells=1, components=("oil",), precision="float64"
-    )
+    return RunInfo(simulation_time=DAYS, n_cells=1, n_active_cells=1, components=("oil",))
 
 
 def make_progress(

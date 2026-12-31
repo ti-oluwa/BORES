@@ -16,6 +16,7 @@ The loop owns the clock and the schedule. The solver (`bores.solvers`) owns the 
 
 import copy
 import logging
+import os
 import time as clock
 import typing
 import warnings
@@ -83,6 +84,33 @@ from bores.wells.runtime.compile import WellKind
 __all__ = ["run_case"]
 
 logger = logging.getLogger(__name__)
+
+BLAS_THREAD_VARIABLES = ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS")
+"""The environment variables that set how many threads the BLAS and OpenMP libraries use, in the
+order they are read."""
+
+
+def describe_threads() -> str:
+    """
+    Says how many threads and processes the run works with.
+
+    :returns: One line, such as `"Threads: numba 8 (tbb), blas 1; processes: 1"`. The threading
+        layer is `unknown` until a parallel kernel has been compiled, and the BLAS count is `default`
+        where none of `BLAS_THREAD_VARIABLES` is set.
+    """
+    import numba
+
+    try:
+        layer = numba.threading_layer()
+    except ValueError:
+        layer = "unknown"
+
+    blas = next((os.environ[name] for name in BLAS_THREAD_VARIABLES if name in os.environ), None)
+    return (
+        f"Threads: numba {numba.get_num_threads()} ({layer}), blas {blas or 'default'}; "
+        "processes: 1"
+    )
+
 
 PRESSURE_UNITS: dict[UnitSystem, str] = {
     UnitSystem.FIELD: "psi",
@@ -658,7 +686,6 @@ def _run(
         n_cells=case.model.reservoir.n_cells,
         n_active_cells=workspace.topology.active.row_to_cell.shape[0],
         components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
-        precision=np.dtype(case.output_dtype).name,
         runspec=attrs.evolve(runspec, newton_options=base_options),
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
@@ -671,6 +698,9 @@ def _run(
     notify(observers, "on_run_start", run_info, summary=summary)
     if disabled_text:
         logger.info("Left out of this run: %s.", disabled_text)
+
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(describe_threads())
 
     logs.log_event(
         logger,
