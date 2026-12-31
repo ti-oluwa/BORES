@@ -1026,6 +1026,27 @@ class TestDefaultsGivenByAnotherKeyword:
         assert [record["bhp"] for record in deck.get_shared("WCONINJE")] == [300.0]
 
 
+class TestAqufet:
+    """An `AQUFET` record is the `AQUFETP` and the `AQUANCON` record of one aquifer."""
+
+    DECK = (
+        "METRIC\nSOLUTION\nAQUFETP\n 4 100 1* 1E6 1E-5 10 /\n/\n"
+        "AQUFET\n 100 200 1E6 1E-5 10 1 1 3 1 1 2 2 'J-' /\n 100 1* 2E6 1E-5 5 1 1 3 2 2 2 2 'I+' 0.5 /\n/\n"
+    )
+
+    def test_the_aquifers_follow_the_ids_the_deck_gives(self) -> None:
+        deck = DeckFile(self.DECK)
+        assert [record["aquifer_id"] for record in deck.get_shared("AQUFETP")] == [4, 5, 6]
+        assert deck.get_shared("AQUFETP")[2]["initial_pressure"] is None
+
+    def test_each_record_connects_its_own_box(self) -> None:
+        connections = DeckFile(self.DECK).get_shared("AQUANCON")
+        assert [(c["aquifer_id"], c["face"], c["influx_coefficient"]) for c in connections] == [
+            (5, "J-", None),
+            (6, "I+", 0.5),
+        ]
+
+
 class TestFieldNonFinite:
     """A number field takes finite numbers, and infinity only when it declares it."""
 

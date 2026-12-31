@@ -233,6 +233,7 @@ from bores.deck.keywords.sections import (
 from bores.deck.keywords.solution import (
     AQUANCON,
     AQUCT,
+    AQUFET,
     AQUFETP,
     AQUFLUX,
     EQUIL,
@@ -550,6 +551,7 @@ SOLUTION_KEYWORDS = frozenset({
     AQUANCON,
     AQUCT,
     AQUFETP,
+    AQUFET,
     AQUFLUX,
     EQUIL,
     PBVD,
@@ -735,6 +737,14 @@ def find_source_path(source: TextOrPath) -> Path | None:
         except (OSError, ValueError):
             return None
     return None
+
+
+RECORD_SOURCES: typing.Mapping[str, tuple[str, ...]] = {
+    "AQUFETP": ("AQUFET",),
+    "AQUANCON": ("AQUFET",),
+}
+"""The keywords that hold records of a keyword in a form of their own, by that keyword: an
+`AQUFET` record is an `AQUFETP` and an `AQUANCON` record."""
 
 
 def get_table_sources() -> typing.Mapping[str, tuple[str, ...]]:
@@ -1263,7 +1273,10 @@ class DeckFile:
         return (
             self._deck.has(name)
             or name in self._operation_targets
-            or any(self._deck.has(source) for source in get_table_sources().get(name, ()))
+            or any(
+                self._deck.has(source)
+                for source in (*get_table_sources().get(name, ()), *RECORD_SOURCES.get(name, ()))
+            )
         )
 
     def has_many(self, *ks: str | Keyword[typing.Any]) -> dict[str, bool]:
@@ -1289,7 +1302,10 @@ class DeckFile:
         return {
             name: present
             or name in targets
-            or any(self._deck.has(source) for source in get_table_sources().get(name, ()))
+            or any(
+                self._deck.has(source)
+                for source in (*get_table_sources().get(name, ()), *RECORD_SOURCES.get(name, ()))
+            )
             for name, present in self._deck.has_many(*names).items()
         }
 

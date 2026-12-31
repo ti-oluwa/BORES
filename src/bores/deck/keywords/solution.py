@@ -59,12 +59,14 @@ from bores.deck.keywords.base import (
     RepeatedRecordKeyword,
     TableKeyword,
 )
+from bores.deck.keywords.grid import AQUNUM
 from bores.deck.keywords.parsers import uppercase
 from bores.deck.operators import Operation
 
 __all__ = [
     "AQUANCON",
     "AQUCT",
+    "AQUFET",
     "AQUFETP",
     "AQUFLUX",
     "EQUIL",
@@ -514,7 +516,7 @@ Fields:
 - `aquifer_temperature`: temperature of the aquifer water, for thermal runs; `None` if omitted.
 """
 
-AQUFETP = RepeatedRecordKeyword[float](
+AQUFETP_RECORDS = RepeatedRecordKeyword[float](
     "AQUFETP",
     fields=[
         Field("aquifer_id", int),
@@ -555,7 +557,7 @@ Fields:
 - `aquifer_temperature`: temperature of the aquifer water, for thermal runs; `None` if omitted.
 """
 
-AQUANCON = RepeatedRecordKeyword[typing.Any](
+AQUANCON_RECORDS = RepeatedRecordKeyword[typing.Any](
     "AQUANCON",
     fields=[
         Field("aquifer_id", int),
@@ -658,3 +660,115 @@ arity, not the usual optional/`1*` trailing-default convention):
 `parse` returns `{"root_name": str, "report_step": int}`, or `None`
 if absent.
 """
+
+
+AQUFET = RepeatedRecordKeyword[typing.Any](
+    "AQUFET",
+    fields=[
+        Field("datum_depth", np.float64),
+        Field("initial_pressure", np.float64, required=False, default=None),
+        Field("initial_water_volume", np.float64),
+        Field("total_compressibility", np.float64),
+        Field("productivity_index", np.float64),
+        Field("pvt_table_number", int, required=False, default=1),
+        Field("i1", int),
+        Field("i2", int),
+        Field("j1", int),
+        Field("j2", int),
+        Field("k1", int),
+        Field("k2", int),
+        Field("face", uppercase, options={"I+", "I-", "J+", "J-", "K+", "K-"}),
+        Field("influx_coefficient", np.float64, required=False, default=None),
+        Field("connection_multiplier", np.float64, required=False, default=1.0),
+    ],
+)
+"""
+`AQUFET  DATUM_DEPTH  INITIAL_PRESSURE  INITIAL_WATER_VOLUME  TOTAL_COMPRESSIBILITY
+PRODUCTIVITY_INDEX  PVT_TABLE_NUMBER  I1  I2  J1  J2  K1  K2  FACE  INFLUX_COEFFICIENT
+CONNECTION_MULTIPLIER /` (one record per aquifer) - a Fetkovich aquifer and the box of cell faces
+it is attached to, in one record: an `AQUFETP` record and an `AQUANCON` record.
+
+An aquifer is numbered after the aquifers the deck numbers itself (`AQUCT`, `AQUFETP`, `AQUFLUX`,
+`AQUNUM`, `AQUANCON`), in the order of the records. The fields are those of the two keywords.
+"""
+
+
+def get_aqufet_aquifers(deck: Deck) -> list[tuple[dict[str, typing.Any], dict[str, typing.Any]]]:
+    """
+    Splits each `AQUFET` record into the `AQUFETP` record and the `AQUANCON` record it stands for.
+
+    :param deck: The deck to read.
+    :returns: `(aquifer record, connection record)` for each `AQUFET` record, in deck order, with
+        the ids that follow the largest one the deck gives.
+    """
+    records = AQUFET.parse(deck, None)
+    if not records:
+        return []
+
+    taken = [
+        int(record["aquifer_id"])
+        for keyword in (AQUCT, AQUFETP_RECORDS, AQUFLUX, AQUANCON_RECORDS, AQUNUM)
+        for record in keyword.parse(deck, None) or []
+    ]
+    first = max(taken, default=0) + 1
+    pairs = []
+    for offset, record in enumerate(records):
+        aquifer_id = first + offset
+        aquifer = {
+            "aquifer_id": aquifer_id,
+            "datum_depth": record["datum_depth"],
+            "initial_pressure": record["initial_pressure"],
+            "initial_water_volume": record["initial_water_volume"],
+            "total_compressibility": record["total_compressibility"],
+            "productivity_index": record["productivity_index"],
+            "pvt_table_number": record["pvt_table_number"],
+            "salt_concentration": 0.0,
+            "aquifer_temperature": None,
+        }
+        connection = {
+            "aquifer_id": aquifer_id,
+            **{name: record[name] for name in ("i1", "i2", "j1", "j2", "k1", "k2", "face")},
+            "influx_coefficient": record["influx_coefficient"],
+            "connection_multiplier": record["connection_multiplier"],
+            "connect_adjoining_active_cell": "NO",
+        }
+        pairs.append((aquifer, connection))
+    return pairs
+
+
+class AquiferKeyword(RepeatedRecordKeyword[typing.Any]):
+    """
+    `AQUFETP` or `AQUANCON`, with the records the deck's `AQUFET` records stand for added after the
+    ones written under its own name.
+    """
+
+    __slots__ = ("plain", "position")
+
+    def __init__(self, plain: RepeatedRecordKeyword[typing.Any], *, position: int) -> None:
+        """
+        :param plain: The keyword that reads the records written under the name.
+        :param position: Which record of `get_aqufet_aquifers` each one takes: 0 for the aquifer,
+            1 for the connection.
+        """
+        super().__init__(plain.name, plain.fields)
+        self.plain = plain
+        self.position = position
+
+    def parse(
+        self,
+        deck: Deck,
+        dims: GridDimensions | None,
+        *,
+        operations: list[Operation] | None = None,
+        schedule_times: dict[int, float] | None = None,
+    ) -> list[dict[str, typing.Any]] | None:
+        records = list(self.plain.parse(deck, dims) or [])
+        records.extend(pair[self.position] for pair in get_aqufet_aquifers(deck))
+        return records or None
+
+
+AQUFETP = AquiferKeyword(AQUFETP_RECORDS, position=0)
+"""`AQUFETP`, and the aquifers of `AQUFET` records."""
+
+AQUANCON = AquiferKeyword(AQUANCON_RECORDS, position=1)
+"""`AQUANCON`, and the connections of `AQUFET` records."""

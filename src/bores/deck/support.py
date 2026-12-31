@@ -239,7 +239,7 @@ ALTERNATIVES: Mapping[str, str] = {
 """What to write or pass instead of a keyword that is not supported, where there is a way."""
 
 SUPPORTED_KEYWORDS: str = (
-    "AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
+    "AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFET AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
     "BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CO2STOR CO2STORE "
     "COMPDAT COORD COPY COPYREG DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV DZ DZV EDIT EHYSTR "
     "ENDBOX EQLNUM EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FBHPDEF FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP "
@@ -404,7 +404,6 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
         "Directional saturation regions are not supported.",
         "IMBNUMX IMBNUMY IMBNUMZ KRNUMX KRNUMY KRNUMZ",
     ),
-    ("The analytic aquifer it defines is not created.", "AQUFET"),
     ("Its limits on dissolution and vaporization are not applied.", "DRSDTCON DRSDTR VAPPARS"),
     ("Closed wells are never tested for reopening.", "WTEST"),
     (

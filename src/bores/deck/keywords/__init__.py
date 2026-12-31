@@ -234,6 +234,7 @@ from bores.deck.keywords.sections import (
 from bores.deck.keywords.solution import (
     AQUANCON,
     AQUCT,
+    AQUFET,
     AQUFETP,
     AQUFLUX,
     EQUIL,
@@ -362,6 +363,7 @@ __all__ = [
     "AQUCON",
     "AQUCT",
     "AQUFETP",
+    "AQUFET",
     "AQUFLUX",
     "AQUNUM",
     "AQUTAB",
