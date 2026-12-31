@@ -13,6 +13,7 @@ import pytest
 
 from bores.errors import UnsafePathError, ValidationError
 from bores.filesystem.locks import FileLock
+from bores.outputs.run import OutputError
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
@@ -600,6 +601,15 @@ class TestResults:
 
 
 @pytest.mark.integration
+class TestOutputErrorsOfALoadedSummary:
+    def test_a_loaded_summary_lists_its_output_errors_as_a_run_does(self) -> None:
+        error = OutputError(step=3, time=2.0, target="a.csv", kind="OSError", message="full")
+        summary = RunSummary(output_errors=[error])
+        loaded = directory_module._load_run_summary(attrs.asdict(summary))
+        assert loaded.output_errors == [error]
+        assert directory_module._load_run_summary(attrs.asdict(RunSummary())).output_errors == []
+
+
 class TestResultFileNames:
     """The names of the files of a results directory are settings, kept in the manifest."""
 

@@ -26,6 +26,7 @@ from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.filesystem.names import get_path_length_problem
 from bores.filesystem.safety import join_below
+from bores.outputs.run import OutputError
 from bores.profiling import RunProfile
 from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH
 from bores.simulation.case.base import SimulationCase
@@ -582,8 +583,11 @@ def _load_run_summary(fields: typing.Mapping[str, typing.Any]) -> RunSummary:
     for name, (kind, allow_none) in _SUMMARY_TYPES.items():
         if name in fields:
             _check_type(fields[name], kind, allow_none=allow_none, name=name)
-    rest = {name: value for name, value in fields.items() if name != "profile"}
+    rest = {
+        name: value for name, value in fields.items() if name not in {"profile", "output_errors"}
+    }
     summary = RunSummary(**to_tuples(rest))
+    summary.output_errors = [OutputError(**error) for error in fields.get("output_errors") or ()]
     profile = fields.get("profile")
     if profile is not None:
         summary.profile = RunProfile(
