@@ -211,8 +211,11 @@ class RunOutputs:
         self.shared: dict[typing.Hashable, typing.Any] = {}
         """What the vectors read in one step share, as they do when the schedule records them."""
 
-        self.extra: dict[str, object] | None = None
-        """The context extras of a step with the shared values, made at the first step."""
+        self.extra: dict[str, object] = {}
+        """The context extras of a step with the shared values, made by `get_extra`."""
+
+        self.extra_source: typing.Mapping[str, object] | None = None
+        """The extras `extra` was made from."""
 
         self.unit_system: UnitSystem | None = None
         """The unit system the values are in."""
@@ -303,6 +306,19 @@ class RunOutputs:
             except Exception as error:
                 self.fail(target=str(files.summary), error=error, step=step, time=time)
 
+    def get_extra(self, *, extra: typing.Mapping[str, object]) -> typing.Mapping[str, object]:
+        """
+        Adds to the extras of a run's context the values its vectors share within one row, so that
+        the context of a row needs no copy of its own. The result is made once for the same `extra`.
+
+        :param extra: The extras of the run's context, which are not changed.
+        :returns: The extras to build the context of each row with.
+        """
+        if self.extra_source is not extra:
+            self.extra = {**extra, SHARED_VALUES_KEY: self.shared}
+            self.extra_source = extra
+        return self.extra
+
     def step(
         self,
         *,
@@ -315,17 +331,15 @@ class RunOutputs:
         the rates of the step that ended at `context.time` and the totals up to and including it.
 
         :param model: The model the vectors are read from.
-        :param context: The context of the end of the step, which carries the run's workspace.
+        :param context: The context of the end of the step, which carries the run's workspace. Its
+            extras should be those `get_extra` returns, so that the vectors share what they
+            compute. They read the same values without, only more slowly.
         :param step: The number of accepted steps, 0 for the start.
         """
         if self.closed or self.layout is None:
             return
 
         time = context.time
-        if self.extra is None:
-            self.extra = {**context.extra, SHARED_VALUES_KEY: self.shared}
-
-        context = attrs.evolve(context, extra=self.extra)
         self.shared.clear()
 
         def note_unreadable(quantity: "Summary[CompiledBlackOilModel]", error: Exception) -> None:

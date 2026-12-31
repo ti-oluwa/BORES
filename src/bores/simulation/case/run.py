@@ -758,7 +758,7 @@ def _run(
                 previous_time_step=previous_time_step,
                 step_size=timer.step_size,
                 start_date=runspec.start_date,
-                extra=schedule_extra,
+                extra=outputs.get_extra(extra=schedule_extra),
                 firings=firings,
             ),
             step=summary.steps,
