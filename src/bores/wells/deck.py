@@ -77,6 +77,7 @@ from bores.wells.schedule import (
     ClearLimits,
     GasOilRatioThreshold,
     MultiplyConnectionFactors,
+    MultiplyWellTargets,
     RateThreshold,
     SetGroupControl,
     SetGroupLimit,
@@ -2395,7 +2396,7 @@ def load_well_schedule(
     which is also what an omitted status means, opens the well again if it was shut.
 
     Items that fall at the same time run in a fixed order, by the keyword they came from:
-    `WELSPECS`, `WPIMULT`, `WLIFT`, `WCONPROD`, `WCONHIST`, `WCONINJE`, `WELTARG`, `WECON`, `GECON`,
+    `WELSPECS`, `WPIMULT`, `WLIFT`, `WCONPROD`, `WCONHIST`, `WCONINJE`, `WELTARG`, `WTMULT`, `WECON`, `GECON`,
     `COMPDAT`, `WELOPEN`, `WELPI`. Records of the same keyword at the same
     time run in deck order. A `WELTARG` therefore fine-tunes the control a `WCONPROD` or
     `WCONINJE` at the same time sets, which is also how `load_controls_from_records` replays
@@ -2815,6 +2816,30 @@ def load_well_schedule(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"weltarg:{record['well']}@{schedule_time}",
+            )
+        )
+
+    for record in deck_file.get_shared("WTMULT") or empty:
+        if not is_due(record):
+            continue
+        schedule_time = record["schedule_time"]
+        if record["quantity"] == "LIFT":
+            warnings.warn(
+                f"`WTMULT` for well {record['well']!r} multiplies the lift quantity, which is not "
+                "applied.",
+                stacklevel=2,
+            )
+            continue
+
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=MultiplyWellTargets(
+                    well_name=record["well"],
+                    control_mode=WellTargetMode(record["quantity"]),
+                    factor=record["factor"],
+                ),
+                name=f"wtmult:{record['well']}@{schedule_time}",
             )
         )
 

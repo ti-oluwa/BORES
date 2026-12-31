@@ -94,6 +94,7 @@ __all__ = [
     "ClearLimits",
     "GasOilRatioThreshold",
     "MultiplyConnectionFactors",
+    "MultiplyWellTargets",
     "OpenWells",
     "RateThreshold",
     "SetGroupControl",
@@ -891,6 +892,91 @@ class SetProductivityIndex(WellAction):
                 context=context,
             )
         return model
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class MultiplyWellTargets(WellAction):
+    """
+    Multiplies the value a well holds for one control quantity: its target when that quantity is the
+    mode it is controlled by, and otherwise its limit on that quantity. A deck `WTMULT` record loads
+    as one of these.
+
+    A quantity the well holds no value for (a mode that names none, or a limit the run has no row
+    for) is left as it is, with a warning.
+    """
+
+    well_name: str
+    """The well to act on."""
+
+    control_mode: WellTargetMode
+    """The quantity to multiply, as `WELTARG` names it."""
+
+    factor: Number = attrs.field(validator=attrs.validators.gt(0.0))
+    """What the value is multiplied by."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Multiplies the well's value for the quantity, which `SetWellTargets` then writes and logs.
+
+        :param model: The model to change.
+        :param context: The current moment's context, for the log.
+        :returns: `model`, with the well's value multiplied.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=(self.well_name,))
+        controls = wells.controls
+        well_row = int(well_rows[0])
+        is_injector = controls.well_kinds[well_row] == INJECTOR_KIND
+        mode_map = INJECTOR_CONTROL_MODE_MAP if is_injector else PRODUCER_CONTROL_MODE_MAP
+        deck_mode = self.control_mode.value
+        named_mode = mode_map.get(deck_mode)
+        target_field = WELTARG_TARGET_FIELD[deck_mode]
+        if named_mode is None or target_field is None:
+            logger.warning(
+                "Well %s has no %s to multiply, so the multiplier is not applied.",
+                self.well_name,
+                deck_mode,
+            )
+            return model
+
+        current: Number | None
+        if named_mode is controls.get_control_mode(well_row=well_row):
+            getter = {
+                "target_rate": controls.get_target_rate,
+                "target_bhp": controls.get_target_bhp,
+                "target_thp": controls.get_target_thp,
+            }[target_field]
+            current = getter(well_row=well_row)
+        else:
+            as_limit = get_weltarg_limit(deck_mode=deck_mode, is_injector=is_injector)
+            limit_row = (
+                None
+                if as_limit is None
+                else controls.limits.find_limit_row(
+                    well_row=well_row, kind=LIMIT_KINDS[as_limit[0]], quantity=as_limit[1]
+                )
+            )
+            if as_limit is None or limit_row is None:
+                current = None
+            elif as_limit[2] == "min":
+                current = controls.limits.get_min_value(row=limit_row)
+            else:
+                current = controls.limits.get_max_value(row=limit_row)
+
+        if current is None or not np.isfinite(current):
+            logger.warning(
+                "Well %s holds no value for %s, so the multiplier is not applied.",
+                self.well_name,
+                deck_mode,
+            )
+            return model
+
+        return SetWellTargets(
+            well_names=(self.well_name,),
+            control_mode=self.control_mode,
+            value=float(current) * self.factor,
+        )(model, context)
 
 
 @attrs.frozen(kw_only=True, slots=True)

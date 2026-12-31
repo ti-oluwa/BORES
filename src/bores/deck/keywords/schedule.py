@@ -71,6 +71,7 @@ __all__ = [
     "DATES",
     "DRSDT",
     "DRVDT",
+    "FBHPDEF",
     "GCONINJE",
     "GCONPROD",
     "GECON",
@@ -96,6 +97,7 @@ __all__ = [
     "WPAVE",
     "WPIMULT",
     "WTEST",
+    "WTMULT",
     "ZIPPY2",
     "VFPInjectorDeckTable",
     "VFPProducerDeckTable",
@@ -478,6 +480,7 @@ Detail fields:
 WCONPROD = ScheduledRecordKeyword[str | float](
     "WCONPROD",
     expands_well_patterns=True,
+    defaults_from={"bhp": ("FBHPDEF", 0)},
     fields=[
         Field("well", str),
         Field(
@@ -540,6 +543,7 @@ Fields:
 WCONINJE = ScheduledRecordKeyword[str | float](
     "WCONINJE",
     expands_well_patterns=True,
+    defaults_from={"bhp": ("FBHPDEF", 1)},
     fields=[
         Field("well", str),
         Field(
@@ -723,6 +727,51 @@ Fields:
   undersaturated gas.
 
 Each occurrence takes effect from its `schedule_time` onwards.
+"""
+
+FBHPDEF = ScheduledRecordKeyword[float](
+    "FBHPDEF",
+    fields=[
+        Field("producer_bhp", np.float64, required=False, default=None),
+        Field("injector_bhp", np.float64, required=False, default=None),
+    ],
+)
+"""
+`FBHPDEF PRODUCER_BHP INJECTOR_BHP /`
+- the bottom hole pressure limits a well gets when its record leaves them out.
+
+Fields:
+
+- `producer_bhp`: the lowest bottom hole pressure of a producer whose `WCONPROD` gives none.
+- `injector_bhp`: the highest bottom hole pressure of an injector whose `WCONINJE` gives none.
+
+A `WCONPROD` or `WCONINJE` after the keyword takes the value in place of its own omitted item,
+until the keyword is given again. An item left out here leaves the wells with no such limit.
+"""
+
+WTMULT = ScheduledRecordKeyword[str | float](
+    "WTMULT",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field(
+            "quantity",
+            uppercase,
+            options={"ORAT", "WRAT", "GRAT", "LRAT", "RESV", "BHP", "THP", "LIFT"},
+        ),
+        Field("factor", np.float64),
+    ],
+)
+"""
+`WTMULT 'WELL' QUANTITY FACTOR / ... /`
+- multiply the value a well holds for a control quantity.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `quantity`: `ORAT`, `WRAT`, `GRAT`, `LRAT`, `RESV`, `BHP` or `THP`. The well's target when it is
+  controlled by that quantity, and its limit on it otherwise. `LIFT` is read and not applied.
+- `factor`: what the value is multiplied by, which must be positive.
 """
 
 WPIMULT = ScheduledRecordKeyword[str | float](

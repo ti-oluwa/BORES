@@ -191,6 +191,7 @@ from bores.deck.keywords.schedule import (
     DATES,
     DRSDT,
     DRVDT,
+    FBHPDEF,
     GCONINJE,
     GCONPROD,
     GECON,
@@ -216,6 +217,7 @@ from bores.deck.keywords.schedule import (
     WPAVE,
     WPIMULT,
     WTEST,
+    WTMULT,
     ZIPPY2,
 )
 from bores.deck.keywords.sections import (
@@ -594,6 +596,8 @@ SCHEDULE_KEYWORDS = frozenset({
     WCONPROD,
     WPIMULT,
     WTEST,
+    FBHPDEF,
+    WTMULT,
     WLIST,
     WGRUPCON,
     GECON,

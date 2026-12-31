@@ -1013,6 +1013,19 @@ class TestWellLists:
             DeckFile(self.DECK + "WLIST\n *L MAKE P1 /\n/\n").get_shared("WLIST")
 
 
+class TestDefaultsGivenByAnotherKeyword:
+    """`FBHPDEF` gives the bottom hole pressure a `WCONPROD` or `WCONINJE` leaves out."""
+
+    def test_a_record_takes_the_latest_default_before_it(self) -> None:
+        deck = DeckFile(
+            "METRIC\nSCHEDULE\nFBHPDEF\n 50 200 /\nWCONPROD\n P OPEN ORAT 1 /\n P OPEN ORAT 1 4* 40 /\n/\n"
+            "TSTEP\n 5 /\nFBHPDEF\n 1* 300 /\nWCONPROD\n P OPEN ORAT 1 /\n/\n"
+            "WCONINJE\n I WATER OPEN RATE 1 /\n/\n"
+        )
+        assert [record["bhp"] for record in deck.get_shared("WCONPROD")] == [50.0, 40.0, None]
+        assert [record["bhp"] for record in deck.get_shared("WCONINJE")] == [300.0]
+
+
 class TestFieldNonFinite:
     """A number field takes finite numbers, and infinity only when it declares it."""
 
