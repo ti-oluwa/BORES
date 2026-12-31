@@ -34,6 +34,7 @@ from bores.errors import (
     TimingError,
     ValidationError,
 )
+from bores.outputs.reports.observer import ReportObserver
 from bores.outputs.run import (
     OutputPlan,
     ResumePoint,
@@ -359,6 +360,9 @@ def run_case(
     )
     handle = handle if handle is not None else RunHandle()
     all_observers = list(observers)
+    if run_outputs is not None and run_outputs.plan.reports:
+        all_observers.append(ReportObserver(outputs=run_outputs))
+    
     display_observer = build_display_observer(display, every=every)
     if display_observer is not None:
         all_observers.insert(0, display_observer)
@@ -372,6 +376,7 @@ def run_case(
     summary = RunSummary()
     if run_outputs is not None:
         summary.output_errors = run_outputs.errors
+
     handle.start(summary=summary)
     constants = ConstantsContext(case.runspec.constants)
     # What every log record of the run carries, kept up to date by the loop
@@ -607,6 +612,7 @@ def _run(
                 else None
             ),
         )
+
     firings = Firings()
     compute_quiescent_source(workspace=workspace)
     initial_volumes = compute_in_place_volumes(workspace=workspace)
@@ -648,6 +654,7 @@ def _run(
             solver_changes.setdefault("step_limit_options", {}).update(
                 item.action.step_limit_options  # type: ignore[attr-defined]
             )
+
         # The caches the checkpoint leaves out are empty, so the first step evaluates in full
         workspace.state.evaluated[0] = False
         workspace.state.properties_current[0] = False

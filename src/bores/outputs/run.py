@@ -30,6 +30,13 @@ from bores.outputs.grid import write_grid_file
 from bores.outputs.initial import write_initial_file
 from bores.outputs.naming import CaseFiles, OutputFile
 from bores.outputs.records import RecordFile, write_records
+from bores.outputs.records.shapes import as_matrix, as_number_vector
+from bores.outputs.reports.formats import (
+    BalanceReport,
+    ReportFormat,
+    RunReport,
+    StepTable,
+)
 from bores.outputs.restart import (
     RestartCadence,
     RestartFile,
@@ -112,6 +119,10 @@ class OutputFormat(enum.Enum):
     """The same records as text, which can be read and compared as it is."""
 
 
+DEFAULT_REPORTS: tuple[ReportFormat, ...] = (RunReport(), StepTable(), BalanceReport())
+"""The reports a plan writes unless it is given others."""
+
+
 @attrs.frozen(kw_only=True, slots=True)
 class OutputPlan:
     """Which files a run writes, where, and how often they are forced to disk."""
@@ -139,6 +150,12 @@ class OutputPlan:
 
     initial: Boolean = True
     """Whether to write the static properties file (`INIT`) when the run starts."""
+
+    reports: tuple[ReportFormat, ...] = attrs.field(
+        factory=lambda: DEFAULT_REPORTS, converter=tuple
+    )
+    """The text reports to write, each into the file of its extension (`.PRT`, `.DBG`, `.MSG`),
+    several in one file in the order given. Empty for none."""
 
     overwrite: Boolean = False
     """Whether to replace files that are there. Without it a run whose files exist is refused
@@ -293,7 +310,9 @@ def collect_summary_quantities(
         action = item.action
         if isinstance(action, RecordSummary):
             for quantity in action.quantities:
-                found.setdefault(quantity.key, quantity)
+                found.setdefault(
+                    quantity.key, typing.cast("Summary[CompiledBlackOilModel]", quantity)
+                )
     return found
 
 
@@ -418,6 +437,11 @@ class RunOutputs:
             ]
             if self.column_path is not None and self.column_path.exists():
                 there.append(self.column_path)
+            there.extend(
+                path
+                for path in (names.path(kind) for kind in self.get_report_files())
+                if path.exists()
+            )
             if there:
                 raise FileExistsError(
                     f"The files {', '.join(str(path) for path in there)} are there already. Give "
@@ -425,6 +449,14 @@ class RunOutputs:
                 )
         plan.directory.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(path=plan.directory / f".{plan.name}.outputs.writer").acquire(wait=0)
+
+    def get_report_files(self) -> list[OutputFile]:
+        """
+        Gives the kinds of the text report files the plan writes.
+
+        :returns: Each kind once, in the order the formats name them.
+        """
+        return list(dict.fromkeys(report.extension for report in self.plan.reports))
 
     def start(
         self,
@@ -472,6 +504,7 @@ class RunOutputs:
         self.reader = RowReader(quantities=self.quantities)
         if active_cells is None:
             active_cells = np.arange(dimensions[0] * dimensions[1] * dimensions[2], dtype=np.int64)
+
         self.restart_layout = build_restart_layout(
             dimensions=dimensions,
             active_cells=active_cells,
@@ -482,6 +515,7 @@ class RunOutputs:
         )
         if self.resume and resume_at is not None:
             self.check_resumable(resume_at=resume_at)
+
         self.resume_point = resume_at
         self.open_files(step=0, time=0.0)
         if reservoir is not None and connections is not None:
@@ -517,6 +551,7 @@ class RunOutputs:
                     )
                 except Exception as error:
                     self.fail(target=str(files.grid), error=error, step=0, time=0.0)
+
             if files.initial is not None:
                 try:
                     write_initial_file(
@@ -547,6 +582,7 @@ class RunOutputs:
             if files.specification.exists() and files.summary.exists():
                 with RecordFile(files.specification) as specification:
                     existing, _ = read_layout(specification)
+
                 if describe_vectors(existing) != describe_vectors(self.layout):
                     raise ValidationError(
                         f"The files {str(files.specification)!r} and {str(files.summary)!r} "
@@ -566,8 +602,8 @@ class RunOutputs:
                         f"step at the checkpoint's time {file_time:g}, so a run cannot continue "
                         "it."
                     )
-
                 self.resume_cuts[files.summary] = (cut.rows, cut.keep_until)
+
             if files.restart is not None and files.restart.exists():
                 with RestartFile(files.restart) as restart:
                     kept, last, keep_until = restart.cut_after(time=file_time)
@@ -592,6 +628,7 @@ class RunOutputs:
                     self.open_summary(files=files, formatted=formatted)
                 except Exception as error:
                     self.fail(target=str(files.summary), error=error, step=step, time=time)
+
             if files.restart is not None and files.restart_writer is None:
                 try:
                     self.open_restart(files=files, formatted=formatted)
@@ -846,6 +883,7 @@ class RunOutputs:
                 wrote = True
             except Exception as error:
                 self.fail(target=str(files.restart), error=error, step=step, time=time)
+
         if wrote:
             self.last_sequence = sequence
             date = self.date_at(time=time)
@@ -876,7 +914,7 @@ class RunOutputs:
             ):
                 continue
 
-            well_row = typing.cast(Integer, wells.well_row(name=quantity.well_name))
+            well_row = wells.well_row(name=quantity.well_name)
             if wells.schedule_statuses[well_row] != 1:
                 continue
 
@@ -976,7 +1014,7 @@ class RunOutputs:
         write_column_summary(
             layout=self.layout,
             model_unit_system=self.unit_system,
-            times=matrix[:, 0] / factors[0],
-            values=matrix[:, 2:] / factors[2:],
+            times=as_number_vector(matrix[:, 0] / factors[0]),
+            values=as_matrix(matrix[:, 2:] / factors[2:]),
             path=self.column_path,
         )

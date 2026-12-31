@@ -57,6 +57,8 @@ get the fields on records that reach it (with `propagate=True`). A `LoguruSink` 
 (`pip install 'bores[loguru]'`, then `sinks="loguru"`).
 """
 
+from bores.logs.attach import SinkAttachment as SinkAttachment
+from bores.logs.attach import attach_sinks as attach_sinks
 from bores.logs.configure import configure_logging as configure_logging
 from bores.logs.configure import shutdown_logging as shutdown_logging
 from bores.logs.context import ContextFilter as ContextFilter
@@ -95,8 +97,10 @@ __all__ = [
     "LogSink",
     "MemorySink",
     "RouteMatch",
+    "SinkAttachment",
     "SinksSpec",
     "TextFormatter",
+    "attach_sinks",
     "bind",
     "configure_logging",
     "log_context",

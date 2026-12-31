@@ -1,0 +1,78 @@
+"""Files for text reports, which never grow without a bound and never stop a run."""
+
+import logging
+import typing
+
+from bores.logs.sinks import FileSink
+from bores.types import Boolean, Integer
+
+__all__ = ["CappedFileSink"]
+
+DEFAULT_MAXIMUM_BYTES = 256 * 1024 * 1024
+"""The size at which a report file stops growing, or is rotated."""
+
+logger = logging.getLogger(__name__)
+
+
+class CappedFileSink(FileSink):
+    """
+    A `FileSink` with a size limit that says what happens when it is reached: it is rotated and the
+    newest lines are kept (a log), or it stops taking lines after one that says so (a table, where
+    the end of the run is worth more than the lines after the limit).
+    """
+
+    def __init__(
+        self,
+        path: "str | typing.Any",
+        *,
+        maximum_bytes: Integer = DEFAULT_MAXIMUM_BYTES,
+        rotate: Boolean = False,
+        append: Boolean = False,
+        backups: Integer = 1,
+    ) -> None:
+        """
+        :param path: The file. Its folder is made on the first line.
+        :param maximum_bytes: The size at which the limit applies.
+        :param rotate: Whether to rotate at the limit, keeping the newest. Otherwise the sink stops
+            after writing one line that says so, and only `write_last` is written after it.
+        :param append: Whether to add to the file if it is there, as a run that continues does.
+            Otherwise the file starts over.
+        :param backups: How many rotated files are kept, if `rotate` is set.
+        """
+        super().__init__(
+            path,
+            mode="a" if append else "w",
+            maximum_bytes=int(maximum_bytes) if rotate else None,
+            backups=int(backups),
+        )
+        self.limit = int(maximum_bytes)
+        """The size at which the sink rotates or stops."""
+
+        self.rotates = rotate
+        """Whether the sink rotates at its limit rather than stopping."""
+
+        self.stopped = False
+        """Whether the limit was reached and the sink takes no more lines."""
+
+    def write_line(self, line: str) -> None:
+        if self.stopped:
+            return
+
+        if not self.rotates and self._size >= self.limit:
+            self.stopped = True
+            super().write_line(
+                f"The file reached its limit of {self.limit} bytes, so no more lines are "
+                "written to it."
+            )
+            logger.warning("The report file %s reached its limit and stopped.", self.path)
+            return
+        super().write_line(line)
+
+    def write_last(self, text: str) -> None:
+        """
+        Writes lines that come even after the limit: the end of a report.
+
+        :param text: The lines, which may be several.
+        """
+        for line in text.split("\n"):
+            super().write_line(line)

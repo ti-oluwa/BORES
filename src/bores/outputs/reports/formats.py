@@ -1,0 +1,284 @@
+"""The kinds of text report a run can write, each into the file of its extension."""
+
+from __future__ import annotations
+
+import datetime
+import logging
+import typing
+
+import attrs
+
+from bores.logs.events import LogEvent
+from bores.outputs.naming import OutputFile
+from bores.outputs.reports.tables import (
+    HEADER_EVERY,
+    format_balance,
+    format_step_header,
+    format_step_row,
+    format_well_rows,
+)
+from bores.types import Integer, Number
+from bores.utils import format_duration
+
+if typing.TYPE_CHECKING:
+    from bores.simulation.case.results import RunSummary
+    from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
+
+__all__ = [
+    "BalanceReport",
+    "ConvergenceLog",
+    "MessageLog",
+    "ReportFormat",
+    "RunReport",
+    "StepTable",
+    "WellTable",
+]
+
+Write = typing.Callable[[str], None]
+"""What a format is given to write with: it takes text, which may be several lines."""
+
+CONVERGENCE_EVENTS = frozenset({
+    "step_accepted",
+    "step_rejected",
+    "newton_iteration",
+    "linear_solve",
+    "linear_solve_failed",
+    "well_not_settled",
+})
+"""The events the convergence log keeps."""
+
+MAXIMUM_DISTINCT_WARNINGS = 200
+"""How many different warnings the run report holds before it only counts the rest."""
+
+
+class ReportFormat:
+    """
+    One kind of text report. A format implements the hooks it needs, and the rest do nothing.
+    Several formats with the same `extension` share one file, in the order they were given.
+    """
+
+    extension: OutputFile = OutputFile.PRT
+    """The file the report goes to."""
+
+    log_level: int | None = None
+    """The lowest level of log record the format listens to, `None` if it does not listen."""
+
+    def start(self, *, info: RunInfo, start_date: datetime.datetime, write: Write) -> None:
+        """
+        Called once when the run starts.
+
+        :param info: What the run is about.
+        :param start_date: The date that elapsed time zero stands for.
+        :param write: Writes text to the report's file.
+        """
+
+    def step(self, *, report: StepReport, write: Write) -> None:
+        """
+        Called after every accepted step.
+
+        :param report: The step.
+        :param write: Writes text to the report's file.
+        """
+
+    def reject(self, *, report: RejectionReport, write: Write) -> None:
+        """
+        Called after every step that was cut.
+
+        :param report: The attempt that failed.
+        :param write: Writes text to the report's file.
+        """
+
+    def event(self, *, event: LogEvent, write: Write) -> None:
+        """
+        Called with every log record of the run at or above `log_level`.
+
+        :param event: The record with its fields.
+        :param write: Writes text to the report's file.
+        """
+
+    def finish(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        """
+        Called once when the run ends, whatever the way. It is written even if the file is full.
+
+        :param summary: What the run did.
+        :param error: What broke the run, `None` if nothing did.
+        :param write: Writes text to the report's file, which the limit of the file does not stop.
+        """
+
+
+@attrs.define(slots=True)
+class RunReport(ReportFormat):
+    """What was run, the warnings it met once each, and how the run ended."""
+
+    extension: typing.ClassVar[OutputFile] = OutputFile.PRT  # type: ignore[misc]
+    log_level: typing.ClassVar[int | None] = logging.WARNING  # type: ignore[misc]
+
+    warnings: dict[str, Integer] = attrs.field(factory=dict, init=False)
+    """The text of each warning with how many times it was logged."""
+
+    def start(self, *, info: RunInfo, start_date: datetime.datetime, write: Write) -> None:
+        rule = "=" * 78
+        lines = [
+            rule,
+            f"  {info.title or 'BORES simulation'}",
+            rule,
+            f"  Run                  {info.run_id or '-'}",
+            f"  Start date           {start_date:%Y-%m-%d}",
+            f"  Simulated time       {info.simulation_time:g} days",
+            f"  Unit system          {info.unit_system or '-'}",
+            f"  Cells                {info.n_cells} ({info.n_active_cells} active)",
+            f"  Components           {', '.join(info.components)}",
+            f"  Wells                {info.n_wells}",
+            f"  Solver workspace     {info.workspace_bytes / 1e6:.1f} MB",
+            rule,
+        ]
+        write("\n".join(lines))
+
+    def event(self, *, event: LogEvent, write: Write) -> None:
+        text = event.record.getMessage()
+        if text in self.warnings:
+            self.warnings[text] += 1
+        elif len(self.warnings) < MAXIMUM_DISTINCT_WARNINGS:
+            self.warnings[text] = 1
+
+    def finish(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        lines = ["", "RUN END", "-------"]
+        if error is not None:
+            lines.append(f"  Status               FAILED ({type(error).__name__}: {error})")
+        elif summary is not None and summary.stop_reason is not None:
+            lines.append(f"  Status               STOPPED ({summary.stop_reason})")
+        else:
+            lines.append("  Status               COMPLETED")
+        if summary is not None:
+            lines += [
+                f"  Time reached         {summary.time:g}",
+                f"  Steps                {summary.steps}",
+                f"  Cut steps            {summary.rejections}",
+                f"  Newton iterations    {summary.newton_iterations}",
+                f"  Wall time            {format_duration(summary.wall_time)}",
+                f"  Worst mass balance   {summary.maximum_mass_balance_error:.3e}",
+            ]
+        if self.warnings:
+            lines += ["", "WARNINGS", "--------"]
+            for text, count in self.warnings.items():
+                suffix = f"  (x{count})" if count > 1 else ""
+                lines.append(f"  {text.splitlines()[0] if text else ''}{suffix}")
+        if summary is not None and summary.profile is not None and summary.steps:
+            lines += ["", "PROFILE", "-------", summary.describe_profile()]
+        write("\n".join(lines))
+
+
+@attrs.define(slots=True)
+class StepTable(ReportFormat):
+    """One line for each accepted step, with a heading again every 50 lines."""
+
+    extension: typing.ClassVar[OutputFile] = OutputFile.PRT  # type: ignore[misc]
+
+    start_date: datetime.datetime = attrs.field(
+        factory=lambda: datetime.datetime(2000, 1, 1), init=False
+    )
+    """The date of elapsed time zero."""
+
+    lines: Integer = attrs.field(default=0, init=False)
+    """Lines written since the last heading."""
+
+    def start(self, *, info: RunInfo, start_date: datetime.datetime, write: Write) -> None:
+        self.start_date = start_date
+        self.lines = 0
+
+    def step(self, *, report: StepReport, write: Write) -> None:
+        text = format_step_row(report=report, start=self.start_date)
+        if self.lines % HEADER_EVERY == 0:
+            text = f"\n{format_step_header()}\n{text}"
+        self.lines += 1
+        write(text)
+
+
+@attrs.define(slots=True)
+class WellTable(ReportFormat):
+    """Each well's pressure, rates and totals, every `every` steps and at the last one."""
+
+    extension: typing.ClassVar[OutputFile] = OutputFile.PRT  # type: ignore[misc]
+
+    every: Integer = 10
+    """Steps between two tables."""
+
+    last: StepReport | None = attrs.field(default=None, init=False)
+    """The last step that was not written, so that the end of the run has its wells."""
+
+    def step(self, *, report: StepReport, write: Write) -> None:
+        if report.step % self.every == 0:
+            self.last = None
+            text = format_well_rows(wells=report.wells, time=report.time, step=report.step)
+            if text:
+                write(f"\n{text}")
+        else:
+            self.last = report
+
+    def finish(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        if self.last is not None:
+            text = format_well_rows(
+                wells=self.last.wells, time=self.last.time, step=self.last.step
+            )
+            if text:
+                write(f"\n{text}")
+
+
+@attrs.define(slots=True)
+class BalanceReport(ReportFormat):
+    """The material balance of the run by component, when it ends."""
+
+    extension: typing.ClassVar[OutputFile] = OutputFile.PRT  # type: ignore[misc]
+
+    def finish(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        ledger = None if summary is None else summary.ledger
+        if ledger is None:
+            return
+        rows: dict[str, tuple[Number, ...]] = {
+            "In place at the start": ledger.initial,
+            "Injected": ledger.injected,
+            "Brought in by boundaries": ledger.boundary_inflow,
+            "Produced": ledger.produced,
+            "In place at the end": ledger.final,
+            "Unexplained": ledger.error_after_residual,
+        }
+        rows["Unexplained, fraction"] = ledger.relative_error_after_residual
+        write(
+            "\nMATERIAL BALANCE (surface volumes)\n"
+            + format_balance(components=ledger.components, rows=rows)
+        )
+
+
+@attrs.define(slots=True)
+class ConvergenceLog(ReportFormat):
+    """
+    The solver's own events of the run, one line each: steps, cuts, Newton and linear solves, wells
+    that did not settle. It needs the log at debug level while the run goes, which costs a
+    little time at each iteration, so it is not among the defaults.
+    """
+
+    extension: typing.ClassVar[OutputFile] = OutputFile.DBG  # type: ignore[misc]
+    log_level: typing.ClassVar[int | None] = logging.DEBUG  # type: ignore[misc]
+
+    def event(self, *, event: LogEvent, write: Write) -> None:
+        if event.event in CONVERGENCE_EVENTS:
+            write(event.line("text"))
+
+
+@attrs.define(slots=True)
+class MessageLog(ReportFormat):
+    """The messages of the run, `INFO` and above, one for each line."""
+
+    extension: typing.ClassVar[OutputFile] = OutputFile.MSG  # type: ignore[misc]
+    log_level: typing.ClassVar[int | None] = logging.INFO  # type: ignore[misc]
+
+    def event(self, *, event: LogEvent, write: Write) -> None:
+        write(event.line("text"))

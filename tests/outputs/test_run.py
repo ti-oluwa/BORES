@@ -296,7 +296,9 @@ class TestStaticFiles:
     def test_a_plan_can_leave_them_out(self, tmp_path: Path) -> None:
         run_to_end(
             case=build_recording_case(days=3.0),
-            plan=OutputPlan(directory=tmp_path, grid=False, initial=False, restart=None),
+            plan=OutputPlan(
+                directory=tmp_path, grid=False, initial=False, restart=None, reports=()
+            ),
         )
         assert sorted(
             path.name for path in tmp_path.iterdir() if not path.name.startswith(".")
