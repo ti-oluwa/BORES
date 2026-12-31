@@ -1057,31 +1057,48 @@ Table = list[TableRow[T]]
 
 
 def fill_defaulted_table_entries(
-    columns: typing.Sequence[Field[typing.Any]], rows: list[list[str]]
+    columns: typing.Sequence[Field[typing.Any]],
+    rows: list[list[str]],
+    *,
+    keyword: str,
+    table_number: Integer,
 ) -> None:
     """
     Fills the defaulted (`1*`) entries of a table's required columns by linear interpolation.
 
-    A defaulted entry takes the value on the straight line between the nearest entries above and
-    below it in the same column, against the first column of the table. An entry that has no known
-    entry on both sides, or sits in the first column, is left defaulted, and so is reported by the
-    field when the row is read.
+    A defaulted entry takes the value on the straight line between the nearest given entries above
+    and below it in the same column, against the first column of the table. One below the last
+    given entry takes that last given value, as there is nothing under it to draw a line to. A
+    defaulted entry in the first column or the first row, or in a column with no given entry at
+    all, is an error.
 
     :param columns: The columns of the table, in order.
     :param rows: The tokens of each row, `len(columns)` per row. Changed in place.
+    :param keyword: Name of the keyword, for error messages.
+    :param table_number: One-based number of the table in the keyword, for error messages.
+    :raises DeckParseError: If a first column or first row entry is defaulted, or a column has no
+        given entry.
     """
     for column, field in enumerate(columns):
-        if column == 0 or not field.required:
+        if not field.required:
             continue
 
         defaulted = [index for index, row in enumerate(rows) if row[column] == "1*"]
         if not defaulted:
             continue
 
-        known = [index for index, row in enumerate(rows) if row[column] != "1*"]
-        if not known or defaulted[0] < known[0] or defaulted[-1] > known[-1]:
-            continue
+        if column == 0 or defaulted[0] == 0:
+            raise DeckParseError(
+                f"{keyword}: required field {field.name!r} cannot use the default designator "
+                f"('1*') in table {table_number}, row {defaulted[0] + 1}"
+                + (
+                    "."
+                    if column == 0 or len(defaulted) < len(rows)
+                    else ": no row of the table gives a value to interpolate from."
+                )
+            )
 
+        known = [index for index, row in enumerate(rows) if row[column] != "1*"]
         try:
             known_x = [float(rows[index][0]) for index in known]
             known_y = [float(rows[index][column]) for index in known]
@@ -1226,11 +1243,13 @@ class TableKeyword(Keyword[list[Table[Number]]]):
             data = [[token for tokens in data for token in tokens]]
 
         tables: list[Table[Number]] = []
-        for tokens in data:
+        for table_number, tokens in enumerate(data, start=1):
             rows = [
                 tokens[start : start + n_columns] for start in range(0, len(tokens), n_columns)
             ]
-            fill_defaulted_table_entries(self.columns, rows)
+            fill_defaulted_table_entries(
+                self.columns, rows, keyword=self.name, table_number=table_number
+            )
             tables.append([self._row_from_tokens(row) for row in rows])
         return tables
 

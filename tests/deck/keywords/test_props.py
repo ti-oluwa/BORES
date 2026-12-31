@@ -157,17 +157,29 @@ class TestTableDefaults:
         assert column(rows, "krw") == pytest.approx([0.0, 0.3, 0.6, 1.0])
         assert column(rows, "krow") == pytest.approx([1.0, 0.75, 0.5, 0.0])
 
-    def test_a_default_with_no_entry_on_one_side_is_reported(self) -> None:
-        with pytest.raises(DeckParseError, match="default designator"):
+    def test_a_default_in_the_first_row_is_reported_with_its_table_and_row(self) -> None:
+        with pytest.raises(DeckParseError, match=r"SWOF.*default designator.*table 1, row 1"):
             table("SWOF\n 0.2 1* 1.0 0\n 0.6 0.3 0.2 0\n 1.0 1.0 0.0 0 /\n")
+
+    def test_a_default_in_the_last_row_takes_the_last_given_value(self) -> None:
+        rows = table("SWOF\n 0.2 0.0 1.0 0\n 0.6 0.3 0.2 0\n 1.0 1* 0.0 0 /\n")
+        assert column(rows, "krw") == pytest.approx([0.0, 0.3, 0.3])
+
+    def test_the_second_table_is_named_when_its_entry_is_the_one_defaulted(self) -> None:
+        with pytest.raises(DeckParseError, match=r"table 2, row 1"):
+            table("SWOF\n 0.2 0 1 0\n 1 1 0 0 /\n 0.2 1* 1 0\n 1 1 0 0 /\n")
 
     def test_a_default_in_the_first_column_is_reported(self) -> None:
         with pytest.raises(DeckParseError, match="default designator"):
             table("SWOF\n 0.2 0.0 1.0 0\n 1* 0.3 0.2 0\n 1.0 1.0 0.0 0 /\n")
 
     def test_a_table_without_defaults_is_unchanged(self) -> None:
-        rows = table("SWOF\n 0.2 0.0 1.0 0\n 1.0 1.0 0.0 0 /\n")
-        assert column(rows, "krw") == pytest.approx([0.0, 1.0])
+        rows = table("SWOF\n 0.2 0.0 1.0 0\n 0.5 0.25 0.4 0.1\n 1.0 1.0 0.0 0 /\n")
+        assert rows == [
+            {"sw": 0.2, "krw": 0.0, "krow": 1.0, "pcow": 0.0},
+            {"sw": 0.5, "krw": 0.25, "krow": 0.4, "pcow": 0.1},
+            {"sw": 1.0, "krw": 1.0, "krow": 0.0, "pcow": 0.0},
+        ]
 
     def test_a_single_row_table_still_rejects_a_default(self) -> None:
         with pytest.raises(DeckParseError, match="default designator"):
