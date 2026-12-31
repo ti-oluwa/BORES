@@ -117,8 +117,9 @@ class ReportRequest:
     mnemonics: tuple[tuple[str, Number | None], ...]
     """The mnemonics asked for with their level, `None` where the mnemonic has no level, in the order written."""
 
-    flags: tuple[str, ...] = ()
-    """Bare flags written alongside the mnemonics."""
+    flags: tuple[Number | None, ...] = ()
+    """The positional integers of an old-style request, `None` where a position is left to its
+    default."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
