@@ -110,6 +110,23 @@ def spe1_capillary(tmp_path_factory: pytest.TempPathFactory) -> tuple[DeckFile, 
     return load(make_capillary_deck(tmp_path_factory.mktemp("deck") / "spe1_pc.DATA"))
 
 
+class TestIndexingUniqueEndpoints:
+    """Cells are grouped as `np.unique` groups their rows of endpoints."""
+
+    @pytest.mark.parametrize("constant_columns", [(), (0,), (1, 2)])
+    def test_it_groups_like_unique_rows(self, constant_columns: tuple[int, ...]) -> None:
+        random = np.random.default_rng(seed=7)
+        columns = [random.choice([0.0, 0.15, 0.2, 0.8], size=500) for _ in range(4)]
+        for column in constant_columns:
+            columns[column] = np.full(500, 0.25)
+        expected, expected_ids = np.unique(np.stack(columns, axis=1), axis=0, return_inverse=True)
+
+        curve_ids, endpoints = initialization.index_unique_endpoints(*columns)
+
+        np.testing.assert_array_equal(curve_ids, expected_ids.reshape(-1))
+        np.testing.assert_array_equal(np.stack(endpoints, axis=1), expected)
+
+
 class LinearCapillaryPressure:
     """`Pcow = 4 (1 - Sw)` and `Pcgo = 2 Sg`, so `Pcgw = 6 (1 - Sw)` with no oil."""
 

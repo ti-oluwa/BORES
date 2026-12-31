@@ -609,19 +609,33 @@ def index_unique_endpoints(
         endpoints in each of the `unique_endpoints` arrays.
     """
     n_cells = endpoints[0].shape[0]
-    if n_cells == 0 or all(np.all(values == values[0]) for values in endpoints):
+    # A column that holds one value orders nothing and tells no two cells apart
+    varying = [values for values in endpoints if n_cells and not np.all(values == values[0])]
+    if not varying:
         return (
             typing.cast("IntArray[OneDimension]", np.zeros(n_cells, dtype=np.intp)),
             typing.cast(
                 "tuple[NumberArray[OneDimension], ...]", tuple(values[:1] for values in endpoints)
             ),
         )
-    unique_rows, curve_ids = np.unique(np.stack(endpoints, axis=1), axis=0, return_inverse=True)
+
+    # The first column is the primary key, and `lexsort` takes that one last
+    order = np.lexsort(varying[::-1])
+    starts = np.zeros(n_cells, dtype=bool)
+    starts[0] = True
+    for values in varying:
+        ordered = values[order]
+        starts[1:] |= ordered[1:] != ordered[:-1]
+
+    curve_ids = np.empty(n_cells, dtype=np.intp)
+    curve_ids[order] = np.cumsum(starts) - 1
+    first_cells = order[starts]
+    dtype = np.result_type(*endpoints)
     return (
-        typing.cast("IntArray[OneDimension]", curve_ids.reshape(-1)),
+        typing.cast("IntArray[OneDimension]", curve_ids),
         typing.cast(
             "tuple[NumberArray[OneDimension], ...]",
-            tuple(unique_rows[:, column] for column in range(len(endpoints))),
+            tuple(values[first_cells].astype(dtype, copy=False) for values in endpoints),
         ),
     )
 

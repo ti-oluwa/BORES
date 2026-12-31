@@ -24,6 +24,7 @@ import attrs
 import numpy as np
 from typing_extensions import Self
 
+from bores.constants import c
 from bores.dataframes import AnyDataFrame, Backend, Column, build_dataframe, resolve_backend
 from bores.errors import SummaryError, ValidationError
 from bores.schedule.base import (
@@ -1191,6 +1192,8 @@ def build_summary_items(
         return []
 
     action = RecordSummary(quantities=quantities)
+    # A schedule has an item for every report time, so the constant is read once for all of them
+    interval_tolerance = c.SCHEDULE_INTERVAL_TOLERANCE
     items: list[ScheduleItem[ModelT]] = []
     tracked = tuple(quantity for quantity in quantities if hasattr(quantity, "track"))
     if tracked:
@@ -1204,7 +1207,12 @@ def build_summary_items(
             )
         )
     items.extend(
-        ScheduleItem(event=TimeEvent(at=time * time_factor), action=action, name=f"summary@{time}")
+        ScheduleItem(
+            event=TimeEvent(at=time * time_factor),
+            action=action,
+            name=f"summary@{time}",
+            interval_tolerance=interval_tolerance,
+        )
         for time in report_times
         if time > compiled_at
     )

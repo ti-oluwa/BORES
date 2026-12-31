@@ -166,13 +166,20 @@ def get_requested_flow_regions(
     from bores.reservoir.summary import RegionFlowVector
     from bores.schedule.summary import RecordSummary
 
-    return [
-        (int(quantity.first), int(quantity.second))
-        for item in items
-        if isinstance(item.action, RecordSummary)
-        for quantity in item.action.quantities
-        if isinstance(quantity, RegionFlowVector)
-    ]
+    requested: list[tuple[int, int]] = []
+    # `Summary` types are protocols, which are slow to check an instance against, and a schedule
+    # repeats a few types over many items
+    asks_for_flow: dict[type, bool] = {}
+    for item in items:
+        if not isinstance(item.action, RecordSummary):
+            continue
+        for quantity in item.action.quantities:
+            kind = type(quantity)
+            if kind not in asks_for_flow:
+                asks_for_flow[kind] = issubclass(kind, RegionFlowVector)
+            if asks_for_flow[kind]:
+                requested.append((int(quantity.first), int(quantity.second)))  # type: ignore[attr-defined]
+    return requested
 
 
 def build_flow_regions(

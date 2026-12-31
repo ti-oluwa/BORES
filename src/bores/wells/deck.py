@@ -3,6 +3,7 @@ Utilities for building well model definition objects from parsed deck records.
 """
 
 import bisect
+import functools
 import itertools
 import typing
 import warnings
@@ -2636,6 +2637,8 @@ def load_well_schedule(
     factors = get_conversion_factors(deck_unit_system, target_unit_system)
     time_factor = factors["time"]
     items: list[ScheduleItem[CompiledBlackOilModel]] = []
+    # A long schedule has tens of thousands of items, so the constant is read once for all of them
+    make_item = functools.partial(ScheduleItem, interval_tolerance=c.SCHEDULE_INTERVAL_TOLERANCE)
     empty: list[dict[str, typing.Any]] = []
 
     def is_due(record: typing.Mapping[str, typing.Any]) -> bool:
@@ -2647,7 +2650,7 @@ def load_well_schedule(
                 continue
             schedule_time = record["schedule_time"]
             items.append(
-                ScheduleItem(
+                make_item(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=SetGroupControl(
                         group_name=record["group"],
@@ -2664,7 +2667,7 @@ def load_well_schedule(
             continue
         schedule_time = record["schedule_time"]
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetGuideRates(
                     well_names=(record["well"],), guide_rates=record["guide_rate"]
@@ -2679,7 +2682,7 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         action = ActivateWells(well_names=(record["well"],))
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"welspecs:{record['well']}@{schedule_time}",
@@ -2700,7 +2703,7 @@ def load_well_schedule(
             k2=wpimult_layers[1],
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"wpimult:{record['well']}@{schedule_time}",
@@ -2808,7 +2811,7 @@ def load_well_schedule(
                 )
             )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=event,
                 action=action,
                 name=f"wlift:{well_name}@{schedule_time}",
@@ -2835,7 +2838,7 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         if prefix == "wconprod" and is_status_only_producer_record(record):
             items.append(
-                ScheduleItem(
+                make_item(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=UpdateWellStatuses(
                         well_names=(record["well"],),
@@ -2855,14 +2858,14 @@ def load_well_schedule(
             observed_rates=get_observed_rates(control),
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"{prefix}:{record['well']}@{schedule_time}",
             )
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetWellLift(
                     well_name=record["well"],
@@ -2874,7 +2877,7 @@ def load_well_schedule(
         )
         # A record states the well's control again, so limits it leaves out do not survive
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=ClearLimits(
                     well_names=(record["well"],),
@@ -2911,7 +2914,7 @@ def load_well_schedule(
             else:
                 continue
             items.append(
-                ScheduleItem(
+                make_item(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=limit_action,
                     name=(
@@ -2922,7 +2925,7 @@ def load_well_schedule(
                 )
             )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=UpdateWellStatuses(
                     well_names=(record["well"],),
@@ -2948,21 +2951,21 @@ def load_well_schedule(
             injected_phase=control.injected_phase,
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"wconinje:{record['well']}@{schedule_time}",
             )
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetWellLift(well_name=record["well"], vfp_table=control.vfp_table or 0),
                 name=f"wconinje-lift:{record['well']}@{schedule_time}",
             )
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=ClearLimits(
                     well_names=(record["well"],), kinds=(LimitKind.BHP, LimitKind.THP)
@@ -2984,14 +2987,14 @@ def load_well_schedule(
                 max_values=limit.max_value,
             )
             items.append(
-                ScheduleItem(
+                make_item(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=limit_action,
                     name=f"wconinje-{kind.name.lower()}limit:{record['well']}@{schedule_time}",
                 )
             )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=UpdateWellStatuses(
                     well_names=(record["well"],),
@@ -3026,7 +3029,7 @@ def load_well_schedule(
             unit_system=deck_unit_system,
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"weltarg:{record['well']}@{schedule_time}",
@@ -3046,7 +3049,7 @@ def load_well_schedule(
             continue
 
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=MultiplyWellTargets(
                     well_name=record["well"],
@@ -3063,7 +3066,7 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         # A `WECON` states all of the well's economic limits again, and one with none withdraws them
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=ClearLimits(well_names=(record["well"],), kinds=(LimitKind.ECONOMIC,)),
                 name=f"wecon-clear:{record['well']}@{schedule_time}",
@@ -3083,7 +3086,7 @@ def load_well_schedule(
                 end_runs=limit.end_run,
             )
             items.append(
-                ScheduleItem(
+                make_item(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=action,
                     name=f"wecon:{record['well']}:{limit.quantity}@{schedule_time}",
@@ -3109,7 +3112,7 @@ def load_well_schedule(
                 end_run=limit.end_run,
             )
             items.append(
-                ScheduleItem(
+                make_item(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=action,
                     name=f"gecon:{record['group']}:{limit.quantity}@{schedule_time}",
@@ -3128,7 +3131,7 @@ def load_well_schedule(
             k2=record["k2"],
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"compdat:{record['well']}@{schedule_time}",
@@ -3149,7 +3152,7 @@ def load_well_schedule(
             k2=welopen_layers[1],
         )
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"welopen:{record['well']}@{schedule_time}",
@@ -3162,7 +3165,7 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         cskin_layers = connection_layers(record, keyword="CSKIN")
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetConnectionSkins(
                     well_name=record["well"],
@@ -3182,7 +3185,7 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         # A `WECONINJ` states the injector's economic limit again, and one with none withdraws it
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=ClearLimits(well_names=(record["well"],), kinds=(LimitKind.ECONOMIC,)),
                 name=f"weconinj-clear:{record['well']}@{schedule_time}",
@@ -3202,7 +3205,7 @@ def load_well_schedule(
 
         injection_limit = injection_limit.convert(target_unit_system)
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetLimits(
                     well_names=(record["well"],),
@@ -3227,7 +3230,7 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         # A `WELDRAW` states the producer's drawdown limit again, and one with none withdraws it
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=ClearLimits(well_names=(record["well"],), kinds=(LimitKind.DRAWDOWN,)),
                 name=f"weldraw-clear:{record['well']}@{schedule_time}",
@@ -3243,7 +3246,7 @@ def load_well_schedule(
 
         drawdown_limit = drawdown_limit.convert(target_unit_system)
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetLimits(
                     well_names=(record["well"],),
@@ -3270,7 +3273,7 @@ def load_well_schedule(
             continue
         schedule_time = record["schedule_time"]
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetInjectivityMultipliers(
                     well_name=record["well"],
@@ -3290,7 +3293,7 @@ def load_well_schedule(
             continue
         schedule_time = record["schedule_time"]
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetDFactorCorrelations(
                     well_name=record["well"], a=record["a"], b=record["b"], c=record.get("c", 0.0)
@@ -3309,7 +3312,7 @@ def load_well_schedule(
         if water_gas_ratio is not None and deck_unit_system is UnitSystem.FIELD:
             water_gas_ratio /= c.MSCF_TO_SCF
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetConnectionLimits(
                     well_name=record["well"],
@@ -3379,7 +3382,7 @@ def load_well_schedule(
             index = from_deck_gas_rate(index, deck_unit_system)
 
         items.append(
-            ScheduleItem(
+            make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=SetProductivityIndex(
                     well_name=well_name,
