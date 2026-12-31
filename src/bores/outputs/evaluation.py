@@ -18,7 +18,7 @@ import numpy as np
 from bores.reservoir.summary import BlockVector
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
-from bores.types import Boolean, FloatArray, IntArray, Integer, OneDimension
+from bores.types import Boolean, IntArray, Integer, NumberArray, OneDimension
 from bores.wells.summary import WellVector
 
 __all__ = ["RowReader"]
@@ -48,7 +48,7 @@ class BlockGroup:
     cells: IntArray[OneDimension]
     """The flat index of each vector's cell."""
 
-    buffer: FloatArray[OneDimension]
+    buffer: NumberArray[OneDimension]
     """Where the gathered values are put before they go into the row, reused at every row."""
 
     gathers: Boolean = True
@@ -75,7 +75,7 @@ class WellGroup:
     """Which of the vectors are of a well of the other kind (a producer's rate of an injector),
     which read `0`."""
 
-    buffer: FloatArray[OneDimension]
+    buffer: NumberArray[OneDimension]
     """Where the values are put before they go into the row, reused at every row."""
 
 
@@ -214,7 +214,7 @@ class RowReader:
         *,
         model: "CompiledBlackOilModel",
         context: ScheduleContext,
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
         on_error: OnError,
     ) -> None:
         """
@@ -310,7 +310,7 @@ class RowReader:
 
     @staticmethod
     def read_well_group(
-        *, group: WellGroup, workspace: "SimulationWorkspace", out: FloatArray[OneDimension]
+        *, group: WellGroup, workspace: "SimulationWorkspace", out: NumberArray[OneDimension]
     ) -> Boolean:
         """
         Reads the well vectors of one kind with one gather.
@@ -340,7 +340,7 @@ class RowReader:
         entry: WellEntry,
         wells: "CompiledWellSystem",
         workspace: "SimulationWorkspace",
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
         on_error: OnError,
     ) -> None:
         """
@@ -367,7 +367,7 @@ class RowReader:
         quantity: "Summary[CompiledBlackOilModel]",
         model: "CompiledBlackOilModel",
         context: ScheduleContext,
-        out: FloatArray[OneDimension],
+        out: NumberArray[OneDimension],
         on_error: OnError,
     ) -> None:
         """

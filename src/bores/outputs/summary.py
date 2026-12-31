@@ -47,10 +47,10 @@ from bores.outputs.units import (
 from bores.schedule.summary import SummaryReport
 from bores.types import (
     Boolean,
-    FloatArray,
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     TwoDimensions,
     UnitSystem,
@@ -251,7 +251,7 @@ def layout_records(layout: SummaryLayout) -> list[Record]:
 
 def factors_for(
     *, layout: SummaryLayout, model_unit_system: UnitSystem
-) -> FloatArray[OneDimension]:
+) -> NumberArray[OneDimension]:
     """
     Gives the number to multiply each vector of a model by to get the value in the file.
 
@@ -337,7 +337,7 @@ class SummaryWriter:
         """The writer of the records."""
 
     def add_step(
-        self, *, time: Number, values: FloatArray[OneDimension], commit: Boolean = True
+        self, *, time: Number, values: NumberArray[OneDimension], commit: Boolean = True
     ) -> None:
         """
         Adds the values of every vector at one time. A `NaN` is written as `0`, which is what a
@@ -404,10 +404,10 @@ class SummaryWriter:
 class ReportColumns:
     """A `SummaryReport` as a table: one row for each time, one column for each vector."""
 
-    times: FloatArray[OneDimension]
+    times: NumberArray[OneDimension]
     """The elapsed times, strictly increasing."""
 
-    values: FloatArray[TwoDimensions]
+    values: NumberArray[TwoDimensions]
     """The values shaped `(times, vectors)`, `NaN` where a vector was not recorded."""
 
 
@@ -514,8 +514,8 @@ def write_column_summary(
     *,
     layout: SummaryLayout,
     model_unit_system: UnitSystem,
-    times: FloatArray[OneDimension],
-    values: FloatArray[TwoDimensions],
+    times: NumberArray[OneDimension],
+    values: NumberArray[TwoDimensions],
     path: Path,
 ) -> None:
     """
@@ -733,7 +733,7 @@ class SummaryFile:
             columns=tuple(range(len(keys))),
         )
 
-    def read_matrix(self, positions: IntArray[OneDimension]) -> FloatArray[TwoDimensions]:
+    def read_matrix(self, positions: IntArray[OneDimension]) -> NumberArray[TwoDimensions]:
         """
         Reads some vectors at every step, as the file holds them.
 
@@ -753,7 +753,7 @@ class SummaryFile:
             return np.empty((0, columns.shape[0]), dtype=np.float64)
         return np.concatenate(parts, axis=0)  # type: ignore[return-value]
 
-    def read(self, key: str) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
+    def read(self, key: str) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
         """
         Reads one vector at every step, in the units of the file.
 
@@ -986,7 +986,7 @@ def read_params(
     handle: RecordFile,
     positions: IntArray[OneDimension],
     columns: IntArray[OneDimension],
-) -> FloatArray[TwoDimensions]:
+) -> NumberArray[TwoDimensions]:
     """
     Picks some vectors out of every `PARAMS` record of a file. The file is read in pieces of 8 MB
     and the words are picked out of each piece, or, when a record is over 64 KB, only the words
