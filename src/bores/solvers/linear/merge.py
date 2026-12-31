@@ -4,11 +4,13 @@ The block Jacobian with the wells' cross entries.
 A well's equations in one cell depend on the unknowns of its other cells and, through its group,
 on those of its partners' cells. The block pattern of the cell connections has no place for those
 entries, so the matrix has a wider *merged* pattern: the cell pattern plus every block pair a well
-or group can couple. It is built once and kept (`get_merged_pattern`). Which of those pairs are
+can couple, and the pairs of a well that follows the held members of its group with their cells. It
+is built once and kept (`get_merged_pattern`). Which of those pairs are
 non-zero changes from one solve to the next, so the pattern holds all that can be, and the blocks
 that stay all zero are kept as zeros in the fill (`fill_merged_blocks`), so the pattern of a solve
 does not change and what is built for it (the preconditioners' hierarchies) is kept. A cross entry
-that has no place in the pattern is never skipped: the pattern is rebuilt with it.
+that has no place in the pattern is never skipped: the pattern grows to hold it, keeping the blocks
+it had.
 
 An aquifer's coupling, a dense block among its face cells, goes through the same path when the
 matrix is to hold it: its block pairs are part of a second kept pattern, so a model without
@@ -177,8 +179,9 @@ def collect_coupled_pairs(
 ) -> tuple[IntArray[OneDimension], IntArray[OneDimension]] | None:
     """
     Lists every pair of rows (cells) that a well, a group or an aquifer can couple: the rows of
-    each well with each other, the rows of each group's members with each other and, with
-    `aquifers`, the rows of each aquifer's faces with each other.
+    each well with each other, the rows of each well that follows its group's held members with the
+    rows of those members (`WellTerms.partner_offsets`, set by the last coupling of the wells) and,
+    with `aquifers`, the rows of each aquifer's faces with each other.
 
     :param workspace: The solver workspace.
     :param terms: The well terms, `None` without wells.
@@ -186,40 +189,44 @@ def collect_coupled_pairs(
     :returns: The block rows and block columns of the pairs, or `None` if there are more than
         `MAXIMUM_EXTRA_PAIRS`.
     """
-    rows_of: list[IntArray[OneDimension]] = []
-    groups_of: list[IntArray[OneDimension]] = []
+    squares: list[IntArray[OneDimension]] = []
+    rectangles: list[tuple[IntArray[OneDimension], IntArray[OneDimension]]] = []
     compiled = None if terms is None else terms.compiled
-    if compiled is not None:
+    if terms is not None and compiled is not None:
         cell_to_row = workspace.topology.active.cell_to_row
         offsets = compiled.perforations.well_offsets
         for well in range(len(compiled.names)):
             cells = compiled.perforations.cell_indices[offsets[well] : offsets[well + 1]]
             rows = cell_to_row[cells]
-            rows_of.append(np.unique(rows[rows >= 0]).astype(np.int64))  # type: ignore[arg-type]
+            rows = np.unique(rows[rows >= 0]).astype(np.int64)
+            squares.append(rows)  # type: ignore[arg-type]
+
+            # Only a well that follows held members of its group reaches their cells
+            start, stop = terms.partner_offsets[well], terms.partner_offsets[well + 1]
+            if stop > start and rows.size:
+                followed = cell_to_row[
+                    compiled.perforations.cell_indices[terms.partner_perforations[start:stop]]
+                ]
+                followed = np.unique(followed[followed >= 0]).astype(np.int64)
+                if followed.size:
+                    rectangles.append((rows, followed))  # type: ignore[arg-type]
 
     if aquifers:
-        groups_of.extend(get_aquifer_rows(workspace=workspace))
+        squares.extend(get_aquifer_rows(workspace=workspace))
 
-    groups = None if compiled is None else compiled.group_controls
-    if groups is not None:
-        for group in range(len(groups.names)):
-            members = groups.member_well_indices[
-                groups.member_offsets[group] : groups.member_offsets[group + 1]
-            ]
-            if len(members) > 1:
-                groups_of.append(np.unique(np.concatenate([rows_of[m] for m in members])))  # type: ignore[arg-type]
-
-    total = sum(int(r.size) ** 2 for r in rows_of) + sum(int(r.size) ** 2 for r in groups_of)
+    total = sum(int(r.size) ** 2 for r in squares) + sum(
+        int(r.size) * int(c.size) for r, c in rectangles
+    )
     if total > MAXIMUM_EXTRA_PAIRS:
         return None
 
-    parts = [r for r in rows_of if r.size > 1] + [r for r in groups_of if r.size > 1]
+    parts = [(r, r) for r in squares if r.size > 1] + rectangles
     if not parts:
         empty = np.zeros(0, dtype=np.int64)
         return empty, empty
 
-    rows = np.concatenate([np.repeat(r, r.size) for r in parts])
-    columns = np.concatenate([np.tile(r, r.size) for r in parts])
+    rows = np.concatenate([np.repeat(r, c.size) for r, c in parts])
+    columns = np.concatenate([np.tile(c, r.size) for r, c in parts])
     return rows, columns  # type: ignore[return-value]
 
 
@@ -232,8 +239,8 @@ def build_merged_pattern(
     extra_columns: IntArray[OneDimension] | None = None,
 ) -> MergedPattern | None:
     """
-    Builds the merged pattern: the cell pattern, the pairs the wells, groups and (with
-    `aquifers`) aquifers can couple, and any pairs asked for.
+    Builds the merged pattern: the cell pattern, the pairs the wells, the groups' followers and
+    (with `aquifers`) aquifers can couple, and any pairs asked for.
 
     :param workspace: The solver workspace.
     :param terms: The well terms, `None` without wells.
@@ -592,13 +599,17 @@ def build_merged_blocks(
         if attempt == 1:
             return None
 
-        # An entry with no block: the pattern grows to hold every entry of this solve
+        # An entry with no block: the pattern grows to hold every entry of this solve, and keeps
+        # the blocks it had, so it does not change back and forth as the wells' controls do
+        block_rows = np.repeat(
+            np.arange(pattern.indptr.shape[0] - 1, dtype=np.int64), np.diff(pattern.indptr)
+        )
         pattern = build_merged_pattern(
             workspace=workspace,
             terms=terms,
             aquifers=with_aquifers,
-            extra_rows=rows // size,  # type: ignore[arg-type]
-            extra_columns=columns // size,  # type: ignore[arg-type]
+            extra_rows=np.concatenate([block_rows, rows // size]),  # type: ignore[arg-type]
+            extra_columns=np.concatenate([pattern.indices, columns // size]),  # type: ignore[arg-type]
         )
         get_matrix_cache(workspace=workspace, terms=terms)[
             get_pattern_key(aquifers=with_aquifers)
