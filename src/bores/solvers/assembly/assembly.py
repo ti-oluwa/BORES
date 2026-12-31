@@ -10,7 +10,10 @@ For row `i` and component `c`, with `M` the accumulation and `F` the flux across
     dPhi[a] = (p_a,owner - p_a,neighbour) - 0.5 * (rho_a,owner + rho_a,neighbour) * depth_difference
 
 `T` is the connection transmissibility, `m` the mean of the two cells' `ROCKTAB` multipliers, and
-the upwind cell of a phase is the owner when `dPhi >= 0` and the neighbour otherwise. Every
+the upwind cell of a phase is the owner when `dPhi >= 0` and the neighbour otherwise. A connection
+with a threshold pressure `P` drives each phase with `dPhi - sign(dPhi) * P` when `|dPhi| > P` and
+with nothing else, so no phase flows while its potential difference is within the threshold; the
+Jacobian is that of the branch in force, and zero within the threshold. Every
 equation is multiplied by the inverse reference density of its component, so the three residuals
 are volumes and comparable.
 
@@ -49,6 +52,7 @@ from bores.types import (
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
@@ -349,6 +353,7 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
             connection_rows=topology.connections.rows,
             transmissibility=topology.connections.transmissibility,
             depth_difference=topology.connections.depth_difference,
+            threshold_pressure=topology.connections.threshold_pressure,
             pattern_indptr=topology.pattern.indptr,
             diagonal_slot=topology.pattern.diagonal_slot,
             block_row_indptr=blocks.row_indptr,
@@ -382,6 +387,7 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
         connection_rows=topology.connections.rows,
         transmissibility=topology.connections.transmissibility,
         depth_difference=topology.connections.depth_difference,
+        threshold_pressure=topology.connections.threshold_pressure,
         row_indptr=topology.row_connections.indptr,
         row_connection=topology.row_connections.connection,
         row_sign=topology.row_connections.sign,
@@ -440,6 +446,7 @@ def assemble_rows(
     connection_rows: IntArray[TwoDimensions],
     transmissibility: FloatArray[OneDimension],
     depth_difference: FloatArray[OneDimension],
+    threshold_pressure: NumberArray[OneDimension],
     row_indptr: IntArray[OneDimension],
     row_connection: IntArray[OneDimension],
     row_sign: IntArray[OneDimension],
@@ -465,6 +472,7 @@ def assemble_rows(
     :param connection_rows: Shape `(n_connections, 2)` owner and neighbour row.
     :param transmissibility: Shape `(n_connections,)` flow transmissibility.
     :param depth_difference: Shape `(n_connections,)` `gamma * (depth_owner - depth_neighbour)`.
+    :param threshold_pressure: Shape `(n_connections,)` `Connections.threshold_pressure`.
     :param row_indptr: `RowConnections.indptr`.
     :param row_connection: `RowConnections.connection`.
     :param row_sign: `RowConnections.sign`.
@@ -524,6 +532,7 @@ def assemble_rows(
                 0.5 * transmissibility[connection] * multiplier_derivatives[neighbour]
             )
             depth = depth_difference[connection]
+            threshold = threshold_pressure[connection]
 
             for phase in range(3):
                 if phase == OIL and not has_oil:
@@ -546,6 +555,13 @@ def assemble_rows(
                 else:
                     upwind = owner if potential >= 0.0 else neighbour
 
+                held_by_threshold = False
+                if threshold > 0.0:
+                    potential, held_by_threshold = get_effective_potential(
+                        potential=potential,
+                        threshold=threshold,  # type: ignore[arg-type]
+                    )
+
                 for pair in range(n_pairs):
                     if pairs[pair, 1] != phase:
                         continue
@@ -564,6 +580,9 @@ def assemble_rows(
                             -pressure_derivatives[neighbour, phase, j]
                             - 0.5 * density_derivatives[neighbour, phase, j] * depth
                         )
+                        if held_by_threshold:
+                            d_potential_owner = 0.0
+                            d_potential_neighbour = 0.0
                         d_owner = mobility * d_potential_owner
                         d_neighbour = mobility * d_potential_neighbour
                         if upwind == owner:
@@ -634,6 +653,25 @@ def get_pair_flux(
         neighbour_part * d1 - mobility * r1,
         neighbour_part * d2 - mobility * r2,
     )
+
+
+@numba.njit(inline="always", error_model="numpy", boundscheck=False)
+def get_effective_potential(potential: Number, threshold: Number) -> tuple[Number, Boolean]:
+    """
+    The driving potential of a phase across a connection that has a threshold pressure: none
+    while the potential difference is within the threshold, and the potential difference less the
+    threshold, in its own direction, beyond it.
+
+    :param potential: The phase potential difference across the connection.
+    :param threshold: The threshold pressure of the connection, positive.
+    :returns: The driving potential, and whether it is held at zero by the threshold, in which
+        case its derivatives are zero too.
+    """
+    if abs(potential) <= threshold:
+        return 0.0, True
+    if potential > 0.0:
+        return potential - threshold, False
+    return potential + threshold, False
 
 
 @numba.njit(inline="always", error_model="numpy", boundscheck=False)
@@ -734,6 +772,7 @@ def assemble_packed_rows(
     connection_rows: IntArray[TwoDimensions],
     transmissibility: FloatArray[OneDimension],
     depth_difference: FloatArray[OneDimension],
+    threshold_pressure: NumberArray[OneDimension],
     pattern_indptr: IntArray[OneDimension],
     diagonal_slot: IntArray[OneDimension],
     block_row_indptr: IntArray[OneDimension],
@@ -769,6 +808,7 @@ def assemble_packed_rows(
     :param connection_rows: Shape `(n_connections, 2)` owner and neighbour row.
     :param transmissibility: Shape `(n_connections,)` flow transmissibility.
     :param depth_difference: Shape `(n_connections,)` `gamma * (depth_owner - depth_neighbour)`.
+    :param threshold_pressure: Shape `(n_connections,)` `Connections.threshold_pressure`.
     :param pattern_indptr: `BlockPattern.indptr`.
     :param diagonal_slot: `BlockPattern.diagonal_slot`.
     :param block_row_indptr: `RowBlocks.row_indptr`.
@@ -832,6 +872,7 @@ def assemble_packed_rows(
                 0.5 * transmissibility[connection] * packed[neighbour, PACKED_MULTIPLIER + 1]
             )
             half_depth = 0.5 * depth_difference[connection]
+            threshold = threshold_pressure[connection]
 
             # The flux of each component, with its derivatives for the owner (a) and the
             # neighbour (b)
@@ -850,6 +891,12 @@ def assemble_packed_rows(
                 held = frozen_upwind[connection, phase]
                 owner_is_upwind = held > 0 or (held == 0 and potential >= 0.0)
                 upwind = owner if owner_is_upwind else neighbour
+                held_by_threshold = False
+                if threshold > 0.0:
+                    potential, held_by_threshold = get_effective_potential(
+                        potential=potential,
+                        threshold=threshold,  # type: ignore[arg-type]
+                    )
                 owner_part = potential if owner_is_upwind else 0.0
                 neighbour_part = potential - owner_part
                 g0 = packed[owner, base + 2] - half_depth * packed[owner, base + 5]
@@ -858,6 +905,8 @@ def assemble_packed_rows(
                 r0 = packed[neighbour, base + 2] + half_depth * packed[neighbour, base + 5]
                 r1 = packed[neighbour, base + 3] + half_depth * packed[neighbour, base + 6]
                 r2 = packed[neighbour, base + 4] + half_depth * packed[neighbour, base + 7]
+                if held_by_threshold:
+                    g0 = g1 = g2 = r0 = r1 = r2 = 0.0
 
                 if phase == OIL:
                     t = get_pair_flux(

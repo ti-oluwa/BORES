@@ -344,6 +344,7 @@ class TestSteadyState:
                 connection_rows=connections.rows,
                 transmissibility=connections.transmissibility,
                 depth_difference=connections.depth_difference,
+                threshold_pressure=connections.threshold_pressure,
                 row_indptr=row_connections.indptr,
                 row_connection=row_connections.connection,
                 row_sign=row_connections.sign,

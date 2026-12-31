@@ -150,6 +150,7 @@ class TestAssemblyAllocatesNothing:
                 connection_rows=topology.connections.rows,
                 transmissibility=topology.connections.transmissibility,
                 depth_difference=topology.connections.depth_difference,
+                threshold_pressure=topology.connections.threshold_pressure,
                 row_indptr=topology.row_connections.indptr,
                 row_connection=topology.row_connections.connection,
                 row_sign=topology.row_connections.sign,

@@ -35,7 +35,7 @@ SATOPTS
  HYSTER DIRECT /
 FOOBAR
 GRID
-THPRES
+THPRESFT
  1 2 3 /
 COORD
  6*0 /
@@ -57,7 +57,7 @@ def names(findings: tuple) -> list[str]:
 class TestKeywordSupportReport:
     def test_each_keyword_is_in_the_class_its_status_gives(self) -> None:
         report = check_keyword_support(DeckFile(ONE_OF_EACH), strictness="low")
-        assert names(report.critical) == ["OLDTRAN", "SATOPTS", "THPRES"]
+        assert names(report.critical) == ["OLDTRAN", "SATOPTS", "THPRESFT"]
         assert names(report.unknown) == ["FOOBAR"]
         assert report.partial == ()
 
@@ -102,11 +102,12 @@ class TestItemsOfPartialKeywords:
         ]
 
     def test_only_the_unsupported_mode_of_an_option_list_is_critical(self) -> None:
-        deck = DeckFile("METRIC\nEQLOPTS\n QUIESC MOBILE THPRES /\nSOLUTION\nTHPRES\n 1 2 3 /\n")
+        deck = DeckFile(
+            "METRIC\nEQLOPTS\n QUIESC MOBILE IRREVERS THPRES /\nSOLUTION\nTHPRES\n 1 2 3 /\n"
+        )
         report = check_keyword_support(deck, strictness="low")
         assert [(f.keyword, f.item) for f in report.critical] == [
-            ("EQLOPTS", "THPRES"),
-            ("THPRES", ""),
+            ("EQLOPTS", "IRREVERS"),
         ]
         assert [f.item for f in report.partial] == ["MOBILE"]
 
@@ -134,12 +135,12 @@ class TestItemsOfPartialKeywords:
 
 class TestWhatTheIndexCounts:
     def test_a_skipped_block_does_not_count(self) -> None:
-        deck = DeckFile("METRIC\nSKIP\nTHPRES\n 1 2 3 /\nENDSKIP\nOIL\n")
+        deck = DeckFile("METRIC\nSKIP\nTHPRESFT\n 1 2 3 /\nENDSKIP\nOIL\n")
         assert check_keyword_support(deck).critical == ()
 
     def test_a_block_skipped_only_by_other_runs_counts(self) -> None:
-        deck = DeckFile("METRIC\nSKIP300\nTHPRES\n 1 2 3 /\nENDSKIP\nOIL\n")
-        assert names(check_keyword_support(deck, strictness="low").critical) == ["THPRES"]
+        deck = DeckFile("METRIC\nSKIP300\nTHPRESFT\n 1 2 3 /\nENDSKIP\nOIL\n")
+        assert names(check_keyword_support(deck, strictness="low").critical) == ["THPRESFT"]
 
     def test_a_keyword_is_judged_by_the_section_it_is_in(self) -> None:
         text = "METRIC\nGRID\nMULTZ\n 1 /\nSCHEDULE\nTSTEP\n 5 /\nMULTZ\n 0 /\n"
@@ -150,8 +151,8 @@ class TestWhatTheIndexCounts:
         assert (finding.keyword, finding.section) == ("MULTZ", "SCHEDULE")
 
     def test_the_name_is_read_in_any_case(self) -> None:
-        deck = DeckFile("METRIC\nthpres\n 1 2 3 /\n")
-        assert names(check_keyword_support(deck, strictness="low").critical) == ["THPRES"]
+        deck = DeckFile("METRIC\nthpresft\n 1 2 3 /\n")
+        assert names(check_keyword_support(deck, strictness="low").critical) == ["THPRESFT"]
 
 
 class TestKeywordStrictness:
@@ -160,7 +161,7 @@ class TestKeywordStrictness:
             check_keyword_support(DeckFile(ONE_OF_EACH), strictness="high")
         message = str(raised.value)
         assert "OLDTRAN (RUNSPEC line 6)" in message
-        assert "THPRES (GRID line 11)" in message
+        assert "THPRESFT (GRID line 11)" in message
         assert "SATOPTS item DIRECT" in message
         assert "keyword_strictness='low'" in message
 
@@ -223,13 +224,13 @@ class TestDescribeKeywordSupport:
 
 class TestConditionalRules:
     def test_an_option_whose_keyword_is_absent_changes_nothing(self) -> None:
-        deck = DeckFile("METRIC\nEQLOPTS\n THPRES /\n")
+        deck = DeckFile("METRIC\nEQLOPTS\n IRREVERS /\n")
         assert check_keyword_support(deck).critical == ()
 
     def test_an_option_with_its_keyword_is_critical(self) -> None:
-        deck = DeckFile("METRIC\nEQLOPTS\n THPRES /\nSOLUTION\nTHPRES\n 1 2 3 /\n/\n")
+        deck = DeckFile("METRIC\nEQLOPTS\n IRREVERS THPRES /\nSOLUTION\nTHPRES\n 1 2 3 /\n/\n")
         findings = check_keyword_support(deck, strictness="low").critical
-        assert ("EQLOPTS", "THPRES") in [(f.keyword, f.item) for f in findings]
+        assert ("EQLOPTS", "IRREVERS") in [(f.keyword, f.item) for f in findings]
 
     def test_the_older_transmissibility_is_harmless_on_a_block_grid(self) -> None:
         report = check_keyword_support(DeckFile("METRIC\nGRID\nOLDTRAN\nDX\n 4*1 /\n"))

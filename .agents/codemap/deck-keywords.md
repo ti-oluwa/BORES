@@ -2,11 +2,11 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 283, partial 30, harmless 88, critical 251
+Counts: supported 284, partial 30, harmless 88, critical 250
 
 ## CRITICAL (effort to support in brackets)
 
-- [medium] Threshold pressures between regions are not applied, so flow starts at any pressure difference. `THPRES THPRESFT`
+- [medium] Threshold pressures that depend on the depth of a fault are not applied, so flow across the fault starts at any pressure difference. `THPRESFT`
 - [medium] The older transmissibility calculation is not available, and it differs on a corner-point grid (`COORD` and `ZCORN`). `OLDTRAN`
 - [large] Radial grids are not supported. `DR DRV DTHETA DTHETAV INRAD OUTRAD PERMR RADIAL SPIDER`
 - [large] Local grid refinement is not supported. `AMALGAM CARFIN COMPDATL ENDFIN LGR REFINE WELSPECL`
@@ -53,7 +53,7 @@ Counts: supported 283, partial 30, harmless 88, critical 251
 - `DRSDT`: Only the record in effect at the start of the run is used, and a later one is warned about when the case is loaded.
 - `DRVDT`: Only the record in effect at the start of the run is used, and a later one is warned about when the case is loaded.
 - `ENDSCALE`: End point scaling is used. The combination mode is not, and directional scaling (`DIRECT`) is refused when the case is loaded.
-- `EQLOPTS`: `QUIESC` is used. `THPRES` and `IRREVERS` need threshold pressures, which are not applied, and `MOBILE` has no effect.
+- `EQLOPTS`: `QUIESC` and `THPRES` are used. `IRREVERS` makes threshold pressures act in one direction, which is not done, and `MOBILE` has no effect.
 - `GCONINJE`: Reinjection and voidage replacement targets and the response to the parent group are not used.
 - `GCONPROD`: The exceed actions, subordinate application and reservoir fluid, calorific and linear combined targets are not used.
 - `GECON`: The maximum number of open wells is not used.
@@ -97,7 +97,7 @@ Counts: supported 283, partial 30, harmless 88, critical 251
 - `DRSDT`: schedule_time (partial)
 - `DRVDT`: schedule_time (partial)
 - `ENDSCALE`: directional (critical), combination_mode (partial)
-- `EQLOPTS`: THPRES (critical), IRREVERS (partial), MOBILE (partial)
+- `EQLOPTS`: IRREVERS (critical), MOBILE (partial)
 - `GCONINJE`: reinjection_fraction (partial), voidage_replacement_fraction (partial), respond_to_parent (partial), reinjection_group (partial), voidage_replacement_group (partial)
 - `GCONPROD`: exceed_action (partial), apply_to_subordinates (partial), water_exceed_action (partial), gas_exceed_action (partial), liquid_exceed_action (partial), reservoir_fluid_target (partial), reservoir_volume_balance_fraction (partial), calorific_target (partial), linear_combined_target (partial), linear_combined_exceed_action (partial)
 - `GECON`: max_open_wells (partial)
@@ -152,6 +152,6 @@ PINCHOUT PORO PORV PRESSURE PROPS PVCDO PVCO PVDG PVDO PVTG PVTGW PVTNUM PVTO PV
 ROCK ROCKNUM ROCKTAB ROIP ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD
 RWIP RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2
 SOF3 SOGCR SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL SWLPC SWOF
-SWOFLET SWU TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP
+SWOFLET SWU TEMPVD THPRES TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP
 WCONINJH WCONPROD WDFAC WELOPEN WELPI WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLIST WLPR WOIR WOIT WOPR WOPT
 WPIMULT WTHP WTMULT WWCT WWIR WWIT WWPR WWPT ZCORN

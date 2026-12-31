@@ -152,6 +152,15 @@ class Connections(typing.NamedTuple):
     back to the grid.
     """
 
+    threshold_pressure: NumberArray[OneDimension]
+    """
+    Shape `(n_connections,)` - the pressure the potential difference of a phase must exceed before
+    the phase flows across the connection, zero for a connection with no threshold. It is the
+    `THPRES` of the two regions the connection joins, and the driving potential is reduced by it.
+    Fixed for the run once the solver workspace is built (an entry the deck defaults is filled
+    from the initial state then).
+    """
+
     def get_count(self) -> Integer:
         """Number of connections."""
         return len(self.transmissibility)
@@ -370,6 +379,7 @@ def build_connections(
         ),
         kind=np.concatenate(kinds)[keep],  # type: ignore[arg-type]
         source=np.concatenate(sources)[keep].astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        threshold_pressure=np.zeros(np.count_nonzero(keep), dtype=np.float64),  # type: ignore[arg-type]
     )
 
 
@@ -486,6 +496,7 @@ def _empty_connections() -> Connections:
         depth_difference=np.empty(0),
         kind=np.empty(0, dtype=np.int8),
         source=np.empty(0, dtype=INDEX_DTYPE),
+        threshold_pressure=np.empty(0),
     )
 
 

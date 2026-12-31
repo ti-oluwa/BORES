@@ -43,6 +43,10 @@ from bores.solvers.assembly.boundary import (
     check_boundary_phases,
 )
 from bores.solvers.assembly.bridging import build_bridges
+from bores.solvers.assembly.thresholds import (
+    build_threshold_pressures,
+    resolve_default_threshold_pressures,
+)
 from bores.solvers.assembly.topology import (
     ActiveCells,
     BlockPattern,
@@ -828,6 +832,16 @@ def build_solver_workspace(
         ),
         bridges=build_bridges(grid=grid, reservoir=reservoir, active_mask=active_mask),
     )
+    equilibrium_region = (
+        reservoir.regions.equilibrium_region if reservoir.regions is not None else None
+    )
+    connections.threshold_pressure[:] = build_threshold_pressures(
+        connections=connections,
+        active=active,
+        equilibrium_region=equilibrium_region,
+        table=reservoir.regions.threshold_pressures if reservoir.regions is not None else None,
+        unit_system=unit_system,
+    )
     pattern = build_block_pattern(n_rows=active.n_rows, connections=connections)
     row_connections = build_row_connections(
         n_rows=active.n_rows,
@@ -1169,7 +1183,7 @@ def build_solver_workspace(
         n_connections,
         0 if wells is None else len(wells.compiled.names),
     )
-    return SolverWorkspace(
+    solver_workspace = SolverWorkspace(
         phase_system=phase_system,
         topology=topology,
         static=static,
@@ -1203,6 +1217,11 @@ def build_solver_workspace(
         linear_cache={},
         closure_residual=np.zeros(phase_system.n_components, dtype=np.float64),  # type: ignore[arg-type]
     )
+    if equilibrium_region is not None and np.isnan(connections.threshold_pressure).any():
+        resolve_default_threshold_pressures(
+            workspace=solver_workspace, equilibrium_region=equilibrium_region
+        )
+    return solver_workspace
 
 
 def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRows | None:

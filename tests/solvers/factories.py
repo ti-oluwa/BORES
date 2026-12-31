@@ -313,10 +313,42 @@ def with_economic_limit(text: str, *, minimum_oil_rate: float) -> str:
     )
 
 
+def with_threshold_pressures(
+    text: str, *, record: str, second_region_pressure: float = 4800.0
+) -> str:
+    """
+    A deck whose first layer is equilibration region 1 and whose other layers are region 2, with
+    threshold pressures between them.
+
+    :param text: The SPE1 deck, which has one equilibration region and 100 cells to a layer.
+    :param record: The records of `THPRES`, such as `"1 2 100 /"`, `"1 2 /"` for the equilibrium
+        default, or `""` for none.
+    :param second_region_pressure: The pressure at the datum depth of region 2 (the pressure of
+        region 1 is 4800), which sets the pressure difference between the regions at the start.
+    :returns: The deck text.
+    """
+    text = text.replace("EQLDIMS\n/", "EQLDIMS\n 2 /\n\nEQLOPTS\n 'THPRES' /", 1)
+    text = text.replace("\nSOLUTION\n", "\nREGIONS\n\nEQLNUM\n 100*1 200*2 /\n\nSOLUTION\n", 1)
+    text = text.replace(
+        "\t8400 4800 8450 0 8300 0 1 0 0 /",
+        f"\t8400 4800 8450 0 8300 0 1 0 0 /\n\t8400 {second_region_pressure} 8450 0 8300 0 2 0 0 /",
+        1,
+    )
+    return text.replace(
+        "8450 1.270 /\n", f"8450 1.270 /\n8300 1.270\n8450 1.270 /\n\nTHPRES\n{record}\n/\n", 1
+    )
+
+
 DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
     "three_phase": lambda: without_drsdt(SPE1_DECK.read_text()),
     "three_phase_drsdt": SPE1_DECK.read_text,
+    "threshold_given": lambda: with_threshold_pressures(
+        SPE1_DECK.read_text(encoding="utf-8"), record="1 2 100 /"
+    ),
+    "threshold_default": lambda: with_threshold_pressures(
+        SPE1_DECK.read_text(encoding="utf-8"), record="1 2 /", second_region_pressure=4850.0
+    ),
     "three_phase_group_target": lambda: with_group_oil_target(
         without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=5000.0
     ),

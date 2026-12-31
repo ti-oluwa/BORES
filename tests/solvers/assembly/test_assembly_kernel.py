@@ -106,7 +106,9 @@ def build_properties(x: np.ndarray, *, with_multiplier: bool) -> CellProperties:
     )
 
 
-def make_chain(n: int, *, depth_steps: np.ndarray) -> Connections:
+def make_chain(
+    n: int, *, depth_steps: np.ndarray, thresholds: np.ndarray | float = 0.0
+) -> Connections:
     rows = np.stack([np.arange(n - 1), np.arange(1, n)], axis=1).astype(np.int32)
     return Connections(
         rows=rows,
@@ -114,6 +116,7 @@ def make_chain(n: int, *, depth_steps: np.ndarray) -> Connections:
         depth_difference=depth_steps.astype(np.float64),
         kind=np.zeros(n - 1, dtype=np.int8),
         source=np.arange(n - 1, dtype=np.int32),
+        threshold_pressure=np.broadcast_to(thresholds, (n - 1,)).astype(np.float64),
     )
 
 
@@ -149,6 +152,7 @@ def assemble(
         connection_rows=connections.rows,
         transmissibility=connections.transmissibility,
         depth_difference=connections.depth_difference,
+        threshold_pressure=connections.threshold_pressure,
         row_indptr=row_connections.indptr,
         row_connection=row_connections.connection,
         row_sign=row_connections.sign,
@@ -263,3 +267,90 @@ class TestFrozenUpwind:
         free, _ = assemble(x, connections, with_multiplier=False)
         held, _ = assemble(x, connections, with_multiplier=False, frozen=-1)
         assert not np.allclose(held, free, rtol=1e-6)
+
+
+class TestThresholdPressure:
+    """A connection with a threshold pressure carries nothing within it, and the excess beyond it."""
+
+    def pair(self, thresholds: float) -> tuple[np.ndarray, Connections]:
+        x = STATE[:2].copy()
+        return x, make_chain(2, depth_steps=np.array([4.0]), thresholds=thresholds)
+
+    def potentials(self, x: np.ndarray, depth: float) -> np.ndarray:
+        """The oil and water potential differences across the pair."""
+        properties = build_properties(x, with_multiplier=False)
+        mean_density = 0.5 * (properties.densities[0] + properties.densities[1])
+        return (
+            properties.phase_pressures[0] - properties.phase_pressures[1] - mean_density * depth
+        )[:2]
+
+    def test_nothing_flows_within_the_threshold(self) -> None:
+        x, connections = self.pair(thresholds=1.0e6)
+        residual, jacobian = assemble(x, connections, with_multiplier=False, accumulate=False)
+        assert np.all(residual == 0.0)
+        # Only the accumulation is left, which couples no cell to the other
+        assert np.all(jacobian[:2, 2:] == 0.0)
+        assert np.all(jacobian[2:, :2] == 0.0)
+
+    def test_the_flux_beyond_the_threshold_uses_the_potential_less_the_threshold(self) -> None:
+        x, free = self.pair(thresholds=0.0)
+        oil_potential, water_potential = self.potentials(x, depth=4.0)[[OIL, WATER]]
+        threshold = 0.5 * min(abs(oil_potential), abs(water_potential))
+        _, held = self.pair(thresholds=threshold)
+        free_residual, _ = assemble(x, free, with_multiplier=False, accumulate=False)
+        held_residual, _ = assemble(x, held, with_multiplier=False, accumulate=False)
+        oil_ratio = (abs(oil_potential) - threshold) / abs(oil_potential)
+        water_ratio = (abs(water_potential) - threshold) / abs(water_potential)
+        np.testing.assert_allclose(
+            held_residual[0, 0], free_residual[0, 0] * oil_ratio, rtol=1e-12
+        )
+        np.testing.assert_allclose(
+            held_residual[0, 1], free_residual[0, 1] * water_ratio, rtol=1e-12
+        )
+
+    def test_each_phase_is_held_by_its_own_potential(self) -> None:
+        x, _ = self.pair(thresholds=0.0)
+        oil_potential, water_potential = np.abs(self.potentials(x, depth=4.0)[[OIL, WATER]])
+        assert oil_potential != water_potential
+        between = 0.5 * (oil_potential + water_potential)
+        _, held = self.pair(thresholds=between)
+        residual, _ = assemble(x, held, with_multiplier=False, accumulate=False)
+        flowing = OIL if oil_potential > water_potential else WATER
+        assert residual[0, flowing] != 0.0
+        assert residual[0, 1 - flowing] == 0.0
+
+    def test_mass_leaving_one_row_enters_the_other(self) -> None:
+        x, _ = self.pair(thresholds=0.0)
+        threshold = 0.3 * np.abs(self.potentials(x, depth=4.0)).min()
+        _, held = self.pair(thresholds=threshold)
+        residual, _ = assemble(x, held, with_multiplier=False, accumulate=False)
+        np.testing.assert_array_equal(
+            residual[0] / INVERSE_REFERENCE_DENSITIES, -residual[1] / INVERSE_REFERENCE_DENSITIES
+        )
+
+    @pytest.mark.parametrize(
+        "fraction", [0.0, 0.5, 1.0 - 1e-4, 1.0 + 1e-4, 1.5], ids=lambda f: f"{f:.4f} of potential"
+    )
+    def test_the_jacobian_matches_differences_within_beyond_and_at_the_threshold(
+        self, fraction: float
+    ) -> None:
+        x = STATE[:3].copy()
+        free_potentials = np.array([
+            self.potentials(x[k : k + 2], depth=DEPTHS[k]) for k in range(2)
+        ])
+        threshold = fraction * np.abs(free_potentials[:, OIL])
+        connections = make_chain(3, depth_steps=DEPTHS[:2], thresholds=threshold)
+        _, analytic = assemble(x, connections, with_multiplier=False)
+        numeric = np.zeros_like(analytic)
+        for row in range(len(x)):
+            for variable in range(2):
+                step = 1e-9 * (1500.0 if variable == 0 else 1.0)
+                plus, minus = x.copy(), x.copy()
+                plus[row, variable] += step
+                minus[row, variable] -= step
+                numeric[:, 2 * row + variable] = (
+                    assemble(plus, connections, with_multiplier=False)[0].ravel()
+                    - assemble(minus, connections, with_multiplier=False)[0].ravel()
+                ) / (2.0 * step)
+        scale = np.abs(numeric).max()
+        np.testing.assert_allclose(analytic, numeric, rtol=1e-4, atol=1e-6 * scale)

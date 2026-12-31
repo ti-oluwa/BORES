@@ -237,7 +237,7 @@ ALTERNATIVES: Mapping[str, str] = {
 """What to write or pass instead of a keyword that is not supported, where there is a way."""
 
 SUPPORTED_KEYWORDS: str = (
-    "AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFET AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
+    "THPRES AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFET AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
     "BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CECON CO2STOR CO2STORE "
     "COMPDAT COORD COPY COPYREG CSKIN DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV DZ DZV EDIT EHYSTR "
     "ENDBOX EQLNUM EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FBHPDEF FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP "
@@ -277,7 +277,7 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "DRSDT": "Only the record in effect at the start of the run is used, and a later one is warned about when the case is loaded.",
     "DRVDT": "Only the record in effect at the start of the run is used, and a later one is warned about when the case is loaded.",
     "ENDSCALE": "End point scaling is used. The combination mode is not, and directional scaling (`DIRECT`) is refused when the case is loaded.",
-    "EQLOPTS": "`QUIESC` is used. `THPRES` and `IRREVERS` need threshold pressures, which are not applied, and `MOBILE` has no effect.",
+    "EQLOPTS": "`QUIESC` and `THPRES` are used. `IRREVERS` makes threshold pressures act in one direction, which is not done, and `MOBILE` has no effect.",
     "GCONINJE": "Reinjection and voidage replacement targets and the response to the parent group are not used.",
     "GCONPROD": "The exceed actions, subordinate application and reservoir fluid, calorific and linear combined targets are not used.",
     "GECON": "The maximum number of open wells is not used.",
@@ -337,8 +337,8 @@ HARMLESS_GROUPS: tuple[tuple[str, str], ...] = (
 
 CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
     (
-        "Threshold pressures between regions are not applied, so flow starts at any pressure difference.",
-        "THPRES THPRESFT",
+        "Threshold pressures that depend on the depth of a fault are not applied, so flow across the fault starts at any pressure difference.",
+        "THPRESFT",
     ),
     (
         "The older transmissibility calculation is not available, and it differs on a corner-point grid (`COORD` and `ZCORN`).",
@@ -507,14 +507,11 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
         "combination_mode": ItemRule(note="The way scaled end points combine is not chosen."),
     },
     "EQLOPTS": {
-        "THPRES": ItemRule(
-            note="Threshold pressures are not applied, so flow between regions starts at any "
-            "pressure difference.",
+        "IRREVERS": ItemRule(
+            note="Threshold pressures apply to flow in both directions, so the one-way "
+            "threshold is not made.",
             support=KeywordSupport.CRITICAL,
             requires="THPRES",
-        ),
-        "IRREVERS": ItemRule(
-            note="It only matters with threshold pressures, which are not applied."
         ),
         "MOBILE": ItemRule(note="The mobile fluid end point correction is not made."),
     },

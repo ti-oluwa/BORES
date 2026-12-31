@@ -67,6 +67,7 @@ def run_general_kernel(*, workspace: SolverWorkspace, time_step_size: float) -> 
         connection_rows=topology.connections.rows,
         transmissibility=topology.connections.transmissibility,
         depth_difference=topology.connections.depth_difference,
+        threshold_pressure=topology.connections.threshold_pressure,
         row_indptr=topology.row_connections.indptr,
         row_connection=topology.row_connections.connection,
         row_sign=topology.row_connections.sign,
@@ -143,3 +144,44 @@ class TestPackedRowsKernel:
             numba.set_num_threads(threads)
         np.testing.assert_array_equal(results[0][0], results[1][0])
         np.testing.assert_array_equal(results[0][1], results[1][1])
+
+
+class TestPackedRowsKernelWithThresholds:
+    """The two kernels agree on connections that hold a threshold pressure."""
+
+    def test_the_packed_kernel_matches_the_general_one(
+        self, packed_workspace: SolverWorkspace
+    ) -> None:
+        assemble_interior(workspace=packed_workspace, time_step_size=1.5)
+        connections = packed_workspace.topology.connections
+        properties = packed_workspace.properties
+        owners, neighbours = connections.rows[:, 0], connections.rows[:, 1]
+        potential = np.abs(
+            properties.phase_pressures[owners, 0]
+            - properties.phase_pressures[neighbours, 0]
+            - 0.5
+            * (properties.densities[owners, 0] + properties.densities[neighbours, 0])
+            * connections.depth_difference
+        )
+        # A third of the connections hold their oil, a third let it through reduced
+        thresholds = np.zeros_like(potential)
+        thresholds[0::3] = 2.0 * potential[0::3] + 1.0
+        thresholds[1::3] = 0.5 * potential[1::3]
+        connections.threshold_pressure[:] = thresholds
+
+        assemble_interior(workspace=packed_workspace, time_step_size=1.5)
+        residual = packed_workspace.system.residual.copy()
+        blocks = packed_workspace.system.block_values.copy()
+        run_general_kernel(workspace=packed_workspace, time_step_size=1.5)
+        np.testing.assert_allclose(
+            residual,
+            packed_workspace.system.residual,
+            rtol=0,
+            atol=1e-12 * max(np.abs(residual).max(), 1e-300),
+        )
+        np.testing.assert_allclose(
+            blocks,
+            packed_workspace.system.block_values,
+            rtol=0,
+            atol=1e-12 * max(np.abs(blocks).max(), 1e-300),
+        )
