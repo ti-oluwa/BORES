@@ -14,7 +14,7 @@ if typing.TYPE_CHECKING:
     from bores.outputs.run import OutputPlan
     from bores.simulation.runspec.options.output import OutputOptions, ReportRequest
 
-__all__ = ["build_output_plan", "get_restart_cadence", "get_restart_schedule"]
+__all__ = ["load_output_plan", "get_restart_cadence", "get_restart_schedule"]
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +132,7 @@ def get_restart_schedule(
     return RestartSchedule(entries=tuple(entries))
 
 
-def build_output_plan(
+def load_output_plan(
     *,
     deck_file: "DeckFile",
     directory: str | Path,

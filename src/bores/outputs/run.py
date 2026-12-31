@@ -206,9 +206,9 @@ class OutputPlan:
         :param changes: Fields of the plan to set instead of what the deck says.
         :returns: The plan.
         """
-        from bores.outputs.deck import build_output_plan
+        from bores.outputs.deck import load_output_plan
 
-        return build_output_plan(deck_file=deck_file, directory=directory, name=name, **changes)
+        return load_output_plan(deck_file=deck_file, directory=directory, name=name, **changes)
 
     @property
     def writes_restart(self) -> Boolean:

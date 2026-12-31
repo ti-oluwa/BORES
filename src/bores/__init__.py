@@ -12,6 +12,7 @@ from .constants import c as c
 from .deck import DeckFile as DeckFile
 from .errors import BORESError as BORESError
 from .logs import configure_logging as configure_logging
+from .outputs.deck import load_output_plan as load_output_plan
 from .outputs.run import OutputFormat as OutputFormat
 from .outputs.run import OutputPlan as OutputPlan
 from .precision import with_precision as with_precision
@@ -47,10 +48,12 @@ from .simulation.monitoring.metrics import process_rss as process_rss
 from .simulation.monitoring.observers import RunObserver as RunObserver
 from .simulation.run import run as run
 from .simulation.run import states_of as states_of
+from .simulation.runspec.deck import load_run_spec as load_run_spec
 from .simulation.runspec.options.disabled import DisabledComponents as DisabledComponents
 from .simulation.runspec.options.newton import NewtonOptions as NewtonOptions
 from .timestep import Time as Time
 from .timestep import Timer as Timer
+from .timestep.deck import load_timer as load_timer
 from .types import UnitSystem as UnitSystem
 from .units import UNIT_SYSTEM as UNIT_SYSTEM
 from .units import u as u
@@ -95,6 +98,9 @@ __all__ = [
     "errors",
     "is_running",
     "load_case",
+    "load_output_plan",
+    "load_run_spec",
+    "load_timer",
     "metric",
     "peak_rss",
     "precision",
