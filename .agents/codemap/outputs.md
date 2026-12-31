@@ -81,10 +81,10 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   0 (NaN), and recorded as an error except at step 0, where wells have no rates yet (rates are 0 there).
 - `evaluation.py`: `RowReader(quantities=)` reads a row. At its first row it finds each block vector's cell and each
   well vector's row once, groups block vectors by class (one `np.take` from `get_cells` into a reused buffer, then one
-  assignment into the row), reads well vectors with `WellVector.read`, and everything else (field, region, aquifer, a
+  assignment into the row), groups well vectors by class too (a class with `gathers` and `get_values(well_rows=, workspace=, out=)`: the rates, totals, `WBHP`, `WTHP`, `WLPR`, `WWCT`, `WGOR`; one gather into a reused buffer, the vectors of a well of the other kind set to 0, and a group with a `NaN` rate read one by one with `WellVector.read` so a well not in effect reads 0 and an unresolved one raises as its call does), and everything else (field, region, aquifer, a
   block vector with no `get_cells`, a vector whose cell or well is not found) with its own call, so errors are the
   ones the call gives. The values are the calls' to the last bit. Measured on SPE9_CP with 4398 vectors (26 wells x 17
-  well vectors, 400 blocks x 10 block vectors, field and region vectors): 14.0 ms a row before, 4.5 ms after; a step
+  well vectors, 400 blocks x 10 block vectors, field and region vectors): 14.0 ms a row before, 4.5 ms after, and the 442 well vectors of that case 0.81 ms a row read one by one, 0.13 to 0.16 ms gathered; a step
   of that case is about 150 ms.
 - The run loop (`simulation/case/run.py`) takes `outputs: OutputPlan | None`: `run_case` makes the
   `RunOutputs` (so the refusal comes before any step), `_run` calls `start` after the workspaces are

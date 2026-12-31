@@ -5,9 +5,9 @@ A summary file has one value for each vector at each step, and a case can record
 vectors. Reading each through its own call looks the well, the cell and the workspace up again
 every time. `RowReader` looks them up once, when it first reads a row, and then reads each kind
 of vector together: the block vectors of one kind with one gather from the array they all read,
-the well vectors with the well already found, and the rest, which are few (the field and region
-vectors share what they compute through the context), one by one. The values are the ones a
-call of each vector gives, to the last bit.
+the well vectors of one kind with one gather from the arrays of the wells, and the rest, which are
+few (the field and region vectors share what they compute through the context), one by one. The
+values are the ones a call of each vector gives, to the last bit.
 """
 
 import typing
@@ -25,6 +25,8 @@ __all__ = ["RowReader"]
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
+    from bores.simulation.case.workspace import SimulationWorkspace
+    from bores.wells.runtime.compile import CompiledWellSystem
 
 OnError = typing.Callable[["Summary[CompiledBlackOilModel]", Exception], None]
 """What `RowReader.read` calls with a vector it could not read and the error."""
@@ -51,6 +53,30 @@ class BlockGroup:
 
     gathers: Boolean = True
     """Whether the vectors read an array of every cell. `False` once one is found that does not."""
+
+
+@attrs.define(slots=True)
+class WellGroup:
+    """The well vectors of one kind, which read the arrays of the wells together."""
+
+    kind: type[WellVector]
+    """The class of the vectors, which reads many wells in `get_values`."""
+
+    members: list[WellVector]
+    """The vectors, in the order of `positions`."""
+
+    positions: IntArray[OneDimension]
+    """Where each vector's value goes in the row."""
+
+    well_rows: IntArray[OneDimension]
+    """The row of each vector's well in the compiled wells."""
+
+    other_kind: IntArray[OneDimension]
+    """Which of the vectors are of a well of the other kind (a producer's rate of an injector),
+    which read `0`."""
+
+    buffer: FloatArray[OneDimension]
+    """Where the values are put before they go into the row, reused at every row."""
 
 
 @attrs.define(slots=True)
@@ -98,8 +124,11 @@ class RowReader:
         self.blocks: list[BlockGroup] = []
         """The block vectors that are read together."""
 
+        self.well_groups: list[WellGroup] = []
+        """The well vectors that are read together."""
+
         self.wells: list[WellEntry] = []
-        """The well vectors."""
+        """The well vectors that are read one by one."""
 
         self.singles: list[SingleEntry] = []
         """The vectors that are read one by one."""
@@ -117,9 +146,11 @@ class RowReader:
         self.wells_names = wells.names if wells is not None else None
         self.prepared = True
         self.blocks = []
+        self.well_groups = []
         self.wells = []
         self.singles = []
         members: dict[type, list[tuple[int, BlockVector, int]]] = {}
+        well_members: dict[type, list[tuple[int, WellVector, int]]] = {}
         for position, quantity in enumerate(self.quantities):
             if isinstance(quantity, BlockVector):
                 try:
@@ -135,11 +166,37 @@ class RowReader:
                 except Exception:
                     self.singles.append(SingleEntry(position=position, quantity=quantity))
                 else:
-                    self.wells.append(
-                        WellEntry(position=position, quantity=quantity, well_row=well_row)
-                    )
+                    if type(quantity).gathers:
+                        well_members.setdefault(type(quantity), []).append((
+                            position,
+                            quantity,
+                            well_row,
+                        ))
+                    else:
+                        self.wells.append(
+                            WellEntry(position=position, quantity=quantity, well_row=well_row)
+                        )
             else:
                 self.singles.append(SingleEntry(position=position, quantity=quantity))
+
+        for kind, found_wells in well_members.items():
+            kinds = wells.well_kinds  # type: ignore[union-attr]
+            well_rows = np.array([row for _, _, row in found_wells], dtype=np.intp)
+            wanted = kind.kind
+            self.well_groups.append(
+                WellGroup(
+                    kind=kind,
+                    members=[quantity for _, quantity, _ in found_wells],
+                    positions=np.array(
+                        [position for position, _, _ in found_wells], dtype=np.intp
+                    ),
+                    well_rows=well_rows,
+                    other_kind=np.flatnonzero(kinds[well_rows] != wanted.value).astype(np.intp)  # type: ignore[arg-type]
+                    if wanted is not None
+                    else np.empty(0, dtype=np.intp),
+                    buffer=np.empty(len(found_wells), dtype=np.float64),
+                )
+            )
 
         for found in members.values():
             self.blocks.append(
@@ -221,14 +278,25 @@ class RowReader:
                 )
 
         if wells is not None:
-            for entry in self.wells:
-                try:
-                    out[entry.position] = entry.quantity.read(
-                        wells=wells, well_row=entry.well_row, workspace=workspace
+            for group in self.well_groups:
+                if self.read_well_group(group=group, workspace=workspace, out=out):
+                    continue
+
+                for position, quantity, well_row in zip(
+                    group.positions.tolist(), group.members, group.well_rows.tolist(), strict=True
+                ):
+                    self.read_well(
+                        entry=WellEntry(position=position, quantity=quantity, well_row=well_row),
+                        wells=wells,
+                        workspace=workspace,
+                        out=out,
+                        on_error=on_error,
                     )
-                except Exception as error:
-                    out[entry.position] = np.nan
-                    on_error(entry.quantity, error)
+
+            for entry in self.wells:
+                self.read_well(
+                    entry=entry, wells=wells, workspace=workspace, out=out, on_error=on_error
+                )
 
         for entry in self.singles:
             self.read_alone(
@@ -239,6 +307,58 @@ class RowReader:
                 out=out,
                 on_error=on_error,
             )
+
+    @staticmethod
+    def read_well_group(
+        *, group: WellGroup, workspace: "SimulationWorkspace", out: FloatArray[OneDimension]
+    ) -> Boolean:
+        """
+        Reads the well vectors of one kind with one gather.
+
+        :param group: The vectors.
+        :param workspace: The run's workspace.
+        :param out: The row.
+        :returns: Whether the values are in the row. `False` if a rate vector is `NaN` or the
+            gather raised, in which case nothing is written and each vector is read on its own,
+            where it is `0` or raises as its own call would.
+        """
+        try:
+            group.kind.get_values(well_rows=group.well_rows, workspace=workspace, out=group.buffer)
+            if group.other_kind.size:
+                group.buffer[group.other_kind] = 0.0
+            if group.kind.is_rate and np.isnan(group.buffer.sum()):
+                return False
+        except Exception:
+            return False
+
+        out[group.positions] = group.buffer
+        return True
+
+    @staticmethod
+    def read_well(
+        *,
+        entry: WellEntry,
+        wells: "CompiledWellSystem",
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+        on_error: OnError,
+    ) -> None:
+        """
+        Reads one well vector with the well already found.
+
+        :param entry: The vector, its place in the row and its well's row.
+        :param wells: The model's compiled wells.
+        :param workspace: The run's workspace.
+        :param out: The row.
+        :param on_error: Called if the vector raises.
+        """
+        try:
+            out[entry.position] = entry.quantity.read(
+                wells=wells, well_row=entry.well_row, workspace=workspace
+            )
+        except Exception as error:
+            out[entry.position] = np.nan
+            on_error(entry.quantity, error)
 
     @staticmethod
     def read_alone(

@@ -31,7 +31,15 @@ import numpy as np
 from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
-from bores.types import Boolean, Integer, Number
+from bores.types import (
+    Boolean,
+    FloatArray,
+    IntArray,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+)
 from bores.wells.runtime.compile import (
     INJECTOR_KIND,
     CompiledWellSystem,
@@ -110,6 +118,7 @@ __all__ = [
     "WellWaterInjectionTotal",
     "WellWaterProductionRate",
     "WellWaterProductionTotal",
+    "gather",
     "get_wells",
     "sum_rates",
 ]
@@ -207,6 +216,26 @@ def sum_rates(
         names=find_unresolved_wells(wells=wells, values=rates, kind=kind), array_name=array_name
     )
     return np.nansum(rates[wells.well_kinds == kind])
+
+
+def gather(
+    *,
+    array: NumberArray[OneDimension],
+    rows: IntArray[OneDimension],
+    out: FloatArray[OneDimension],
+) -> None:
+    """
+    Copies the entries of an array at some rows into `out`, with no array made when the array
+    holds the same type as `out`.
+
+    :param array: The array of one value per well.
+    :param rows: The rows to copy.
+    :param out: Shape `(len(rows),)`. Where the values go.
+    """
+    if array.dtype == out.dtype:
+        np.take(array, rows, out=out, mode="clip")
+    else:
+        out[:] = array.take(rows)
 
 
 def divide(*, numerator: Number, denominator: Number) -> Number:
@@ -427,6 +456,12 @@ class WellVector(Summary["CompiledBlackOilModel"]):
     but has not been resolved is an error.
     """
 
+    gathers: typing.ClassVar[Boolean] = False
+    """
+    Whether `get_values` reads this vector for many wells at once. A subclass that sets it also
+    implements `get_values`, and one that overrides `get_value` overrides `get_values` too.
+    """
+
     well_name: str
     """The well to report on."""
 
@@ -451,6 +486,25 @@ class WellVector(Summary["CompiledBlackOilModel"]):
         :param well_row: The well's row in the compiled well system.
         :param workspace: The run's workspace.
         :returns: The well's value.
+        """
+        raise NotImplementedError
+
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Reads this vector's value for many wells, the values `get_value` gives for each, before
+        the kind of the well and an unresolved well are looked at (`read` does that). Only for a
+        vector with `gathers`.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the values go.
         """
         raise NotImplementedError
 
@@ -508,6 +562,7 @@ class WellRate(WellVector):
     """Base for a per-well surface rate. Subclasses set `mnemonic` and `array_name`."""
 
     is_rate = True
+    gathers = True
     array_name = ""
 
     def get_value(self, *, well_row: Integer, workspace: "SimulationWorkspace") -> Number:
@@ -519,6 +574,23 @@ class WellRate(WellVector):
         :returns: The well's rate for `array_name`.
         """
         return getattr(workspace.wells, self.array_name)[well_row]
+
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Reads the rate of many wells with one gather.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the rates go.
+        """
+        gather(array=getattr(workspace.wells, cls.array_name), rows=well_rows, out=out)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -581,6 +653,7 @@ class WellLiquidProductionRate(WellVector):
 
     mnemonic = "WLPR"
     is_rate = True
+    gathers = True
     kind = WellKind.PRODUCER
 
     def get_value(self, *, well_row: Integer, workspace: "SimulationWorkspace") -> Number:
@@ -596,6 +669,25 @@ class WellLiquidProductionRate(WellVector):
             + workspace.wells.surface_water_rates[well_row]
         )
 
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Sums the oil and water rates of many wells.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the liquid rates go.
+        """
+        out[:] = workspace.wells.surface_oil_rates.take(
+            well_rows
+        ) + workspace.wells.surface_water_rates.take(well_rows)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class WellWaterCut(WellVector):
@@ -603,6 +695,7 @@ class WellWaterCut(WellVector):
 
     mnemonic = "WWCT"
     is_rate = True
+    gathers = True
     kind = WellKind.PRODUCER
 
     def get_value(self, *, well_row: Integer, workspace: "SimulationWorkspace") -> Number:
@@ -617,6 +710,25 @@ class WellWaterCut(WellVector):
         water_rate = workspace.wells.surface_water_rates[well_row]
         return divide(numerator=water_rate, denominator=oil_rate + water_rate)
 
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Divides the water rate of many wells by their oil plus water rate.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the water cuts go.
+        """
+        water = workspace.wells.surface_water_rates.take(well_rows)
+        liquid = workspace.wells.surface_oil_rates.take(well_rows) + water
+        out[:] = np.divide(water, liquid, out=np.zeros_like(water), where=liquid != 0)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class WellGasOilRatio(WellVector):
@@ -624,6 +736,7 @@ class WellGasOilRatio(WellVector):
 
     mnemonic = "WGOR"
     is_rate = True
+    gathers = True
     kind = WellKind.PRODUCER
 
     def get_value(self, *, well_row: Integer, workspace: "SimulationWorkspace") -> Number:
@@ -639,12 +752,32 @@ class WellGasOilRatio(WellVector):
             denominator=workspace.wells.surface_oil_rates[well_row],
         )
 
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Divides the gas rate of many wells by their oil rate.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the gas-oil ratios go.
+        """
+        oil = workspace.wells.surface_oil_rates.take(well_rows)
+        gas = workspace.wells.surface_gas_rates.take(well_rows)
+        out[:] = np.divide(gas, oil, out=np.zeros_like(gas), where=oil != 0)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class WellBottomHolePressure(WellVector):
     """Well bottom-hole pressure (`WBHP`). `NaN` for a well that is not yet in effect, not yet resolved, or has no open connection."""
 
     mnemonic = "WBHP"
+    gathers = True
 
     def get_value(self, *, well_row: Integer, workspace: "SimulationWorkspace") -> Number:
         """
@@ -656,12 +789,30 @@ class WellBottomHolePressure(WellVector):
         """
         return workspace.wells.bhps[well_row]
 
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Reads the bottom-hole pressure of many wells with one gather.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the pressures go.
+        """
+        gather(array=workspace.wells.bhps, rows=well_rows, out=out)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class WellTubingHeadPressure(WellVector):
     """Well tubing-head pressure (`WTHP`). `NaN` where it wasn't computed."""
 
     mnemonic = "WTHP"
+    gathers = True
 
     def get_value(self, *, well_row: Integer, workspace: "SimulationWorkspace") -> Number:
         """
@@ -672,6 +823,23 @@ class WellTubingHeadPressure(WellVector):
         :returns: The well's tubing-head pressure.
         """
         return workspace.wells.thps[well_row]
+
+    @classmethod
+    def get_values(
+        cls,
+        *,
+        well_rows: IntArray[OneDimension],
+        workspace: "SimulationWorkspace",
+        out: FloatArray[OneDimension],
+    ) -> None:
+        """
+        Reads the tubing-head pressure of many wells with one gather.
+
+        :param well_rows: The rows of the wells in the compiled well system.
+        :param workspace: The run's workspace.
+        :param out: Shape `(len(well_rows),)`. Where the pressures go.
+        """
+        gather(array=workspace.wells.thps, rows=well_rows, out=out)
 
 
 @attrs.frozen(kw_only=True, slots=True)
