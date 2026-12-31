@@ -40,28 +40,40 @@ class MessageLimits:
 
     message_print_limit: Integer = 1_000_000
     """Most ordinary messages printed."""
+
     comment_print_limit: Integer = 1_000_000
     """Most comments printed."""
+
     warning_print_limit: Integer = 10_000
     """Most warnings printed."""
+
     problem_print_limit: Integer = 100
     """Most problems printed."""
+
     error_print_limit: Integer = 100
     """Most errors printed."""
+
     bug_print_limit: Integer = 100
     """Most bugs printed."""
+
     message_stop_limit: Integer = 1_000_000
     """Ordinary messages after which the run stops."""
+
     comment_stop_limit: Integer = 1_000_000
     """Comments after which the run stops."""
+
     warning_stop_limit: Integer = 10_000
     """Warnings after which the run stops."""
+
     problem_stop_limit: Integer = 100
     """Problems after which the run stops."""
+
     error_stop_limit: Integer = 10
     """Errors after which the run stops."""
+
     bug_stop_limit: Integer = 1
     """Bugs after which the run stops."""
+
     group_print_limit: Integer = 10
     """Most messages of one group printed."""
 

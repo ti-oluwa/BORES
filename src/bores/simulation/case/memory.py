@@ -186,9 +186,9 @@ def estimate_memory(*, case: "SimulationCase", runspec: RunSpec) -> MemoryEstima
         active_cells = cell_count
     else:
         active_cells = int(np.count_nonzero(grid.cell_statuses == CellStatus.ACTIVE))
+
     active_fraction = active_cells / cell_count if cell_count else 0.0
     connections = count_connections(case=case, active_fraction=active_fraction)
-
     components = 3
     if runspec.phases is not None:
         components = int(
@@ -234,7 +234,7 @@ def read_available_memory() -> int | None:
     from bores.simulation.ensemble.resources.system import available_memory, detect_system_info
 
     try:
-        return int(available_memory(info=detect_system_info()))
+        return available_memory(info=detect_system_info())
     except Exception as error:
         logger.debug("The available memory cannot be read: %s", error)
         return None

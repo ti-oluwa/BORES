@@ -389,6 +389,7 @@ class Well:
     """Unique identifier, deck `WELSPECS` item 1."""
 
     well_type: WellType
+    """The well's production or injection classification."""
 
     surface_location: tuple[Number, Number] = attrs.field(converter=tuple)  # type: ignore
     """
@@ -435,8 +436,10 @@ class Well:
     """
 
     pvt_region: Integer | None = None
+    """PVT region number used to select the well's fluid-property table."""
 
     unit_system: UnitSystem = UnitSystem.FIELD
+    """Unit system used by the well's deck values."""
 
     open_status: CompletionStatus = CompletionStatus.OPEN
     """
@@ -533,7 +536,7 @@ class Well:
             not exist or leaves itself through a loop, a junction lies outside its parent's
             trajectory, or a perforation is on a branch that does not exist.
         """
-        parents: dict[int, int] = {}
+        parents: dict[Integer, Integer] = {}
         for lateral in self.laterals:
             if lateral.branch in parents:
                 raise ValidationError(
@@ -579,7 +582,7 @@ class Well:
                     f"which the well does not have; it has branches {sorted(known)}."
                 )
 
-    def get_trajectory(self, branch: int = 1) -> WellTrajectory:
+    def get_trajectory(self, branch: Integer = 1) -> WellTrajectory:
         """
         Returns the trajectory of a branch.
 
@@ -922,6 +925,7 @@ class Wells:
         """
         if target == self.unit_system:
             return self
+
         table = resolve_unit_conversion_table(table)
         return self.__class__(
             wells={name: well.convert(target, table=table) for name, well in self.wells.items()},

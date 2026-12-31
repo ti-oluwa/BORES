@@ -39,6 +39,7 @@ def check_disabled(*, case: "SimulationCase") -> list[str]:
         aquifers=boundaries.aquifer_names if boundaries is not None else (),
     )
     grid = case.model.reservoir.grid
+
     if (
         wells is not None
         and isinstance(disabled.connections, tuple)
@@ -46,7 +47,7 @@ def check_disabled(*, case: "SimulationCase") -> list[str]:
     ):
         plane = grid.dimensions.nx * grid.dimensions.ny
         for name, shut in disabled.connections:
-            if shut is True or name not in wells.names:
+            if not isinstance(shut, tuple) or name not in wells.names:
                 continue
             rows = wells.perforations.connection_rows(well_row=wells.well_row(name=name))
             cells = wells.perforations.get_cell_index(row=np.arange(rows.start, rows.stop))
@@ -113,6 +114,7 @@ def keep_open_off(
     targets_connections = bool(action.i or action.j or action.k1 or action.k2)
     if not targets_connections or not any(name in layers for name in action.well_names):
         return action
+
     statuses = (
         action.status
         if isinstance(action.status, tuple)
@@ -139,12 +141,14 @@ def keep_open_off(
                     start = None
             elif start is None:
                 start = layer
+
         if start is not None:
             segments.append((start, last))  # type: ignore[arg-type]
         pieces.extend(
             attrs.evolve(action, well_names=(name,), status=status, k1=a, k2=b)
             for a, b in segments
         )
+
     if untouched:
         pieces.insert(
             0,
@@ -171,6 +175,7 @@ def apply_disabled(*, case: "SimulationCase") -> "SimulationCase":
     disabled = case.runspec.disabled
     if disabled.is_empty:
         return case
+
     problems = check_disabled(case=case)
     if problems:
         raise ValidationError("Cannot disable what the case does not have. " + " ".join(problems))
@@ -188,13 +193,14 @@ def apply_disabled(*, case: "SimulationCase") -> "SimulationCase":
             off_names = typing.cast("tuple[str, ...]", disabled.wells)
         if off_names:
             rows = np.asarray(wells.well_row(name=list(off_names)), dtype=np.intp)
-            wells.set_schedule_status(well_row=rows, status=WellStatus.PENDING)
+            wells.set_schedule_status(well_row=rows, status=WellStatus.PENDING)  # type: ignore[arg-type]
 
         layers: dict[str, Boolean | tuple[int, ...]] = {}
         if disabled.connections is True:
             layers = {name: True for name in wells.names}
         elif isinstance(disabled.connections, tuple):
             layers = dict(disabled.connections)
+
         grid = model.reservoir.grid
         for name, shut in layers.items():
             row = wells.well_row(name=name)
@@ -215,6 +221,7 @@ def apply_disabled(*, case: "SimulationCase") -> "SimulationCase":
                             require_match=False,
                         ).tolist()
                     )
+
             if rows_to_shut:
                 wells.perforations.set_completion_status(
                     row=rows_to_shut,  # type: ignore[arg-type]
@@ -231,6 +238,7 @@ def apply_disabled(*, case: "SimulationCase") -> "SimulationCase":
                 if len(remaining) == len(action.well_names):
                     return action
                 return attrs.evolve(action, well_names=remaining)
+
             if isinstance(action, UpdateWellStatuses) and layers:
                 narrowed = keep_open_off(action, layers=layers, nz=nz)
                 return (

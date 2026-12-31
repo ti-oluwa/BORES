@@ -80,7 +80,7 @@ def get_half_transmissibilities(
         permeability = np.stack([kx[cells], ky[cells], kz[cells]], axis=1)
         projected = np.abs(np.sum(permeability * normals * offsets, axis=1))
     squared = np.sum(offsets * offsets, axis=1)
-    return np.where(squared > 0.0, areas * projected / np.where(squared > 0.0, squared, 1.0), 0.0)
+    return np.where(squared > 0.0, areas * projected / np.where(squared > 0.0, squared, 1.0), 0.0)  # type: ignore[return-value]
 
 
 def build_bridges(
