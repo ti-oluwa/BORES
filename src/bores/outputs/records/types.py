@@ -255,8 +255,14 @@ class RecordEntry:
     """
 
 
-RecordValues = NumberArray[OneDimension] | typing.Sequence[Number] | typing.Sequence[str]
-"""What the elements of a record may be given as: an array or a sequence of numbers, or strings."""
+RecordValues = (
+    NumberArray[OneDimension]
+    | BooleanArray[OneDimension]
+    | typing.Sequence[Number]
+    | typing.Sequence[Boolean]
+    | typing.Sequence[str]
+)
+"""What the elements of a record may be given as: an array or a sequence of numbers or logicals, or strings."""
 
 
 RecordElements = NumberArray[OneDimension] | BooleanArray[OneDimension] | list[str]
