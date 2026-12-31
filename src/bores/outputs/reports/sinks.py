@@ -68,6 +68,26 @@ class CappedFileSink(FileSink):
             return
         super().write_line(line)
 
+    def flush(self) -> None:
+        """
+        Hands what is buffered to the system.
+
+        :raises OSError: If the system refuses it, unlike the sinks of a log, which never raise.
+            A report that cannot be written is a failure of the run's files, and the run keeps it.
+        """
+        if self._file is not None:
+            self._file.flush()
+
+    def close(self) -> None:
+        """
+        Flushes and closes the file. The file is closed even when the flush fails.
+
+        :raises OSError: If the system refuses what was buffered.
+        """
+        file, self._file = self._file, None
+        if file is not None:
+            file.close()
+
     def write_last(self, text: str) -> None:
         """
         Writes lines that come even after the limit: the end of a report.

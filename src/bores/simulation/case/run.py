@@ -616,7 +616,7 @@ def _run(
             time_targets=case.time_targets,
             time_tolerance=timer.time_tolerance,
             resume_at=(
-                ResumePoint(time=restart.time, summary=restart.summary)
+                ResumePoint(time=restart.time, steps=restart.steps, summary=restart.summary)
                 if restart is not None
                 else None
             ),

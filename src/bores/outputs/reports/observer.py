@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import glob
+import time as clock
 import typing
 
 from bores.logs.attach import SinkAttachment
@@ -78,6 +79,12 @@ class ReportObserver:
         self.time = 0.0
         """The time of the last accepted step, in days."""
 
+        self.steps_since_flush = 0
+        """The accepted steps since the files were last flushed."""
+
+        self.last_flush = clock.monotonic()
+        """When the files were last flushed, by the monotonic clock."""
+
     def get_sink(self, extension: OutputFile) -> CappedFileSink:
         """
         Gives the file of an extension, opening it on first use.
@@ -124,8 +131,19 @@ class ReportObserver:
 
     def on_run_start(self, info: RunInfo) -> None:
         start_date = info.runspec.start_date or self.outputs.start_date
+        # Found before any format writes, as the first of those that share a file opens it
+        appended = {
+            extension: self.outputs.resume and self.holds_text(extension)
+            for extension in {report.extension for report in self.formats}
+        }
         for report in self.formats:
-            report.start(info=info, start_date=start_date, write=self.writer(report.extension))
+            report.start(
+                info=info,
+                start_date=start_date,
+                write=self.writer(report.extension),
+                resumed_at=self.outputs.resume_point,
+                appended=appended[report.extension],
+            )
 
         levels = [report.log_level for report in self.formats if report.log_level is not None]
         if levels and info.run_id:
@@ -135,6 +153,42 @@ class ReportObserver:
                 match=f"run_id={glob.escape(info.run_id)}",
             )
             self.attachment.open()
+
+        self.flush_sinks()
+
+    def holds_text(self, extension: OutputFile) -> bool:
+        """
+        Says whether the file of an extension is there with text in it.
+
+        :param extension: The extension.
+        :returns: Whether it is.
+        """
+        path = self.outputs.plan.files.path(extension)
+        return path.exists() and path.stat().st_size > 0
+
+    def flush_sinks(self) -> None:
+        """
+        Hands what the files hold in memory to the system. A failure is kept as an output error
+        of the run, and the files are tried again at the next flush.
+        """
+        self.steps_since_flush = 0
+        self.last_flush = clock.monotonic()
+        for sink in self.sinks.values():
+            try:
+                sink.flush()
+            except Exception as error:
+                self.outputs.fail(
+                    target=str(sink.path), error=error, step=self.step, time=self.time
+                )
+
+    def flush_if_due(self) -> None:
+        """Flushes the files after `FLUSH_EVERY` steps or the plan's `flush_interval` seconds."""
+        self.steps_since_flush += 1
+        if (
+            self.steps_since_flush >= FLUSH_EVERY
+            or clock.monotonic() - self.last_flush >= self.outputs.plan.flush_interval
+        ):
+            self.flush_sinks()
 
     def give_event(self, *, event: LogEvent) -> None:
         """
@@ -155,12 +209,11 @@ class ReportObserver:
         self.step = report.step
         self.time = report.time
         self.run(hook="step", report=report)
-        for sink in self.sinks.values():
-            if report.step % FLUSH_EVERY == 0:
-                sink.flush()
+        self.flush_if_due()
 
     def on_step_rejected(self, report: RejectionReport) -> None:
         self.run(hook="reject", report=report)
+        self.flush_if_due()
 
     def run(self, *, hook: str, report: StepReport | RejectionReport) -> None:
         """
@@ -193,7 +246,12 @@ class ReportObserver:
                 )
 
         for sink in self.sinks.values():
-            sink.close()
+            try:
+                sink.close()
+            except Exception as failure:
+                self.outputs.fail(
+                    target=str(sink.path), error=failure, step=self.step, time=self.time
+                )
 
 
 FLUSH_EVERY: Integer = 25

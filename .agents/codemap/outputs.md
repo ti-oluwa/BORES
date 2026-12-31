@@ -161,6 +161,10 @@ as metric with a warning.
   so a plan serves several runs, writes through a function that keeps a failure in `RunOutputs.errors` and never raises, and
   listens to the log through `bores.logs.attach_sinks` narrowed to `run_id=<id>`, so two runs in a process keep apart.
   `OutputPlan.reports` defaults to `DEFAULT_REPORTS` (`RunReport`, `StepTable`, `BalanceReport`); `()` writes none.
+  A write that the disk refuses raises from the sink (`flush`, `close`) and is kept in `RunOutputs.errors`; the observer flushes every
+  `FLUSH_EVERY` steps or `plan.flush_interval` seconds, so a file has its header after the first step. A continued run appends to the
+  files of the run it continues: `ReportFormat.start(resumed_at=ResumePoint(time=, steps=, summary=), appended=)`; `RunReport` writes a
+  "RUN CONTINUED from step N" line (no second header), the well table gives its values in the units of the files, with a units line.
 - `logs/attach.py`: `attach_sinks(sinks=, level=, match=)` / `SinkAttachment.open/close` add a second `SinkHandler` beside the
   one `configure_logging` made. The `bores` logger is lowered to the lowest level an open attachment asks for, and each handler that
   was on it is held at the level it had, so a console does not fill up. Nested attachments share the lowering, the last to close restores it.

@@ -16,8 +16,12 @@ from bores.outputs.reports import (
     StepTable,
     WellTable,
 )
+from bores.outputs.reports.tables import format_cell, format_step_header, format_well_rows
 from bores.outputs.run import OutputPlan
+from bores.simulation.control import RunHandle
+from bores.simulation.monitoring.reports import WellReport
 from bores.simulation.run import run
+from bores.types import UnitSystem
 from tests.simulation.factories import build_case
 
 pytestmark = pytest.mark.integration
@@ -147,6 +151,134 @@ class TestAReportThatCannotBeWritten:
         )
         assert updates[-1].steps > 0
         assert any(error.target.endswith("CASE.PRT") for error in updates[-1].output_errors)
+
+
+def make_well(
+    *, name: str, gas_rate: float = 1.0, cumulative_gas: float = 2.0, injector: bool = False
+) -> WellReport:
+    """Reports a well with round numbers, so a column that is too narrow shows."""
+    return WellReport(
+        name=name,
+        bottom_hole_pressure=3000.0,
+        oil_rate=100.0,
+        water_rate=10.0,
+        gas_rate=gas_rate,
+        cumulative_oil=1.0e5,
+        cumulative_water=1.0e4,
+        cumulative_gas=cumulative_gas,
+        is_injector=injector,
+    )
+
+
+class TestColumnsOfTheWellTable:
+    @pytest.mark.parametrize(
+        ("value", "width"), [(1.0, 12), (1.234e9, 14), (3.5e14, 16), (-1.0e-3, 12), (1e100, 14)]
+    )
+    def test_a_number_never_runs_into_the_next_column(self, value: float, width: int) -> None:
+        cell = format_cell(value=value, width=width, decimals=3)
+        assert len(cell) == width
+        assert cell.startswith(" ")
+
+    def test_every_line_splits_on_blanks_into_its_cells_whatever_the_size_of_the_numbers(
+        self,
+    ) -> None:
+        wells = [
+            make_well(name="PRODUCER-LONG-1", gas_rate=1.234e9, cumulative_gas=3.5e14),
+            make_well(name="PRODUCER-LONG-2"),
+        ]
+        text = format_well_rows(wells=wells, time=5.0, step=3, unit_system=UnitSystem.FIELD)
+        lines = text.splitlines()
+        assert [len(line.split()) for line in lines[3:5]] == [8, 8]
+        assert [line.split()[0] for line in lines[3:5]] == ["PRODUCER-LONG-1", "PRODUCER-LONG-2"]
+
+    @pytest.mark.parametrize(
+        ("unit_system", "labels"),
+        [
+            (UnitSystem.FIELD, ["PSIA", "STB/DAY", "STB/DAY", "MSCF/DAY", "STB", "STB", "MSCF"]),
+            (UnitSystem.METRIC, ["BARSA", "SM3/DAY", "SM3/DAY", "SM3/DAY", "SM3", "SM3", "SM3"]),
+        ],
+    )
+    def test_a_line_under_the_headings_gives_the_unit_of_each_column(
+        self, unit_system: UnitSystem, labels: list[str]
+    ) -> None:
+        text = format_well_rows(
+            wells=[make_well(name="PROD")], time=1.0, step=1, unit_system=unit_system
+        )
+        assert text.splitlines()[2].split() == labels
+
+    def test_the_values_are_those_of_the_summary_file_in_field_units(self) -> None:
+        text = format_well_rows(
+            wells=[make_well(name="PROD", gas_rate=2000.0)],
+            time=1.0,
+            step=1,
+            unit_system=UnitSystem.FIELD,
+        )
+        assert float(text.splitlines()[3].split()[4]) == pytest.approx(2.0)
+
+    def test_the_heading_of_the_step_table_gives_the_unit_of_the_pressures(self) -> None:
+        assert "(psi)" in format_step_header(pressure_unit="psi")
+        assert "(psi)" not in format_step_header()
+
+
+class TestAReportOnAFullDisk:
+    def test_a_sink_raises_when_the_system_refuses_what_it_holds(self, tmp_path: Path) -> None:
+        sink = CappedFileSink("/dev/full")
+        sink.write_line("a line")
+        with pytest.raises(OSError):
+            sink.flush()
+        with pytest.raises(OSError):
+            sink.close()
+        sink.close()
+
+    def test_the_run_finishes_and_names_the_report_file_that_could_not_be_written(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "CASE.PRT").symlink_to("/dev/full")
+        updates = list(
+            run(
+                build_case(days=5.0),
+                outputs=OutputPlan(
+                    directory=tmp_path, reports=(RunReport(), StepTable()), overwrite=True
+                ),
+            )
+        )
+        assert updates[-1].steps > 0
+        assert any(error.target.endswith("CASE.PRT") for error in updates[-1].output_errors)
+        assert (tmp_path / "CASE.UNSMRY").stat().st_size > 0
+
+
+class TestReportsThatAreWrittenAsTheRunGoes:
+    def test_the_header_is_in_the_file_after_the_first_step(self, tmp_path: Path) -> None:
+        stepper = run(
+            build_case(days=5.0),
+            outputs=OutputPlan(directory=tmp_path, reports=(RunReport(), StepTable())),
+            yield_states=False,
+        )
+        try:
+            next(stepper)
+            assert "Solver workspace" in (tmp_path / "CASE.PRT").read_text()
+        finally:
+            stepper.close()
+
+
+class TestReportsOfAContinuedRun:
+    def test_the_files_gain_a_line_that_says_where_the_run_continues_and_keep_one_header(
+        self, tmp_path: Path
+    ) -> None:
+        plan = OutputPlan(directory=tmp_path, reports=(RunReport(), StepTable()))
+        handle = RunHandle()
+        checkpoint = None
+        for item in run(build_case(days=10.0), outputs=plan, yield_states=False, handle=handle):
+            if item.steps == 3:
+                assert item.capture_checkpoint is not None
+                checkpoint = item.capture_checkpoint()
+                handle.stop("the user")
+        assert checkpoint is not None
+        list(run(build_case(days=10.0), outputs=plan, restart=checkpoint, yield_states=False))
+        text = (tmp_path / "CASE.PRT").read_text()
+        assert text.count("Solver workspace") == 1
+        assert text.count(f"RUN CONTINUED from step {checkpoint.steps}") == 1
+        assert text.index("RUN CONTINUED") < text.rindex("COMPLETED")
 
 
 class TestRunsInOneProcess:

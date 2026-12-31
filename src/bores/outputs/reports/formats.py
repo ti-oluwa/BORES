@@ -17,10 +17,11 @@ from bores.outputs.reports.tables import (
     format_step_row,
     format_well_rows,
 )
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
+    from bores.outputs.run import ResumePoint
     from bores.simulation.case.results import RunSummary
     from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 
@@ -47,6 +48,14 @@ CONVERGENCE_EVENTS = frozenset({
 })
 """The events the convergence log keeps."""
 
+TIME_UNIT_NAMES: dict[str, str] = {
+    "field": "days",
+    "metric": "days",
+    "lab": "hours",
+    "si": "seconds",
+}
+"""The unit of time of a model, by the name of its unit system."""
+
 MAXIMUM_DISTINCT_WARNINGS = 200
 """How many different warnings the run report holds before it only counts the rest."""
 
@@ -63,13 +72,25 @@ class ReportFormat:
     log_level: int | None = None
     """The lowest level of log record the format listens to, `None` if it does not listen."""
 
-    def start(self, *, info: RunInfo, start_date: datetime.datetime, write: Write) -> None:
+    def start(
+        self,
+        *,
+        info: RunInfo,
+        start_date: datetime.datetime,
+        write: Write,
+        resumed_at: ResumePoint | None,
+        appended: Boolean,
+    ) -> None:
         """
         Called once when the run starts.
 
         :param info: What the run is about.
         :param start_date: The date that elapsed time zero stands for.
         :param write: Writes text to the report's file.
+        :param resumed_at: Where the checkpoint the run continues from is, `None` for a run that
+            starts from the beginning.
+        :param appended: Whether the file already holds the text of the run this one continues,
+            so that what is written follows it.
         """
 
     def step(self, *, report: StepReport, write: Write) -> None:
@@ -118,7 +139,38 @@ class RunReport(ReportFormat):
     warnings: dict[str, Integer] = attrs.field(factory=dict, init=False)
     """The text of each warning with how many times it was logged."""
 
-    def start(self, *, info: RunInfo, start_date: datetime.datetime, write: Write) -> None:
+    time_unit: str = attrs.field(default="days", init=False)
+    """The unit the time of the run is given in."""
+
+    def start(
+        self,
+        *,
+        info: RunInfo,
+        start_date: datetime.datetime,
+        write: Write,
+        resumed_at: ResumePoint | None,
+        appended: Boolean,
+    ) -> None:
+        self.time_unit = TIME_UNIT_NAMES.get(info.unit_system, "days")
+        if resumed_at is not None:
+            if not appended:
+                write(self.describe_run(info=info, start_date=start_date))
+            write(
+                f"\nRUN CONTINUED from step {resumed_at.steps}, time "
+                f"{resumed_at.time:g} {self.time_unit} (run {info.run_id or '-'}). Lines above "
+                f"for steps after {resumed_at.steps} are replaced by those below."
+            )
+            return
+        write(self.describe_run(info=info, start_date=start_date))
+
+    def describe_run(self, *, info: RunInfo, start_date: datetime.datetime) -> str:
+        """
+        Gives the header of the report: what was run.
+
+        :param info: What the run is about.
+        :param start_date: The date that elapsed time zero stands for.
+        :returns: The header lines.
+        """
         rule = "=" * 78
         lines = [
             rule,
@@ -134,7 +186,7 @@ class RunReport(ReportFormat):
             f"  Solver workspace     {info.workspace_bytes / 1e6:.1f} MB",
             rule,
         ]
-        write("\n".join(lines))
+        return "\n".join(lines)
 
     def event(self, *, event: LogEvent, write: Write) -> None:
         text = event.record.getMessage()
@@ -155,7 +207,7 @@ class RunReport(ReportFormat):
             lines.append("  Status               COMPLETED")
         if summary is not None:
             lines += [
-                f"  Time reached         {summary.time:g}",
+                f"  Time reached         {summary.time:g} {self.time_unit}",
                 f"  Steps                {summary.steps}",
                 f"  Cut steps            {summary.rejections}",
                 f"  Newton iterations    {summary.newton_iterations}",
@@ -186,14 +238,26 @@ class StepTable(ReportFormat):
     lines: Integer = attrs.field(default=0, init=False)
     """Lines written since the last heading."""
 
-    def start(self, *, info: RunInfo, start_date: datetime.datetime, write: Write) -> None:
+    pressure_unit: str = attrs.field(default="", init=False)
+    """The unit of the pressures, shown in the heading."""
+
+    def start(
+        self,
+        *,
+        info: RunInfo,
+        start_date: datetime.datetime,
+        write: Write,
+        resumed_at: ResumePoint | None,
+        appended: Boolean,
+    ) -> None:
         self.start_date = start_date
+        self.pressure_unit = info.pressure_unit
         self.lines = 0
 
     def step(self, *, report: StepReport, write: Write) -> None:
         text = format_step_row(report=report, start=self.start_date)
         if self.lines % HEADER_EVERY == 0:
-            text = f"\n{format_step_header()}\n{text}"
+            text = f"\n{format_step_header(pressure_unit=self.pressure_unit)}\n{text}"
         self.lines += 1
         write(text)
 
@@ -210,10 +274,29 @@ class WellTable(ReportFormat):
     last: StepReport | None = attrs.field(default=None, init=False)
     """The last step that was not written, so that the end of the run has its wells."""
 
+    unit_system: UnitSystem | None = attrs.field(default=None, init=False)
+    """The unit system of the model, which the table writes its values in the file units of."""
+
+    def start(
+        self,
+        *,
+        info: RunInfo,
+        start_date: datetime.datetime,
+        write: Write,
+        resumed_at: ResumePoint | None,
+        appended: Boolean,
+    ) -> None:
+        self.unit_system = UnitSystem(info.unit_system) if info.unit_system else None
+
     def step(self, *, report: StepReport, write: Write) -> None:
         if report.step % self.every == 0:
             self.last = None
-            text = format_well_rows(wells=report.wells, time=report.time, step=report.step)
+            text = format_well_rows(
+                wells=report.wells,
+                time=report.time,
+                step=report.step,
+                unit_system=self.unit_system,
+            )
             if text:
                 write(f"\n{text}")
         else:
@@ -224,7 +307,10 @@ class WellTable(ReportFormat):
     ) -> None:
         if self.last is not None:
             text = format_well_rows(
-                wells=self.last.wells, time=self.last.time, step=self.last.step
+                wells=self.last.wells,
+                time=self.last.time,
+                step=self.last.step,
+                unit_system=self.unit_system,
             )
             if text:
                 write(f"\n{text}")

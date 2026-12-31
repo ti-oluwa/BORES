@@ -309,6 +309,9 @@ class ResumePoint:
     time: Number
     """The elapsed time of the checkpoint, in the unit of the model."""
 
+    steps: Integer
+    """The accepted steps of the run up to the checkpoint."""
+
     summary: SummaryReport | None = None
     """The vectors the checkpoint recorded, which a summary file that is not there yet starts
     with."""
