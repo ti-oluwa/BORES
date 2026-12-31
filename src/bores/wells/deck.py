@@ -1912,21 +1912,17 @@ def load_drawdown_limit_from_record(
         record names none.
     :param unit_system: The deck's unit system.
     :returns: The limit, or `None` if the record gives no drawdown, which withdraws it.
-    :raises NotSupportedError: If the record asks that the limit be used with the well's own
-        pressure at its first connection or the largest drawdown among its connections, which
-        are not supported.
+    :raises NotSupportedError: If the record asks for the largest drawdown among the well's
+        connections (`GRID_BLOCKS` of `MAX`), which is not supported. `USE_LIMIT` bounds the
+        well's potential, which is not computed, so it changes nothing.
     """
-    if record.get("use_limit"):
-        raise NotSupportedError(
-            f"`WELDRAW` for well {record['well']!r} sets `USE_LIMIT` to YES, which is not "
-            "supported: the limit is a ceiling on the well's rate, as with NO."
-        )
     if str(record.get("grid_blocks") or "AVG").upper() != "AVG":
         raise NotSupportedError(
             f"`WELDRAW` for well {record['well']!r} sets `GRID_BLOCKS` to "
             f"{record['grid_blocks']!r}, which is not supported: the drawdown is averaged over "
             "the connections."
         )
+
     drawdown = record.get("max_drawdown")
     if not drawdown:
         return None

@@ -69,10 +69,10 @@ Counts: supported 283, partial 30, harmless 88, critical 251
 - `STONE2`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
 - `TUNING`: The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.
 - `WCONHIST`: The wet gas and natural gas liquid rates are not used.
-- `WDFACCOR`: The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell, and it is added to the well's own `WDFAC` coefficient. The density and viscosity of the gas are held at the iterate in the derivative of the rate.
+- `WDFACCOR`: The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell (that of the connection, its permeability thickness over the permeability of the cell, where the deck gave one), and it is added to the well's own `WDFAC` coefficient. The density and viscosity of the gas are held at the iterate in the derivative of the rate.
 - `WECON`: The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.
 - `WECONINJ`: The limit is the minimum rate of injection, and only that: the potential (`POTN`) is not used, and the well is shut when the rate falls below it.
-- `WELDRAW`: The limit is applied to a producer's rate, as the drawdown averaged over its connections, and the response of a group to a producer held by it is not counted; a limit used with the well's own rate (`USE_LIMIT` YES) and one taken as the largest of the connections (`GRID_BLOCKS` MAX) are not supported.
+- `WELDRAW`: The limit is applied to a producer's rate, as the drawdown averaged over its connections; a limit taken as the largest drawdown of the connections (`GRID_BLOCKS` MAX) is not supported, and one that also bounds the well's potential (`USE_LIMIT` YES) changes nothing, since no potential is computed.
 - `WELSEGS`: The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.
 - `WELSPECS`: The auto-shut behaviour, density calculation and well model are not used.
 - `WGRUPCON`: The group control availability, guide rate phase and scaling factor are not used.
@@ -113,7 +113,7 @@ Counts: supported 283, partial 30, harmless 88, critical 251
 - `WCONHIST`: wet_gas_rate (partial), natural_gas_liquid_rate (partial)
 - `WECON`: follow_on_well (partial), limited_quantity (partial), second_max_water_cut (partial), second_water_cut_workover_action (partial), max_gas_liquid_ratio (partial), min_liquid_production_rate (partial), max_temperature (partial), min_reservoir_fluid_rate (partial)
 - `WECONINJ`: limited_quantity (partial)
-- `WELDRAW`: use_limit (partial), grid_blocks (partial)
+- `WELDRAW`: use_limit (harmless), grid_blocks (partial)
 - `WELSPECS`: auto_shut (partial), density_calculation_method (partial), well_model (partial), frontsim_item_1 (harmless), frontsim_item_2 (harmless), polymer_table_number (harmless)
 - `WGRUPCON`: available_for_group_control (partial), guide_rate_phase (partial), scaling_factor (partial)
 

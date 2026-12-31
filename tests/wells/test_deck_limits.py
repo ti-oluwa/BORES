@@ -72,10 +72,19 @@ class TestDrawdownLimit:
         assert limit.quantity is quantity
         assert limit.max_value == 20.0
 
-    def test_a_limit_used_with_the_wells_own_rate_is_refused(self) -> None:
-        with pytest.raises(NotSupportedError, match="USE_LIMIT"):
+    def test_a_limit_that_bounds_the_potential_too_is_the_same_ceiling_on_the_rate(self) -> None:
+        limit = load_drawdown_limit_from_record(
+            {"well": "P", "max_drawdown": 20.0, "use_limit": True},
+            preferred_phase="OIL",
+            unit_system=UnitSystem.METRIC,
+        )
+        assert limit is not None
+        assert limit.max_value == 20.0
+
+    def test_the_largest_drawdown_among_the_connections_is_refused(self) -> None:
+        with pytest.raises(NotSupportedError, match="GRID_BLOCKS"):
             load_drawdown_limit_from_record(
-                {"well": "P", "max_drawdown": 20.0, "use_limit": True},
+                {"well": "P", "max_drawdown": 20.0, "grid_blocks": "MAX"},
                 preferred_phase="OIL",
                 unit_system=UnitSystem.METRIC,
             )

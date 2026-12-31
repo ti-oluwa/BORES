@@ -292,10 +292,10 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "TUNING": "The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.",
     "WCONHIST": "The wet gas and natural gas liquid rates are not used.",
     "SOURCE": "The enthalpy and temperature of the source are not used. The rate is the mass rate of the surface component, and a rate stays until it is stated again.",
-    "WDFACCOR": "The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell, and it is added to the well's own `WDFAC` coefficient.",
+    "WDFACCOR": "The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell (that of the connection, its permeability thickness over the permeability of the cell, where the deck gave one), and it is added to the well's own `WDFAC` coefficient.",
     "WECON": "The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.",
     "WECONINJ": "The limit is the minimum rate of injection, and only that: the potential (`POTN`) is not used, and the well is shut when the rate falls below it.",
-    "WELDRAW": "The limit is applied to a producer's rate, as the drawdown averaged over its connections, and the response of a group to a producer held by it is not counted; a limit used with the well's own rate (`USE_LIMIT` YES) and one taken as the largest of the connections (`GRID_BLOCKS` MAX) are not supported.",
+    "WELDRAW": "The limit is applied to a producer's rate, as the drawdown averaged over its connections; a limit taken as the largest drawdown of the connections (`GRID_BLOCKS` MAX) is not supported, and one that also bounds the well's potential (`USE_LIMIT` YES) changes nothing, since no potential is computed.",
     "WELSEGS": "The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.",
     "WELSPECS": "The auto-shut behaviour, density calculation and well model are not used.",
     "WINJMULT": "The pressure of a whole well (`WREV`) is taken as the mean of its connections' pressures.",
@@ -532,8 +532,9 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
     },
     "WELDRAW": {
         "use_limit": ItemRule(
-            note="The limit is always a ceiling on the well's rate, so a limit used with the "
-            "rate the well has is not applied."
+            note="The item bounds the well's potential, which is not computed, so it changes "
+            "nothing.",
+            support=KeywordSupport.HARMLESS,
         ),
         "grid_blocks": ItemRule(
             note="The drawdown is averaged over the connections, so the largest is not used.",

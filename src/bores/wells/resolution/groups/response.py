@@ -28,6 +28,7 @@ from bores.types import (
     TwoDimensions,
 )
 from bores.wells.resolution.controls import (
+    LIMIT_DRAWDOWN,
     QUANTITY_BHP,
     QUANTITY_RESERVOIR_RATE,
     QUANTITY_SURFACE_RATE,
@@ -51,7 +52,8 @@ ROLE_NONE = 0
 """A member whose bottom-hole pressure no other member of its group follows."""
 
 ROLE_HELD = 1
-"""A member held to a bottom-hole or tubing head pressure, whose rate the others make up for."""
+"""A member held to a bottom-hole or tubing head pressure, or to the rate of a drawdown limit,
+whose rate the others make up for."""
 
 ROLE_HEADROOM = 2
 """A member held to a rate, which makes up for the members that are held."""
@@ -321,8 +323,10 @@ def classify_members(
     group_row: Integer, inputs: ResponseInputs, roles: IntArray[OneDimension]
 ) -> tuple[Integer, Integer, Number]:
     """
-    Finds which members of a group are held to a pressure, which are held to a rate their own limits
-    do not bind, and the weights of the second.
+    Finds which members of a group are held to a pressure or to a drawdown limit, which are held
+    to a rate their own limits do not bind, and the weights of the second. The rate of a drawdown
+    limit follows the cells of the member through its productivity, as a rate at a pressure does,
+    and unlike the rate of a rate limit, which does not.
 
     :param group_row: The group.
     :param inputs: What the group response reads.
@@ -348,12 +352,17 @@ def classify_members(
             continue
 
         quantity, _, _, _ = get_well_quantity(well_row=member, inputs=inputs)
-        if quantity == QUANTITY_BHP or quantity == QUANTITY_THP:
+        limit_row = inputs.active_limit_rows[member]
+        if (
+            quantity == QUANTITY_BHP
+            or quantity == QUANTITY_THP
+            or (limit_row != UNSET_INT and inputs.limit_kinds[limit_row] == LIMIT_DRAWDOWN)
+        ):
             roles[position] = ROLE_HELD
             held += 1
         elif (
             quantity == QUANTITY_SURFACE_RATE or quantity == QUANTITY_RESERVOIR_RATE
-        ) and inputs.active_limit_rows[member] == UNSET_INT:
+        ) and limit_row == UNSET_INT:
             # A member held by a rate limit of its own delivers that rate, whatever the group
             # asks, so what the others make up for does not reach it
             roles[position] = ROLE_HEADROOM

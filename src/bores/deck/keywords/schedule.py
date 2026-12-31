@@ -880,7 +880,8 @@ Fields:
   are in, weighed by connection factor and mobility, and its bottom hole pressure.
 - `phase`: the phase whose mobility weighs the connections: `GAS`, or `OIL`, `WATER` or `LIQ` for
   the liquid. The preferred phase of the well if omitted.
-- `use_limit`: whether the limit also bounds the well's potential (not applied).
+- `use_limit`: whether the limit also bounds the well's potential, which is not computed, so it
+  changes nothing.
 - `grid_blocks`: how the pressures of the connections' cells are taken together: `AVG` weighs them
   (`MAX` is not applied).
 
