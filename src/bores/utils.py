@@ -1,4 +1,5 @@
 import contextlib
+import io
 import logging
 import math
 import typing
@@ -19,7 +20,11 @@ from bores.types import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["array", "clip", "format_duration", "is_array", "parallel_chunks"]
+__all__ = ["array", "clip", "format_duration", "is_array", "parallel_chunks", "render_table"]
+
+TABLE_WIDTH = 120
+"""Columns a table is drawn within unless the caller gives another width, so that the same table is
+drawn wherever it is read."""
 
 
 @contextlib.contextmanager
@@ -264,3 +269,36 @@ def none_if_nan(value: Number) -> Number | None:
     :returns: `value`, or `None` if it's `NaN`.
     """
     return None if math.isnan(value) else value
+
+
+def render_table(
+    *,
+    title: str | None,
+    columns: typing.Sequence[str],
+    rows: typing.Sequence[typing.Sequence[str]],
+    right_aligned: typing.Sequence[Integer] = (),
+    width: Integer = TABLE_WIDTH,
+) -> str:
+    """
+    Draws a table as text, with its columns aligned.
+
+    :param title: The line above the table, which is not wrapped, `None` for none.
+    :param columns: The headers of the columns, with their units where they have one.
+    :param rows: The cells of each row as text, each row as long as `columns`.
+    :param right_aligned: The positions of the columns whose cells are numbers, drawn flush right.
+    :param width: Columns the table is drawn within. Cells that do not fit are wrapped.
+    :returns: The table without colour or a trailing newline.
+    """
+    from rich.console import Console
+    from rich.table import Table
+
+    table = Table(header_style="bold", pad_edge=False)
+    for position, header in enumerate(columns):
+        table.add_column(header, justify="right" if position in right_aligned else "left")
+    for row in rows:
+        table.add_row(*row)
+
+    buffer = io.StringIO()
+    Console(file=buffer, width=int(width), color_system=None, force_terminal=False).print(table)
+    text = buffer.getvalue().rstrip("\n")
+    return text if title is None else f"{title}\n{text}"

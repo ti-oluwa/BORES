@@ -277,3 +277,14 @@ class TestWellsKeptAsColumns:
         assert history.steps[7].wells == wells
         assert history.steps[-1].wells[3].name == "W3"
 
+
+class TestHistoryDescription:
+    """A history describes its run as lines, or as a table of the same figures."""
+
+    def test_the_table_holds_the_figures_of_the_lines(self) -> None:
+        history = make_history(steps=[make_step(step=1, worst_cell=None)])
+        table = history.describe(table=True)
+        assert "steps" in table and "Newton iterations per step, max" in table
+        assert "4" in table and "days" in table
+        assert history.describe() != table
+        assert "1 steps to day 2" in history.describe()

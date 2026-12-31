@@ -12,8 +12,8 @@ import numpy as np
 from bores.dataframes import Column, build_dataframe
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
-from bores.types import Number, NumberArray, OneDimension
-from bores.utils import format_duration
+from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
+from bores.utils import TABLE_WIDTH, format_duration
 
 if typing.TYPE_CHECKING:
     import pandas as pd
@@ -267,8 +267,14 @@ class HistoryObserver(RunObserver):
             np.percentile(np.asarray([report.wall_time for report in self._steps]), percentage)
         )
 
-    def describe(self) -> str:
-        """A few lines on the run: steps, cuts, Newton work and where the time went."""
+    def describe(self, *, table: Boolean = False, table_width: Integer = TABLE_WIDTH) -> str:
+        """
+        A few lines on the run: steps, cuts, Newton work and where the time went.
+
+        :param table: Draw the figures as a table of quantity, value and unit, rather than as lines.
+        :param table_width: Columns the table is drawn within, if `table` is set.
+        :returns: The text, `"No step was taken."` if the history has no step.
+        """
         if not self._steps:
             return "No step was taken."
 
@@ -280,16 +286,44 @@ class HistoryObserver(RunObserver):
             reasons[rejection.reason] = reasons.get(rejection.reason, 0) + 1
 
         cuts = ", ".join(f"{name} x{count}" for name, count in sorted(reasons.items())) or "none"
+        other_wall = format_duration(max(run_wall - steps_wall, 0.0))
+        mean_iterations = np.mean(np.asarray(iterations))
+        median_wall = format_duration(self.wall_time_percentile(50))
+        slow_wall = format_duration(self.wall_time_percentile(95))
+        smallest = min(r.step_size for r in self._steps)
+        largest = max(r.step_size for r in self._steps)
+        if table:
+            from bores.utils import render_table
+
+            return render_table(
+                title="The run",
+                columns=("quantity", "value", "unit"),
+                rows=(
+                    ("steps", f"{len(self._steps)}", ""),
+                    ("last step at", f"{self._steps[-1].time:g}", "days"),
+                    ("run time", format_duration(run_wall), ""),
+                    ("time in the steps", format_duration(steps_wall), ""),
+                    ("time in the schedule, states and observers", other_wall, ""),
+                    ("cut steps", f"{len(self.rejections)} ({cuts})", ""),
+                    ("Newton iterations per step, mean", f"{mean_iterations:.1f}", ""),
+                    ("Newton iterations per step, max", f"{max(iterations)}", ""),
+                    ("wall time per step, median", median_wall, ""),
+                    ("wall time per step, 95th percentile", slow_wall, ""),
+                    ("step size, min", f"{smallest:g}", "days"),
+                    ("step size, max", f"{largest:g}", "days"),
+                ),
+                right_aligned=(1,),
+                width=table_width,
+            )
+
         return (
             f"{len(self._steps)} steps to day {self._steps[-1].time:g} in {format_duration(run_wall)} "
             f"(the steps took {format_duration(steps_wall)}, the schedule, states and observers "
-            f"{format_duration(max(run_wall - steps_wall, 0.0))})\n"
+            f"{other_wall})\n"
             f"cut steps: {len(self.rejections)} ({cuts})\n"
-            f"Newton iterations per step: mean {np.mean(np.asarray(iterations)):.1f}, max {max(iterations)}\n"
-            f"wall time per step: median {format_duration(self.wall_time_percentile(50))}, "
-            f"95th percentile {format_duration(self.wall_time_percentile(95))}\n"
-            f"step size: min {min(r.step_size for r in self._steps):g}, "
-            f"max {max(r.step_size for r in self._steps):g} days"
+            f"Newton iterations per step: mean {mean_iterations:.1f}, max {max(iterations)}\n"
+            f"wall time per step: median {median_wall}, 95th percentile {slow_wall}\n"
+            f"step size: min {smallest:g}, max {largest:g} days"
         )
 
 

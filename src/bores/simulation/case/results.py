@@ -16,6 +16,7 @@ from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.monitoring.reports import StepReport
 from bores.solvers.newton.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number
+from bores.utils import TABLE_WIDTH
 
 __all__ = ["RunSummary", "RunUpdate", "YieldStates"]
 
@@ -126,16 +127,22 @@ class RunSummary:
         """
         return self.setup_seconds + self.wall_time + self.held_seconds
 
-    def describe_profile(self) -> str:
+    def describe_profile(
+        self, *, table: Boolean = False, table_width: Integer = TABLE_WIDTH
+    ) -> str:
         """
         A text block of where the run's time went and how much work it did.
 
+        :param table: Draw the block as a table with a header row, rather than as aligned text.
+        :param table_width: Columns the table is drawn within, if `table` is set.
         :returns: One line for each phase with its time, its share of the run and its wasted
             share, then the counters. A sentence saying so for a run that was not profiled.
         """
         if self.profile is None:
             return "The run was not profiled."
-        return self.profile.describe(wall_time=self.wall_time)
+        return self.profile.describe(
+            wall_time=self.wall_time, table=table, table_width=table_width
+        )
 
     def profile_totals(self) -> dict[str, Number]:
         """

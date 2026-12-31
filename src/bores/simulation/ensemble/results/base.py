@@ -23,6 +23,7 @@ from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.reports import StepReport
 from bores.types import Boolean, Integer, Number
+from bores.utils import TABLE_WIDTH
 
 if typing.TYPE_CHECKING:
     import pandas as pd
@@ -433,19 +434,33 @@ class EnsembleSummary:
         if self.failed:
             raise EnsembleError(self.describe_failures(), summary=self)
 
-    def describe_failures(self) -> str:
+    def describe_failures(
+        self, *, table: Boolean = False, table_width: Integer = TABLE_WIDTH
+    ) -> str:
         """
         Says which members failed and why.
 
-        :returns: One line for each failed member under a heading.
+        :param table: Draw the failures as a table of member, kind and message, rather than lines.
+        :param table_width: Columns the table is drawn within, if `table` is set.
+        :returns: One line for each failed member under a heading, or a table of them.
         """
-        lines = [
-            f"{id}: {result.failure.kind.value}: "
-            f"{escape_control_characters(result.failure.message)}"
+        failed = [
+            (id, result.failure.kind.value, escape_control_characters(result.failure.message))
             for id, result in self.results.items()
             if result.failure is not None
         ]
-        heading = f"{len(lines)} of {len(self.member_ids)} members of {self.name!r} failed:"
+        heading = f"{len(failed)} of {len(self.member_ids)} members of {self.name!r} failed:"
+        if table:
+            from bores.utils import render_table
+
+            return render_table(
+                title=heading,
+                columns=("member", "kind", "message"),
+                rows=[(str(id), kind, message) for id, kind, message in failed],
+                width=table_width,
+            )
+
+        lines = [f"{id}: {kind}: {message}" for id, kind, message in failed]
         return "\n  ".join([heading, *lines])
 
 

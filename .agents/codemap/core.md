@@ -69,7 +69,7 @@ Pattern: `thing.validate(report=report)` composes into parents (see `BlackOilMod
 
 ## utils.py
 
-Generic array helpers only: `array()` (dtype-enforcing np.array), numba helpers (`clip`, `clip_scalar`, overloaded `min_/max_/atleast_1d`), `scale/scale_non_empty/scale_and_offset` (dtype-preserving multiplies used by `convert`), `is_array`, `is_scalar_like`, `none_if_nan`.
+Generic array helpers only: `array()` (dtype-enforcing np.array), numba helpers (`clip`, `clip_scalar`, overloaded `min_/max_/atleast_1d`), `scale/scale_non_empty/scale_and_offset` (dtype-preserving multiplies used by `convert`), `is_array`, `is_scalar_like`, `none_if_nan`, `render_table` (a `rich` table as text, within `width`, default `TABLE_WIDTH`) for the `table=True` of the `describe*` methods.
 Moved out: `get_hydrostatic_gradient_factor`, `get_darcy_flow_constant`, `get_current_date/get_current_time`, `TIME_UNIT_PER_UNIT_SYSTEM` -> `units.py`; `safe_json_dumps/loads`, `close_iterator` -> `serde/utils.py`; `RegionSelector`, `iterate_regions` -> `reservoir/regions.py`; `any_positive` -> `reservoir/mass.py`.
 
 ## datastructures.py (340L)

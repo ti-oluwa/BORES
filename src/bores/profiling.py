@@ -18,6 +18,7 @@ import attrs
 
 from bores.errors import ValidationError
 from bores.types import Boolean, Integer, Number
+from bores.utils import TABLE_WIDTH
 
 __all__ = [
     "ASSEMBLY",
@@ -277,37 +278,36 @@ class RunProfile:
         values["wall_time"] = wall_time
         return values
 
-    def describe(self, *, wall_time: Number) -> str:
+    def describe_rows(self, *, wall_time: Number) -> list[tuple[str, str, str, str]]:
         """
-        A text block of where the time went and how much work was done.
-
-        Each phase is a line with its seconds, its share of the wall time and the share of it that
-        went into cut attempts, then the part of the wall time in no phase and the counters.
+        The lines of `describe` as cells.
 
         :param wall_time: The run's wall time in seconds.
-        :returns: The block, without a trailing newline.
+        :returns: One row for each phase, then the part of the wall time in no phase, the run, the
+            setup, the counters and the steps. A row is its label, its time or count, its share of
+            the run and its wasted share, with an empty cell where it has none.
         """
         from bores.utils import format_duration
 
         total = max(wall_time, self.timed_seconds())
-        lines = [
-            f"{'':<24}{'time':>10}{'of run':>9}{'wasted':>9}",
-        ]
 
         def share(part: Number, whole: Number) -> str:
             return f"{100.0 * part / whole:.1f}%" if whole > 0.0 else "-"
 
+        rows: list[tuple[str, str, str, str]] = []
         for index, label in enumerate(PHASE_LABELS):
             seconds = self.seconds(index)
-            lines.append(
-                f"{label:<24}{format_duration(seconds):>10}"
-                f"{share(seconds, total):>9}{share(self.wasted_seconds(index), seconds):>9}"
-            )
+            rows.append((
+                label,
+                format_duration(seconds),
+                share(seconds, total),
+                share(self.wasted_seconds(index), seconds),
+            ))
 
         untimed = max(total - self.timed_seconds(), 0.0)
-        lines.append(f"{'Other':<24}{format_duration(untimed):>10}{share(untimed, total):>9}")
-        lines.append(f"{'Run':<24}{format_duration(total):>10}{share(total, total):>9}")
-        lines.append(f"{'Setup':<24}{format_duration(self.setup_seconds):>10}")
+        rows.append(("Other", format_duration(untimed), share(untimed, total), ""))
+        rows.append(("Run", format_duration(total), share(total, total), ""))
+        rows.append(("Setup", format_duration(self.setup_seconds), "", ""))
         for offset, label in enumerate((
             "Linearizations",
             "Newton iterations",
@@ -316,12 +316,47 @@ class RunProfile:
         )):
             index = NUMBER_OF_PHASES + offset
             count = self.count(index)
-            lines.append(f"{label:<24}{count:>10}{'':>9}{share(self.wasted[index], count):>9}")
+            rows.append((label, f"{count}", "", share(self.wasted[index], count)))
 
         attempts = self.count(ATTEMPTS)
-        lines.append(
-            f"{'Steps':<24}{self.accepted[ATTEMPTS]:>10}"
-            f"{'':>9}{share(self.wasted[ATTEMPTS], attempts):>9}"
+        rows.append((
+            "Steps",
+            f"{self.accepted[ATTEMPTS]}",
+            "",
+            share(self.wasted[ATTEMPTS], attempts),
+        ))
+        return rows
+
+    def describe(
+        self, *, wall_time: Number, table: Boolean = False, table_width: Integer = TABLE_WIDTH
+    ) -> str:
+        """
+        A text block of where the time went and how much work was done.
+
+        Each phase is a line with its seconds, its share of the wall time and the share of it that
+        went into cut attempts, then the part of the wall time in no phase and the counters.
+
+        :param wall_time: The run's wall time in seconds.
+        :param table: Draw the block as a table with a header row, rather than as aligned text.
+        :param table_width: Columns the table is drawn within, if `table` is set.
+        :returns: The block, without a trailing newline.
+        """
+        rows = self.describe_rows(wall_time=wall_time)
+        if table:
+            from bores.utils import render_table
+
+            return render_table(
+                title="Where the run's time went",
+                columns=("", "time or count", "of run", "wasted"),
+                rows=rows,
+                right_aligned=(1, 2, 3),
+                width=table_width,
+            )
+
+        lines = [f"{'':<24}{'time':>10}{'of run':>9}{'wasted':>9}"]
+        lines.extend(
+            f"{label:<24}{time:>10}{of_run:>9}{wasted:>9}".rstrip()
+            for label, time, of_run, wasted in rows
         )
         return "\n".join(lines)
 

@@ -220,3 +220,20 @@ class TestTextFromAFile:
         assert "\r" not in summary.describe_failures()
         assert "\\x1b[2Kforged" in summary.describe_failures()
 
+
+class TestFailureTable:
+    """The failures of an ensemble can be read as a table."""
+
+    def test_the_table_has_a_row_for_each_failed_member(self) -> None:
+        failure = MemberFailure(kind=FailureKind.BUILD, message="bad deck")
+        result = MemberResult(
+            id="a",
+            status=MemberState.FAILED,
+            directory=Path("a"),
+            failure=failure,
+            wall_time=1.0,
+        )
+        summary = EnsembleSummary(name="e", member_ids=("a", "b"), results_by_id={"a": result})
+        table = summary.describe_failures(table=True)
+        assert "1 of 2 members of 'e' failed:" in table
+        assert "a" in table and FailureKind.BUILD.value in table and "bad deck" in table

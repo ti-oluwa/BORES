@@ -87,6 +87,25 @@ class TestRunProfile:
         ]
         assert sum(shares) == pytest.approx(100.0, abs=0.6)
 
+    def test_the_table_holds_the_labels_and_figures_of_the_text(self) -> None:
+        profile = RunProfile()
+        for index in range(NUMBER_OF_PHASES):
+            profile.accepted[index] = (index + 1) * 10_000_000
+        wall_time = profile.timed_seconds() + 0.3
+        text = profile.describe(wall_time=wall_time)
+        table = profile.describe(wall_time=wall_time, table=True)
+        for line in text.splitlines()[1:]:
+            label = line[:24].strip()
+            figures = line[24:].split()
+            assert label in table
+            assert all(figure in table for figure in figures)
+        narrow = profile.describe(wall_time=wall_time, table=True, table_width=30)
+        assert (
+            max(len(line) for line in narrow.splitlines())
+            <= 30
+            < max(len(line) for line in table.splitlines())
+        )
+
     def test_the_totals_as_numbers_carry_every_phase_and_counter(self) -> None:
         values = RunProfile().as_dict(wall_time=2.0)
         assert values["assembly_seconds"] == 0.0
