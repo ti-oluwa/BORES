@@ -364,9 +364,9 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
             owner_slot=blocks.owner_slot,
             neighbour_slot=blocks.neighbour_slot,
             frozen_upwind=workspace.upwind.frozen,  # type: ignore[union-attr]
-            has_dissolved_gas=np.any(packed.places == PACKED_MOBILITY_PLACES[GAS, OIL]),
-            has_vaporized_oil=np.any(packed.places == PACKED_MOBILITY_PLACES[OIL, GAS]),
-            has_vaporized_water=np.any(packed.places == PACKED_MOBILITY_PLACES[WATER, GAS]),
+            has_dissolved_gas=packed.has_dissolved_gas,
+            has_vaporized_oil=packed.has_vaporized_oil,
+            has_vaporized_water=packed.has_vaporized_water,
             packed=packed.values,
             mass=workspace.properties.mass,
             mass_derivatives=workspace.properties.mass_derivatives,

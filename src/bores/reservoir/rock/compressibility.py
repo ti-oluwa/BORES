@@ -61,6 +61,7 @@ from bores.utils import scale
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "RegionCells",
     "RockCompressibility",
     "RockCompressibilityTable",
     "RockCompressibilityTables",
@@ -814,6 +815,35 @@ class RockCompressibilityTable(StoreSerializable):
         )
 
 
+class RegionCells:
+    """
+    The cells of each region of a region array, found once and kept for as long as the same array
+    is given.
+    """
+
+    def __init__(self) -> None:
+        self.source: npt.NDArray | None = None
+        """The region array the groups were made from."""
+
+        self.groups: tuple[tuple[int, npt.NDArray[np.intp]], ...] = ()
+        """Each region number and the cells in it."""
+
+    def get(self, rock_region: npt.NDArray) -> tuple[tuple[int, npt.NDArray[np.intp]], ...]:
+        """
+        The regions of an array and their cells.
+
+        :param rock_region: Shape `(n_cells,)` region numbers.
+        :returns: A pair of the region number and its cells for each region in the array.
+        """
+        if rock_region is not self.source:
+            self.groups = tuple(
+                (int(number), np.flatnonzero(rock_region == number))
+                for number in np.unique(rock_region)
+            )
+            self.source = rock_region
+        return self.groups
+
+
 class RockCompressibilityTables(StoreSerializable):
     """
     Multi-region rock compressibility tables keyed by 1-based `ROCKNUM` index.
@@ -934,6 +964,7 @@ class RockCompressibilityTables(StoreSerializable):
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
         out: CellArray | None = None,
+        region_cells: "RegionCells | None" = None,
     ) -> CellArray:
         """
         Evaluates one table quantity per cell, each cell using its own region's table.
@@ -944,6 +975,8 @@ class RockCompressibilityTables(StoreSerializable):
             cell when `None`.
         :param out: Shape `(n_cells,)` array to write into and return, so that a caller that
             evaluates every iteration allocates nothing for the result. A new array if not given.
+        :param region_cells: Where a caller that evaluates every iteration keeps the cells of
+            each region, so they are found once.
         :returns: Shape `(n_cells,)` values.
         """
         if rock_region is None:
@@ -955,9 +988,13 @@ class RockCompressibilityTables(StoreSerializable):
 
         first = self.tables[next(iter(self.tables))]
         result = np.empty(pressure.shape, dtype=first.dtype) if out is None else out
-        for rocknum in np.unique(rock_region):
-            mask = rock_region == rocknum
-            result[mask] = getattr(self.region(rocknum), quantity)(pressure[mask])
+        groups = (RegionCells() if region_cells is None else region_cells).get(rock_region)
+        if len(groups) == 1:
+            result[:] = getattr(self.region(groups[0][0]), quantity)(pressure)
+            return typing.cast(CellArray, result)
+
+        for rocknum, cells in groups:
+            result[cells] = getattr(self.region(rocknum), quantity)(pressure[cells])
         return typing.cast(CellArray, result)
 
     def get_compressibility(

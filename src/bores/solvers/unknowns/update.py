@@ -16,7 +16,9 @@ Coats 1982).
 
 import typing
 
+import numba
 import numpy as np
+import numpy.typing as npt
 
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.properties import evaluate_properties
@@ -29,7 +31,7 @@ from bores.solvers.unknowns.variables import (
     fill_ratio_scale,
 )
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = ["UpdateResult", "update_variables"]
 
@@ -45,6 +47,90 @@ class UpdateResult(typing.NamedTuple):
 
     switches: Integer
     """Rows whose tag changed."""
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def measure_update(
+    applied: npt.NDArray,
+    tag_before: npt.NDArray,
+    tag: npt.NDArray,
+    water_column: Integer,
+    switch_column: Integer,
+    can_dry_with_oil: Boolean,
+) -> tuple[Number, Number, Number, Boolean]:
+    """
+    The largest applied changes of an update. A change that is not a number is kept.
+
+    :param applied: Shape `(n_rows, n_variables)`, the change of each unknown.
+    :param tag_before: Shape `(n_rows,)`, the tags the update started from.
+    :param tag: Shape `(n_rows,)`, the tags it was taken with, before any switching.
+    :param water_column: The column of the water saturation, -1 for none.
+    :param switch_column: The column of the switching unknown, -1 for none.
+    :param can_dry_with_oil: Whether the water column of a dry row holds a ratio.
+    :returns: The largest pressure change, the largest water saturation change (0 if there is
+        none), the largest gas saturation change and whether any row has a gas saturation.
+    """
+    pressure_change = 0.0
+    water_change = 0.0
+    gas_change = 0.0
+    has_gas = False
+    for row in range(applied.shape[0]):
+        value = abs(applied[row, 0])
+        if value > pressure_change or value != value:
+            pressure_change = value
+
+        if water_column >= 0 and not (
+            can_dry_with_oil
+            and (
+                tag_before[row] == VariableTag.DRY_SATURATED
+                or tag_before[row] == VariableTag.DRY_UNDERSATURATED_GAS
+            )
+        ):
+            value = abs(applied[row, water_column])
+            if value > water_change or value != value:
+                water_change = value
+
+        if switch_column >= 0 and (
+            tag[row] == VariableTag.SATURATED
+            or (can_dry_with_oil and tag[row] == VariableTag.DRY_SATURATED)
+        ):
+            has_gas = True
+            value = abs(applied[row, switch_column])
+            if value > gas_change or value != value:
+                gas_change = value
+    return pressure_change, water_change, gas_change, has_gas
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def count_differences(first: npt.NDArray, second: npt.NDArray) -> Integer:
+    """
+    The positions at which two arrays of one dimension differ.
+
+    :param first: An array.
+    :param second: An array of the same length.
+    :returns: The count.
+    """
+    count = 0
+    for i in range(first.shape[0]):
+        if first[i] != second[i]:
+            count += 1
+    return count
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def are_equal(first: npt.NDArray, second: npt.NDArray) -> Boolean:
+    """
+    Whether two arrays of two dimensions hold equal values, as `np.array_equal` does.
+
+    :param first: An array.
+    :param second: An array of the same shape.
+    :returns: `False` also if a value is not a number.
+    """
+    for i in range(first.shape[0]):
+        for j in range(first.shape[1]):
+            if first[i, j] != second[i, j]:
+                return False
+    return True
 
 
 def update_variables(
@@ -80,7 +166,8 @@ def update_variables(
         out_scale=state.ratio_scale,
     )
 
-    tag_before = state.tag.copy()
+    tag_before = state.previous_tag
+    np.copyto(tag_before, state.tag)
     can_dry_with_oil = VariableTag.DRY_SATURATED in system.allowed_tags
     apply_newton_update(
         x=state.x,
@@ -114,25 +201,17 @@ def update_variables(
         out_applied=state.applied_update,
     )
     applied = state.applied_update
-    saturation_change = 0.0
-    if system.water_column >= 0:
-        water_change = applied[:, system.water_column]
-        if can_dry_with_oil:
-            # The water column of a dry row holds a ratio, not a saturation
-            dry_rows = (tag_before == VariableTag.DRY_SATURATED) | (
-                tag_before == VariableTag.DRY_UNDERSATURATED_GAS
-            )
-            water_change = water_change[~dry_rows]
-        if water_change.size:
-            saturation_change = np.abs(water_change).max()
-    if system.switch_column >= 0:
-        gas_rows = state.tag == VariableTag.SATURATED
-        if can_dry_with_oil:
-            gas_rows = gas_rows | (state.tag == VariableTag.DRY_SATURATED)
-        if gas_rows.any():
-            saturation_change = max(
-                saturation_change, np.abs(applied[gas_rows, system.switch_column]).max()
-            )
+    pressure_change, water_change, gas_change, has_gas = measure_update(
+        applied=applied,
+        tag_before=tag_before,
+        tag=state.tag,
+        water_column=system.water_column,
+        switch_column=system.switch_column,
+        can_dry_with_oil=can_dry_with_oil,
+    )
+    saturation_change = water_change
+    if has_gas:
+        saturation_change = max(saturation_change, gas_change)
 
     x_before = None
     in_band = False
@@ -145,9 +224,11 @@ def update_variables(
         in_band = evaluate_properties(
             workspace=workspace, clip_saturations=True, curves_only=curves_only
         )
+
         # The curves at the pressure the update has just set
         rs_curve, rv_curve = effective_curves(workspace=workspace)
-        x_before = state.x.copy()
+        x_before = state.previous_x
+        np.copyto(x_before, state.x)
         if can_dry_with_oil:
             apply_water_vapor_switching(
                 x=state.x,
@@ -195,9 +276,9 @@ def update_variables(
             gas_formation_volume_factor=pvt.gas_formation_volume_factor,
         )
 
-    switches = (state.tag != tag_before).sum()
+    switches = count_differences(first=state.tag, second=tag_before)
     if x_before is not None:
-        reusable = bool(in_band and switches == 0 and np.array_equal(x_before, state.x))
+        reusable = bool(in_band and switches == 0 and are_equal(first=x_before, second=state.x))
         state.last_update_reusable[0] = reusable
         if reusable and not curves_only:
             # Nothing the evaluation read has changed since, so the next assembly can use it, and
@@ -207,7 +288,7 @@ def update_variables(
             np.copyto(state.evaluated_tag, state.tag)
             state.evaluated[0] = True
     return UpdateResult(
-        maximum_pressure_change=np.abs(applied[:, 0]).max(),
+        maximum_pressure_change=pressure_change,
         maximum_saturation_change=saturation_change,
         switches=switches,
     )

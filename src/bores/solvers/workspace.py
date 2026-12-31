@@ -33,6 +33,7 @@ from bores.logs import log_event
 from bores.reservoir.boundary.compile import get_unconstrained_face_mask, restrict_to_faces
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
+from bores.reservoir.rock.compressibility import RegionCells
 from bores.reservoir.schedule import SetCellSources, SetRegionMultipliers
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case.base import SimulationCase
@@ -249,6 +250,12 @@ class VariableState(typing.NamedTuple):
     applied_update: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_variables)`. The change the last `update_variables` applied to `x`."""
 
+    previous_tag: IntArray[OneDimension]
+    """Shape `(n_rows,)`, int8. Scratch: the tags an update started from."""
+
+    previous_x: FloatArray[TwoDimensions]
+    """Shape `(n_rows, n_variables)`. Scratch: the unknowns an update had before it switched."""
+
     ratio_scale: FloatArray[OneDimension]
     """Shape `(n_rows,)`. Scratch: the saturated value of each row's ratio, scaling its chop."""
 
@@ -455,6 +462,9 @@ class PropertyInputs(typing.NamedTuple):
     transmissibility_multiplier_derivative_buffer: CellArray
     """Full-grid buffer for the derivative of the `ROCKTAB` multiplier."""
 
+    rock_region_cells: RegionCells
+    """The cells of each `ROCKNUM` region, found on the first evaluation."""
+
     step_start_saturations: tuple[CellArray, CellArray] | None = None
     """
     Full-grid water and gas saturations as the step started. The hysteresis history needs them to
@@ -551,6 +561,15 @@ class PackedRows(typing.NamedTuple):
 
     places: IntArray[OneDimension]
     """Shape `(n_pairs,)` int64. Where the mobility of each pair starts in a row."""
+
+    has_dissolved_gas: Boolean
+    """Whether the model has gas dissolved in its oil."""
+
+    has_vaporized_oil: Boolean
+    """Whether the model has oil vaporized in its gas."""
+
+    has_vaporized_water: Boolean
+    """Whether the model has water vaporized in its gas."""
 
 
 class SolverWorkspace(typing.NamedTuple):
@@ -1026,6 +1045,8 @@ def build_solver_workspace(
         tag=tag,
         switch_count=np.zeros(n_rows, dtype=TAG_DTYPE),
         applied_update=np.zeros_like(x),  # type: ignore[arg-type]
+        previous_tag=np.zeros_like(tag),
+        previous_x=np.zeros_like(x),  # type: ignore[arg-type]
         ratio_scale=np.zeros(n_rows, dtype=FLOAT),
         step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),
@@ -1117,6 +1138,7 @@ def build_solver_workspace(
         ),
         endpoints=endpoints,
         leverett_rock=leverett_rock,
+        rock_region_cells=RegionCells(),
         frozen_bubble_point_pressure=simulation_workspace.frozen_bubble_point_pressure,
         frozen_dew_point_pressure=simulation_workspace.frozen_dew_point_pressure,
         freeze_saturation_pressure=physics_options.freeze_saturation_pressure,
@@ -1271,6 +1293,9 @@ def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRo
     return PackedRows(
         values=np.zeros((n_rows, width), dtype=np.float64),  # type: ignore[arg-type]
         places=np.array([PACKED_MOBILITY_PLACES[pair] for pair in pairs], dtype=np.int64),  # type: ignore[arg-type]
+        has_dissolved_gas=(GAS, OIL) in pairs,
+        has_vaporized_oil=(OIL, GAS) in pairs,
+        has_vaporized_water=(WATER, GAS) in pairs,
     )
 
 

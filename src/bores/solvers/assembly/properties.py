@@ -34,6 +34,7 @@ it holds instead.
 
 import numba
 import numpy as np
+import numpy.typing as npt
 
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
@@ -108,6 +109,7 @@ def evaluate_properties(
         return True
 
     workspace.state.evaluated[0] = False
+    in_band = True
     unpack_variables(
         x=workspace.state.x,
         tag=workspace.state.tag,
@@ -125,17 +127,10 @@ def evaluate_properties(
         out_gas_solubility_in_water=state.gas_solubility_in_water,
         out_vaporized_water_ratio=state.vaporized_water_gas_ratio,
     )
-    in_band = True
+
     for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
-        # A saturation a round-off outside `[0, 1]` (the oil of a cell with none left, found as
-        # `1 - Sw - Sg`) is brought in. One further out is left, for the saturation curves to refuse.
-        within = (
-            saturation.min() >= -ROUNDOFF_SATURATION
-            and saturation.max() <= 1.0 + ROUNDOFF_SATURATION
-        )
-        in_band = in_band and bool(within)
-        if clip_saturations or within:
-            np.clip(saturation, 0.0, 1.0, out=saturation)
+        within = bound_saturations(saturation=saturation, clip=clip_saturations)
+        in_band = in_band and within
 
     oil_is_saturated, gas_is_saturated, water_is_saturated = workspace.regime_buffers
     regime_flags_from_tag(
@@ -255,8 +250,41 @@ def has_water_vapor_pair(*, system: PhaseSystem) -> Boolean:
     :param system: The phase system.
     :returns: Whether it balances the water in the gas phase.
     """
-    pairs = system.pairs
-    return np.any((pairs[:, 0] == WATER) & (pairs[:, 1] == GAS))
+    for component, phase in system.pairs:
+        if component == WATER and phase == GAS:
+            return True
+    return False
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def bound_saturations(saturation: npt.NDArray, clip: Boolean) -> Boolean:
+    """
+    Brings saturations into `[0, 1]`. A saturation a round-off outside it (the oil of a cell with
+    none left, found as `1 - Sw - Sg`) is brought in. One further out is left, for the saturation
+    curves to refuse, unless `clip` is set.
+
+    :param saturation: Shape `(n_cells,)`, clipped in place.
+    :param clip: Whether to clip whatever the values are.
+    :returns: Whether every value was within round-off of `[0, 1]`.
+    """
+    within = True
+    for i in range(saturation.shape[0]):
+        value = saturation[i]
+        if not (value >= -ROUNDOFF_SATURATION and value <= 1.0 + ROUNDOFF_SATURATION):
+            within = False
+            break
+
+    if clip or within:
+        for i in range(saturation.shape[0]):
+            value = saturation[i]
+            # As `np.clip` does: a value that is not a number stays, and a negative zero is zero
+            if value == value:
+                if not value > 0.0:
+                    value = 0.0
+                if not value < 1.0:
+                    value = 1.0
+                saturation[i] = value
+    return within
 
 
 def mark_detailed_rows(*, workspace: SolverWorkspace) -> BooleanArray[OneDimension]:
@@ -272,14 +300,86 @@ def mark_detailed_rows(*, workspace: SolverWorkspace) -> BooleanArray[OneDimensi
     if detailed is None:
         return np.ones(workspace.topology.active.n_rows, dtype=np.bool_)  # type: ignore[return-value]
 
-    detailed[:] = False
-    detailed[workspace.topology.boundary_faces.row] = True
+    cells = None
     if workspace.wells is not None:
-        rows = workspace.topology.active.cell_to_row[
-            workspace.wells.compiled.perforations.cell_indices
-        ]
-        detailed[rows[rows >= 0]] = True
+        cells = workspace.wells.compiled.perforations.cell_indices
+
+    mark_rows(
+        boundary_rows=workspace.topology.boundary_faces.row,
+        well_cells=cells,
+        cell_to_row=workspace.topology.active.cell_to_row,
+        out=detailed,
+    )
     return detailed
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def mark_rows(
+    boundary_rows: npt.NDArray,
+    well_cells: npt.NDArray | None,
+    cell_to_row: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """
+    Writes `True` into the rows of the boundary faces and of the wells' cells, `False` elsewhere.
+
+    :param boundary_rows: The row of each boundary face.
+    :param well_cells: The cell of each well connection, `None` without wells.
+    :param cell_to_row: The row of each cell, negative for an inactive one.
+    :param out: Shape `(n_rows,)`, written.
+    """
+    for row in range(out.shape[0]):
+        out[row] = False
+    for i in range(boundary_rows.shape[0]):
+        out[boundary_rows[i]] = True
+    if well_cells is None:
+        return
+    for i in range(well_cells.shape[0]):
+        row = cell_to_row[well_cells[i]]
+        if row >= 0:
+            out[row] = True
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def scatter_ceilings(
+    tag: npt.NDArray,
+    row_to_cell: npt.NDArray,
+    solution_gor_ceiling: npt.NDArray,
+    vaporized_ceiling: npt.NDArray,
+    out_solution_gor: npt.NDArray,
+    out_vaporized: npt.NDArray,
+) -> Boolean:
+    """
+    Puts the ceilings of the rows with free gas at their cells, and infinity at the other cells,
+    if any row has a ceiling.
+
+    :param tag: The tag of each row.
+    :param row_to_cell: The cell of each row.
+    :param solution_gor_ceiling: The `Rs` ceiling of each row, infinite for none.
+    :param vaporized_ceiling: The `Rv` ceiling of each row, infinite for none.
+    :param out_solution_gor: Shape `(n_cells,)`, written when there is a ceiling.
+    :param out_vaporized: Shape `(n_cells,)`, written when there is a ceiling.
+    :returns: Whether any row has a ceiling.
+    """
+    limited = False
+    for row in range(tag.shape[0]):
+        if np.isfinite(solution_gor_ceiling[row]) or np.isfinite(vaporized_ceiling[row]):
+            limited = True
+            break
+    if not limited:
+        return False
+
+    for cell in range(out_solution_gor.shape[0]):
+        out_solution_gor[cell] = np.inf
+        out_vaporized[cell] = np.inf
+
+    for row in range(tag.shape[0]):
+        # A gas that holds less water than it could still has free gas, and its ratios are capped
+        if tag[row] == VariableTag.SATURATED or tag[row] == VariableTag.DRY_SATURATED:
+            cell = row_to_cell[row]
+            out_solution_gor[cell] = solution_gor_ceiling[row]
+            out_vaporized[cell] = vaporized_ceiling[row]
+    return True
 
 
 def scatter_ratio_ceilings(
@@ -298,19 +398,16 @@ def scatter_ratio_ceilings(
     system = workspace.phase_system
     if system.component_row[OIL] < 0 or system.component_row[GAS] < 0:
         return None, None
-    if (
-        not np.isfinite(state.solution_gor_ceiling).any()
-        and not np.isfinite(state.vaporized_oil_ratio_ceiling).any()
+
+    if not scatter_ceilings(
+        tag=state.tag,
+        row_to_cell=workspace.topology.active.row_to_cell,
+        solution_gor_ceiling=state.solution_gor_ceiling,
+        vaporized_ceiling=state.vaporized_oil_ratio_ceiling,
+        out_solution_gor=state.solution_gor_ceiling_cells,
+        out_vaporized=state.vaporized_ceiling_cells,
     ):
         return None, None
-
-    # A gas that holds less water than it could still has free gas, and its ratios are capped
-    free = (state.tag == VariableTag.SATURATED) | (state.tag == VariableTag.DRY_SATURATED)
-    cells = workspace.topology.active.row_to_cell[free]
-    state.solution_gor_ceiling_cells.fill(np.inf)
-    state.vaporized_ceiling_cells.fill(np.inf)
-    state.solution_gor_ceiling_cells[cells] = state.solution_gor_ceiling[free]
-    state.vaporized_ceiling_cells[cells] = state.vaporized_oil_ratio_ceiling[free]
     return state.solution_gor_ceiling_cells, state.vaporized_ceiling_cells
 
 
@@ -335,12 +432,14 @@ def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:
         rock_region=rock_region,
         dtype=np.float64,
         out=inputs.transmissibility_multiplier_buffer,
+        region_cells=inputs.rock_region_cells,
     )
     derivatives = rock.get_transmissibility_multiplier_derivative(
         pressure=state.pressure,
         rock_region=rock_region,
         dtype=np.float64,
         out=inputs.transmissibility_multiplier_derivative_buffer,
+        region_cells=inputs.rock_region_cells,
     )
     np.take(multipliers, row_to_cell, out=workspace.properties.transmissibility_multipliers)
     np.take(

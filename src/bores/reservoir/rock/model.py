@@ -21,6 +21,7 @@ if typing.TYPE_CHECKING:
     from bores.reservoir.rock.scaling.drainage import DrainageEndpoints
     from bores.reservoir.rock.scaling.imbibition import ImbibitionEndpoints
 from bores.reservoir.rock.compressibility import (
+    RegionCells,
     RockCompressibility,
     RockCompressibilityTables,
 )
@@ -546,6 +547,7 @@ class Rock:
         rock_region: IntCellArray | None = None,
         dtype: npt.DTypeLike = None,
         out: CellArray | None = None,
+        region_cells: RegionCells | None = None,
     ) -> CellArray:
         """
         Returns pressure-dependent transmissibility multiplier (`ROCKTAB`), all ones when the rock
@@ -556,6 +558,7 @@ class Rock:
         :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :param out: Array to write the values into and return, for a caller that evaluates
             every iteration. Its dtype is then the output dtype.
+        :param region_cells: Where the cells of each region are kept between calls with `out`.
         :returns: Shape `(n_cells,)` multipliers.
         """
         dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
@@ -565,6 +568,7 @@ class Rock:
                 pressure=pressure,
                 rock_region=rock_region,
                 out=out,
+                region_cells=region_cells,
             )
         if self.compressibility is None:
             return typing.cast(CellArray, np.ones(np.shape(pressure), dtype=dtype))
@@ -584,6 +588,7 @@ class Rock:
         rock_region: IntCellArray | None = None,
         dtype: npt.DTypeLike = None,
         out: CellArray | None = None,
+        region_cells: RegionCells | None = None,
     ) -> CellArray:
         """
         Returns derivative of `get_transmissibility_multiplier` with respect to pressure, per unit
@@ -594,6 +599,7 @@ class Rock:
         :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :param out: Array to write the values into and return, for a caller that evaluates
             every iteration. Its dtype is then the output dtype.
+        :param region_cells: Where the cells of each region are kept between calls with `out`.
         :returns: Shape `(n_cells,)` derivatives.
         """
         dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
@@ -603,6 +609,7 @@ class Rock:
                 pressure=pressure,
                 rock_region=rock_region,
                 out=out,
+                region_cells=region_cells,
             )
         if self.compressibility is None:
             return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=dtype))
@@ -622,6 +629,7 @@ class Rock:
         pressure: CellArray,
         rock_region: IntCellArray | None,
         out: CellArray,
+        region_cells: RegionCells | None = None,
     ) -> CellArray:
         """
         Writes a transmissibility quantity into `out`: the value of the tables, or the identity
@@ -631,13 +639,18 @@ class Rock:
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
         :param out: Shape `(n_cells,)`, written and returned.
+        :param region_cells: Where the cells of each region are kept between calls.
         :returns: `out`.
         """
         if self.compressibility is None:
             out[:] = 1.0 if quantity == "transmissibility_multiplier" else 0.0
             return out
         return self.compressibility.evaluate(
-            quantity=quantity, pressure=pressure, rock_region=rock_region, out=out
+            quantity=quantity,
+            pressure=pressure,
+            rock_region=rock_region,
+            out=out,
+            region_cells=region_cells,
         )
 
     @property
@@ -732,7 +745,7 @@ class Rock:
                 source=self,
                 message=f"`{name}` must lie in [0, 1] in every cell.",
             )
-
+            
         if (self.irreducible_water_saturation < self.connate_water_saturation).any():
             report.warn(
                 source=self,

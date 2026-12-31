@@ -4,13 +4,16 @@ Which wells a compiled pass takes, and what it needs to know about them beforeha
 
 import typing
 
+import numba
 import numpy as np
+import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import (
+    Boolean,
     BooleanArray,
     IntArray,
     Integer,
@@ -143,6 +146,7 @@ def select_wells(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
     plan_cache: dict[str, typing.Any] | None = None,
+    reuse_buffers: Boolean = False,
 ) -> WellSelection:
     """
     Chooses the wells a compiled pass takes: every well in effect that has a control to solve, or
@@ -156,6 +160,8 @@ def select_wells(
     :param plan_cache: Where the plan of the wells is kept between calls. It is made again when
         the arrays it was made from, the tubing of a candidate (by identity), the tunables or
         the precision differ from what it was made with.
+    :param reuse_buffers: Whether the target rates are written into the plan's own buffer, for a
+        caller that is done with one selection before it makes the next.
     :returns: The selection.
     :raises ValidationError: If the workspace is not in the compute precision, or a well cannot be
         resolved, as `validate_well_resolution` finds.
@@ -168,12 +174,10 @@ def select_wells(
             f"{dtype}. Build the workspace in the compute precision."
         )
 
-    in_effect = compiled_system.schedule_statuses != 0
     controls = compiled_system.controls
     perforations = compiled_system.perforations
     limits = controls.limits
     group_modes = workspace.group_control_modes
-    is_injector = controls.well_kinds == INJECTOR_KIND
 
     # What the plan of the wells depends on is compared on every call, not versioned: a schedule
     # action, a group's cutback or a raw write changes these arrays in place. The bytes are
@@ -204,7 +208,9 @@ def select_wells(
             and all(
                 kept.dtype == now.dtype
                 and kept.shape == now.shape
-                and kept.tobytes() == now.tobytes()
+                and hold_the_same_bytes(
+                    first=np.ravel(kept).view(np.uint8), second=np.ravel(now).view(np.uint8)
+                )
                 for kept, now in zip(plan.inputs, inputs_now, strict=True)
             )
         ):
@@ -223,9 +229,15 @@ def select_wells(
         if plan_cache is not None:
             plan_cache["plan"] = plan
 
-    target_rates = controls.target_rates.copy()
-    group_substituted = plan.group_substituted
-    target_rates[group_substituted] = workspace.group_target_rates[group_substituted]
+    buffers = get_plan_buffers(compiled_system=compiled_system, plan=plan)
+    target_rates = buffers.target_rates if reuse_buffers else np.empty_like(controls.target_rates)
+    np.copyto(target_rates, controls.target_rates)
+    np.copyto(
+        target_rates,
+        workspace.group_target_rates,
+        where=plan.group_substituted,
+        casting="unsafe",
+    )
 
     wellbore_models: list[WellBoreModel | None] = [None] * n_wells
     vfp_tables: list[VFPTable | None] = [None] * n_wells
@@ -240,14 +252,14 @@ def select_wells(
         wellbore_models[row] = wellbore
         vfp_tables[row] = vfp_table
     return WellSelection(
-        in_effect=in_effect,  # type: ignore[arg-type]
+        in_effect=buffers.in_effect,
         taken=plan.taken,
         wellbore_models=wellbore_models,
         vfp_tables=vfp_tables,
         surface_sample_by_well=surface_sample_by_well,
         control_modes=plan.control_modes,
         target_rates=target_rates,
-        is_injector=is_injector,  # type: ignore[arg-type]
+        is_injector=buffers.is_injector,
         thp_mode=plan.thp_mode,
         has_thp_limit=plan.has_thp_limit,
         plan=plan,
@@ -326,6 +338,161 @@ class WellPlan(typing.NamedTuple):
     wells are given to the threads in, the settings of the pass, and the last stacked layout that
     was checked. It goes with the plan, so a changed plan starts it again.
     """
+
+
+class PlanBuffers(typing.NamedTuple):
+    """
+    What follows from a plan alone, and the arrays each call refills from the wells, made once for
+    the plan. A selection or pass that shares them is good until the next one of the same plan.
+    """
+
+    in_effect: BooleanArray[OneDimension]
+    """Per well, whether the schedule has put it in effect."""
+
+    is_injector: BooleanArray[OneDimension]
+    """Per well, whether it is an injector."""
+
+    target_rates: NumberArray[OneDimension]
+    """Per well, its rate target, refilled by each selection."""
+
+    control_modes: IntArray[OneDimension]
+    """Per well, its control mode, refilled by each pass, which may change it."""
+
+    counts: IntArray[OneDimension]
+    """Per well, its flowing connections."""
+
+    taken: IntArray[OneDimension]
+    """`WellPlan.taken` as an array."""
+
+    fluid_starts: IntArray[OneDimension]
+    """Per well, where its connections start in the stacked fluids, refilled by each pass."""
+
+    needs_thp: IntArray[OneDimension]
+    """`WellPlan.needs_thp` as integers."""
+
+    has_table: BooleanArray[OneDimension]
+    """Per well, whether a table gives its tubing head pressure whatever its surface sample."""
+
+    has_wellbore: BooleanArray[OneDimension]
+    """Per well, whether it is taken with a correlation."""
+
+    reports_thp: IntArray[OneDimension]
+    """Per well, whether its tubing head pressure is reported, refilled by each pass."""
+
+    connections: dict[str, NumberArray[OneDimension]]
+    """The values at the flowing connections, by their name, refilled by each pass."""
+
+
+def get_plan_buffers(*, compiled_system: CompiledWellSystem, plan: "WellPlan") -> PlanBuffers:
+    """
+    Gives the buffers of a plan, made on the first call for it.
+
+    :param compiled_system: The compiled well system the plan was made from.
+    :param plan: The plan, which keeps them.
+    :returns: The buffers.
+    """
+    kept = plan.memo.get("buffers")
+    if kept is not None:
+        return kept
+
+    n_wells = len(compiled_system.names)
+    counts = np.diff(plan.flowing_offsets)
+    has_table = np.zeros(n_wells, dtype=np.bool_)
+    has_wellbore = np.zeros(n_wells, dtype=np.bool_)
+    for row, wellbore, vfp_table in plan.eligible:
+        has_wellbore[row] = wellbore is not None
+        has_table[row] = vfp_table is not None or (
+            wellbore is not None and wellbore.tubing_fluid_table is not None
+        )
+
+    buffers = PlanBuffers(
+        in_effect=compiled_system.schedule_statuses != 0,  # type: ignore[arg-type]
+        is_injector=compiled_system.controls.well_kinds == INJECTOR_KIND,  # type: ignore[arg-type]
+        target_rates=compiled_system.controls.target_rates.copy(),
+        control_modes=plan.control_modes.copy(),
+        counts=counts,  # type: ignore[arg-type]
+        taken=np.asarray(plan.taken, dtype=np.int64),  # type: ignore[arg-type]
+        fluid_starts=np.full(n_wells, -1, dtype=np.int64),  # type: ignore[arg-type]
+        needs_thp=np.asarray(plan.needs_thp, dtype=np.int64),  # type: ignore[arg-type]
+        has_table=has_table,  # type: ignore[arg-type]
+        has_wellbore=has_wellbore,  # type: ignore[arg-type]
+        reports_thp=np.zeros(n_wells, dtype=np.int64),  # type: ignore[arg-type]
+        connections={},
+    )
+    plan.memo["buffers"] = buffers
+    return buffers
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def hold_the_same_bytes(first: npt.NDArray, second: npt.NDArray) -> Boolean:
+    """
+    Whether two arrays of bytes of the same length are equal, so that a value that is not a
+    number equals itself and a negative zero differs from zero.
+
+    :param first: An array.
+    :param second: An array.
+    :returns: Whether every byte is equal.
+    """
+    for i in range(first.shape[0]):
+        if first[i] != second[i]:
+            return False
+    return True
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def gather_rows(source: npt.NDArray, rows: npt.NDArray, out: npt.NDArray) -> None:
+    """
+    Writes `source[rows]` into `out`, converting to the type of `out`.
+
+    :param source: The values.
+    :param rows: The rows to take.
+    :param out: Shape `(len(rows),)`, written.
+    """
+    for i in range(rows.shape[0]):
+        out[i] = source[rows[i]]
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def mark_reported_thp(
+    has_table: npt.NDArray, has_wellbore: npt.NDArray, available: npt.NDArray, out: npt.NDArray
+) -> None:
+    """
+    Writes 1 for each well whose tubing head pressure is reported and 0 for the others: a well
+    with a table, or with a correlation and a surface sample.
+
+    :param has_table: Per well, whether a table gives it.
+    :param has_wellbore: Per well, whether it has a correlation.
+    :param available: Per well, 1 if it has a surface sample.
+    :param out: Written.
+    """
+    for row in range(out.shape[0]):
+        out[row] = 1 if has_table[row] or (has_wellbore[row] and available[row] == 1) else 0
+
+
+def gather_connections(
+    *,
+    buffers: PlanBuffers,
+    name: str,
+    source: npt.NDArray,
+    rows: IntArray[OneDimension],
+    dtype: np.dtype,
+) -> npt.NDArray:
+    """
+    Gathers a value at the flowing connections into a buffer of the plan.
+
+    :param buffers: The buffers of the plan.
+    :param name: Which value this is.
+    :param source: The values of every connection.
+    :param rows: The flowing connections.
+    :param dtype: The type of the buffer.
+    :returns: The buffer.
+    """
+    out = buffers.connections.get(name)
+    if out is None or out.dtype != dtype or out.shape[0] != rows.shape[0]:
+        out = np.empty(rows.shape[0], dtype=dtype)
+        buffers.connections[name] = out
+    gather_rows(source=source, rows=rows, out=out)
+    return out
 
 
 def plan_wells(
@@ -570,48 +737,46 @@ def build_well_inputs(
     offsets = perforations.well_offsets
     control_modes = selection.control_modes
     target_rates = selection.target_rates
-    wellbore_models = selection.wellbore_models
     flowing_rows = selection.plan.flowing_rows
     flowing_offsets = selection.plan.flowing_offsets
     branch_indices = perforations.branch_indices
+    buffers = get_plan_buffers(compiled_system=compiled_system, plan=selection.plan)
+    mark_reported_thp(
+        has_table=buffers.has_table,
+        has_wellbore=buffers.has_wellbore,
+        available=surface_samples.available,
+        out=buffers.reports_thp,
+    )
+
+    def gather(name: str, source: npt.NDArray, to: np.dtype = dtype) -> typing.Any:
+        return gather_connections(
+            buffers=buffers, name=name, source=source, rows=flowing_rows, dtype=to
+        )
+
     return CompiledWellInputs(
         perforation_offsets=offsets,
         flowing_offsets=flowing_offsets,
         flowing_rows=flowing_rows,
-        well_indices=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.well_indices[flowing_rows], dtype=dtype),
+        well_indices=gather("well_indices", perforations.well_indices),
+        representative_depths=gather("representative_depths", perforations.representative_depths),
+        representative_measured_depths=gather(
+            "representative_measured_depths", perforations.representative_measured_depths
         ),
-        representative_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.representative_depths[flowing_rows], dtype=dtype),
+        connection_conductivities=gather(
+            "connection_conductivities", perforations.connection_conductivities
         ),
-        representative_measured_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.representative_measured_depths[flowing_rows], dtype=dtype),
+        d_coefficients=gather("d_coefficients", perforations.d_coefficients),
+        injectivity_pressures=gather("injectivity_pressures", perforations.injectivity_pressures),
+        injectivity_gradients=gather("injectivity_gradients", perforations.injectivity_gradients),
+        injectivity_modes=gather(
+            "injectivity_modes",
+            perforations.injectivity_modes,
+            perforations.injectivity_modes.dtype,
         ),
-        connection_conductivities=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.connection_conductivities[flowing_rows], dtype=dtype),
-        ),
-        d_coefficients=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.d_coefficients[flowing_rows], dtype=dtype),
-        ),
-        injectivity_pressures=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.injectivity_pressures[flowing_rows], dtype=dtype),
-        ),
-        injectivity_gradients=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.injectivity_gradients[flowing_rows], dtype=dtype),
-        ),
-        injectivity_modes=perforations.injectivity_modes[flowing_rows],  # type: ignore[arg-type]
-        injectivity_peaks=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.injectivity_peaks[flowing_rows], dtype=dtype),
-        ),
-        branch_indices=branch_indices[flowing_rows] if len(branch_indices) else branch_indices,  # type: ignore[arg-type]
+        injectivity_peaks=gather("injectivity_peaks", perforations.injectivity_peaks),
+        branch_indices=gather("branch_indices", branch_indices, branch_indices.dtype)
+        if len(branch_indices)
+        else branch_indices,
         branch_offsets=compiled_system.branch_offsets,
         branch_numbers=compiled_system.branch_numbers,
         branch_parents=compiled_system.branch_parents,
@@ -630,29 +795,12 @@ def build_well_inputs(
         injected_phases=controls.injected_phases,
         open_statuses=compiled_system.open_statuses,
         control_modes=control_modes,
-        needs_thp=typing.cast(
-            "IntArray[OneDimension]", np.asarray(selection.plan.needs_thp, dtype=np.int64)
-        ),
+        needs_thp=buffers.needs_thp,
         target_rates=target_rates,
         surface_rate_weights=np.ascontiguousarray(controls.surface_rate_weights),  # type: ignore[arg-type]
         target_bhps=controls.target_bhps,
         target_thps=controls.target_thps,
-        reports_thp=typing.cast(
-            "IntArray[OneDimension]",
-            np.array(
-                [
-                    int(
-                        table is not None
-                        or (wellbore is not None and wellbore.tubing_fluid_table is not None)
-                        or (wellbore is not None and surface_samples.available[row] == 1)
-                    )
-                    for row, (wellbore, table) in enumerate(
-                        zip(wellbore_models, selection.vfp_tables, strict=True)
-                    )
-                ],
-                dtype=np.int64,
-            ),
-        ),
+        reports_thp=buffers.reports_thp,
         limit_well_offsets=limits.well_offsets,
         limit_kinds=limits.kinds,
         limit_quantities=limits.quantities,
@@ -742,7 +890,6 @@ def build_well_pass(
     :raises ValidationError: If a well cannot be resolved, the fluids are not in the compute
         precision, or a well is given other connections than the ones that flow.
     """
-    n_wells = len(compiled_system.names)
     dtype = np.dtype(get_compute_dtype())
     selection = select_wells(
         compiled_system=compiled_system,
@@ -751,15 +898,19 @@ def build_well_pass(
         get_tubing_performance=get_tubing_performance,
         get_surface_sample=None if surface_samples is not None else get_surface_sample,
         plan_cache=plan_cache,
+        reuse_buffers=True,
     )
     if surface_samples is None:
         surface_samples = build_compiled_surface_samples(samples=selection.surface_sample_by_well)
-    # The pass rewrites its own modes when a group allocates again, never those the plan keeps
-    selection = selection._replace(control_modes=selection.control_modes.copy())
     plan = selection.plan
-    counts = np.diff(plan.flowing_offsets)
-    taken = np.asarray(selection.taken, dtype=np.int64)
-    fluid_starts = np.full(n_wells, -1, dtype=np.int64)
+    buffers = get_plan_buffers(compiled_system=compiled_system, plan=plan)
+    # The pass rewrites its own modes when a group allocates again, never those the plan keeps
+    np.copyto(buffers.control_modes, plan.control_modes)
+    selection = selection._replace(control_modes=buffers.control_modes)
+    counts = buffers.counts
+    taken = buffers.taken
+    fluid_starts = buffers.fluid_starts
+    fluid_starts.fill(-1)
     if stacked_fluids is not None:
         if stacked_fluids[0].pressures.dtype != dtype:
             raise ValidationError(

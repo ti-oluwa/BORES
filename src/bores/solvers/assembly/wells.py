@@ -964,6 +964,27 @@ class HeadsCache(typing.NamedTuple):
     """The wells that flow and need a surface sample: a correlation and no tubing fluid table."""
 
 
+def get_relaxed_options(*, terms: WellTerms, options: WellSolveOptions) -> WellSolveOptions:
+    """
+    Gives the options with the relaxed well tolerance in place of the strict one, made again only
+    for other options.
+
+    :param terms: The well terms, whose `plan_cache` keeps them.
+    :param options: The options.
+    :returns: The relaxed options.
+    """
+    kept = terms.plan_cache.get("relaxed_options")
+    if kept is None or kept[0] is not options:
+        kept = (
+            options,
+            attrs.evolve(
+                options, well_convergence_tolerance=options.relaxed_well_convergence_tolerance
+            ),
+        )
+        terms.plan_cache["relaxed_options"] = kept
+    return kept[1]
+
+
 def get_heads_cache(*, terms: WellTerms) -> HeadsCache:
     """
     Gives what the column heads are worked out from, made again only if a tubing object, a status
@@ -1152,9 +1173,7 @@ def couple_wells(
     coupling = terms.coupling
     options = terms.options
     if relax_wells:
-        options = attrs.evolve(
-            options, well_convergence_tolerance=options.relaxed_well_convergence_tolerance
-        )
+        options = get_relaxed_options(terms=terms, options=options)
 
     n_slots = int(coupling.flowing_offsets[-1])
     heads_cache = get_heads_cache(terms=terms)
@@ -1192,7 +1211,12 @@ def couple_wells(
             derivatives_of[well_row] = get_well_connection_derivatives(coupling, well_row=well_row)
         return derivatives_of[well_row]
 
-    response_done = np.zeros(len(terms.compiled.names), dtype=bool)
+    response_done = terms.plan_cache.get("response_done")
+    if response_done is None or response_done.shape[0] != len(terms.compiled.names):
+        response_done = np.zeros(len(terms.compiled.names), dtype=bool)
+        terms.plan_cache["response_done"] = response_done
+
+    response_done.fill(False)
     resolve_wells(
         compiled_system=terms.compiled,
         workspace=terms.workspace,

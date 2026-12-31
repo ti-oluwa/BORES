@@ -1001,6 +1001,10 @@ class RecordSummary(Action[ModelT]):
     keys: tuple[str, ...] = attrs.field(init=False, repr=False, eq=False)
     """The key of each of `quantities`, in the same order."""
 
+    cache: list[typing.Any] = attrs.field(init=False, repr=False, eq=False, factory=list)
+    """The grid of the last model read and the `RowReader` that found its wells and cells, so
+    they are found once and not at every record."""
+
     def __attrs_post_init__(self) -> None:
         keys = tuple(quantity.key for quantity in self.quantities)
         object.__setattr__(self, "keys", keys)
@@ -1040,7 +1044,7 @@ class RecordSummary(Action[ModelT]):
         # Every vector is read before any is recorded, so one that fails records nothing. The
         # state does not change while they are read, so they share what each would recompute.
         shared = attrs.evolve(context, extra={**context.extra, SHARED_VALUES_KEY: {}})
-        values = [quantity(model, shared) for quantity in self.quantities]
+        values = self.read_values(model=model, context=shared)
         report.record_all(
             keys=self.keys,
             values=values,
@@ -1056,6 +1060,35 @@ class RecordSummary(Action[ModelT]):
                 time_unit=time_label(context.unit_system),
             )
         return model
+
+    def read_values(self, *, model: ModelT, context: ScheduleContext) -> list[Number]:
+        """
+        Reads every one of `quantities`, the wells' and cells' vectors of one kind together.
+
+        :param model: The model to read from.
+        :param context: The current moment's context.
+        :returns: The value of each vector, in order.
+        :raises Exception: What the first vector that can not be read raises.
+        """
+        # A model without wells or a grid, which only a custom vector can read
+        if not hasattr(model, "wells") or not hasattr(model, "grid"):
+            return [quantity(model, context) for quantity in self.quantities]
+
+        from bores.outputs.evaluation import RowReader
+
+        if not self.cache or self.cache[0] is not model.grid:  # type: ignore[attr-defined]
+            self.cache[:] = [model.grid, RowReader(quantities=self.quantities)]  # type: ignore[arg-type,attr-defined]
+
+        failures: list[tuple[int, Exception]] = []
+
+        def note_failure(quantity: typing.Any, error: Exception) -> None:
+            failures.append((self.quantities.index(quantity), error))
+
+        values = np.empty(len(self.quantities), dtype=np.float64)
+        self.cache[1].read(model=model, context=context, out=values, on_error=note_failure)
+        if failures:
+            raise min(failures, key=lambda failure: failure[0])[1]
+        return values.tolist()  # type: ignore[return-value]
 
 
 T = typing.TypeVar("T")
