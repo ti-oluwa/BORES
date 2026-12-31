@@ -26,7 +26,7 @@ import numpy as np
 
 from bores.datastructures import GridDimensions
 from bores.deck.core import Deck, first_segment, report, split_segments, tokenize
-from bores.types import FloatArray, Integer, Number, OneDimension, ThreeDimensions
+from bores.types import FloatArray, Integer, Number, NumberArray, OneDimension, ThreeDimensions
 
 __all__ = [
     "OPERATE_FUNCTIONS",
@@ -667,10 +667,10 @@ def parse_expression_record(
 
 def evaluate_function(
     function: str,
-    current: FloatArray[OneDimension] | FloatArray[ThreeDimensions],
-    source: FloatArray[OneDimension] | FloatArray[ThreeDimensions],
+    current: NumberArray[OneDimension] | NumberArray[ThreeDimensions],
+    source: NumberArray[OneDimension] | NumberArray[ThreeDimensions],
     parameters: tuple[Number, Number],
-) -> FloatArray[OneDimension] | FloatArray[ThreeDimensions]:
+) -> NumberArray[OneDimension] | NumberArray[ThreeDimensions]:
     """
     Evaluates one of the `OPERATE_FUNCTIONS` over arrays of the same shape.
 
@@ -803,9 +803,9 @@ def apply_operation(
 
 
 def apply_region_operation(
-    array: FloatArray[OneDimension],
+    array: NumberArray[OneDimension],
     operation: Operation,
-    resolve_source: typing.Callable[[str], FloatArray[OneDimension] | None],
+    resolve_source: typing.Callable[[str], NumberArray[OneDimension] | None],
 ) -> None:
     """
     Applies one `EQUALREG`, `ADDREG`, `MULTIREG`, `COPYREG` or `OPERATER` to the cells of its
