@@ -202,45 +202,20 @@ def plot_summary(
     show_default=True,
     help="What to do with active cells whose corners fold them inside out.",
 )
-# Solver
+# Solver. A flag that is not given leaves the deck's own setting, or BORES's default
 @click.option(
     "--newton-tolerance",
     type=click.FloatRange(min=0, max=1e-2, min_open=True),
-    default=1e-3,
-    show_default=True,
 )
-@click.option(
-    "--relaxed-newton-tolerance",
-    type=click.FloatRange(min=0, min_open=True),
-    default=1e-2,
-    show_default=True,
-)
-@click.option(
-    "--max-newton-iterations",
-    type=click.IntRange(min=1, max=50),
-    default=10,
-    show_default=True,
-)
-@click.option(
-    "--linear-tolerance",
-    type=click.FloatRange(min=0, min_open=True),
-    default=1e-7,
-    show_default=True,
-)
-@click.option(
-    "--solver",
-    type=click.Choice(SOLVER_NAMES),
-    default="auto",
-    show_default=True,
-    help="Linear solver.",
-)
+@click.option("--relaxed-newton-tolerance", type=click.FloatRange(min=0, min_open=True))
+@click.option("--max-newton-iterations", type=click.IntRange(min=1, max=50))
+@click.option("--linear-tolerance", type=click.FloatRange(min=0, min_open=True))
+@click.option("--solver", type=click.Choice(SOLVER_NAMES), help="Linear solver.")
 @click.option(
     "--preconditioner",
     "preconditioners",
     type=click.Choice(PRECONDITIONER_NAMES),
     multiple=True,
-    default=("cpr",),
-    show_default=True,
     help="Preconditioner. Repeat to give fallbacks, tried in order.",
 )
 # Run
@@ -308,11 +283,11 @@ def main(
     title: str | None,
     temperature: float | None,
     inverted_cells: str,
-    newton_tolerance: float,
-    relaxed_newton_tolerance: float,
-    max_newton_iterations: int,
-    linear_tolerance: float,
-    solver: str,
+    newton_tolerance: float | None,
+    relaxed_newton_tolerance: float | None,
+    max_newton_iterations: int | None,
+    linear_tolerance: float | None,
+    solver: str | None,
     preconditioners: tuple[str, ...],
     display: str,
     every: int,
@@ -332,6 +307,9 @@ def main(
     plot = plot or plot_step is not None or screenshot is not None
     if log_dir is not None:
         configure_logs(log_dir=log_dir)
+    else:
+        # The warnings of a run are not shown unless logging is configured
+        bores.configure_logging(level="WARNING", sinks={"*": "stderr"})
 
     try:
         deck = DeckFile(deck_path, encoding=encoding)
@@ -342,14 +320,17 @@ def main(
             on_inverted_cells=inverted_cells,
             # strictness='low'
         )
-        newton_options = bores.NewtonOptions(
-            newton_tolerance=newton_tolerance,
-            relaxed_newton_tolerance=relaxed_newton_tolerance,
-            maximum_newton_iterations=max_newton_iterations,
-            linear_tolerance=linear_tolerance,
-            linear_solver=solver,
-            linear_preconditioner=preconditioners,
-        )
+        given = {
+            "newton_tolerance": newton_tolerance,
+            "relaxed_newton_tolerance": relaxed_newton_tolerance,
+            "maximum_newton_iterations": max_newton_iterations,
+            "linear_tolerance": linear_tolerance,
+            "linear_solver": solver,
+            "linear_preconditioner": preconditioners or None,
+        }
+        newton_options = case.runspec.newton_options.update(**{
+            name: value for name, value in given.items() if value is not None
+        })
     except bores.BORESError as error:
         raise click.ClickException(f"Could not load {deck_path}: {error}") from error
 
