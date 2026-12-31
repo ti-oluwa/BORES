@@ -1,7 +1,7 @@
 # outputs (`src/bores/outputs/`)
 
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
-`.agents/plans/eclipse-output.md` (stages 1 and 2 built; the run hook, restart, grid and text
+`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; the run hook, restart, grid and text
 reports are not). The package is written from the file-format facts of the plan, not from any
 other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
 `bores.filesystem` and `bores.serde.limits` is imported by `outputs/records/`.
@@ -38,6 +38,31 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   the file to the last record named `group_end` (or to the last whole record) and to `keep_until` (a byte
   offset where a record ends). `write_records(path=, records=, formatted=)` writes a whole file through
   `atomic_write`. The element type is always given by the caller, never guessed from the dtype.
+
+## Summary files (stage 2)
+
+- `units.py`: `FileQuantity` (TIME, PRESSURE, LIQUID/GAS/RESERVOIR volume and rate, GAS_OIL_RATIO,
+  SOLUTION_GAS_OIL_RATIO, OIL_GAS_RATIO, FRACTION), `unit_label`, `to_file_factor` (model unit to file
+  unit), `from_file_factor`, `unit_code`, `infer_unit_system`. Every factor is an SI size taken from
+  `Constants()` defaults (`DEFAULTS`) once at import, so a file never depends on the constants context in
+  force. `FIELD` liquids and reservoir volumes are cubic feet in the model and STB/RB in the file, gas is
+  scf and MSCF; SI is written as METRIC.
+- `keywords.py`: `VECTOR_QUANTITIES` (mnemonic to quantity, every vector BORES records), `VectorScope`
+  (first letter), `parse_key`/`build_key` (`WBHP:PROD`, `ROIP:2`, `BPR:7,7,4` to keyword, name and number,
+  a cell is `i + nx*(j-1) + nx*ny*(k-1)`).
+- `naming.py`: `OutputFile` (extension and text twin), `SeparateFile` (`.S0001`/`.A0001`, `.X0001`/`.F0001`),
+  `CaseFiles(directory, name)` with `path`, `step_path`, `separate_steps`, `from_path`.
+- `summary.py`: `write_summary_files(report=, directory=, name=, unit_system=, dimensions=, start_date=, ...)`
+  writes SMSPEC and UNSMRY (and ESMRY with `column_summary=True`); every time of the report is a report step;
+  an unknown vector is left out with a warning; NaN and a vector not recorded at a time are written as 0.
+  `SummaryWriter` appends steps to an UNSMRY for a live run (`add_step`, `commit`, `append=True` cuts a
+  step that was cut off). `SummaryFile(path)` reads an SMSPEC with UNSMRY, FUNSMRY or the separate
+  `.S0001` files, or an ESMRY: `keys`, `units`, `read(key)` (file units, bulk read of one vector in 8 MB
+  pieces), `to_report(unit_system=)` (converts to the model's units, keeps the last of steps at one
+  float32 time and drops steps that do not rise, with one warning). `SummaryReport.from_columns(keys=,
+  times=, values=, time_steps=, dates=)` (in `schedule/summary.py`) is the bulk constructor it uses.
+- Not confirmed against a file: the rate at a report time (plan 5.1), and ESMRY written by BORES was
+  checked against the layout of one OPM wrote, not opened by another tool.
 
 Support in other packages: `errors.OutputFormatError(StorageError)` (damaged file or not this format),
 `filesystem/files.py:open_regular_file(path) -> (descriptor, size)` (the opening part of

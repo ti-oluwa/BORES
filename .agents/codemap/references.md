@@ -109,3 +109,11 @@ Check these against the real sources. `grep -rn "to verify" src/bores` finds the
 - A source for the `CNV` and `MB` measures, `solvers/newton/convergence.py`.
 - Which constants come directly from CODATA 2018, `constants.py`.
 - The CPR pressure weights (Wallis weights or another), `solvers/linear/preconditioners/cpr.py`.
+
+## outputs (`outputs/`)
+
+- `records/`: the record layout (blocks framed by their length, big-endian, 1000 and 105 element
+  blocks, the type tags, `X231`, the text fields) is the file format described in resfo, "The File
+  Format", <https://resfo.readthedocs.io/en/latest/the_file_format.html>, and checked against result
+  files that other simulators wrote. `units.py`: the labels (`PSIA`, `STB/DAY`, `MSCF`, ...) are those the
+  files carry. No code of any other implementation is used.

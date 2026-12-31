@@ -778,3 +778,27 @@ class TestEmptyReport:
     def test_the_key_column_is_text_not_floats(self, backend: str) -> None:
         frame = as_dataframe(SummaryReport(), backend=backend, layout="long")
         assert str(frame["key"].dtype) in {"object", "String"}
+
+
+class TestFromColumns:
+    """A report built from whole columns holds the same as one built by recording."""
+
+    def test_a_report_from_columns_equals_the_report_recorded_value_by_value(self) -> None:
+        recorded = SummaryReport()
+        for time, row in ((1.0, (10.0, 1.0)), (2.0, (20.0, np.nan))):
+            recorded.record_all(keys=["FOPR", "FWCT"], values=list(row), time=time)
+        built = SummaryReport.from_columns(
+            keys=["FOPR", "FWCT"],
+            times=np.array([1.0, 2.0]),
+            values=np.array([[10.0, 1.0], [20.0, np.nan]]),
+        )
+        for key in ("FOPR", "FWCT"):
+            assert built.series(key)[0].tolist() == recorded.series(key)[0].tolist()
+            assert np.array_equal(built.series(key)[1], recorded.series(key)[1], equal_nan=True)
+        assert len(built) == len(recorded)
+
+    def test_times_that_do_not_rise_are_refused(self) -> None:
+        with pytest.raises(SummaryError, match="strictly increase"):
+            SummaryReport.from_columns(
+                keys=["FOPR"], times=np.array([2.0, 1.0]), values=np.zeros((2, 1))
+            )

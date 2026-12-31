@@ -38,7 +38,16 @@ from bores.schedule.events import IntervalEvent, TimeEvent, TimeStepEvent
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
 from bores.serde.utils import deserialize_ndarray, dump_ndarray
-from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension, UnitSystem
+from bores.types import (
+    Boolean,
+    IntArray,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+    TwoDimensions,
+    UnitSystem,
+)
 from bores.units import get_conversion_factors, get_current_date
 
 if typing.TYPE_CHECKING:
@@ -828,6 +837,64 @@ class SummaryReport(StoreSerializable):
         report.moment_times = to_array("d", times)
         report.moment_steps = to_array("q", steps)
         report.moment_dates = dates
+        return report
+
+    @classmethod
+    def from_columns(
+        cls,
+        *,
+        keys: typing.Sequence[str],
+        times: NumberArray[OneDimension],
+        values: NumberArray[TwoDimensions],
+        time_steps: IntArray[OneDimension] | None = None,
+        dates: typing.Sequence[datetime.datetime | None] | None = None,
+    ) -> Self:
+        """
+        Builds a report from whole columns at once, which is what reading a result file gives.
+
+        Every vector has a value at every moment, `NaN` included. Recording that many values with
+        `record_all` in a loop would cost Python work for each value.
+
+        :param keys: The vectors, each once.
+        :param times: The elapsed time of each moment, strictly increasing.
+        :param values: The values, shaped `(moments, vectors)`.
+        :param time_steps: The time-step index of each moment, none tracked if `None`.
+        :param dates: The calendar date of each moment, none tracked if `None`.
+        :returns: The report.
+        :raises SummaryError: If a key is repeated, the arrays disagree in length, or the times do
+            not strictly increase.
+        """
+        moments = int(times.shape[0])
+        if len(set(keys)) != len(keys):
+            raise SummaryError("Give each key of a report once.")
+        if values.shape != (moments, len(keys)):
+            raise SummaryError(
+                f"The values are shaped {values.shape}, but {moments} moments of {len(keys)} "
+                "vectors were given."
+            )
+        if time_steps is not None and time_steps.shape != (moments,):
+            raise SummaryError("Give one time-step index for each moment.")
+        if dates is not None and len(dates) != moments:
+            raise SummaryError("Give one date for each moment.")
+        if moments > 1 and not bool((np.diff(times) > 0).all()):
+            raise SummaryError("The times of a report must strictly increase.")
+
+        report = cls()
+        report.key_names = list(keys)
+        report.key_ids = {name: kid for kid, name in enumerate(keys)}
+        index = np.arange(moments, dtype=np.int32)
+        as_floats = np.ascontiguousarray(values, dtype=np.float64)
+        report.key_values = [to_array("d", as_floats[:, kid]) for kid in range(len(keys))]
+        report.key_moments = [to_array("i", index) for _ in keys]
+        report.sequence = to_array("i", np.tile(np.arange(len(keys), dtype=np.int32), moments))
+        report.moment_times = to_array("d", np.asarray(times, dtype=np.float64))
+        report.moment_steps = to_array(
+            "q",
+            np.full(moments, NO_TIME_STEP, dtype=np.int64)
+            if time_steps is None
+            else np.asarray(time_steps, dtype=np.int64),
+        )
+        report.moment_dates = [None] * moments if dates is None else list(dates)
         return report
 
     @typing.overload
