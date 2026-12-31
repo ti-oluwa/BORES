@@ -117,7 +117,7 @@ def encode_header(
 
 
 def decode_header(
-    header: bytes | memoryview, *, byte_order: str = BIG_ENDIAN
+    *, header: bytes | memoryview, byte_order: str = BIG_ENDIAN
 ) -> tuple[str, int, str]:
     """
     Reads a header of 24 bytes.
@@ -141,7 +141,7 @@ def decode_header(
 
 
 def prepare_numeric(
-    values: typing.Any, *, element_type: ElementType, name: str
+    *, values: typing.Any, element_type: ElementType, name: str
 ) -> NumberArray[OneDimension]:
     """
     Turns the values of a numeric record into a flat array, and checks that the file can hold them.
@@ -180,7 +180,7 @@ def prepare_numeric(
     return typing.cast("NumberArray[OneDimension]", array)
 
 
-def encode_strings(values: typing.Sequence[str], *, element_size: Integer, name: str) -> bytes:
+def encode_strings(*, values: typing.Sequence[str], element_size: Integer, name: str) -> bytes:
     """
     Joins strings into the bytes of a string record, each padded with blanks to its width.
 
@@ -230,7 +230,7 @@ def iter_encoded_blocks(
 
     if element_type in (ElementType.CHARACTER, ElementType.STRING):
         width = element_bytes(element_type=element_type, element_size=element_size)
-        data = encode_strings(values, element_size=width, name=name)
+        data = encode_strings(values=values, element_size=width, name=name)
         limit = block_elements(element_type)
         step = limit * width
         for start in range(0, len(data), step):
@@ -239,7 +239,7 @@ def iter_encoded_blocks(
             yield marker + piece + marker
         return
 
-    array = prepare_numeric(values, element_type=element_type, name=name)
+    array = prepare_numeric(values=values, element_type=element_type, name=name)
     count = int(array.shape[0])
     limit = block_elements(element_type)
     size = element_bytes(element_type=element_type, element_size=element_size)

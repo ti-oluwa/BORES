@@ -48,7 +48,7 @@ INTEGER_RANGE = np.iinfo(np.int32)
 """The range of the integers a record can hold."""
 
 
-def field_layout(element_type: ElementType, element_size: Integer) -> tuple[int, int]:
+def field_layout(*, element_type: ElementType, element_size: Integer) -> tuple[int, int]:
     """
     Gives how the elements of a record sit in its lines.
 
@@ -89,7 +89,7 @@ def formatted_data_bytes(
     :param line_ending: Bytes of a line ending: 1 for `\\n`, 2 for `\\r\\n`.
     :returns: The size of all lines of elements, `0` for a record with none.
     """
-    per_line, width = field_layout(element_type, element_size)
+    per_line, width = field_layout(element_type=element_type, element_size=element_size)
     limit = block_elements(element_type)
     full, remainder = divmod(int(count), limit)
     lines_per_block = -(-limit // per_line)
@@ -149,7 +149,7 @@ def decode_header_line(line: bytes | memoryview) -> tuple[str, int, str]:
     return name, count, tag
 
 
-def format_number(value: Number, *, digits: Integer, letter: str) -> str:
+def format_number(*, value: Number, digits: Integer, letter: str) -> str:
     """
     Writes a number as Fortran does: the mantissa starts with `0.`, and a three-digit exponent
     drops its letter.
@@ -195,7 +195,7 @@ def encode_values(
     """
     if element_type is ElementType.MESSAGE:
         return
-    per_line, width = field_layout(element_type, element_size)
+    per_line, width = field_layout(element_type=element_type, element_size=element_size)
     limit = block_elements(element_type)
 
     if element_type in (ElementType.CHARACTER, ElementType.STRING):
@@ -226,7 +226,7 @@ def encode_values(
         else:
             digits, letter = (8, "E") if element_type is ElementType.REAL else (14, "D")
             fields = [
-                format_number(float(value), digits=digits, letter=letter).rjust(width)
+                format_number(value=float(value), digits=digits, letter=letter).rjust(width)
                 for value in array.tolist()
             ]
 
@@ -259,7 +259,7 @@ def decode_values(
     """
     if element_type is ElementType.MESSAGE:
         return np.empty(0, dtype=np.int32)
-    _, width = field_layout(element_type, element_size)
+    _, width = field_layout(element_type=element_type, element_size=element_size)
     clean = text.replace(b"\r", b"").replace(b"\n", b"")
     if len(clean) != int(count) * width:
         raise OutputFormatError(

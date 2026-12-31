@@ -275,14 +275,14 @@ def scan_records(
             if len(head) < HEADER_BYTES:
                 complete = False
                 break
-            name, count, tag = decode_header(head, byte_order=byte_order)
+            name, count, tag = decode_header(header=head, byte_order=byte_order)
             data_offset = position + HEADER_BYTES
             if tag == EXTENDED_COUNT_TAG:
                 second = window.get(offset=data_offset, length=HEADER_BYTES)
                 if len(second) < HEADER_BYTES:
                     complete = False
                     break
-                again, low, tag = decode_header(second, byte_order=byte_order)
+                again, low, tag = decode_header(header=second, byte_order=byte_order)
                 if count >= 0 or again != name or low < 0:
                     raise OutputFormatError(f"The record {name!r} has a bad extended count.")
                 count = -count * 2**31 + low

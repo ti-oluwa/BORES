@@ -103,7 +103,7 @@ def prepare_record(
         count = len(strings)
     else:
         size = element_bytes(element_type=element_type, element_size=0)
-        prepared = prepare_numeric(values, element_type=element_type, name=name)
+        prepared = prepare_numeric(values=values, element_type=element_type, name=name)
         count = int(prepared.shape[0])
     if count > MAXIMUM_ELEMENTS_PER_HEADER:
         raise ValidationError(f"The record {name!r} has {count:,} elements, which is too many.")
