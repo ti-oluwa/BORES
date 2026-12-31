@@ -1019,7 +1019,7 @@ class TestWaterVaporAtTheWells:
         coupling = workspace.wells.coupling
         slots = coupling.flowing_offsets[-1]
         rows = workspace.topology.active.cell_to_row[coupling.perforation_cells[:slots]]
-        expected = workspace.properties.ratios[rows, 2]
+        expected = workspace.properties.ratios[rows, 3]
         assert expected.max() > 0.0
         np.testing.assert_allclose(
             coupling.fluids.vaporized_water_gas_ratios[:slots], expected, rtol=1e-12

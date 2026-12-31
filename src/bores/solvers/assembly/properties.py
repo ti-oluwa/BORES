@@ -404,8 +404,9 @@ def build_cell_properties(
         `partial_densities`, `partial_density_derivatives`) are stored. The others are computed in
         scratch and not kept: a reader of them reads only the rows of the wells' connections and
         of the boundary faces.
-    :param packed: Shape `(n_rows, PACKED_WIDTH)` what `assemble_packed_rows` reads of each row,
-        written alongside, or shape `(0, PACKED_WIDTH)` to write nothing.
+    :param packed: Shape `(n_rows, PACKED_WIDTH)`, or `PACKED_WIDTH_WITH_VAPORIZED_WATER` for a
+        model whose gas carries water, what `assemble_packed_rows` reads of each row, written
+        alongside, or shape `(0, PACKED_WIDTH)` to write nothing.
     :param pack_places: Shape `(n_pairs,)` where the mobility of each pair goes in a packed row.
     :param out: The arrays to fill.
     """

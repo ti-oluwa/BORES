@@ -16,6 +16,8 @@ PACKED_CASES = [
     "three_phase",
     "three_phase_capillary",
     "wet_gas",
+    "wet_gas_water_vapor",
+    "live_oil_water_vapor",
     "layered_five_spot",
     "faulted",
 ]

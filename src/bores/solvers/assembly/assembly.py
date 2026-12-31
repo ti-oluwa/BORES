@@ -71,6 +71,7 @@ PACKED_WATER_IN_WATER = PACKED_MOBILITY_PLACES[WATER, WATER]
 PACKED_GAS_IN_GAS = PACKED_MOBILITY_PLACES[GAS, GAS]
 PACKED_GAS_IN_OIL = PACKED_MOBILITY_PLACES[GAS, OIL]
 PACKED_OIL_IN_GAS = PACKED_MOBILITY_PLACES[OIL, GAS]
+PACKED_WATER_IN_GAS = PACKED_MOBILITY_PLACES[WATER, GAS]
 
 
 def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = None) -> Boolean:
@@ -360,6 +361,7 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
             frozen_upwind=workspace.upwind.frozen,  # type: ignore[union-attr]
             has_dissolved_gas=np.any(packed.places == PACKED_MOBILITY_PLACES[GAS, OIL]),
             has_vaporized_oil=np.any(packed.places == PACKED_MOBILITY_PLACES[OIL, GAS]),
+            has_vaporized_water=np.any(packed.places == PACKED_MOBILITY_PLACES[WATER, GAS]),
             packed=packed.values,
             mass=workspace.properties.mass,
             mass_derivatives=workspace.properties.mass_derivatives,
@@ -741,6 +743,7 @@ def assemble_packed_rows(
     frozen_upwind: IntArray[TwoDimensions],
     has_dissolved_gas: Boolean,
     has_vaporized_oil: Boolean,
+    has_vaporized_water: Boolean,
     packed: FloatArray[TwoDimensions],
     mass: FloatArray[TwoDimensions],
     mass_derivatives: FloatArray[ThreeDimensions],
@@ -775,7 +778,9 @@ def assemble_packed_rows(
     :param frozen_upwind: `UpwindState.frozen`.
     :param has_dissolved_gas: Whether gas dissolves in the oil.
     :param has_vaporized_oil: Whether oil vaporizes in the gas.
-    :param packed: Shape `(n_rows, PACKED_WIDTH)` the packed rows of the iterate.
+    :param has_vaporized_water: Whether water vaporizes in the gas.
+    :param packed: Shape `(n_rows, PACKED_WIDTH)` the packed rows of the iterate, or
+        `PACKED_WIDTH_WITH_VAPORIZED_WATER` wide with `has_vaporized_water`.
     :param mass: Shape `(n_rows, 3)` accumulation at the iterate.
     :param mass_derivatives: Shape `(n_rows, 3, 3)`.
     :param out_residual: Shape `(n_rows, 3)`, written.
@@ -939,6 +944,7 @@ def assemble_packed_rows(
                     bg0 += t[4]
                     bg1 += t[5]
                     bg2 += t[6]
+
                     if has_vaporized_oil:
                         t = get_pair_flux(
                             packed=packed,
@@ -961,6 +967,29 @@ def assemble_packed_rows(
                         bo0 += t[4]
                         bo1 += t[5]
                         bo2 += t[6]
+
+                    if has_vaporized_water:
+                        t = get_pair_flux(
+                            packed=packed,
+                            cell=upwind,
+                            place=PACKED_WATER_IN_GAS,
+                            potential=potential,
+                            owner_part=owner_part,
+                            neighbour_part=neighbour_part,
+                            g0=g0,
+                            g1=g1,
+                            g2=g2,
+                            r0=r0,
+                            r1=r1,
+                            r2=r2,
+                        )
+                        fw += t[0]
+                        aw0 += t[1]
+                        aw1 += t[2]
+                        aw2 += t[3]
+                        bw0 += t[4]
+                        bw1 += t[5]
+                        bw2 += t[6]
 
             # The weight, the equation scale and the slope of the multiplier
             factor = oil_scale * weight

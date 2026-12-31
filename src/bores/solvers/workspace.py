@@ -96,6 +96,7 @@ from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_
 
 __all__ = [
     "PACKED_WIDTH",
+    "PACKED_WIDTH_WITH_VAPORIZED_WATER",
     "CellProperties",
     "LinearSystem",
     "PackedRows",
@@ -508,6 +509,10 @@ Doubles in a packed row. Phase `a` starts at `8 * a`: its pressure, its density,
 derivatives of the pressure and the three of the density.
 """
 
+PACKED_WIDTH_WITH_VAPORIZED_WATER = 56
+"""Doubles in a packed row of a model whose gas carries water: `PACKED_WIDTH` and the mobility of
+the water in the gas with its three derivatives."""
+
 OIL, WATER, GAS = 0, 1, 2
 
 PACKED_MOBILITY_PLACES = {
@@ -516,10 +521,12 @@ PACKED_MOBILITY_PLACES = {
     (GAS, GAS): 32,
     (GAS, OIL): 36,
     (OIL, GAS): 40,
+    (WATER, GAS): 48,
 }
 """
 Where the mobility of a (component, phase) pair starts in a packed row, followed by its three
-derivatives.
+derivatives. The water in the gas lies past the multiplier, so a model without it has the narrower
+row.
 """
 
 PACKED_MULTIPLIER = 44
@@ -1179,8 +1186,9 @@ def build_solver_workspace(
 def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRows | None:
     """
     Allocates the packed rows of a model `assemble_packed_rows` takes: oil, water and gas, three
-    unknowns, and no pair other than the component in its own phase, the gas dissolved in the oil
-    and the oil vaporized in the gas.
+    unknowns, and no pair other than the component in its own phase, the gas dissolved in the oil,
+    the oil vaporized in the gas and the water vaporized in the gas. A row is wider by the mobility
+    of the last pair when the model has it.
 
     :param phase_system: The components and unknowns of the model.
     :param n_rows: Number of rows.
@@ -1195,8 +1203,9 @@ def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRo
         or not {(OIL, OIL), (WATER, WATER), (GAS, GAS)} <= set(pairs)
     ):
         return None
+    width = PACKED_WIDTH_WITH_VAPORIZED_WATER if (WATER, GAS) in pairs else PACKED_WIDTH
     return PackedRows(
-        values=np.zeros((n_rows, PACKED_WIDTH), dtype=np.float64),  # type: ignore[arg-type]
+        values=np.zeros((n_rows, width), dtype=np.float64),  # type: ignore[arg-type]
         places=np.array([PACKED_MOBILITY_PLACES[pair] for pair in pairs], dtype=np.int64),  # type: ignore[arg-type]
     )
 
