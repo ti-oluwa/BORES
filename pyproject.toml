@@ -62,6 +62,7 @@ dependencies = [
     "psutil>=6.0.0",
     "tqdm>=4.67.3",
     "rich>=14.3.3",
+    "pandas>=2.2.3",
 ]
 
 
@@ -151,9 +152,7 @@ yaml = ["pyyaml>=6.0.0"]
 toml = ["tomli>=2.0.1; python_version < '3.11'", "tomli-w>=1.0.0"]
 meshio = ["meshio>=5.3.5"]
 coolprop = ["coolprop>=6.8.0"]
-pandas = ["pandas>=2.2.3"]
 polars = ["polars>=1.0.0"]
-dataframes = ["pandas>=2.2.3", "polars>=1.0.0"]
 # These wheels exist only for x86-64 Linux and Windows (none for macOS or ARM Linux), where the
 # threading layer falls back to OpenMP or workqueue
 tbb = [

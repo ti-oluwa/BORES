@@ -2,7 +2,7 @@
 
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
 `.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built: the run hook, restart files, column summary, lock and resume; stage 4 built: grid and static properties files; text reports are not). The package is written from the file-format facts of the plan, not from any
-other implementation (BORES is AGPL-3.0), and nothing outside `bores.types`, `bores.errors`,
+other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
 `bores.files` and `bores.serde.limits` is imported by `outputs/records/`.
 
 ## records/ (stage 1)

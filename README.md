@@ -32,7 +32,7 @@ uv add "git+https://github.com/ti-oluwa/bores.git@main"   # the latest code, ahe
 
 You need Python 3.10 or newer. Don't be surprised if your first run takes a few minutes, because the solver's inner loops compile then. They're cached, so every run after that starts straight away.
 
-Some things need an optional extra. Tables of results need `pandas` or `polars`, `.h5` stores need `hdf5`, `.zarr` stores need `zarr`, 3D views need `pyvista`, and mesh files need `meshio`. There are also `loguru`, `tbb`, `yaml` and `toml`. You add one like this, `uv add "bores-framework[pandas,hdf5]"`.
+Some things need an optional extra. Tables of results come with `pandas`, which is installed for you, and `polars` works too if you prefer it. `.h5` stores need `hdf5`, `.zarr` stores need `zarr`, 3D views need `pyvista`, and mesh files need `meshio`. There are also `loguru`, `tbb`, `yaml` and `toml`. You add one like this, `uv add "bores-framework[polars,hdf5]"`.
 
 ## What you can do with it
 

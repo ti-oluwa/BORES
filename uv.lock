@@ -323,6 +323,8 @@ dependencies = [
     { name = "numpy", version = "2.4.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
     { name = "orjson" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pandas", version = "3.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "psutil" },
     { name = "rich" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -341,12 +343,6 @@ dependencies = [
 coolprop = [
     { name = "coolprop" },
 ]
-dataframes = [
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pandas", version = "3.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "polars", version = "2.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "polars", version = "2.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
 hdf5 = [
     { name = "h5py" },
 ]
@@ -355,10 +351,6 @@ loguru = [
 ]
 meshio = [
     { name = "meshio" },
-]
-pandas = [
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pandas", version = "3.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 polars = [
     { name = "polars", version = "2.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -423,9 +415,7 @@ requires-dist = [
     { name = "numpy", marker = "python_full_version < '3.11' or platform_machine != 'x86_64' or sys_platform == 'darwin'", specifier = ">=2.0.0" },
     { name = "numpy", marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'", specifier = ">=2.0.0", index = "https://urob.github.io/numpy-mkl" },
     { name = "orjson", specifier = ">=3.11.5" },
-    { name = "pandas", marker = "extra == 'dataframes'", specifier = ">=2.2.3" },
-    { name = "pandas", marker = "extra == 'pandas'", specifier = ">=2.2.3" },
-    { name = "polars", marker = "extra == 'dataframes'", specifier = ">=1.0.0" },
+    { name = "pandas", specifier = ">=2.2.3" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.0.0" },
     { name = "psutil", specifier = ">=6.0.0" },
     { name = "pyvista", extras = ["jupyter"], marker = "extra == 'pyvista'", specifier = ">=0.47.0" },
@@ -445,7 +435,7 @@ requires-dist = [
     { name = "typing-extensions", specifier = ">=4.15.0" },
     { name = "zarr", marker = "extra == 'zarr'", specifier = ">=2.18.3,<3" },
 ]
-provides-extras = ["loguru", "pyvista", "zarr", "hdf5", "yaml", "toml", "meshio", "coolprop", "pandas", "polars", "dataframes", "tbb"]
+provides-extras = ["loguru", "pyvista", "zarr", "hdf5", "yaml", "toml", "meshio", "coolprop", "polars", "tbb"]
 
 [package.metadata.requires-dev]
 dev = [

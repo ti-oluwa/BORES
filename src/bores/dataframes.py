@@ -78,7 +78,7 @@ def resolve_backend(backend: str) -> typing.Any:
     :param backend: `"pandas"` or `"polars"`.
     :returns: The imported library module.
     :raises ValidationError: If `backend` is not one of the supported names.
-    :raises ImportError: If the library is not installed, with how to install it.
+    :raises ImportError: If the library is not installed (only `polars` is optional), with how to install it.
     """
     if backend not in BACKENDS:
         raise ValidationError(f"`backend` must be one of {list(BACKENDS)}; got {backend!r}.")
@@ -87,7 +87,7 @@ def resolve_backend(backend: str) -> typing.Any:
     except ImportError as exc:
         raise ImportError(
             f"`backend={backend!r}` needs {backend} installed. Install it with "
-            f"`pip install 'bores-framework[{backend}]'`, or pass the other backend."
+            f"`pip install 'bores-framework[{backend}]'`, or pass `backend='pandas'`."
         ) from exc
 
 
@@ -283,8 +283,9 @@ def resolve_times(
     """
     if times is None:
         return None
+
     values = (
-        [times] if np.ndim(times) == 0 else list(typing.cast("typing.Sequence[Number]", times))
+        [times] if np.ndim(times) == 0 else list(typing.cast("typing.Sequence[Number]", times))  # type: ignore[arg-type]
     )
     if len(values) != count:
         raise ValidationError(f"`times` has {len(values)} entries but {count} states were given.")
