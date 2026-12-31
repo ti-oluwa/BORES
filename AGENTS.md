@@ -37,6 +37,12 @@ make format                 # ruff fix and format
   really can be anything, not because the precise type is tedious.
 - Docstrings use `:param x:` and `:returns:` style.
 
+## Performance
+
+Resilience, fault tolerance, performance and memory efficiency come first. Use arrays and flat
+structs where a loop runs every iteration, and dict or list where a name is looked up or the path
+runs once. Allocate once and reuse buffers on hot paths. Measure before replacing anything.
+
 ## Tests
 
 `tests/` mirrors `src/bores`. Read `tests/README.md` before writing one: layout, naming, what to
