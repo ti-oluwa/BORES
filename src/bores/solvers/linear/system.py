@@ -49,6 +49,8 @@ from bores.solvers.linear.border import (
     build_border,
 )
 from bores.solvers.linear.checks import check_solve_arguments
+from bores.solvers.linear.direct import sparse_solve
+from bores.solvers.linear.krylov.dispatch import krylov_solve
 from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_matrix
 from bores.solvers.linear.preconditioners.data import (
     SetupResult,
@@ -62,8 +64,6 @@ from bores.solvers.linear.scaling import (
     get_method_codes,
     unscale_solution,
 )
-from bores.solvers.linear.direct import sparse_solve
-from bores.solvers.linear.krylov.dispatch import krylov_solve
 from bores.solvers.linear.workspace import LinearWorkspace, build_linear_workspace
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number

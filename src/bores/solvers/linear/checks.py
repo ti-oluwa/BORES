@@ -12,9 +12,9 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.solvers.linear.preconditioners.data import PreconditionerParameters
 from bores.solvers.linear.krylov.bicgstab import BiCGSTABParameters
 from bores.solvers.linear.krylov.gmres import GMRESParameters
+from bores.solvers.linear.preconditioners.data import PreconditionerParameters
 from bores.solvers.linear.workspace import LinearWorkspace
 from bores.types import Integer, Number
 

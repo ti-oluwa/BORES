@@ -18,8 +18,6 @@ import numpy.typing as npt
 
 from bores.solvers.linear import status
 from bores.solvers.linear.border import Border
-from bores.solvers.linear.preconditioners.data import PreconditionerData
-from bores.solvers.linear.preconditioners.dispatch import apply_preconditioner
 from bores.solvers.linear.krylov.matvec import (
     MAXIMUM_REPLACEMENTS,
     STAGNATION_WINDOW,
@@ -27,6 +25,8 @@ from bores.solvers.linear.krylov.matvec import (
     compute_true_residual,
     dot,
 )
+from bores.solvers.linear.preconditioners.data import PreconditionerData
+from bores.solvers.linear.preconditioners.dispatch import apply_preconditioner
 from bores.solvers.linear.workspace import MatrixData
 from bores.types import Integer, Number
 

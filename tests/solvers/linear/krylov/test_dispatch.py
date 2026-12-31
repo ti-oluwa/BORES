@@ -7,20 +7,20 @@ from scipy.sparse.linalg import spsolve
 
 from bores.solvers.linear import status
 from bores.solvers.linear.border import EMPTY_BORDER, LowRankTerm, build_border
-from bores.solvers.linear.preconditioners.data import PreconditionerData
-from bores.solvers.linear.preconditioners.dispatch import (
-    apply_preconditioner_to,
-    setup_preconditioner,
-)
 from bores.solvers.linear.krylov.bicgstab import (
     get_bicgstab_parameters,
     solve_bicgstab,
 )
-from bores.solvers.linear.krylov.gmres import get_gmres_parameters, solve_gmres
 from bores.solvers.linear.krylov.dispatch import (
     DEFAULT_PARAMETERS,
     KrylovResult,
     krylov_solve,
+)
+from bores.solvers.linear.krylov.gmres import get_gmres_parameters, solve_gmres
+from bores.solvers.linear.preconditioners.data import PreconditionerData
+from bores.solvers.linear.preconditioners.dispatch import (
+    apply_preconditioner_to,
+    setup_preconditioner,
 )
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from tests.solvers.linear.factories import (

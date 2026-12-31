@@ -25,7 +25,6 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.solvers.linear.border import Border
-from bores.solvers.linear.preconditioners.data import PreconditionerData
 from bores.solvers.linear.krylov.bicgstab import (
     BiCGSTABParameters,
     get_bicgstab_parameters,
@@ -36,6 +35,7 @@ from bores.solvers.linear.krylov.gmres import (
     get_gmres_parameters,
     solve_gmres,
 )
+from bores.solvers.linear.preconditioners.data import PreconditionerData
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from bores.types import Integer, Number
 

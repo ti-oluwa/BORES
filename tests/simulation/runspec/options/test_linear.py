@@ -8,9 +8,9 @@ from bores.errors import ValidationError
 from bores.serde.base import converter
 from bores.simulation.runspec.options import linear
 from bores.simulation.runspec.options.newton import NewtonOptions
+from bores.solvers.linear.krylov import bicgstab, gmres
 from bores.solvers.linear.preconditioners import amg
 from bores.solvers.linear.preconditioners.data import get_preconditioner_parameters
-from bores.solvers.linear.krylov import bicgstab, gmres
 
 
 class TestDefaults:
