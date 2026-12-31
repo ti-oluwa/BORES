@@ -6,6 +6,7 @@ import logging
 import re
 import threading
 import time as clock
+import types
 import typing
 
 import attrs
@@ -13,6 +14,7 @@ import numpy as np
 import pytest
 
 import bores
+import bores.simulation.case.limit_log as case_limit_log
 import bores.simulation.case.run as case_run
 from bores.blackoil.state import BlackOilModelState
 from bores.constants import get_constants
@@ -1611,6 +1613,39 @@ class TestWellChangesLog:
         assert re.fullmatch(
             r"Well PROD shut by an economic limit \(oil rate .* < .*\) at t=.* d\.", shut[0]
         )
+
+    def test_connections_a_solve_closed_and_reopened_are_logged_by_well(self, caplog):
+        perforations = types.SimpleNamespace(
+            well_offsets=np.array([0, 2, 6]),
+            cell_indices=np.arange(6),
+            completion_statuses=np.ones(6, dtype=np.int64),
+        )
+        compiled = types.SimpleNamespace(
+            names=["PROD", "INJ"],
+            perforations=perforations,
+            controls=types.SimpleNamespace(limits=types.SimpleNamespace()),
+        )
+        terms = types.SimpleNamespace(
+            compiled=compiled,
+            workspace=types.SimpleNamespace(active_limit_rows=np.full(2, -1)),
+        )
+        grid = types.SimpleNamespace(ijk_index=lambda cell: (cell, 0, 0))
+        before = np.array([1, 1, 1, 1, 0, 1])
+        after = np.array([0, 1, 0, 0, 1, 1])
+        with caplog.at_level(logging.DEBUG, logger="bores.schedule.changes"):
+            case_limit_log.log_connection_changes(
+                workspace=types.SimpleNamespace(wells=terms),  # type: ignore[arg-type]
+                before=before,
+                after=after,
+                grid=grid,  # type: ignore[arg-type]
+                time=3.0,
+                time_unit="d",
+            )
+        assert [record.getMessage() for record in caplog.records] == [
+            "Well PROD connection (1,1,1) closed by a workover at t=3 d.",
+            "Well INJ connection (5,1,1) reopened by a workover at t=3 d.",
+            "Well INJ 2 connections closed ((3,1,1), (4,1,1)) by a workover at t=3 d.",
+        ]
 
     def test_nothing_is_logged_when_debug_is_off(self, caplog):
         with caplog.at_level(logging.INFO, logger="bores.schedule.changes"):

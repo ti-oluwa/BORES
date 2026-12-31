@@ -1,12 +1,17 @@
 """
-Debug log of the wells a step's solve opened or shut, with the economic limit or the group limit
-that did it. What a schedule action changes is logged by the action, through `bores.schedule.changes`.
+Debug log of the wells a step's solve opened or shut, and the connections it closed or reopened,
+with the economic limit or the group limit that did it. What a schedule action changes is logged
+by the action, through `bores.schedule.changes`.
 """
 
+import numpy as np
+
+from bores.grids.base import Grid
 from bores.schedule.changes import log_change
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import IntArray, Integer, Number, OneDimension
 from bores.wells.base import CompletionStatus
+from bores.wells.changes import describe_cells
 from bores.wells.controls import EconomicQuantity, LimitKind
 from bores.wells.runtime.compile import (
     ECONOMIC_QUANTITY_FROM_TAG,
@@ -14,7 +19,12 @@ from bores.wells.runtime.compile import (
     get_well_open_status,
 )
 
-__all__ = ["log_limit_changes", "read_open_statuses"]
+__all__ = [
+    "log_connection_changes",
+    "log_limit_changes",
+    "read_connection_statuses",
+    "read_open_statuses",
+]
 
 STATUS_VERBS = {
     CompletionStatus.OPEN: "opened",
@@ -42,6 +52,17 @@ def read_open_statuses(*, workspace: SolverWorkspace) -> IntArray[OneDimension] 
     """
     terms = workspace.wells
     return None if terms is None else terms.compiled.open_statuses.copy()
+
+
+def read_connection_statuses(*, workspace: SolverWorkspace) -> IntArray[OneDimension] | None:
+    """
+    Copies the open status of every connection.
+
+    :param workspace: The solver workspace.
+    :returns: The statuses, `None` for a run without wells.
+    """
+    terms = workspace.wells
+    return None if terms is None else terms.compiled.perforations.completion_statuses.copy()
 
 
 def describe_limit_violation(*, workspace: SolverWorkspace, row: Integer) -> str | None:
@@ -111,3 +132,57 @@ def log_limit_changes(
             time_unit=time_unit,
             cause=f"an economic limit ({violation})" if violation is not None else "a group limit",
         )
+
+
+def log_connection_changes(
+    *,
+    workspace: SolverWorkspace,
+    before: IntArray[OneDimension],
+    after: IntArray[OneDimension],
+    grid: Grid,
+    time: Number,
+    time_unit: str,
+) -> None:
+    """
+    Logs, at DEBUG, each well that had connections closed or reopened between two readings taken
+    either side of a solve, with the connections (the first few, and the count) and the economic
+    limit that was violated. The caller reads the statuses only when `is_logging_changes()`.
+
+    :param workspace: The solver workspace.
+    :param before: The connection statuses before the solve.
+    :param after: The statuses after it.
+    :param grid: The grid, which turns a connection's cell into its position.
+    :param time: The simulation time reached.
+    :param time_unit: The label of the unit of `time`.
+    """
+    terms = workspace.wells
+    if terms is None:
+        return
+
+    changed = np.flatnonzero(before != after)
+    if changed.shape[0] == 0:
+        return
+
+    perforations = terms.compiled.perforations
+    names = terms.compiled.names
+    rows_of_wells = np.searchsorted(perforations.well_offsets, changed, side="right") - 1
+    for well_row in np.unique(rows_of_wells).tolist():
+        violation = describe_limit_violation(workspace=workspace, row=well_row)
+        cause = "a workover" if violation is None else f"a workover ({violation})"
+        well_changed = changed[rows_of_wells == well_row]
+        for opened, verb in ((True, "reopened"), (False, "closed")):
+            moved = well_changed[(after[well_changed] == 1) == opened]
+            if moved.shape[0] == 0:
+                continue
+
+            cells = perforations.cell_indices[moved].tolist()
+            where = describe_cells(cells=cells, grid=grid)
+            log_change(
+                subject=f"Well {names[well_row]}",
+                change=f"connection {where} {verb}"
+                if moved.shape[0] == 1
+                else f"{moved.shape[0]} connections {verb} ({where})",
+                time=time,
+                time_unit=time_unit,
+                cause=cause,
+            )

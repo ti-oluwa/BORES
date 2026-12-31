@@ -34,7 +34,13 @@ from bores.errors import (
     TimingError,
     ValidationError,
 )
-from bores.outputs.run import OutputPlan, RunOutputs, collect_summary_quantities
+from bores.outputs.run import (
+    OutputPlan,
+    ResumePoint,
+    RunOutputs,
+    collect_summary_quantities,
+    count_report_steps,
+)
 from bores.profiling import (
     CONTROL,
     LINEAR_ITERATIONS,
@@ -57,7 +63,12 @@ from bores.simulation.case.checkpoint import (
     collect_workspace_arrays,
 )
 from bores.simulation.case.disabled import apply_disabled, describe_disabled
-from bores.simulation.case.limit_log import log_limit_changes, read_open_statuses
+from bores.simulation.case.limit_log import (
+    log_connection_changes,
+    log_limit_changes,
+    read_connection_statuses,
+    read_open_statuses,
+)
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
@@ -288,12 +299,14 @@ def run_case(
         to continue from. The run goes on from its time, step count and timer, with the schedule
         not replayed and the initial state not yielded again. It gives the results the
         uninterrupted run would have given.
-    :param outputs: The summary files to write while the run goes: one row for each accepted step,
-        with the vectors the case's schedule records, in the unit labels the files use. `None`
-        (the default) writes no files and costs the run nothing. A write that fails does not stop
-        the run: it is listed in `RunSummary.output_errors` and tried again at the next step.
-        The files are closed when the run ends, however it ends, so a run that is cut short leaves
-        files that read.
+    :param outputs: The result files to write while the run goes: the summary, with one row for
+        each accepted step and the vectors the case's schedule records, and the restart file,
+        in the unit labels the files use. `None` (the default) writes no files and costs the run
+        nothing. A write that fails does not stop the run: it is listed in
+        `RunSummary.output_errors` and tried again at the next step. The files are closed when
+        the run ends, however it ends, so a run that is cut short leaves files that read. With
+        `restart`, the files that are there are cut back to the checkpoint's time and appended
+        to, so that the files of a run that was stopped and continued equal those of a whole run.
     :returns: A generator that runs the case as it is iterated over. What it yields follows from
         `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for a
         collection or a predicate, and one or the other for a `bool` known only at run time. The
@@ -305,9 +318,12 @@ def run_case(
         or if it was run before.
     :raises ValidationError: If an observer has none of the hooks of a `RunObserver`, `display` is
         not one of the names above, two metrics share a name, `handle` was used already, a run
-        with its id is going, or `outputs` is given with `restart`.
-    :raises FileExistsError: If `outputs` would write a file that is there and does not allow
-        replacing it.
+        with its id is going, or the summary files `outputs` continues from `restart` hold other
+        vectors than the run records or end before the checkpoint.
+    :raises FileExistsError: If `outputs` would write a file that is there, does not allow
+        replacing it, and the run does not continue from `restart`.
+    :raises FileLockError: If another run is writing files of the same name in the same
+        directory.
     """
     if isinstance(yield_states, np.bool_):
         # The run tells a switch from the other choices by identity
@@ -328,13 +344,9 @@ def run_case(
     check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
-    if outputs is not None and restart is not None:
-        raise ValidationError(
-            "`outputs` does not continue the files of an earlier run, so it cannot be given with "
-            "`restart`."
-        )
-
-    run_outputs = RunOutputs(plan=outputs) if outputs is not None else None
+    run_outputs = (
+        RunOutputs(plan=outputs, resume=restart is not None) if outputs is not None else None
+    )
     handle = handle if handle is not None else RunHandle()
     all_observers = list(observers)
     display_observer = build_display_observer(display, every=every)
@@ -503,7 +515,7 @@ def _run(
     :param validate: Whether to validate the case first.
     :param profile: Whether to profile the run, `None` for what the run spec says.
     :param restart: The checkpoint to continue from, or `None` to start at the beginning.
-    :param outputs: The files to write a row to after each accepted step, `None` for none. The
+    :param outputs: The files to write to after each accepted step, `None` for none. The
         caller closes them.
     :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
@@ -571,6 +583,17 @@ def _run(
                 else (case.model.reservoir.n_cells, 1, 1)
             ),
             start_date=runspec.start_date,
+            active_cells=workspace.topology.active.row_to_cell,
+            phases=tuple(
+                name in {phase.name.lower() for phase in workspace.phase_system.components}
+                for name in ("oil", "water", "gas")
+            ),  # type: ignore[arg-type]
+            wells=case.model.wells,
+            resume_at=(
+                ResumePoint(time=restart.time, summary=restart.summary)
+                if restart is not None
+                else None
+            ),
         )
     firings = Firings()
     compute_quiescent_source(workspace=workspace)
@@ -697,18 +720,21 @@ def _run(
     # Made on the first state asked for, so a run that needs none allocates nothing for them
     state_builder: ModelStateBuilder | None = None
 
-    def build_state(at: Number) -> BlackOilModelState:
+    def get_state_builder() -> ModelStateBuilder:
         nonlocal state_builder
+        if state_builder is None:
+            state_builder = ModelStateBuilder(
+                case=case,
+                workspace=workspace,
+                simulation_workspace=simulation_workspace,
+                non_finite_state_action=runspec.output_options.non_finite_state_action,
+            )
+        return state_builder
+
+    def build_state(at: Number) -> BlackOilModelState:
         building = tick()
         try:
-            if state_builder is None:
-                state_builder = ModelStateBuilder(
-                    case=case,
-                    workspace=workspace,
-                    simulation_workspace=simulation_workspace,
-                    non_finite_state_action=runspec.output_options.non_finite_state_action,
-                )
-            return state_builder.build(time=at, step=summary.steps)
+            return get_state_builder().build(time=at, step=summary.steps)
         finally:
             accepted_totals[OUTPUT] += tick() - building
 
@@ -770,8 +796,11 @@ def _run(
             )
         return stop
 
-    def write_outputs(at: Number) -> None:
-        """Appends a row to the summary files, after the schedule has advanced to `at`."""
+    def write_outputs(at: Number, *, final: Boolean = False) -> None:
+        """
+        Appends a row to the summary files, and a group to the restart files if the cadence asks
+        for one, after the schedule has advanced to `at`.
+        """
         assert outputs is not None
         writing = tick()
         outputs.step(
@@ -789,6 +818,25 @@ def _run(
             ),
             step=summary.steps,
         )
+        is_start = summary.steps == 0
+        if outputs.plan.restart is not None:
+            tolerance = timer.time_tolerance
+            is_report = case.time_targets.snap(at, tolerance=tolerance) is not None
+            report_steps = count_report_steps(
+                targets=case.time_targets, time=at, tolerance=tolerance
+            )
+            if is_start or final or outputs.is_restart_due(
+                time=at, is_report=is_report, report_steps=report_steps
+            ):
+                with_wells = not is_start
+                outputs.write_restart(
+                    reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
+                    wells=case.model.wells if with_wells else None,
+                    well_workspace=simulation_workspace.wells if with_wells else None,
+                    time=at,
+                    step=summary.steps,
+                    report_steps=report_steps,
+                )
         accepted_totals[OUTPUT] += tick() - writing
 
     recorder = MetricRecorder(metrics)
@@ -883,6 +931,9 @@ def _run(
         # One check a step, and no reading of the wells unless the debug log wants them
         watching_wells = is_logging_changes() and workspace.wells is not None
         statuses_before = read_open_statuses(workspace=workspace) if watching_wells else None
+        connections_before = (
+            read_connection_statuses(workspace=workspace) if watching_wells else None
+        )
         step_started = tick()
         accepted_totals[CONTROL] += step_started - loop_mark
         cuts = 0
@@ -1074,13 +1125,23 @@ def _run(
                 time=timer.elapsed_time * days_per_unit,
                 time_unit="d",
             )
+            connections_solved = read_connection_statuses(workspace=workspace)
+            assert connections_before is not None and connections_solved is not None
+            log_connection_changes(
+                workspace=workspace,
+                before=connections_before,
+                after=connections_solved,
+                grid=case.model.reservoir.grid,
+                time=timer.elapsed_time * days_per_unit,
+                time_unit="d",
+            )
 
         scheduling = tick()
         stopped = advance_schedule(timer.elapsed_time)
         loop_mark = tick()
         accepted_totals[SCHEDULE] += loop_mark - scheduling
         if outputs is not None:
-            write_outputs(timer.elapsed_time)
+            write_outputs(timer.elapsed_time, final=stopped or timer.done())
             loop_mark = tick()
 
         if memory_guard is not None and memory_guard.is_due(step=summary.steps):
