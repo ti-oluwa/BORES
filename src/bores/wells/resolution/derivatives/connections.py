@@ -44,10 +44,6 @@ from bores.wells.runtime.workspace import (
     get_mixture_fractions,
 )
 
-RELATIVE_STEP = 1e-5  # TODO: pass through the `constants` API
-"""Relative size of the step finite differences take through the wellbore correlation."""
-
-
 """Codes of the pressure walks. A walk is chosen by code, not by passing the jitted function, so
 that numba can cache the kernels across processes (a function argument is typed by identity)."""
 
@@ -62,15 +58,16 @@ that numba can cache the kernels across processes (a function argument is typed 
 
 
 @numba.njit(cache=True, error_model="numpy")
-def get_step(value: Number, scale: Number) -> Number:
+def get_step(value: Number, scale: Number, relative_step: Number) -> Number:
     """
     Returns the size of a finite-difference step for a quantity.
 
     :param value: The quantity's value.
     :param scale: A typical size of the quantity, so a quantity of zero still gets a step.
+    :param relative_step: Size of the step relative to the quantity.
     :returns: The step.
     """
-    return RELATIVE_STEP * max(abs(value), 1e-3 * scale, 1e-12)
+    return relative_step * max(abs(value), 1e-3 * scale, 1e-12)
 
 
 @numba.njit(cache=True, error_model="numpy")

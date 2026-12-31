@@ -62,12 +62,6 @@ __all__ = ["NewtonFailure", "NewtonResult", "assemble_iterate", "run_newton"]
 
 logger = logging.getLogger(__name__)
 
-RELAXATION_STEP = 0.1
-"""How much a detected oscillation lowers the relaxation of the update."""
-
-MINIMUM_RELAXATION = 0.5
-"""The relaxation never goes below this."""
-
 
 class NewtonFailure(enum.IntEnum):
     """Why a Newton loop did not converge."""
@@ -302,9 +296,9 @@ def run_newton(
                 stagnant = 0
 
             if _rings(previous, worst):
-                # TODO: We need to pass this two constants in as argument to this function
-                # May have them as settings on `NewtonOptions`
-                relaxation = max(relaxation - RELAXATION_STEP, MINIMUM_RELAXATION)
+                relaxation = max(
+                    relaxation - newton_options.relaxation_step, newton_options.minimum_relaxation
+                )
             else:
                 # An iteration that did not ring gives the full step back. A rise alone is not
                 # damped: it is how an iterate leaves a regime change, and a shortened update

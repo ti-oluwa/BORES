@@ -235,6 +235,7 @@ def integrate_hydrostatic_pressure(
     step: Number = 1.0,
     dtype: npt.DTypeLike = None,
     bind_depths: DepthBinder | None = None,
+    maximum_iterations: Integer | None = None,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Integrates `dP/dz = gradient_factor * density_fn(pressure, depth)` from `reference_depth`
@@ -253,12 +254,16 @@ def integrate_hydrostatic_pressure(
         the density at a pressure for those depths. Everything that depends on depth alone
         (temperature, `RSVD`/`RVVD` values, the bubble point that follows from them) is then
         worked out once per column instead of on every pass. It must agree with `density_fn`.
+    :param maximum_iterations: Most passes to settle the profile before the march falls back to
+        `_rk4_march`. Defaults to `c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS`.
     :returns: `(depths, pressures)`, both ascending in depth and spanning
         `[min(reference_depth, endpoint_depth), max(reference_depth, endpoint_depth)]`.
     :raises ValidationError: If a depth is not finite or the column takes more than
         `MAXIMUM_HYDROSTATIC_STEPS` steps.
     """
     dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
+    if maximum_iterations is None:
+        maximum_iterations = c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS
     fallback = functools.partial(
         _rk4_march,
         density_fn=density_fn,
@@ -304,9 +309,7 @@ def integrate_hydrostatic_pressure(
 
     converged = False
     with np.errstate(all="ignore"):
-        # TODO: `HYDROSTATIC_COLLOCATION_MAX_ITERATIONS` should be passed as an argument to this function
-        # albeit the default can be from c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS. Same for other places like this.
-        for _ in range(c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS):
+        for _ in range(maximum_iterations):  # type: ignore[arg-type]
             node_gradient = gradient_factor * np.asarray(node_density(pressures), dtype=np.float64)  # type: ignore[arg-type]
             # Cubic Hermite estimate of the pressure at the middle of every step
             midpoint_pressures = 0.5 * (pressures[:-1] + pressures[1:]) + (h / 8.0) * (

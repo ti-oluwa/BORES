@@ -86,6 +86,18 @@ class CompiledSettings(typing.NamedTuple):
     every_thp: Boolean
     """Whether the derivatives of the tubing head pressure are computed for every well that has one."""
 
+    relative_step: Number
+    """Relative size of the step finite differences take through the wellbore correlation."""
+
+    warm_rate_trials: Integer
+    """The most solves a rate search that starts at the last pressure may make before it gives up."""
+
+    warm_rate_tolerance: Number
+    """The widest relative band a rate found from the last pressure may be off its target."""
+
+    bracket_closure_tolerance: Number
+    """Relative width of a bracket at which a search for a reference pressure stops."""
+
 
 class CompiledSurfaceSamples(typing.NamedTuple):
     """The fluid properties at surface conditions of every well, one array per property."""
@@ -897,4 +909,8 @@ def build_settings(
         rate_warning_tolerance=c.WELL_RATE_TARGET_WARNING_TOLERANCE,
         thp_warning_tolerance=c.WELL_THP_TARGET_WARNING_TOLERANCE,
         every_thp=every_thp,
+        relative_step=c.WELL_DIFFERENCE_RELATIVE_STEP,
+        warm_rate_trials=c.WARM_RATE_TRIALS,
+        warm_rate_tolerance=c.WARM_RATE_TOLERANCE,
+        bracket_closure_tolerance=c.BRACKET_CLOSURE_TOLERANCE,
     )

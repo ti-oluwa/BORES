@@ -68,6 +68,26 @@ class TestGetPhysicalCoreCount:
         monkeypatch.setattr(threads.os, "cpu_count", lambda: logical)
         assert get_physical_core_count() == expected
 
+    @pytest.mark.parametrize(
+        ("platform", "reader"),
+        [("darwin", "count_macos_physical_cores"), ("win32", "count_windows_physical_cores")],
+    )
+    def test_other_systems_ask_their_own_api(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, reader: str
+    ) -> None:
+        monkeypatch.setattr(threads.sys, "platform", platform)
+        monkeypatch.setattr(threads.os, "cpu_count", lambda: 16)
+        monkeypatch.setattr(threads, reader, lambda: 6)
+        assert get_physical_core_count() == 6
+
+    def test_a_system_that_cannot_say_has_half_the_logical_cpus(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(threads.sys, "platform", "win32")
+        monkeypatch.setattr(threads.os, "cpu_count", lambda: 16)
+        monkeypatch.setattr(threads, "count_windows_physical_cores", lambda: None)
+        assert get_physical_core_count() == 8
+
     def test_it_is_worked_out_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[int] = []
 

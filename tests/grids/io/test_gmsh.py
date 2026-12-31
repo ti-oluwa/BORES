@@ -8,9 +8,9 @@ import attrs
 import numpy as np
 import pytest
 
+from bores.constants import Constants, ConstantsContext
 from bores.errors import GridImportError, UnsafeDataError
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.grids.io import gmsh
 from bores.grids.io.gmsh import extract_section, load_msh
 from bores.types import UnitSystem
 
@@ -110,14 +110,12 @@ class TestResolveSource:
         with pytest.raises(UnsafeDataError, match="not a regular file"):
             load_msh(path)
 
-    def test_a_file_over_the_limit_is_refused(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_file_over_the_limit_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "mesh.msh"
         path.write_text(TETRA10_MESH)
-        monkeypatch.setattr(gmsh, "MAXIMUM_MESH_BYTES", 20)
-        with pytest.raises(UnsafeDataError, match="limit"):
-            load_msh(path)
+        with ConstantsContext(Constants({"MAXIMUM_MESH_BYTES": 20})):
+            with pytest.raises(UnsafeDataError, match="limit"):
+                load_msh(path)
 
     def test_a_missing_file_raises_grid_import_error(self, tmp_path: Path) -> None:
         with pytest.raises(GridImportError, match="Cannot read"):

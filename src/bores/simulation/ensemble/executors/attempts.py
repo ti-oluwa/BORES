@@ -130,17 +130,17 @@ class GateObserver(RunObserver):
     does in that time.
     """
 
-    # How often a waiting run looks at whether it was stopped. It is not a setting
-    CHECK_INTERVAL = 0.1  # TODO: Make this an attribute passed on instatiation
-
-    def __init__(self, *, handle: AttemptHandle) -> None:
+    def __init__(self, *, handle: AttemptHandle, check_interval: Number = 0.1) -> None:
         """
         :param handle: The attempt's handle.
+        :param check_interval: Seconds between looks at whether a waiting run was stopped.
         """
         self.handle = handle
+        self.check_interval = check_interval
+        """Seconds between looks at whether a waiting run was stopped."""
 
     def on_run_start(self, info: RunInfo) -> None:
-        while not self.handle.gate.wait(timeout=self.CHECK_INTERVAL):
+        while not self.handle.gate.wait(timeout=float(self.check_interval)):
             if self.handle.stop_requested:
                 return
 

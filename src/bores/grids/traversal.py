@@ -25,26 +25,6 @@ __all__ = [
     "walk_segment_cells",
 ]
 
-# TODO: Make these part of the `constants` API, and pass them to function that need them as args.
-# Makes things a lot more configurable per run, rather than hard-coding.
-PARALLEL_TOLERANCE = 1e-12
-"""
-A segment is parallel to a triangle, and never crosses it, if the sine of the angle between them is
-no more than this.
-"""
-
-EDGE_TOLERANCE = 1e-9
-"""
-Fraction of a triangle's size by which a crossing may fall outside it and still count, so that a
-segment through an edge or a corner does not slip between the triangles that meet there.
-"""
-
-LONGEST_IGNORED_FRACTION = 1e-3
-"""
-Most of a segment's length that a stretch inside a cell may be and still be ignored as roundoff.
-Only a segment of nearly no length, such as that of a point completion, comes near it.
-"""
-
 
 @numba.njit(cache=True)
 def check_point_on_segment(
@@ -208,6 +188,8 @@ def get_triangle_crossing(
     second: Integer,
     third: Integer,
     vertex_coordinates: NumberArray[TwoDimensions],
+    parallel_tolerance: Number,
+    edge_tolerance: Number,
 ) -> Number:
     """
     Returns where a segment crosses a triangle.
@@ -222,6 +204,11 @@ def get_triangle_crossing(
     :param second: Row of the second corner.
     :param third: Row of the third corner.
     :param vertex_coordinates: Shape `(n_vertices, 3)` vertex positions.
+    :param parallel_tolerance: A segment is parallel to the triangle, and never crosses it, if the
+        sine of the angle between them is no more than this.
+    :param edge_tolerance: Fraction of the triangle's size by which a crossing may fall outside it
+        and still count, so that a segment through an edge or a corner does not slip between the
+        triangles that meet there.
     :returns: The parameter `t` of the crossing (`start + t * direction`), or `nan` if the segment
         is parallel to the triangle, passes beside it, or does not reach it.
     """
@@ -239,7 +226,7 @@ def get_triangle_crossing(
     nz = bx * cy - by * cx
     approach = -(nx * dx + ny * dy + nz * dz)
     scale = math.sqrt((nx * nx + ny * ny + nz * nz) * (dx * dx + dy * dy + dz * dz))
-    if abs(approach) <= PARALLEL_TOLERANCE * scale:
+    if abs(approach) <= parallel_tolerance * scale:
         return np.nan
 
     ox = sx - ax
@@ -255,7 +242,7 @@ def get_triangle_crossing(
     ez = ox * dy - oy * dx
     u = (cx * ex + cy * ey + cz * ez) / approach
     v = -(bx * ex + by * ey + bz * ez) / approach
-    if u < -EDGE_TOLERANCE or v < -EDGE_TOLERANCE or u + v > 1.0 + EDGE_TOLERANCE:
+    if u < -edge_tolerance or v < -edge_tolerance or u + v > 1.0 + edge_tolerance:
         return np.nan
     return t
 
@@ -280,6 +267,8 @@ def clip_segment_to_cells(
     face_unit_normals: NumberArray[TwoDimensions],
     cell_min_xyz: NumberArray[TwoDimensions],
     cell_max_xyz: NumberArray[TwoDimensions],
+    parallel_tolerance: Number,
+    edge_tolerance: Number,
 ) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
     Finds the stretches of a segment that lie inside each of a set of cells.
@@ -309,6 +298,10 @@ def clip_segment_to_cells(
     :param face_unit_normals: Shape `(n_faces, 3)` unit normals pointing out of the owner.
     :param cell_min_xyz: Shape `(n_cells, 3)` lower corner of each cell's bounding box.
     :param cell_max_xyz: Shape `(n_cells, 3)` upper corner of each cell's bounding box.
+    :param parallel_tolerance: A segment is parallel to a triangle, and never crosses it, if the
+        sine of the angle between them is no more than this.
+    :param edge_tolerance: Fraction of a triangle's size by which a crossing may fall outside it
+        and still count.
     :returns: The cell of every stretch, in the order of `candidates`, with the parameter `t`
         (`start + t * direction`) at which the segment enters and leaves it.
     """
@@ -332,6 +325,8 @@ def clip_segment_to_cells(
                     second=face_vertex_indices[position],  # type: ignore[arg-type]
                     third=face_vertex_indices[position + 1],  # type: ignore[arg-type]
                     vertex_coordinates=vertex_coordinates,
+                    parallel_tolerance=parallel_tolerance,
+                    edge_tolerance=edge_tolerance,
                 )
                 if not np.isnan(t):
                     cuts.append(t)  # type: ignore[arg-type]
@@ -504,6 +499,9 @@ def walk_cells(
     face_unit_normals: NumberArray[TwoDimensions],
     cell_min_xyz: NumberArray[TwoDimensions],
     cell_max_xyz: NumberArray[TwoDimensions],
+    parallel_tolerance: Number,
+    edge_tolerance: Number,
+    longest_ignored_fraction: Number,
 ) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
     Finds the cells a segment passes through, in order, from the cells near it.
@@ -524,6 +522,12 @@ def walk_cells(
     :param face_unit_normals: Shape `(n_faces, 3)` unit normals pointing out of the owner.
     :param cell_min_xyz: Shape `(n_cells, 3)` lower corner of each cell's bounding box.
     :param cell_max_xyz: Shape `(n_cells, 3)` upper corner of each cell's bounding box.
+    :param parallel_tolerance: A segment is parallel to a triangle, and never crosses it, if the
+        sine of the angle between them is no more than this.
+    :param edge_tolerance: Fraction of a triangle's size by which a crossing may fall outside it
+        and still count.
+    :param longest_ignored_fraction: Most of the segment's length that a stretch inside a cell may
+        be and still be ignored as roundoff.
     :returns: The cells passed through, in order, with the parameter `t`
         (`start + t * direction`) at which the segment enters and leaves each of them. Empty if
         the segment has no length.
@@ -548,7 +552,7 @@ def walk_cells(
         cell_min_xyz=cell_min_xyz,
         cell_max_xyz=cell_max_xyz,
     )
-    shortest_stretch = min(tolerance / length, LONGEST_IGNORED_FRACTION)
+    shortest_stretch = min(tolerance / length, longest_ignored_fraction)
     cells, entries, exits = clip_segment_to_cells(
         sx=sx,
         sy=sy,
@@ -568,6 +572,8 @@ def walk_cells(
         face_unit_normals=face_unit_normals,
         cell_min_xyz=cell_min_xyz,
         cell_max_xyz=cell_max_xyz,
+        parallel_tolerance=parallel_tolerance,
+        edge_tolerance=edge_tolerance,
     )
     return order_stretches(
         cells=cells, entries=entries, exits=exits, shortest_stretch=shortest_stretch
@@ -602,5 +608,8 @@ def walk_segment_cells(
         dy=end[1] - start[1],
         dz=end[2] - start[2],
         tolerance=c.CELL_CONTAINMENT_TOLERANCE,
+        parallel_tolerance=c.TRAVERSAL_PARALLEL_TOLERANCE,
+        edge_tolerance=c.TRAVERSAL_EDGE_TOLERANCE,
+        longest_ignored_fraction=c.TRAVERSAL_LONGEST_IGNORED_FRACTION,
         **geometry_arrays(grid),  # type: ignore[arg-type]
     )

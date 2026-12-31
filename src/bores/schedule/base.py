@@ -11,6 +11,7 @@ import attrs
 import numpy as np
 from typing_extensions import Self
 
+from bores.constants import c
 from bores.errors import ActionError, EventError, StopSimulation, ValidationError
 from bores.logs import log_event
 from bores.serde.base import Serializable
@@ -33,9 +34,6 @@ __all__ = [
 
 ModelT = typing.TypeVar("ModelT")
 ModelTcon = typing.TypeVar("ModelTcon", contravariant=True)
-
-MINIMUM_INTERVAL_TOLERANCE = 1e-9
-"""Relative slack, in units of the interval, when checking that `min_interval` has passed."""
 
 PASSTHROUGH_EXCEPTIONS: tuple[type[BaseException], ...] = (StopSimulation,)
 """Exceptions `Schedule.apply` re-raises as they are, never wrapping them in `EventError`/`ActionError`."""
@@ -231,6 +229,14 @@ class ScheduleItem(typing.Generic[ModelT]):
     min_interval: Number = attrs.field(default=0.0, validator=attrs.validators.ge(0))
     """The least elapsed time allowed between two runs of `action`."""
 
+    interval_tolerance: Number = attrs.field(
+        factory=lambda: c.SCHEDULE_INTERVAL_TOLERANCE, validator=attrs.validators.ge(0)
+    )
+    """
+    Relative slack, in units of the interval, when checking that `min_interval` has passed. Loaded
+    from the constants when the item is made.
+    """
+
     def __attrs_post_init__(self) -> None:
         if self.max_firings is None:
             held = getattr(self.event, "level_triggered", False)
@@ -257,8 +263,7 @@ class ScheduleItem(typing.Generic[ModelT]):
             return True
         # Times that are meant to be a whole interval apart differ by that much only to within
         # rounding, and landing a hair short must not cost a whole step.
-        # TODO: Make constant a class attibute. loaded from the `constants` API on init
-        tolerance = MINIMUM_INTERVAL_TOLERANCE * max(1.0, abs(self.min_interval))
+        tolerance = self.interval_tolerance * max(1.0, abs(self.min_interval))
         return (time - last_time) >= self.min_interval - tolerance
 
     def __repr__(self) -> str:

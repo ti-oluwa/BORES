@@ -16,3 +16,4 @@
 - `targets.py`: `TimeTargets(times, periodic)` (`next_after`, `snap`, `scaled`), `PeriodicTarget(every,start,end)`, Protocols `SupportsTimeTargets` (Schedule) / `SupportsReportTimes` (DeckFile), `build_time_targets`.
 - `deck.py`: `load_timer` (schedule length from TSTEP/DATES + TUNING in effect at start → `tuning_to_timer_settings`), `load_timer_schedule` (later TUNING → `RetuneTimer` items), summary vectors for TIMESTEP/NEWTON.
 - `schedule.py`: `RetuneTimer(settings)` action; `summary.py`: `TimeStepSize`, `NewtonIterations` vectors (read `context.extra["timer"]`).
+- `ScheduleItem.interval_tolerance` (`c.SCHEDULE_INTERVAL_TOLERANCE`) and `Timer.rejection_warning_fraction` (`c.TIMER_REJECTION_WARNING_FRACTION`) are fields loaded from the constants when the object is made.

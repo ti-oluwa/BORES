@@ -260,6 +260,22 @@ class TestMobility:
         np.testing.assert_allclose(mobility.dʎT_drs, oil_expected, equal_nan=True)
         np.testing.assert_allclose(mobility.dʎT_drv, gas_expected, equal_nan=True)
 
+    def test_a_gas_with_no_water_vapor_has_no_derivative_with_respect_to_it(
+        self, unfrozen: PVTCache
+    ) -> None:
+        mobility = _mobility(unfrozen)
+        assert np.isnan(mobility.dʎg_drvw).all()
+        assert np.isnan(mobility.dʎT_drvw).all()
+
+    def test_the_vapor_derivative_follows_the_quotient_rule(self, unfrozen: PVTCache) -> None:
+        with_vapor = unfrozen._replace(
+            dμg_drvw=np.full(len(PRESSURE), 0.002, dtype=DTYPE),
+        )
+        expected = -0.1 * 0.002 / with_vapor.gas_viscosity**2
+        mobility = _mobility(with_vapor)
+        np.testing.assert_allclose(mobility.dʎg_drvw, expected)
+        np.testing.assert_allclose(mobility.dʎT_drvw, expected)
+
     def test_there_is_no_state_derivative_when_frozen(self, frozen: PVTCache) -> None:
         mobility = _mobility(frozen)
         assert np.isnan(mobility.dʎo_drs).all()

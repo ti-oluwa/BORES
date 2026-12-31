@@ -178,6 +178,17 @@ class TestMetricsOfARun:
         monkeypatch.setattr(metrics, "PROCESS_STATUS_FILE", str(status))
         assert read_peak_rss() == 13.0
 
+    def test_the_memory_is_read_without_psutil_by_the_system_of_the_process(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        expected = psutil.Process().memory_info().rss / 2**20
+        monkeypatch.setitem(sys.modules, "psutil", None)
+        assert metrics.read_process_rss() == pytest.approx(expected, rel=0.3)
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="needs a system with `ps`")
+    def test_ps_and_the_proc_file_agree_on_the_resident_memory(self) -> None:
+        assert metrics.read_ps_rss() == pytest.approx(metrics.read_linux_rss(), rel=0.3)
+
     def test_the_run_info_has_the_bytes_of_the_solver_workspace(self) -> None:
         history = run_with_metrics([])
         assert history.info is not None and history.info.workspace_bytes > 0
@@ -191,7 +202,9 @@ class TestMetricRecorder:
             calls.append(1)
             raise RuntimeError("no")
 
-        recorder = MetricRecorder([Metric(name="broken", compute=broken)])
+        recorder = MetricRecorder(
+            [Metric(name="broken", compute=broken)], maximum_consecutive_failures=3
+        )
         context = type("C", (), {"report": type("R", (), {"step": 1})()})()
         with pytest.warns(UserWarning):
             results = [recorder.evaluate(context) for _ in range(5)]  # type: ignore[arg-type]

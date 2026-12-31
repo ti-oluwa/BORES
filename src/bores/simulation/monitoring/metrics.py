@@ -45,6 +45,7 @@ from __future__ import annotations
 import functools
 import importlib
 import os
+import subprocess
 import sys
 import typing
 import warnings
@@ -52,6 +53,7 @@ import warnings
 import attrs
 import numpy as np
 
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import Integer, Number
 
@@ -74,9 +76,6 @@ __all__ = [
     "render_metrics",
     "seconds_per_newton_iteration",
 ]
-
-MAXIMUM_CONSECUTIVE_FAILURES = 3
-"""Failures in a row after which a metric is dropped from the run."""
 
 
 class MetricContext(typing.NamedTuple):
@@ -199,8 +198,92 @@ _process: tuple[int, typing.Any] | None = None
 three times what a reading does. A forked child has another id and gets its own."""
 
 
-def read_process_rss() -> Number | None:  # TODO: Ensure this works on all system platforms
-    """Resident memory of this process in MiB, `None` where it cannot be read."""
+def read_linux_rss() -> Number | None:
+    """
+    Reads the resident memory of this process from the Linux `statm` file.
+
+    :returns: MiB, `None` where the file is not there or is not read.
+    """
+    try:
+        with open("/proc/self/statm") as file:
+            pages = int(file.read().split()[1])
+        return pages * os.sysconf("SC_PAGE_SIZE") / 2**20
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def read_ps_rss() -> Number | None:
+    """
+    Reads the resident memory of this process by asking `ps`, as macOS and other Unix systems
+    without `/proc` allow.
+
+    :returns: MiB, `None` where `ps` is not there or does not answer in kilobytes.
+    """
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(os.getpid())],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=True,
+        )
+        return int(result.stdout.split()[0]) / 2**10
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def read_windows_rss() -> Number | None:
+    """
+    Reads the working set of this process through the `GetProcessMemoryInfo` call of the Windows
+    API, which needs nothing installed.
+
+    :returns: MiB, `None` where the call is not there or fails.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = (
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            )
+
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        windll = ctypes.windll  # type: ignore[attr-defined]
+        get_current_process = windll.kernel32.GetCurrentProcess
+        get_current_process.restype = wintypes.HANDLE
+        get_memory_info = windll.psapi.GetProcessMemoryInfo
+        get_memory_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(ProcessMemoryCounters),
+            wintypes.DWORD,
+        )
+        if not get_memory_info(get_current_process(), ctypes.byref(counters), counters.cb):
+            return None
+        return counters.WorkingSetSize / 2**20
+    except (ImportError, OSError, AttributeError, ValueError):
+        return None
+
+
+def read_process_rss() -> Number | None:
+    """
+    Resident memory of this process in MiB, `None` where it cannot be read.
+
+    `psutil` is used where it is installed, on any system. Without it Linux reads `/proc`, macOS
+    and other Unix systems ask `ps`, and Windows calls its API through `ctypes`.
+
+    :returns: MiB, or `None`.
+    """
     global _process
     try:
         import psutil
@@ -210,12 +293,15 @@ def read_process_rss() -> Number | None:  # TODO: Ensure this works on all syste
         return _process[1].memory_info().rss / 2**20
     except ImportError:
         pass
-    try:
-        with open("/proc/self/statm") as file:
-            pages = int(file.read().split()[1])
-        return pages * os.sysconf("SC_PAGE_SIZE") / 2**20
-    except (OSError, ValueError, IndexError):
-        return None
+    except Exception:
+        # A process that psutil cannot read is read the other ways
+        pass
+
+    if sys.platform.startswith("linux"):
+        return read_linux_rss()
+    if sys.platform == "win32":
+        return read_windows_rss()
+    return read_ps_rss()
 
 
 PROCESS_STATUS_FILE = "/proc/self/status"
@@ -249,6 +335,7 @@ def read_peak_rss() -> Number | None:
     peak = read_status_peak()
     if peak is not None:
         return peak
+
     try:
         import resource
     except ImportError:
@@ -415,8 +502,17 @@ def to_number(value: typing.Any) -> Number | None:
 class MetricRecorder:
     """Evaluates the metrics of a run, isolating a metric that fails from the run."""
 
-    def __init__(self, metrics: typing.Sequence[Metric]) -> None:
-        """Initialize a recorder for the supplied metrics."""
+    def __init__(
+        self, metrics: typing.Sequence[Metric], maximum_consecutive_failures: Integer | None = None
+    ) -> None:
+        """
+        Initialize a recorder for the supplied metrics.
+
+        :param metrics: The metrics of the run, with unique names.
+        :param maximum_consecutive_failures: Failures in a row after which a metric is dropped
+            from the run. Defaults to `c.METRIC_MAXIMUM_CONSECUTIVE_FAILURES`.
+        :raises ValidationError: If a metric name is repeated.
+        """
         names = [one.name for one in metrics]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
@@ -424,13 +520,19 @@ class MetricRecorder:
                 f"Metric names must be unique, repeated: {', '.join(duplicates)}"
             )
         self.metrics = tuple(metrics)
+        self.maximum_consecutive_failures: Integer = (
+            c.METRIC_MAXIMUM_CONSECUTIVE_FAILURES
+            if maximum_consecutive_failures is None
+            else maximum_consecutive_failures
+        )
+        """Failures in a row after which a metric is dropped from the run."""
         self.failures: dict[str, int] = dict.fromkeys(names, 0)
         self.dropped: set[str] = set()
 
     def evaluate(self, context: MetricContext) -> dict[str, Number]:
         """
         The metrics due at this step. A metric that raises or gives no number is warned about once, recorded as `NaN`
-        and dropped after `MAXIMUM_CONSECUTIVE_FAILURES` failures in a row. One that returns
+        and dropped after `maximum_consecutive_failures` failures in a row. One that returns
         `None` is left out of the result.
 
         :param context: The accepted step.
@@ -451,8 +553,7 @@ class MetricRecorder:
                         stacklevel=2,
                     )
 
-                # TODO: Make this constant a configurable initialization arg
-                if self.failures[metric.name] >= MAXIMUM_CONSECUTIVE_FAILURES:
+                if self.failures[metric.name] >= self.maximum_consecutive_failures:
                     self.dropped.add(metric.name)
                 values[metric.name] = float("nan")
                 continue

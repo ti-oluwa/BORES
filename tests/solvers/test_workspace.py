@@ -213,7 +213,9 @@ class TestRestrictGroupsToActive:
         regions = np.array([1, 1, 2, 2, 1, 2], dtype=np.int32)
         cell_to_row = np.array([0, -1, 1, -1, -1, 2], dtype=np.int32)
         groups = restrict_groups_to_active(
-            groups=group_cells_by_region(saturation_region=regions), cell_to_row=cell_to_row
+            groups=group_cells_by_region(saturation_region=regions),
+            cell_to_row=cell_to_row,
+            minimum_inactive_fraction=0.2,
         )
         assert groups.saturation_regions == (1, 2)
         np.testing.assert_array_equal(groups.cell_indices[0], [0])
@@ -226,7 +228,9 @@ class TestRestrictGroupsToActive:
         regions = np.array([1, 1, 2, 2], dtype=np.int32)
         cell_to_row = np.array([0, 1, -1, -1], dtype=np.int32)
         groups = restrict_groups_to_active(
-            groups=group_cells_by_region(saturation_region=regions), cell_to_row=cell_to_row
+            groups=group_cells_by_region(saturation_region=regions),
+            cell_to_row=cell_to_row,
+            minimum_inactive_fraction=0.2,
         )
         assert groups.saturation_regions == (1,)
 
@@ -237,7 +241,10 @@ class TestRestrictGroupsToActive:
         groups = group_cells_by_region(saturation_region=np.ones(10, dtype=np.int32))
         cell_to_row = np.arange(10, dtype=np.int32)
         cell_to_row[3] = -1
-        assert restrict_groups_to_active(groups=groups, cell_to_row=cell_to_row) is groups
+        restricted = restrict_groups_to_active(
+            groups=groups, cell_to_row=cell_to_row, minimum_inactive_fraction=0.2
+        )
+        assert restricted is groups
 
 
 class TestRestrictedSaturationFunctionInputs:
@@ -252,7 +259,10 @@ class TestRestrictedSaturationFunctionInputs:
         active = np.arange(0, n_cells, 2)
         cell_to_row[active] = np.arange(active.size)
         groups, endpoints, leverett_rock = restrict_satfunc_inputs(
-            simulation_workspace=simulation_workspace, case=case, cell_to_row=cell_to_row
+            simulation_workspace=simulation_workspace,
+            case=case,
+            cell_to_row=cell_to_row,
+            minimum_inactive_fraction=0.2,
         )
         assert sum(len(cells) for cells in groups.cell_indices) == active.size
 

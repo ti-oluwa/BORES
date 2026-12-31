@@ -141,6 +141,7 @@ def bisect_rate(
         reservoir_condition=reservoir_condition,
         max_bisections=settings.max_bisections,
         rate_tolerance=settings.tolerance,
+        bracket_closure_tolerance=settings.bracket_closure_tolerance,
     )
 
 
@@ -367,19 +368,6 @@ def bisect_thp(
     return RESOLVED, pressure
 
 
-# TODO: Move to the constants API and pass as function args
-WARM_RATE_TRIALS = 3
-"""The most solves a rate search that starts at the last pressure may make before it gives up."""
-
-
-WARM_RATE_TOLERANCE = 1e-6
-"""
-The widest relative band a rate found from the last pressure may be off its target. A looser
-tolerance of the wells lets such a search stop wherever the last pressure happened to lie, which
-moves the rate from one Newton iteration to the next by that much and stalls the iteration.
-"""
-
-
 @numba.njit(cache=True, error_model="numpy")
 def get_search_value(
     result: FixedPointResult, weights: NumberArray[OneDimension], reservoir_condition: Boolean
@@ -404,11 +392,7 @@ def get_search_value(
 @numba.njit(cache=True, error_model="numpy")
 def search_rate_near(
     settings: CompiledSettings,
-    wellbores: CompiledWellbores,
-    tubing_fluids: CompiledTubingFluidTables,
-    row: Integer,
     workspace: PerforationWorkspace,
-    reference_depth: Number,
     relevant_oil: Boolean,
     relevant_water: Boolean,
     relevant_gas: Boolean,
@@ -423,17 +407,13 @@ def search_rate_near(
     Looks for the reference pressure that gives a well a target rate close to a pressure it was
     at before, with a few solves, a step towards the target and then secant steps.
 
-    It matches to the band that `bisect_at` does, or `WARM_RATE_TOLERANCE` if that is wider. It gives up after `WARM_RATE_TRIALS` solves, on
+    It matches to the band that `bisect_at` does, or `settings.warm_rate_tolerance` if that is wider. It gives up after `settings.warm_rate_trials` solves, on
     a solve that does not settle, on a rate that is not finite, or on a pressure outside
     `low` and `high`, and the caller then searches as `bisect_at` does. It does not search for a
     target of zero.
 
     :param settings: Numbers shared by every well.
-    :param wellbores: The correlation of every well.
-    :param tubing_fluids: The tubing fluid table of every well.
-    :param row: The well's row.
     :param workspace: The well's perforation workspace.
-    :param reference_depth: The well's bottom-hole pressure datum.
     :param relevant_oil: Whether oil counts toward the rate.
     :param relevant_water: Whether water counts toward it.
     :param relevant_gas: Whether gas counts toward it.
@@ -460,12 +440,14 @@ def search_rate_near(
         return False, start, result
 
     band = get_rate_band(
-        rate_tolerance=min(settings.tolerance, WARM_RATE_TOLERANCE), target=target, scale=0.0
+        rate_tolerance=min(settings.tolerance, settings.warm_rate_tolerance),
+        target=target,
+        scale=0.0,
     )
     trial = start
     previous_trial = math.nan
     previous_gap = math.nan
-    for attempt in range(WARM_RATE_TRIALS):
+    for attempt in range(settings.warm_rate_trials):
         result = solve_connections(
             settings=settings,
             workspace=workspace,
@@ -490,7 +472,7 @@ def search_rate_near(
         if abs(gap) <= band:
             return True, trial, result
 
-        if attempt == WARM_RATE_TRIALS - 1:
+        if attempt == settings.warm_rate_trials - 1:
             break
 
         if math.isfinite(previous_gap) and gap != previous_gap:
@@ -646,14 +628,6 @@ def narrow_bracket(
     )
 
 
-BRACKET_CLOSURE_TOLERANCE = 1e-9  # TODO: Move to constants API
-"""
-Relative width of a bracket (of its larger bound, or one) at which a search for a reference
-pressure stops. A rate that jumps at one pressure leaves a bracket that closes on the jump without
-ever holding the target, and no further trial can improve on it.
-"""
-
-
 class Closest(typing.NamedTuple):
     """The converged trial of a rate search that is nearest the target so far."""
 
@@ -721,16 +695,19 @@ def get_rate_band(rate_tolerance: Number, target: Number, scale: Number) -> Numb
 
 
 @numba.njit(cache=True, error_model="numpy")
-def is_bracket_closed(bracket: Bracket) -> Boolean:
+def is_bracket_closed(bracket: Bracket, closure_tolerance: Number) -> Boolean:
     """
     Tells whether a bracket is too narrow to hold a pressure worth solving at.
 
     :param bracket: The bracket so far.
-    :returns: Whether its width is below `BRACKET_CLOSURE_TOLERANCE` of its larger bound.
+    :param closure_tolerance: Relative width of a bracket (of its larger bound, or one) at which a
+        search for a reference pressure stops. A rate that jumps at one pressure leaves a bracket
+        that closes on the jump without ever holding the target.
+    :returns: Whether its width is below `closure_tolerance` of its larger bound.
     A search stops on it only once a solve has settled, as it has nothing to answer with before.
     """
     width = bracket.high - bracket.low
-    return width <= BRACKET_CLOSURE_TOLERANCE * max(abs(bracket.high), abs(bracket.low), 1.0)
+    return width <= closure_tolerance * max(abs(bracket.high), abs(bracket.low), 1.0)
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -770,6 +747,7 @@ def bisect_uniform(
     reservoir_condition: Boolean,
     max_bisections: Integer,
     rate_tolerance: Number,
+    bracket_closure_tolerance: Number,
 ) -> BisectionResult:
     """
     Finds the reference pressure at which a well's total rate matches a target, with that
@@ -794,6 +772,7 @@ def bisect_uniform(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
+    :param bracket_closure_tolerance: Relative width of the bracket at which the search stops.
     :returns: The reference pressure that was chosen, the solve at it, and whether its rate
         matches `target`. A search that ends without a match chooses the converged trial nearest
         the target whose rate has the target's sign, or the nearest if none has.
@@ -879,7 +858,8 @@ def bisect_uniform(
             increases_with_pressure=is_injector,
         )
         if step == max_bisections - 1 or (
-            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+            is_bracket_closed(bracket=bracket, closure_tolerance=bracket_closure_tolerance)
+            and not math.isnan(closest.bhp)
         ):
             if math.isnan(closest.bhp):
                 return BisectionResult(bhp=trial, result=result, target_hit=False)

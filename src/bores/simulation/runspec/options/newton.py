@@ -322,6 +322,16 @@ class NewtonOptions:
     uses all of them.
     """
 
+    relaxation_step: Number = attrs.field(
+        default=0.1, validator=[attrs.validators.ge(0.0), attrs.validators.le(1.0)]
+    )
+    """How much a detected oscillation of the Newton iteration lowers the relaxation of the update."""
+
+    minimum_relaxation: Number = attrs.field(
+        default=0.5, validator=[attrs.validators.gt(0.0), attrs.validators.le(1.0)]
+    )
+    """The relaxation of the update never goes below this."""
+
     linear_tolerance: Number = attrs.field(
         default=LINEAR_TOLERANCE, validator=attrs.validators.gt(0.0)
     )

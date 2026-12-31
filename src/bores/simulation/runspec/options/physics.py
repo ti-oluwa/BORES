@@ -59,6 +59,19 @@ class PhysicsOptions:
     are fixed for the whole run and do not change as pressure moves the pore volume.
     """
 
+    minimum_inactive_fraction: Number | None = attrs.field(
+        default=None,
+        validator=attrs.validators.optional(
+            attrs.validators.and_(attrs.validators.ge(0), attrs.validators.le(1))
+        ),  # type: ignore[arg-type]
+    )
+    """
+    Part of the grid that must be inactive before the solver evaluates the PVT for the active cells
+    only. A group that holds every cell is evaluated on the whole arrays, which is cheaper than a
+    gather and a scatter when little would be saved. `None` uses the `MINIMUM_INACTIVE_FRACTION`
+    constant of `constants`.
+    """
+
     maximum_solution_gor_increase_rate: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
@@ -155,6 +168,13 @@ class PhysicsOptions:
                 source=self,
                 message=f"`{name}` must be finite and not negative, or `None`, not {value}.",
             )
+
+        fraction = self.minimum_inactive_fraction
+        report.require(
+            condition=fraction is None or 0.0 <= fraction <= 1.0,
+            source=self,
+            message=f"`minimum_inactive_fraction` must be between 0 and 1, or `None`, not {fraction}.",
+        )
         constant = self.well_index_regime_constant
         report.require(
             condition=constant is None or bool(np.isfinite(constant)),

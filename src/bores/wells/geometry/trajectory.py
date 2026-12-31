@@ -11,17 +11,11 @@ import math
 
 import attrs
 
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import Boolean, Number
 
 __all__ = ["TrajectoryStation", "WellLateral", "WellTrajectory"]
-
-# TODO: Move this to the `constants` API and load once on `WellTrajectory` initialization
-DEPTH_ROUNDOFF = 1e-6
-"""
-Fraction of a depth by which it may differ from a station's and still be the same depth. A depth
-stored in single precision is off by up to about a tenth of this.
-"""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -65,6 +59,13 @@ class WellTrajectory:
     """
     Whether the stations say where the path is horizontally. A path built from the segments of a
     deck gives only measured depths and depths, so it cannot be walked through a grid.
+    """
+
+    depth_roundoff: Number = attrs.field(factory=lambda: c.WELL_TRAJECTORY_DEPTH_ROUNDOFF)
+    """
+    Fraction of a depth by which it may differ from a station's and still be the same depth. A depth
+    stored in single precision is off by up to about a tenth of this. Loaded from the constants
+    when the trajectory is made.
     """
 
     def __attrs_post_init__(self) -> None:
@@ -148,7 +149,7 @@ class WellTrajectory:
         :param true_vertical_depth: Positive-down true vertical depth.
         :returns: The measured depth.
         :raises ValidationError: If the path never reaches `true_vertical_depth`. A depth beyond the
-            highest or lowest station by no more than `DEPTH_ROUNDOFF` counts as that station's.
+            highest or lowest station by no more than `depth_roundoff` counts as that station's.
         """
         for previous, current in zip(self.stations, self.stations[1:], strict=False):
             low, high = sorted((previous.z, current.z))
@@ -159,8 +160,9 @@ class WellTrajectory:
             return previous.measured_depth + fraction * (
                 current.measured_depth - previous.measured_depth
             )
+
         nearest = min(self.stations, key=lambda station: abs(station.z - true_vertical_depth))
-        if abs(nearest.z - true_vertical_depth) <= DEPTH_ROUNDOFF * abs(nearest.z):
+        if abs(nearest.z - true_vertical_depth) <= self.depth_roundoff * abs(nearest.z):
             return nearest.measured_depth
         raise ValidationError(
             f"This trajectory never reaches a true vertical depth of {true_vertical_depth}; it "

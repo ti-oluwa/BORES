@@ -81,6 +81,7 @@ def run_search(
         reservoir_condition=True,
         max_bisections=max_bisections,
         rate_tolerance=1e-6,
+        bracket_closure_tolerance=1e-9,
     )
     return result, solved
 
@@ -161,6 +162,7 @@ class TestRateSearch:
             reservoir_condition=True,
             max_bisections=200,
             rate_tolerance=1e-6,
+            bracket_closure_tolerance=1e-9,
         )
         last_pressure, seed = seeds[-1]
         assert last_pressure == result.bhp

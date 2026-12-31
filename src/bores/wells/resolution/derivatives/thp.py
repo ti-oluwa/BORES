@@ -122,6 +122,9 @@ class ThpProbe(typing.NamedTuple):
     gas_rates: NumberArray[OneDimension]
     """Reservoir-condition gas rate at each connection. Perturbed and restored in place."""
 
+    relative_step: Number
+    """Relative size of the step of the finite differences."""
+
 
 @numba.njit(cache=True, error_model="numpy")
 def probe_thp(probe: ThpProbe, pressure: Number) -> Number:
@@ -181,7 +184,7 @@ def difference_thp(
     :returns: The derivative.
     """
     value = target[position]
-    step = get_step(value=value, scale=scale)
+    step = get_step(value=value, scale=scale, relative_step=probe.relative_step)
     if abs(value) > 2.0 * step:
         target[position] = value + step
         upper = probe_thp(probe=probe, pressure=pressure)
@@ -232,7 +235,7 @@ def differentiate_thp(
     derivative_outputs.dthp_dbhp[row] = math.nan
     derivative_outputs.dthp_dx[start:stop] = math.nan
 
-    bhp_step = get_step(value=pressure, scale=1.0)
+    bhp_step = get_step(value=pressure, scale=1.0, relative_step=probe.relative_step)
     direct = (
         probe_thp(probe=probe, pressure=pressure + bhp_step)
         - probe_thp(probe=probe, pressure=pressure - bhp_step)

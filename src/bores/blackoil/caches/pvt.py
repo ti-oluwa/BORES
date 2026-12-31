@@ -32,6 +32,7 @@ from bores.blackoil.pvt.fused import (
 from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTables
 from bores.blackoil.pvt.water_vapor import WaterVaporFields, apply_water_vapor
+from bores.constants import c
 from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import (
@@ -372,15 +373,6 @@ def make_new_cache(
     )
 
 
-# TODO: Make this a part of the constants API and pass to the function that need it
-CEILING_TOLERANCE = 1e-9
-"""
-How far a saturated ratio must be above its ceiling for the ceiling to bind. A ratio that has
-exactly reached the curve is still on the curve, whose properties are those of the saturated
-tables, which differ a little from the undersaturated tables at the same ratio.
-"""
-
-
 def is_contiguous_float64(*arrays: npt.NDArray | None) -> bool:
     """Whether every array given is double precision and contiguous, as the fused kernels read."""
     return all(
@@ -525,6 +517,7 @@ def evaluate_fused_phases(
     water_is_saturated: BooleanCellArray | None,
     phases: tuple[bool, bool, bool],
     switching_only: Boolean,
+    ceiling_tolerance: Number,
 ) -> frozenset[FluidPhase]:
     """
     Evaluates the phases of one region that have a fused form, in compiled passes over its cells.
@@ -550,6 +543,8 @@ def evaluate_fused_phases(
     :param water_is_saturated: Regime of the water, if imposed.
     :param phases: Whether to evaluate the oil, the water and the gas.
     :param switching_only: Whether to write only what the variable switching reads.
+    :param ceiling_tolerance: How far a saturated ratio must be above its ceiling for the ceiling
+        to bind.
     :returns: The phases evaluated.
     """
     run_oil, run_water, run_gas = phases
@@ -582,7 +577,7 @@ def evaluate_fused_phases(
                     saturated=oil_is_saturated,  # type: ignore[arg-type]
                     ceiling=ceiling,
                     has_ceiling=solution_gor_ceiling is not None,
-                    ceiling_tolerance=CEILING_TOLERANCE,
+                    ceiling_tolerance=ceiling_tolerance,
                     is_oil=True,
                     switching_only=switching_only,
                     write_regime=True,
@@ -701,7 +696,7 @@ def evaluate_fused_phases(
                     saturated=gas_is_saturated,  # type: ignore[arg-type]
                     ceiling=ceiling,
                     has_ceiling=vaporized_oil_ratio_ceiling is not None,
-                    ceiling_tolerance=CEILING_TOLERANCE,
+                    ceiling_tolerance=ceiling_tolerance,
                     is_oil=False,
                     switching_only=switching_only,
                     write_regime=False,
@@ -823,6 +818,7 @@ def compute_pvt_cache(
     diagnostics: Boolean | None = None,
     switching_only: Boolean = False,
     vaporized_water_ratio: CellArray | None = None,
+    ceiling_tolerance: Number | None = None,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -941,6 +937,10 @@ def compute_pvt_cache(
         vapor, `NaN` where the gas is saturated with water. Read by the water vapor pass of a
         region whose gas has `PVTGW` tables beside oil; every gas is saturated with water without
         it.
+    :param ceiling_tolerance: How far a saturated ratio must be above its ceiling for the ceiling
+        to bind. A ratio that has exactly reached the curve is still on the curve, whose properties
+        are those of the saturated tables, which differ a little from the undersaturated tables at
+        the same ratio. Defaults to `c.PVT_CEILING_TOLERANCE`.
     :return: The populated `PVTCache` - `out` itself if given, otherwise a
         newly allocated one. Always returned, never `None`.
     :raises ValueError: If `out` is given but sized for a different cell
@@ -949,6 +949,8 @@ def compute_pvt_cache(
         together with `freeze_saturation_pressure`, or if an undersaturated water cell has no
         `gas_solubility_in_water`.
     """
+    if ceiling_tolerance is None:
+        ceiling_tolerance = c.PVT_CEILING_TOLERANCE
     imposed_regime = any(
         regime is not None for regime in (oil_is_saturated, gas_is_saturated, water_is_saturated)
     )
@@ -1055,6 +1057,7 @@ def compute_pvt_cache(
                 vaporized_oil_ratio_ceiling=vaporized_oil_ratio_ceiling,
                 phases=(run_oil, run_water, run_gas),
                 switching_only=switching_only,
+                ceiling_tolerance=ceiling_tolerance,  # type: ignore[arg-type]
             )
             if fuse
             else frozenset()
@@ -1125,7 +1128,7 @@ def compute_pvt_cache(
                             ceiling = solution_gor_ceiling[mask]
                             capped_oil = oil_regime & (
                                 saturated_solution_gor
-                                > ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
+                                > ceiling * (1.0 + ceiling_tolerance) + ceiling_tolerance  # type: ignore[operator]
                             )
                             if capped_oil.any():
                                 oil_regime = oil_regime & ~capped_oil
@@ -1390,7 +1393,7 @@ def compute_pvt_cache(
             ):
                 ceiling = vaporized_oil_ratio_ceiling[mask]
                 capped_gas = gas_regime & (
-                    saturated_rv > ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
+                    saturated_rv > ceiling * (1.0 + ceiling_tolerance) + ceiling_tolerance  # type: ignore[operator]
                 )
                 if capped_gas.any():
                     gas_regime = gas_regime & ~capped_gas

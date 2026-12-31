@@ -1051,8 +1051,16 @@ def build_solver_workspace(
             )
 
     n_cells = grid.n_cells
+    minimum_inactive_fraction = (
+        c.MINIMUM_INACTIVE_FRACTION
+        if physics_options.minimum_inactive_fraction is None
+        else physics_options.minimum_inactive_fraction
+    )
     region_groups, endpoints, leverett_rock = restrict_satfunc_inputs(
-        simulation_workspace=simulation_workspace, case=case, cell_to_row=active.cell_to_row
+        simulation_workspace=simulation_workspace,
+        case=case,
+        cell_to_row=active.cell_to_row,
+        minimum_inactive_fraction=minimum_inactive_fraction,
     )
     inputs = PropertyInputs(
         reservoir=reservoir_state,
@@ -1071,6 +1079,7 @@ def build_solver_workspace(
                 saturation_region=typing.cast("IntCellArray", simulation_workspace.pvt_region)
             ),
             cell_to_row=active.cell_to_row,
+            minimum_inactive_fraction=minimum_inactive_fraction,
         ),
         endpoints=endpoints,
         leverett_rock=leverett_rock,
@@ -1210,26 +1219,24 @@ def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRo
     )
 
 
-MINIMUM_INACTIVE_FRACTION = 0.2  # TODO: Make a configurion in one of the `RunSpec` options and pass to the function explicitly
-"""
-Part of the grid that must be inactive before the PVT is evaluated for the active cells only. A
-group that holds every cell is evaluated on the whole arrays, which is cheaper than a gather and
-a scatter when little would be saved.
-"""
-
-
 def restrict_groups_to_active(
-    *, groups: RegionGroups, cell_to_row: IntArray[OneDimension]
+    *,
+    groups: RegionGroups,
+    cell_to_row: IntArray[OneDimension],
+    minimum_inactive_fraction: Number,
 ) -> RegionGroups:
     """
     Drops the inactive cells from the groups, so that they are not evaluated at every iteration.
 
     :param groups: The groups of every cell of the grid.
     :param cell_to_row: Shape `(n_cells,)` the row of each cell, `-1` for an inactive cell.
+    :param minimum_inactive_fraction: Part of the grid that must be inactive for the groups to be
+        restricted: a group that holds every cell is evaluated on the whole arrays, which is
+        cheaper than a gather and a scatter when little would be saved.
     :returns: The groups of the active cells, `groups` itself if few cells are inactive.
     """
     active = cell_to_row >= 0
-    if 1.0 - active.mean() < MINIMUM_INACTIVE_FRACTION:
+    if 1.0 - active.mean() < minimum_inactive_fraction:
         return groups
 
     kept: list[tuple[Integer, Integer, IntCellArray]] = []
@@ -1252,6 +1259,7 @@ def restrict_satfunc_inputs(
     simulation_workspace: SimulationWorkspace,
     case: SimulationCase,
     cell_to_row: IntArray[OneDimension],
+    minimum_inactive_fraction: Number,
 ) -> tuple[
     RegionGroups,
     GroupedEndpoints | None,
@@ -1266,11 +1274,17 @@ def restrict_satfunc_inputs(
     :param simulation_workspace: The simulation workspace, which has them for every cell.
     :param case: The simulation case.
     :param cell_to_row: Shape `(n_cells,)` the row of each cell, `-1` for an inactive cell.
+    :param minimum_inactive_fraction: Part of the grid that must be inactive for the groups to be
+        restricted.
     :returns: The region groups, the grouped end-points and the rock arguments by group. The
         workspace's own, if too few cells are inactive for it to be worth it.
     """
     groups = typing.cast("RegionGroups", simulation_workspace.region_groups)
-    restricted = restrict_groups_to_active(groups=groups, cell_to_row=cell_to_row)
+    restricted = restrict_groups_to_active(
+        groups=groups,
+        cell_to_row=cell_to_row,
+        minimum_inactive_fraction=minimum_inactive_fraction,
+    )
     if restricted is groups:
         return groups, simulation_workspace.endpoints, simulation_workspace.leverett_rock
 

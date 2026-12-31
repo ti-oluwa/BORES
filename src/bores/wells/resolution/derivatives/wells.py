@@ -537,6 +537,7 @@ def differentiate_well(
                 oil_rates=scratch.oil_rates[:count],  # type: ignore[arg-type]
                 water_rates=scratch.water_rates[:count],  # type: ignore[arg-type]
                 gas_rates=scratch.gas_rates[:count],  # type: ignore[arg-type]
+                relative_step=settings.relative_step,
             ),
             pressure=bhp,
             flowing_rows=flowing_rows,  # type: ignore[arg-type]

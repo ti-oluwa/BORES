@@ -10,6 +10,7 @@ from types import ModuleType
 import numpy as np
 import pytest
 
+from bores.constants import Constants, ConstantsContext
 from bores.errors import GridExportError, GridImportError, UnsafeDataError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
@@ -221,21 +222,17 @@ class TestMeshFileLimits:
         with pytest.raises(UnsafeDataError, match="not a regular file"):
             mesh_io.load_mesh(path)
 
-    def test_a_file_over_the_limit_is_refused(
-        self, mesh_io: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_file_over_the_limit_is_refused(self, mesh_io: ModuleType, tmp_path: Path) -> None:
         path = tmp_path / "mesh.vtu"
         path.write_bytes(b"x" * 50)
-        monkeypatch.setattr(mesh_io, "MAXIMUM_MESH_BYTES", 10)
-        with pytest.raises(UnsafeDataError, match="limit"):
-            mesh_io.load_mesh(path)
+        with ConstantsContext(Constants({"MAXIMUM_MESH_BYTES": 10})):
+            with pytest.raises(UnsafeDataError, match="limit"):
+                mesh_io.load_mesh(path)
 
-    def test_bytes_over_the_limit_are_refused(
-        self, mesh_io: ModuleType, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(mesh_io, "MAXIMUM_MESH_BYTES", 10)
-        with pytest.raises(UnsafeDataError, match="bytes"):
-            mesh_io.load_mesh(b"x" * 50, file_format="vtu")
+    def test_bytes_over_the_limit_are_refused(self, mesh_io: ModuleType) -> None:
+        with ConstantsContext(Constants({"MAXIMUM_MESH_BYTES": 10})):
+            with pytest.raises(UnsafeDataError, match="bytes"):
+                mesh_io.load_mesh(b"x" * 50, file_format="vtu")
 
     def test_a_missing_file_is_a_grid_import_error_that_does_not_echo_a_long_name(
         self, mesh_io: ModuleType, tmp_path: Path

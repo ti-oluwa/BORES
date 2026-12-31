@@ -11,6 +11,7 @@ import warnings
 
 import attrs
 
+from bores.constants import c
 from bores.errors import NotSupportedError, ValidationError
 from bores.types import Integer, Number
 from bores.wells.geometry.trajectory import TrajectoryStation, WellTrajectory
@@ -28,15 +29,6 @@ TOP_SEGMENT = 1
 
 MAIN_BORE = 1
 """Number of the branch the top segment is on."""
-
-
-# TODO: Move these 2 to the `constants` API and load once on `WellSegments` initialization
-MAXIMUM_WELL_SEGMENTS: Integer = 100_000
-"""Most segments the records of one `WELSEGS` keyword may place, with a segment two records name
-counted twice."""
-
-DEPTH_CHANGE_TOLERANCE = 1e-3
-"""Fraction by which a segment's depth change may exceed its length before a warning is given."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -78,6 +70,14 @@ class WellSegments:
     entries: typing.Mapping[Integer, WellSegment] = attrs.field(init=False)
     """The segment through which each branch other than the main bore joins the rest of the well."""
 
+    depth_change_tolerance: Number = attrs.field(
+        factory=lambda: c.WELL_SEGMENT_DEPTH_CHANGE_TOLERANCE
+    )
+    """
+    Fraction by which a segment's depth change may exceed its length before a warning is given.
+    Loaded from the constants when the segments are made.
+    """
+
     def __attrs_post_init__(self) -> None:
         entries: dict[Integer, WellSegment] = {}
         inlets: dict[Integer, Integer] = {}
@@ -96,7 +96,7 @@ class WellSegments:
                 )
 
             depth_change = abs(segment.depth - outlet.depth)
-            if depth_change > (1.0 + DEPTH_CHANGE_TOLERANCE) * length:
+            if depth_change > (1.0 + self.depth_change_tolerance) * length:
                 warnings.warn(
                     f"`WELSEGS` on well {self.well_name!r}: segment {segment.number} changes "
                     f"depth by {depth_change} over a length of {length}, which no wellbore can.",
@@ -288,10 +288,11 @@ def read_segment_placements(
     :returns: The placement of every segment, by number, without the top segment.
     :raises ValidationError: If a record redefines the top segment, gives a range that runs
         backwards, or a branch number below 1, or the records place more than
-        `MAXIMUM_WELL_SEGMENTS` segments.
+        `c.MAXIMUM_WELL_SEGMENTS` segments.
     """
     well_name = header["well"]
     absolute = header["length_depth_mode"] == "ABS"
+    maximum_segments = c.MAXIMUM_WELL_SEGMENTS
     placements: dict[Integer, SegmentPlacement] = {}
     placed = 0
     for detail in header["details"]:
@@ -314,10 +315,10 @@ def read_segment_placements(
 
         count = last - first + 1
         placed += count
-        if placed > MAXIMUM_WELL_SEGMENTS:
+        if placed > maximum_segments:
             raise ValidationError(
                 f"`WELSEGS` on well {well_name!r} places more than MAXIMUM_WELL_SEGMENTS "
-                f"({MAXIMUM_WELL_SEGMENTS:,}) segments."
+                f"({maximum_segments:,}) segments."
             )
 
         for step, number in enumerate(range(first, last + 1), start=1):

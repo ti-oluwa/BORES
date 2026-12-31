@@ -28,11 +28,12 @@ from pathlib import Path
 
 import numpy as np
 
+from bores.constants import c
 from bores.errors import GridImportError, UnsupportedGridFormatError
 from bores.filesystem.files import read_regular_file
 from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
-from bores.types import Integer, TextOrPath, UnitSystem
+from bores.types import TextOrPath, UnitSystem
 
 __all__ = ["load_msh"]
 
@@ -110,18 +111,12 @@ def load_msh(
     :raises GridImportError: If the file is malformed or contains no
         supported 3-D elements.
     :raises UnsafeDataError: If the file is not a regular file or has more than
-        `MAXIMUM_MESH_BYTES`.
+        `c.MAXIMUM_MESH_BYTES`.
     :raises UnsupportedGridFormatError: If the Gmsh format version is not
         2.2.
     """
     text = resolve_source(source, encoding=encoding)
     return parse_msh(text, metadata=metadata, unit_system=unit_system)
-
-
-# TODO: make this a constant in the `constants` API, pass the values to functions
-# that can not call the `c.*` internally, e.g Jitted functions, or called them that ways of possible
-MAXIMUM_MESH_BYTES: Integer = 4 * 1024**3
-"""Most bytes a mesh file may hold."""
 
 
 def resolve_source(source: TextOrPath, *, encoding: str) -> str:
@@ -132,7 +127,7 @@ def resolve_source(source: TextOrPath, *, encoding: str) -> str:
     :param encoding: Byte decoding encoding.
     :returns: Raw `.msh` text.
     :raises GridImportError: If a path cannot be read, or the bytes are not valid in `encoding`.
-    :raises UnsafeDataError: If a path is not a regular file or is over `MAXIMUM_MESH_BYTES`.
+    :raises UnsafeDataError: If a path is not a regular file or is over `c.MAXIMUM_MESH_BYTES`.
     """
     if isinstance(source, bytes):
         return decode_text(source, encoding=encoding)
@@ -170,7 +165,7 @@ def decode_text(data: bytes, *, encoding: str) -> str:
 
 def read_text_file(path: Path, *, encoding: str) -> str:
     """
-    Reads a mesh file that has to be a regular file of at most `MAXIMUM_MESH_BYTES`.
+    Reads a mesh file that has to be a regular file of at most `c.MAXIMUM_MESH_BYTES`.
 
     :param path: The file.
     :param encoding: Character encoding.
@@ -179,7 +174,7 @@ def read_text_file(path: Path, *, encoding: str) -> str:
     :raises UnsafeDataError: If the file is not a regular file or is too large.
     """
     try:
-        data = read_regular_file(path, maximum_bytes=MAXIMUM_MESH_BYTES)
+        data = read_regular_file(path, maximum_bytes=c.MAXIMUM_MESH_BYTES)
     except OSError as exc:
         raise GridImportError(f"Cannot read .msh file {str(path)[:200]!r}: {exc}") from exc
     return decode_text(data, encoding=encoding)

@@ -573,11 +573,7 @@ def resolve_well_once(
         if not held_at_limit and not cold:
             searched_near, near_bhp, near_result = search_rate_near(
                 settings=settings,
-                wellbores=wellbores,
-                tubing_fluids=tubing_fluids,
-                row=row,
                 workspace=workspace,
-                reference_depth=reference_depth,
                 relevant_oil=target_oil,
                 relevant_water=target_water,
                 relevant_gas=target_gas,

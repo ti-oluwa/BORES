@@ -1503,6 +1503,114 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "MAXIMUM_MESH_BYTES": Constant(
+        value=4294967296,
+        description=("Most bytes a mesh file may hold, read before it is parsed."),
+        unit="bytes",
+    ),
+    "TRAVERSAL_PARALLEL_TOLERANCE": Constant(
+        value=1e-12,
+        description=(
+            "A segment is parallel to a triangle, and never crosses it, if the sine of the angle between them is no more than this."
+        ),
+        unit="dimensionless",
+    ),
+    "TRAVERSAL_EDGE_TOLERANCE": Constant(
+        value=1e-09,
+        description=(
+            "Fraction of a triangle's size by which a crossing may fall outside it and still count, so that a segment through an edge or a corner does not slip between the triangles that meet there."
+        ),
+        unit="fraction",
+    ),
+    "TRAVERSAL_LONGEST_IGNORED_FRACTION": Constant(
+        value=0.001,
+        description=(
+            "Most of a segment's length that a stretch inside a cell may be and still be ignored as roundoff."
+        ),
+        unit="fraction",
+    ),
+    "PVT_CEILING_TOLERANCE": Constant(
+        value=1e-09,
+        description=(
+            "How far a saturated ratio must be above its ceiling for the ceiling to bind. A ratio that has exactly reached the curve is still on the curve."
+        ),
+        unit="fraction",
+    ),
+    "WELL_DIFFERENCE_RELATIVE_STEP": Constant(
+        value=1e-05,
+        description=(
+            "Relative size of the step finite differences take through the wellbore correlation."
+        ),
+        unit="fraction",
+    ),
+    "MAXIMUM_WELL_SEGMENTS": Constant(
+        value=100000,
+        description=(
+            "Most segments the records of one WELSEGS keyword may place, with a segment two records name counted twice."
+        ),
+        unit="count",
+    ),
+    "WELL_SEGMENT_DEPTH_CHANGE_TOLERANCE": Constant(
+        value=0.001,
+        description=(
+            "Fraction by which a segment's depth change may exceed its length before a warning is given."
+        ),
+        unit="fraction",
+    ),
+    "WELL_TRAJECTORY_DEPTH_ROUNDOFF": Constant(
+        value=1e-06,
+        description=(
+            "Fraction of a depth by which it may differ from a station's and still be the same depth. A depth stored in single precision is off by up to about a tenth of this."
+        ),
+        unit="fraction",
+    ),
+    "WARM_RATE_TRIALS": Constant(
+        value=3,
+        description=(
+            "The most solves a rate search that starts at the last pressure may make before it gives up."
+        ),
+        unit="count",
+    ),
+    "WARM_RATE_TOLERANCE": Constant(
+        value=1e-06,
+        description=(
+            "The widest relative band a rate found from the last pressure may be off its target."
+        ),
+        unit="fraction",
+    ),
+    "BRACKET_CLOSURE_TOLERANCE": Constant(
+        value=1e-09,
+        description=(
+            "Relative width of a bracket, of its larger bound or one, at which a search for a reference pressure stops."
+        ),
+        unit="fraction",
+    ),
+    "SCHEDULE_INTERVAL_TOLERANCE": Constant(
+        value=1e-09,
+        description=(
+            "Relative tolerance on the minimum interval of a schedule item, so that times meant to be a whole interval apart and short of it by rounding still fire."
+        ),
+        unit="fraction",
+    ),
+    "TIMER_REJECTION_WARNING_FRACTION": Constant(
+        value=0.7,
+        description=(
+            "Fraction of the maximum consecutive step rejections at which the timer starts to warn that the maximum is near."
+        ),
+        unit="fraction",
+    ),
+    "METRIC_MAXIMUM_CONSECUTIVE_FAILURES": Constant(
+        value=3,
+        description=("Failures in a row after which a metric is dropped from the run."),
+        unit="count",
+    ),
+    "MINIMUM_INACTIVE_FRACTION": Constant(
+        value=0.2,
+        description=(
+            "Part of the grid that must be inactive before the PVT is evaluated for the active cells only. A group that holds every cell is evaluated on the whole arrays, which is cheaper than a gather and a scatter when little would be saved."
+        ),
+        unit="fraction",
+    ),
 }
 
 

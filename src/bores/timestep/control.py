@@ -50,7 +50,6 @@ __all__ = [
     "NEWTON_GROWTH_DAMPING",
     "NEWTON_ITERATION_TARGET",
     "POST_FAILURE_GROWTH_LIMIT",
-    "REJECTION_WARNING_FRACTION",
     "RETUNABLE_SETTINGS",
     "STEP_SIZE_HOLD_BAND",
     "STEP_SIZE_SMOOTHING",
@@ -97,8 +96,6 @@ METRICS_HISTORY_SIZE: Integer = 10
 """Recent steps whose metrics are kept."""
 FAILURE_MEMORY_WINDOW: Integer = 5
 """Recent rejected step sizes that are kept."""
-REJECTION_WARNING_FRACTION: Number = 0.7
-"""Fraction of the allowed consecutive rejections at which a warning is logged."""
 FAILURE_CEILING_MARGIN: Number = 0.95
 """Fraction of a rejected step size that the next sizes are held under."""
 FAILURE_CEILING_LOOSENING: Number = 1.15
@@ -542,6 +539,14 @@ class Timer:
 
     maximum_rejections: Integer = MAXIMUM_REJECTIONS
     """Maximum number of consecutive time step rejections allowed."""
+
+    rejection_warning_fraction: Number = attrs.field(
+        factory=lambda: c.TIMER_REJECTION_WARNING_FRACTION
+    )
+    """
+    Fraction of the allowed consecutive rejections at which a warning is logged. Loaded from the
+    constants when the timer is made.
+    """
 
     rejection_count: Integer = attrs.field(init=False, default=0)
     """Count of consecutive time step rejections."""
@@ -995,8 +1000,7 @@ class Timer:
                 f"step size {self.minimum_step_size}. Retrying it would fail the same way."
             )
 
-        # TODO: Make constant a class attibute
-        rejection_threshold = int(REJECTION_WARNING_FRACTION * self.maximum_rejections)
+        rejection_threshold = int(self.rejection_warning_fraction * self.maximum_rejections)
         if rejection_threshold <= self.rejection_count < self.maximum_rejections:
             logger.warning(
                 "Time step rejection count (%d) is approaching maximum allowed (%d).",

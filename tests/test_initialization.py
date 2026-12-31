@@ -19,7 +19,7 @@ from bores.blackoil.satfunc.capillary_pressure.models import (
     Wettability,
 )
 from bores.blackoil.satfunc.regions import SatFunc
-from bores.constants import Constants, ConstantsContext, c
+from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.phases import DeckPhases
 from bores.errors import CaseLoadError, ValidationError
@@ -728,16 +728,16 @@ class TestEquilibrium:
                 step=1.0,
                 dtype=np.float64,
             )
-            with ConstantsContext(Constants({"HYDROSTATIC_COLLOCATION_MAX_ITERATIONS": 1})):
-                result = integrate_hydrostatic_pressure(
-                    density_fn=self.density,
-                    reference_depth=9000.0,
-                    reference_pressure=4800.0,
-                    endpoint_depth=8000.0,
-                    gradient_factor=self.gradient_factor,
-                    step=1.0,
-                    dtype=np.float64,
-                )
+            result = integrate_hydrostatic_pressure(
+                density_fn=self.density,
+                reference_depth=9000.0,
+                reference_pressure=4800.0,
+                endpoint_depth=8000.0,
+                gradient_factor=self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+                maximum_iterations=1,
+            )
             np.testing.assert_array_equal(result[1], reference[1])
 
     @pytest.mark.integration

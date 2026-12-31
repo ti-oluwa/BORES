@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
+from bores.constants import c
 from bores.types import IntArray, Integer, NumberArray, OneDimension, UnitSystem
 
 try:
@@ -38,7 +39,6 @@ from bores.errors import GridExportError, GridImportError, UnsafeDataError
 from bores.filesystem.files import atomic_write, read_regular_file
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
-from bores.grids.io.gmsh import MAXIMUM_MESH_BYTES
 from bores.grids.io.vtu import (
     check_decompressed_size,
     dump_polyhedral,
@@ -152,7 +152,7 @@ def load_mesh(
         supported 3-D cells, a cell names a point the mesh does not have, the format is not one of
         `meshio`'s, or it is one that can name other files and `allow_external_files` is `False`.
     :raises UnsafeDataError: If the file is not a regular file, is larger than
-        `MAXIMUM_MESH_BYTES`, or a compressed `.vtu` document expands to more than
+        `c.MAXIMUM_MESH_BYTES`, or a compressed `.vtu` document expands to more than
         `MAXIMUM_ARRAY_BYTES`.
     :raises UnsupportedGridFormatError: If `meshio` is not installed or
         the format is not recognised.
@@ -266,8 +266,8 @@ def _load(
         _check_external_files(
             file_format=file_format, path=None, allow_external_files=allow_external_files
         )
-        if len(source) > MAXIMUM_MESH_BYTES:
-            raise UnsafeDataError(f"The mesh has more than {MAXIMUM_MESH_BYTES:,} bytes.")
+        if len(source) > c.MAXIMUM_MESH_BYTES:
+            raise UnsafeDataError(f"The mesh has more than {c.MAXIMUM_MESH_BYTES:,} bytes.")
 
         if file_format in {"vtu", "vtk"}:
             check_decompressed_size(source, maximum_bytes=MAXIMUM_ARRAY_BYTES)
@@ -305,7 +305,7 @@ def _load(
         else:
             # The bytes that were checked are the bytes that are read, whatever the name becomes.
             try:
-                data = read_regular_file(path, maximum_bytes=MAXIMUM_MESH_BYTES)
+                data = read_regular_file(path, maximum_bytes=c.MAXIMUM_MESH_BYTES)
             except OSError as exc:
                 raise GridImportError(f"Cannot read mesh file {str(path)[:200]!r}: {exc}") from exc
 
@@ -358,7 +358,7 @@ def _read_copy(data: bytes, *, name: str, file_format: str | None) -> meshio.Mes
 def _check_mesh_file(path: Path) -> None:
     """
     :param path: A mesh file that `meshio` is going to open itself.
-    :raises UnsafeDataError: If it is not a regular file, or has more than `MAXIMUM_MESH_BYTES`.
+    :raises UnsafeDataError: If it is not a regular file, or has more than `c.MAXIMUM_MESH_BYTES`.
     """
     try:
         status = path.stat()
@@ -366,9 +366,9 @@ def _check_mesh_file(path: Path) -> None:
         raise GridImportError(f"Cannot read mesh file {str(path)[:200]!r}: {exc}") from exc
     if not stat.S_ISREG(status.st_mode):
         raise UnsafeDataError(f"Cannot read {str(path)[:200]!r}: it is not a regular file.")
-    if status.st_size > MAXIMUM_MESH_BYTES:
+    if status.st_size > c.MAXIMUM_MESH_BYTES:
         raise UnsafeDataError(
-            f"Cannot read {str(path)[:200]!r}: it has more than {MAXIMUM_MESH_BYTES:,} bytes."
+            f"Cannot read {str(path)[:200]!r}: it has more than {c.MAXIMUM_MESH_BYTES:,} bytes."
         )
 
 
