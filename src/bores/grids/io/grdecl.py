@@ -297,6 +297,118 @@ def build_nnc_arrays(
     )
 
 
+def resolve_shift_range(
+    *,
+    lower: Integer | None,
+    upper: Integer | None,
+    first_flag: Integer | None,
+    last_flag: Integer | None,
+    size: Integer,
+    axis: str,
+    record_index: Integer,
+) -> tuple[Integer, Integer]:
+    """
+    Turns the cell bounds of one `ADDZCORN` axis into the range of corner positions it moves.
+
+    A cell has two corner positions along an axis, so cell `n` (0-based) owns positions `2 n` and
+    `2 n + 1`. The shift covers the box's own positions, and a continuity flag one cell outside the
+    box adds the shared position of that neighbour, so the two cells stay joined.
+
+    :param lower: 1-based first cell of the box, or `None` for the first cell of the grid.
+    :param upper: 1-based last cell of the box, or `None` for the last cell of the grid.
+    :param first_flag: Continuity flag at the first cell: the box's first cell (a gap may open) or
+        the cell before it (the shared side moves too). `None` is the box's first cell.
+    :param last_flag: The same at the last cell, with the cell after it for continuity.
+    :param size: Number of cells along the axis.
+    :param axis: `I`, `J` or `K`, for messages.
+    :param record_index: Position of the record in its keyword, for messages.
+    :returns: `(first, last)` inclusive 0-based corner positions.
+    :raises GridImportError: If the box lies outside the grid, is reversed, or a flag is neither
+        the box bound nor the cell next to it.
+    """
+    first_cell = 1 if lower is None else lower
+    last_cell = size if upper is None else upper
+    if not 1 <= first_cell <= last_cell <= size:
+        raise GridImportError(
+            f"`ADDZCORN` record {record_index} has the {axis} range {first_cell} to {last_cell}, "
+            f"which does not lie within the grid's 1 to {size}."
+        )
+    first = 2 * (first_cell - 1)
+    last = 2 * (last_cell - 1) + 1
+    if first_flag is not None and first_flag not in (first_cell, first_cell - 1):
+        raise GridImportError(
+            f"`ADDZCORN` record {record_index} has the {axis} continuity flag {first_flag} at "
+            f"cell {first_cell}, which must be {first_cell} or {first_cell - 1}."
+        )
+    if last_flag is not None and last_flag not in (last_cell, last_cell + 1):
+        raise GridImportError(
+            f"`ADDZCORN` record {record_index} has the {axis} continuity flag {last_flag} at "
+            f"cell {last_cell}, which must be {last_cell} or {last_cell + 1}."
+        )
+    if first_flag == first_cell - 1 and first_cell > 1:
+        first -= 1
+    if last_flag == last_cell + 1 and last_cell < size:
+        last += 1
+    return first, last
+
+
+def apply_zcorn_shifts(
+    deck_file: DeckFile,
+    zcorn: NumberArray[OneDimension],
+    nx: Integer,
+    ny: Integer,
+    nz: Integer,
+) -> NumberArray[OneDimension]:
+    """
+    Adds the depths of the deck's `ADDZCORN` records to the corner depths of `ZCORN`.
+
+    :param deck_file: Parsed deck.
+    :param zcorn: Flat `ZCORN` array in deck order (`i` fastest). It is not changed.
+    :param nx: Grid extent in x.
+    :param ny: Grid extent in y.
+    :param nz: Grid extent in z.
+    :returns: `zcorn` itself when the deck has no `ADDZCORN`, otherwise a shifted copy.
+    :raises GridImportError: If a record's box or continuity flag is not valid.
+    """
+    records = deck_file.get("ADDZCORN")
+    if not records:
+        return zcorn
+
+    shifted = np.array(zcorn, dtype=np.float64).reshape(2 * nz, 2 * ny, 2 * nx)
+    for index, record in enumerate(records, start=1):
+        i_first, i_last = resolve_shift_range(
+            lower=record["i1"],
+            upper=record["i2"],
+            first_flag=record["first_i_continuity"],
+            last_flag=record["last_i_continuity"],
+            size=nx,
+            axis="I",
+            record_index=index,
+        )
+        j_first, j_last = resolve_shift_range(
+            lower=record["j1"],
+            upper=record["j2"],
+            first_flag=record["first_j_continuity"],
+            last_flag=record["last_j_continuity"],
+            size=ny,
+            axis="J",
+            record_index=index,
+        )
+        k_first, k_last = resolve_shift_range(
+            lower=record["k1"],
+            upper=record["k2"],
+            first_flag=None,
+            last_flag=None,
+            size=nz,
+            axis="K",
+            record_index=index,
+        )
+        shifted[k_first : k_last + 1, j_first : j_last + 1, i_first : i_last + 1] += record[
+            "shift"
+        ]
+    return shifted.ravel()
+
+
 def build_fault_records(deck_file: DeckFile) -> list[FaultRecord]:
     """
     Converts parsed `FAULTS` keyword records to `FaultRecord` objects.
@@ -768,6 +880,10 @@ def assemble_corner_point_grid(
     else:
         actnum = None
 
+    zcorn = apply_zcorn_shifts(deck_file, np.asarray(zcorn).ravel(), nx, ny, nz).reshape(
+        2 * nz, 2 * ny, 2 * nx
+    )
+
     meta["source_format"] = "grdecl_corner_point"
     meta["actnum"] = actnum
     meta["coord"] = np.asarray(coord, dtype=np.float64).ravel()
@@ -895,7 +1011,13 @@ def assemble_cartesian_grid(
     flat_top = bool(np.allclose(cell_tops[0], cell_tops[0, 0, 0], rtol=0.0, atol=1e-9))
     all_active = actnum is None or bool((actnum > 0).all())
 
-    if dz_1d is not None and contiguous and flat_top and all_active:
+    if (
+        dz_1d is not None
+        and contiguous
+        and flat_top
+        and all_active
+        and not deck_file.has("ADDZCORN")
+    ):
         meta["source_format"] = "grdecl_cartesian"
         return make_cartesian_grid(
             nx=nx,
@@ -926,6 +1048,9 @@ def assemble_cartesian_grid(
             stacklevel=get_external_stacklevel(),
         )
     coord, zcorn = cartesian_corner_point_arrays(dx_1d, dy_1d, cell_tops, dz_cells)
+    zcorn = apply_zcorn_shifts(deck_file, zcorn.ravel(), nx, ny, nz).reshape(
+        2 * nz, 2 * ny, 2 * nx
+    )
     meta["source_format"] = "grdecl_corner_point"
     meta["dimensions"] = (nx, ny, nz)
     meta["coord"] = coord.ravel()

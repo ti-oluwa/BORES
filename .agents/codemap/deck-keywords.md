@@ -2,7 +2,7 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 259, partial 24, harmless 85, critical 281
+Counts: supported 259, partial 25, harmless 85, critical 280
 
 ## CRITICAL (effort to support in brackets)
 
@@ -11,8 +11,7 @@ Counts: supported 259, partial 24, harmless 85, critical 281
 - [small] Its edits to the transmissibility of non-neighbour connections are not applied. `EDITNNC EDITNNCR`
 - [small] Its minimum pore volume is not applied, so cells that it would remove stay in the flow. `MINPORV MINPVV`
 - [medium] Threshold pressures between regions are not applied, so flow starts at any pressure difference. `THPRES THPRESFT`
-- [medium] The older transmissibility calculation is not available, and it differs on grids that are not made of rectangular blocks. `OLDTRAN`
-- [small] Its changes to the corner depths are not applied. `ADDZCORN`
+- [medium] The older transmissibility calculation is not available, and it differs on a corner-point grid (`COORD` and `ZCORN`). `OLDTRAN`
 - [large] Radial grids are not supported. `DR DRV DTHETA DTHETAV INRAD OUTRAD PERMR RADIAL SPIDER`
 - [large] Local grid refinement is not supported. `AMALGAM CARFIN COMPDATL ENDFIN LGR REFINE WELSPECL`
 - [large] Dual porosity is not supported. `DUALPERM DUALPORO DZMTRX SIGMA`
@@ -60,6 +59,7 @@ Counts: supported 259, partial 24, harmless 85, critical 281
 
 ## PARTIAL
 
+- `ADDZCORN`: The depths are added to the box's corners, with the continuity flags at its sides. The top and bottom flag is not used.
 - `AQUCON`: The vertical equilibrium fractions are not used.
 - `COMPSEGS`: A range of cells is refused, and the penetration direction and thermal contact length are not used.
 - `DRSDT`: Only the record in effect at the start of the run is used, and a later one is warned about when the case is loaded.
@@ -100,6 +100,7 @@ Counts: supported 259, partial 24, harmless 85, critical 281
 
 ## PARTIAL items (reported only when the deck sets them; CRITICAL ones stop a `high` load)
 
+- `ADDZCORN`: top_bottom_flag (partial)
 - `AQUCON`: vertical_equilibrium_fraction (partial), vertical_equilibrium_pressure_fraction (partial)
 - `COMPSEGS`: penetration_direction (harmless), thermal_contact_length (harmless)
 - `DRSDT`: schedule_time (partial)

@@ -15,6 +15,7 @@ from bores.deck.core import MAXIMUM_GRID_CELLS, Deck, DeckParseError, report, re
 from bores.deck.keywords.base import ArrayKeyword, Keyword, get_schedule_clock
 from bores.deck.keywords.grid import (
     ACTNUM,
+    ADDZCORN,
     AQUCON,
     AQUNUM,
     COORD,
@@ -432,6 +433,7 @@ GRID_KEYWORDS = frozenset({
     SPECGRID,
     TOPS,
     ZCORN,
+    ADDZCORN,
 })
 """The keywords of the `GRID` section."""
 

@@ -275,6 +275,7 @@ SUPPORTED_NOTES: Mapping[str, str] = {
 """The keywords that are used in full, though they hold items that belong to models this one does not have."""
 
 PARTIAL_NOTES: Mapping[str, str] = {
+    "ADDZCORN": "The depths are added to the box's corners, with the continuity flags at its sides. The top and bottom flag is not used.",
     "AQUCON": "The vertical equilibrium fractions are not used.",
     "COMPSEGS": "A range of cells is refused, and the penetration direction and thermal contact length are not used.",
     "DRSDT": "Only the record in effect at the start of the run is used, and a later one is warned about when the case is loaded.",
@@ -354,7 +355,6 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
         "The older transmissibility calculation is not available, and it differs on a corner-point grid (`COORD` and `ZCORN`).",
         "OLDTRAN",
     ),
-    ("Its changes to the corner depths are not applied.", "ADDZCORN"),
     ("Radial grids are not supported.", "DR DRV DTHETA DTHETAV INRAD OUTRAD PERMR RADIAL SPIDER"),
     (
         "Local grid refinement is not supported.",
@@ -490,6 +490,10 @@ USED_TUNING_ITEMS: frozenset[str] = frozenset({
 """The `TUNING` items the timer reads."""
 
 ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
+    "ADDZCORN": make_rules(
+        "The flag is not used, so the shift covers every corner of the layers in the box.",
+        "top_bottom_flag",
+    ),
     "AQUCON": make_rules(
         "The aquifer's connection is not treated as vertical equilibrium, so its flow differs.",
         "vertical_equilibrium_fraction vertical_equilibrium_pressure_fraction",

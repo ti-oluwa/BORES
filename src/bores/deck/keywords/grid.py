@@ -26,6 +26,7 @@ from bores.types import FloatArray, Integer, OneDimension, ThreeDimensions
 
 __all__ = [
     "ACTNUM",
+    "ADDZCORN",
     "AQUCON",
     "AQUNUM",
     "COORD",
@@ -259,6 +260,41 @@ COORD = CoordKeyword()
 
 ZCORN = ZCornKeyword()
 """`ZCORN` - corner-point depth array."""
+
+ADDZCORN = RepeatedRecordKeyword[int | float | str](
+    "ADDZCORN",
+    fields=[
+        Field("shift", np.float64),
+        Field("i1", int, required=False),
+        Field("i2", int, required=False),
+        Field("j1", int, required=False),
+        Field("j2", int, required=False),
+        Field("k1", int, required=False),
+        Field("k2", int, required=False),
+        Field("first_i_continuity", int, required=False),
+        Field("last_i_continuity", int, required=False),
+        Field("first_j_continuity", int, required=False),
+        Field("last_j_continuity", int, required=False),
+        Field("top_bottom_flag", uppercase, required=False),
+    ],
+)
+"""
+`ADDZCORN SHIFT I1 I2 J1 J2 K1 K2 IX1A IX2A JY1A JY2A TB / ... /` - adds a depth to the corners of
+a box of cells, after `ZCORN`. The records are applied in the order they are written.
+
+Fields:
+
+- `shift`: depth added to every corner of the box, in the grid's length unit. Positive moves the
+  corners down.
+- `i1` / `i2` / `j1` / `j2` / `k1` / `k2`: 1-based bounds of the box of cells. A bound left out is
+  the grid's own: the first cell for a lower bound and the last for an upper one.
+- `first_i_continuity` / `last_i_continuity` / `first_j_continuity` / `last_j_continuity`: how the
+  shift ends at the sides of the box. A flag equal to the box bound (the default) stops the shift
+  at the box, so the cell beside it keeps its corners and a gap or an overlap opens. A flag one
+  cell outside the box (`i1 - 1` or `j1 - 1` for a first bound, `i2 + 1` or `j2 + 1` for a last
+  one) moves the side the box shares with that cell as well, so the two stay joined.
+- `top_bottom_flag`: not used; a value is reported by the keyword support check.
+"""
 
 MAPAXES = RecordKeyword[float](
     "MAPAXES",

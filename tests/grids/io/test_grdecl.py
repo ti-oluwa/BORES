@@ -580,3 +580,32 @@ class TestLoadGrdeclLimits:
             cartesian_deck_text(), unit_system=UnitSystem.FIELD, maximum_grid_cells=N
         )
         assert grid.n_cells == N
+
+
+class TestAddCornerDepths:
+    """`ADDZCORN` moves the corners of a box of cells, and a flag decides what a neighbour does."""
+
+    def load_depths(self, records: str) -> np.ndarray:
+        text = "FIELD\nSPECGRID\n 3 2 1 1 F /\nGRIDUNIT\n 'FEET' /\n"
+        text += keyword("DX", [100] * 6) + keyword("DY", [100] * 6)
+        text += keyword("DZ", [10] * 6) + keyword("TOPS", [1000] * 6)
+        text += f"ADDZCORN\n{records}\n/\n"
+        grid = load_grdecl(text, unit_system=UnitSystem.FIELD)
+        assert grid.cell_center_depths is not None
+        return np.asarray(grid.cell_center_depths).reshape(2, 3)
+
+    def test_only_the_cells_of_the_box_move_without_a_flag(self) -> None:
+        depths = self.load_depths(" 20 2 2 1 1 1 1 /")
+        assert depths.tolist() == [[1005.0, 1025.0, 1005.0], [1005.0, 1005.0, 1005.0]]
+
+    def test_a_flag_next_to_the_box_moves_the_shared_side_of_that_neighbour(self) -> None:
+        depths = self.load_depths(" 20 2 2 1 1 1 1 1 3 1 1 /")
+        assert depths.tolist() == [[1015.0, 1025.0, 1015.0], [1005.0, 1005.0, 1005.0]]
+
+    def test_records_are_added_in_order_and_a_whole_grid_record_moves_every_corner(self) -> None:
+        depths = self.load_depths(" 5 /\n -2 1 1 /")
+        assert depths.tolist() == [[1008.0, 1010.0, 1010.0], [1008.0, 1010.0, 1010.0]]
+
+    def test_a_flag_that_is_not_next_to_the_box_is_refused(self) -> None:
+        with pytest.raises(GridImportError, match="continuity flag"):
+            self.load_depths(" 20 2 2 1 1 1 1 3 3 1 1 /")

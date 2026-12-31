@@ -16,6 +16,7 @@ from bores.deck.keywords.base import (
 )
 from bores.deck.keywords.grid import (
     ACTNUM,
+    ADDZCORN,
     AQUCON,
     AQUNUM,
     COORD,
@@ -339,6 +340,7 @@ __all__ = [
     "AAQR",
     "AAQT",
     "ACTNUM",
+    "ADDZCORN",
     "ANQP",
     "ANQR",
     "ANQT",
