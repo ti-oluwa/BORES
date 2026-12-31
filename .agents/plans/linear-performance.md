@@ -330,3 +330,45 @@ Q6. A robust hint system that helps a user get the best setup for a case or an e
 Q7. Well resolution speed (investigation first).
 
 Q8. Faster initialization and case loading: fewer allocations, more jitted kernels where a measured gain covers the compile cost (investigation first).
+
+## Q6 design: setup hints
+
+**Switch.** `RunSpec.output_options.hints: Boolean`. Its default comes from `BORES_HINTS` (`1`, `true`,
+`on`, `yes` / `0`, `false`, `off`, `no`) and is off without it. Nothing else turns hints on.
+
+**What a hint is.** A record with a code, a message, the setting it is about (the `NewtonOptions` or run
+argument a user would change) and the numbers it was drawn from. A hint is logged once at `INFO` when the
+run ends and kept on `RunSummary.hints`. Nothing is ever changed by it.
+
+**Where it comes from.** A pure function of what a run already holds when it ends: the run's options, the
+number of active rows and unknowns, and the run profile. No hot path reads anything for it, and with the
+switch off the function is not called. An error inside it is caught and logged at `DEBUG`, so it can
+never fail a run.
+
+**Which hints.** Only those the measurements of this work support:
+
+| Code | Evidence | Advice |
+| --- | --- | --- |
+| `DIRECT_SOLVES` | direct solves were used | the iterative chain failed; which systems and what to try |
+| `LINEAR_FAILURES` | a preconditioner or solver other than the default is set and iterations per solve are high | go back to CPR |
+| `HIGH_LINEAR_ITERATIONS` | iterations per solve above a bound while the linear solve is most of the time | tighten nothing; try FGMRES with the K-cycle |
+| `LOOSE_OR_TIGHT_TOLERANCE` | `linear_tolerance` far tighter than 1e-3 | the default does the same Newton work with fewer iterations |
+| `MEMORY_SECOND_STAGE` | large system with CPR and ILU(0) | `second_stage="block_dilu"` holds no copy of the matrix |
+| `WASTED_STEPS` | a large share of attempts cut | name the reasons; first step size and report steps |
+| `PROFILE_OFF` | hints on, profiling off | the run hints need the profile; turn it on |
+
+**Ensembles.** The same hints per member. The ensemble report adds no advice of its own until there is a
+measurement to base it on.
+
+**Not built.** Tuning a run from earlier runs, or advice that needs a trial solve.
+
+## Added by the owner after Q6
+
+- **L1. SPE10 model 1.** The linear solve is 82% of the run, about 25 linear iterations per Newton
+  iteration. Try the K-cycle with FGMRES and the other existing options. Adopt only what gains on whole
+  runs and hurts no other deck.
+- **L2. Norne to the end of its schedule** on the final tree, under the memory cap. Report wall time,
+  steps, cuts, Newton and linear iterations and failures. Stop and report if it reaches the cap or looks
+  like taking over an hour.
+- **L3. The 30,400-cell synthetic model** takes more Newton iterations with the new defaults (170
+  against 123). Explain it or fix it.
