@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.case.disabled`: a run that leaves parts of its case out."""
+"""Tests for `bores.simulation.case.disable`: a run that leaves parts of its case out."""
 
 import attrs
 import numpy as np

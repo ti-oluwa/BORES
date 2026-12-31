@@ -68,7 +68,7 @@ from bores.simulation.case.checkpoint import (
     apply_workspace_arrays,
     collect_workspace_arrays,
 )
-from bores.simulation.case.disabled import apply_disabled, describe_disabled
+from bores.simulation.case.disable import describe_disabled, strip_disabled
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
@@ -581,7 +581,7 @@ def _run(
         )
 
     # The parts left out are gone before the timer learns of the schedule and before any array is built
-    case = apply_disabled(case=case)
+    case = strip_disabled(case=case)
     case.sync_timer()
 
     # A run too large for its memory limit is refused before any array of the solve exists

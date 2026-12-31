@@ -20,7 +20,7 @@ from bores.wells.schedule import (
 if typing.TYPE_CHECKING:
     from bores.simulation.case.base import SimulationCase
 
-__all__ = ["apply_disabled", "check_disabled", "describe_disabled"]
+__all__ = ["check_disabled", "describe_disabled", "strip_disabled"]
 
 
 def check_disabled(*, case: "SimulationCase") -> list[str]:
@@ -163,7 +163,7 @@ def keep_open_off(
     return pieces[0] if len(pieces) == 1 else RunSequence(actions=pieces)
 
 
-def apply_disabled(*, case: "SimulationCase") -> "SimulationCase":
+def strip_disabled(*, case: "SimulationCase") -> "SimulationCase":
     """
     Leaves out of the case what its run spec disables. The case's own arrays are not written: call
     it on a case whose wells are the run's own copy. Doing it twice changes nothing more.
