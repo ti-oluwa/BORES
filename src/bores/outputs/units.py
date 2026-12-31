@@ -31,9 +31,9 @@ from bores.types import Integer, Number, UnitSystem
 __all__ = [
     "FILE_UNIT_SYSTEMS",
     "FileQuantity",
-    "get_units",
     "file_unit_system",
     "from_file_factor",
+    "get_units",
     "infer_unit_system",
     "to_file_factor",
     "unit_code",

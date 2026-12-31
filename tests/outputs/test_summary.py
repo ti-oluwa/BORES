@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from bores.constants import Constants, ConstantsContext
 from bores.errors import ValidationError
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile
 from bores.outputs.records import RecordFile, write_records
@@ -17,7 +18,6 @@ from bores.outputs.summary import (
     layout_records,
     write_summary_files,
 )
-from bores.constants import Constants, ConstantsContext
 from bores.schedule.summary import SummaryReport
 from bores.types import Integer, UnitSystem
 
