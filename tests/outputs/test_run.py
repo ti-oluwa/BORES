@@ -1,21 +1,24 @@
 """Tests for `bores.outputs.run`: the summary files a run writes as it goes."""
 
+import shutil
 import typing
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from bores.errors import SimulationCaseError, ValidationError
+from bores.errors import FileLockError, SimulationCaseError
 from bores.outputs.records import writer
-from bores.outputs.run import OutputFormat, OutputPlan
+from bores.outputs.run import OutputFormat, OutputPlan, RunOutputs, count_report_steps
 from bores.outputs.summary import SummaryFile
 from bores.reservoir.summary import BlockGasSaturation, BlockPressure
 from bores.schedule.base import Schedule
 from bores.schedule.summary import build_summary_items
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.case.results import RunSummary
 from bores.simulation.run import run
+from bores.timestep.targets import PeriodicTarget, TimeTargets
 from bores.wells.summary import (
     FieldOilProductionRate,
     FieldOilProductionTotal,
@@ -45,9 +48,11 @@ def build_recording_case(*, days: float = 10.0) -> SimulationCase:
     return case.update(schedule=Schedule(items=(*case.schedule.items, *items)))
 
 
-def run_to_end(*, case: SimulationCase, plan: OutputPlan | None) -> RunSummary:
+def run_to_end(
+    *, case: SimulationCase, plan: OutputPlan | None, restart: RunCheckpoint | None = None
+) -> RunSummary:
     """Runs the case and gives its summary."""
-    updates = list(run(case, outputs=plan))
+    updates = list(run(case, outputs=plan, restart=restart))
     return updates[-1]
 
 
@@ -127,10 +132,16 @@ class TestFilesThatAreThere:
         times, _ = SummaryFile(tmp_path / "CASE.UNSMRY").read("FOPR")
         assert times[0] == 0.0
 
-    def test_a_restart_cannot_continue_files(self, tmp_path: Path) -> None:
-        case = build_recording_case(days=3.0)
-        with pytest.raises(ValidationError, match="restart"):
-            next(run(case, outputs=OutputPlan(directory=tmp_path), restart=object()))  # type: ignore[arg-type]
+    def test_a_run_whose_files_are_being_written_by_another_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        first = RunOutputs(plan=OutputPlan(directory=tmp_path))
+        try:
+            with pytest.raises(FileLockError):
+                RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True))
+        finally:
+            first.finish(step=0, time=0.0)
+        RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True)).finish(step=0, time=0.0)
 
 
 class TestFailedWrites:
@@ -174,3 +185,77 @@ class TestFilesOfARunThatBreaks:
         assert len(times) > 1
         assert times[-1] < 5.0
         assert typing.cast("float", values[-1]) >= 0.0
+
+
+def build_stepped_case() -> SimulationCase:
+    """The recording case, made to land on a report step at days 3 and 6 too."""
+    case = build_recording_case()
+    return case.update(time_targets=TimeTargets(times=(3.0, 6.0, 10.0)))
+
+
+class TestContinuedRun:
+    @pytest.fixture(scope="class")
+    def runs(self, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, RunCheckpoint]:
+        root = tmp_path_factory.mktemp("continued")
+        whole = OutputPlan(directory=root / "whole", column_summary=True)
+        run_to_end(case=build_stepped_case(), plan=whole)
+        cut = OutputPlan(directory=root / "cut", column_summary=True)
+        stepper = run(build_stepped_case(), outputs=cut, yield_states=False)
+        checkpoint = None
+        for item in stepper:
+            if checkpoint is None and item.time >= 3.0:
+                assert item.capture_checkpoint is not None
+                checkpoint = item.capture_checkpoint()
+            elif checkpoint is not None and item.time > checkpoint.time:
+                break
+        stepper.close()
+        assert checkpoint is not None
+        run_to_end(case=build_stepped_case(), plan=cut, restart=checkpoint)
+        return root / "whole", root / "cut", checkpoint
+
+    @pytest.mark.parametrize("name", ["CASE.SMSPEC", "CASE.UNSMRY", "CASE.UNRST", "CASE.ESMRY"])
+    def test_the_files_of_a_run_that_was_stopped_and_continued_equal_those_of_a_whole_run(
+        self, runs: tuple[Path, Path, RunCheckpoint], name: str
+    ) -> None:
+        whole, cut, checkpoint = runs
+        assert checkpoint.time >= 3.0
+        assert (cut / name).read_bytes() == (whole / name).read_bytes()
+
+    def test_the_summary_vectors_must_be_those_of_the_files_it_continues(
+        self, runs: tuple[Path, Path, RunCheckpoint], tmp_path: Path
+    ) -> None:
+        _, cut, checkpoint = runs
+        for name in ("CASE.SMSPEC", "CASE.UNSMRY", "CASE.UNRST"):
+            shutil.copy(cut / name, tmp_path / name)
+        case = build_case(days=10.0)  # records no vectors, which the files do
+        with pytest.raises(SimulationCaseError, match="other vectors"):
+            run_to_end(case=case, plan=OutputPlan(directory=tmp_path), restart=checkpoint)
+
+    def test_a_continued_run_without_files_starts_them_with_what_the_checkpoint_recorded(
+        self, runs: tuple[Path, Path, RunCheckpoint], tmp_path: Path
+    ) -> None:
+        _, _, checkpoint = runs
+        run_to_end(
+            case=build_stepped_case(), plan=OutputPlan(directory=tmp_path), restart=checkpoint
+        )
+        times, _ = SummaryFile(tmp_path / "CASE.UNSMRY").read("FOPR")
+        assert times[0] == pytest.approx(5.0, rel=1e-6)
+        assert times[-1] == pytest.approx(10.0, rel=1e-6)
+
+
+class TestReportStepCount:
+    @pytest.mark.parametrize(
+        ("targets", "time", "count"),
+        [
+            (TimeTargets(times=(3.0, 6.0, 10.0)), 0.0, 0),
+            (TimeTargets(times=(3.0, 6.0, 10.0)), 3.0, 1),
+            (TimeTargets(times=(3.0, 6.0, 10.0)), 3.5, 1),
+            (TimeTargets(times=(3.0, 6.0, 10.0)), 10.0, 3),
+            (TimeTargets(periodic=(PeriodicTarget(every=5.0, start=5.0),)), 14.0, 2),
+            (TimeTargets(periodic=(PeriodicTarget(every=5.0, start=5.0, end=10.0),)), 40.0, 2),
+        ],
+    )
+    def test_it_counts_the_times_the_case_lands_on_up_to_the_time(
+        self, targets: TimeTargets, time: float, count: int
+    ) -> None:
+        assert count_report_steps(targets=targets, time=time, tolerance=1e-9) == count

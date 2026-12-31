@@ -1132,6 +1132,7 @@ Fields:
 
 WELPI = ScheduledRecordKeyword[str | float](
     "WELPI",
+    expands_well_patterns=True,
     fields=[
         Field(name="well", type=str),
         Field(name="productivity_index", type=np.float64),
@@ -1139,11 +1140,11 @@ WELPI = ScheduledRecordKeyword[str | float](
 )
 """
 `WELPI 'WELL' TARGET_PI / ... /`
-- explicitly assign a productivity index (PI) to a well.
+- scale a well's connection factors so that its productivity index becomes the given value.
 
-Normally the productivity index is computed automatically from the reservoir
-geometry, permeability, completion data, and well properties. `WELPI`
-overrides that calculation with a user-specified target value.
+The index is of the well's preferred phase (the phase it injects, for an injector), in surface
+volume per time per pressure, and is measured from the state at the keyword's date. It is applied
+as a `WPIMULT` of the one factor that gives the target.
 
 Fields:
 

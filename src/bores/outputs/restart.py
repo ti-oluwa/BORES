@@ -1,0 +1,745 @@
+"""
+The restart file of a run: the state of the reservoir and of the wells at the steps a viewer
+or a comparison needs.
+
+One group is written for each step the cadence asks for: the number of the report step
+(`SEQNUM`), three header records that say what the file holds (`INTEHEAD`, `LOGIHEAD`,
+`DOUBHEAD`), the wells (`IWEL`, `SWEL`, `XWEL`, `ZWEL` for each well and `ICON`, `SCON`,
+`XCON` for each connection), and the solution between `STARTSOL` and `ENDSOL`: the pressure,
+the dissolved gas, the vaporized oil and the saturations of the active cells in their natural
+order. The oil saturation is the rest and is not written.
+
+The file is for viewing and comparing. It does not hold what a run needs to continue from it
+(masses, saturation pressures, hysteresis, controls and limits), and it says so: the header
+marks it as written for graphics, so that nothing continues from it by mistake. A run continues
+from a `RunCheckpoint`, and the files of that run are then cut back to the checkpoint and
+appended to.
+"""
+
+import datetime
+import enum
+import logging
+import typing
+from pathlib import Path
+
+import attrs
+import numpy as np
+
+from bores.errors import ValidationError
+from bores.outputs.records import ElementType, RecordFile, RecordWriter
+from bores.outputs.units import (
+    FileQuantity,
+    to_file_factor,
+    unit_code,
+)
+from bores.types import (
+    Boolean,
+    IntArray,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+    UnitSystem,
+)
+
+__all__ = [
+    "RestartCadence",
+    "RestartFile",
+    "RestartLayout",
+    "RestartMode",
+    "RestartWriter",
+    "build_restart_layout",
+    "day_number",
+]
+
+if typing.TYPE_CHECKING:
+    from bores.reservoir.state import ReservoirState
+    from bores.wells.runtime.compile import CompiledWellSystem
+    from bores.wells.runtime.workspace import WellsWorkspace
+
+logger = logging.getLogger(__name__)
+
+HEADER_ITEMS = (411, 121, 229)
+"""How many items the `INTEHEAD`, `LOGIHEAD` and `DOUBHEAD` records hold."""
+
+WELL_ITEMS = (155, 122, 131, 3)
+"""Items of each well in `IWEL`, `SWEL`, `XWEL` and `ZWEL`."""
+
+CONNECTION_ITEMS = (26, 42, 58)
+"""Items of each connection in `ICON`, `SCON` and `XCON`."""
+
+UNSET = 1.0e20
+"""What a target or limit that is not set holds in `SWEL`."""
+
+FILE_VERSION = 2007
+"""The number `INTEHEAD` gives for the version of the layout of the file."""
+
+SIMULATOR_CODE = 100
+"""What `INTEHEAD` item 94 holds."""
+
+NOT_FOR_RESTART = 1
+"""What `INTEHEAD` item 102 holds: above zero marks a file that was written to look at and that
+cannot be restarted from."""
+
+HOURS_PER_DAY: Number = 24.0
+"""Hours in one day."""
+
+PRODUCER_CONTROL_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 7, 6: 6, 7: 8, 9: 5}
+"""The code of a producer's control by the tag of the compiled control mode: oil, water, gas,
+liquid and reservoir volume rates 1 to 5, a pressure at the tubing head 6, at the bottom 7, the
+group 8. Only the gas rate (3) has been checked against a file; the others follow the
+conventional numbering."""
+
+INJECTOR_RATE_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3}
+"""The code of an injector's rate control by the tag of its injected phase: oil 1, water 2, gas 3."""
+
+INJECTOR_OTHER_CODES: dict[int, int] = {1: 5, 2: 7, 3: 6, 4: 8}
+"""The code of an injector's other controls by the tag of its mode: reservoir volume rate 5, a
+pressure at the tubing head 6, at the bottom 7, the group 8."""
+
+WELL_TYPE_PRODUCER = 1
+"""The code of a producer in `IWEL`."""
+
+WELL_TYPE_INJECTORS: dict[int, int] = {0: 2, 1: 3, 2: 4}
+"""The code of an injector by the tag of what it injects: oil 2, water 3, gas 4."""
+
+PRODUCER_TARGET_ITEMS: dict[int, int] = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4}
+"""The item of `SWEL` that holds a producer's target, by the tag of its control mode: the oil,
+water, gas, liquid and reservoir volume rates."""
+
+CELL_RECORDS: tuple[str, ...] = ("PRESSURE", "RS", "RV", "SGAS", "SWAT")
+"""The solution arrays a group can hold, in the order they are written."""
+
+
+class RestartMode(enum.Enum):
+    """Which steps get a group in the restart file."""
+
+    REPORT_STEPS = "report_steps"
+    """Every `frequency`th report step: the times the case lands on."""
+
+    EVERY_STEP = "every_step"
+    """Every accepted step."""
+
+    YEARLY = "yearly"
+    """The first report step of each year."""
+
+    MONTHLY = "monthly"
+    """The first report step of each month."""
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RestartCadence:
+    """How often a run writes a group to its restart file. The state at the start is always
+    written, and so is the state at the end of the run."""
+
+    mode: RestartMode = RestartMode.REPORT_STEPS
+    """Which steps are written."""
+
+    frequency: Integer = 1
+    """With `REPORT_STEPS`, one report step in this many is written."""
+
+    def __attrs_post_init__(self) -> None:
+        if self.frequency < 1:
+            raise ValidationError(
+                f"`frequency` counts report steps and is at least 1, not {self.frequency}."
+            )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RestartLayout:
+    """What the groups of a restart file have in common: the grid, the phases and the wells."""
+
+    dimensions: tuple[Integer, Integer, Integer]
+    """The cells of the grid along `i`, `j` and `k`."""
+
+    active_cells: IntArray[OneDimension]
+    """The natural index of each active cell, ascending. The solution arrays hold these cells."""
+
+    unit_system: UnitSystem
+    """The unit system the values to write are in."""
+
+    start_date: datetime.datetime
+    """The date that elapsed time `0` stands for."""
+
+    phases: tuple[Boolean, Boolean, Boolean]
+    """Whether oil, water and gas flow, in that order."""
+
+    well_names: tuple[str, ...]
+    """The names of the wells, in the order of the compiled wells."""
+
+    well_connections: tuple[IntArray[OneDimension], ...]
+    """For each well, the rows of its connections in the compiled connections."""
+
+    well_heads: IntArray[OneDimension]
+    """Shape `(wells, 4)`: for each well, the `i` and `j` of its first connection and the first and
+    last `k` of its connections, counted from 1. The compiled wells keep no head of their own."""
+
+    connection_ijk: IntArray[OneDimension]
+    """Shape `(connections, 3)` flattened: the `i`, `j` and `k` of each connection's cell, from 1."""
+
+    most_connections: Integer
+    """The most connections any well has, which sizes the connection records."""
+
+    factors: dict[FileQuantity, Number] = attrs.field(factory=dict)
+    """The number to multiply each kind of quantity of the model by to get the file's value."""
+
+    @property
+    def n_wells(self) -> Integer:
+        """The number of wells."""
+        return len(self.well_names)
+
+
+def day_number(date: datetime.datetime) -> Number:
+    """
+    Gives a date as the number of days a restart file states: `365.25` for each year, cut to a
+    whole number, and the day of the year counted in a year of 365 days.
+
+    :param date: The date.
+    :returns: The day number, with the time of day as a fraction.
+    """
+    cumulative = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    day_of_year = cumulative[date.month - 1] + date.day
+    seconds = date.hour * 3600 + date.minute * 60 + date.second + date.microsecond * 1e-6
+    return float(int(365.25 * date.year) + day_of_year) + seconds / 86400.0
+
+
+def build_restart_layout(
+    *,
+    dimensions: tuple[Integer, Integer, Integer],
+    active_cells: IntArray[OneDimension],
+    unit_system: UnitSystem,
+    start_date: datetime.datetime,
+    phases: tuple[Boolean, Boolean, Boolean],
+    wells: "CompiledWellSystem | None",
+) -> RestartLayout:
+    """
+    Works out what every group of a run's restart file shares.
+
+    :param dimensions: The cells of the grid along `i`, `j` and `k`.
+    :param active_cells: The natural index of each active cell, ascending.
+    :param unit_system: The unit system the values to write are in.
+    :param start_date: The date that elapsed time `0` stands for.
+    :param phases: Whether oil, water and gas flow.
+    :param wells: The compiled wells, `None` for a case without.
+    :returns: The layout.
+    """
+    nx, ny, _ = dimensions
+    names: tuple[str, ...] = ()
+    connections: list[IntArray[OneDimension]] = []
+    heads = np.zeros((0, 4), dtype=np.int32)
+    ijk = np.zeros(0, dtype=np.int32)
+    most = 0
+    if wells is not None:
+        names = tuple(wells.names)
+        perforations = wells.perforations
+        cells = np.asarray(perforations.cell_indices, dtype=np.int64)
+        ijk = np.empty((cells.shape[0], 3), dtype=np.int32)
+        ijk[:, 0] = cells % nx + 1
+        ijk[:, 1] = (cells // nx) % ny + 1
+        ijk[:, 2] = cells // (nx * ny) + 1
+        offsets = perforations.well_offsets
+        heads = np.zeros((len(names), 4), dtype=np.int32)
+        for row in range(len(names)):
+            rows = np.arange(int(offsets[row]), int(offsets[row + 1]), dtype=np.int64)
+            connections.append(rows)
+            most = max(most, rows.shape[0])
+            if rows.shape[0]:
+                heads[row] = (
+                    ijk[rows[0], 0],
+                    ijk[rows[0], 1],
+                    ijk[rows, 2].min(),
+                    ijk[rows, 2].max(),
+                )
+        ijk = ijk.reshape(-1)
+
+    factors = {
+        quantity: to_file_factor(quantity=quantity, unit_system=unit_system)
+        for quantity in (
+            FileQuantity.TIME,
+            FileQuantity.PRESSURE,
+            FileQuantity.LIQUID_RATE,
+            FileQuantity.GAS_RATE,
+            FileQuantity.RESERVOIR_RATE,
+            FileQuantity.LIQUID_VOLUME,
+            FileQuantity.GAS_VOLUME,
+            FileQuantity.GAS_OIL_RATIO,
+            FileQuantity.SOLUTION_GAS_OIL_RATIO,
+            FileQuantity.OIL_GAS_RATIO,
+        )
+    }
+    return RestartLayout(
+        dimensions=(int(dimensions[0]), int(dimensions[1]), int(dimensions[2])),
+        active_cells=np.asarray(active_cells, dtype=np.int64),  # type: ignore[arg-type]
+        unit_system=unit_system,
+        start_date=start_date,
+        phases=phases,
+        well_names=names,
+        well_connections=tuple(connections),
+        well_heads=heads,  # type: ignore[arg-type]
+        connection_ijk=ijk,
+        most_connections=most,
+        factors=factors,
+    )
+
+
+class RestartWriter:
+    """
+    Appends the groups of a restart file. A group is written whole or not at all, so a killed
+    run leaves a file that ends at a group, and a write that fails leaves the file as it was.
+    """
+
+    def __init__(
+        self,
+        *,
+        layout: RestartLayout,
+        path: Path,
+        formatted: Boolean = False,
+        append: Boolean = False,
+        keep_until: Integer | None = None,
+        overwrite: Boolean = False,
+        sync_interval: Number = 30.0,
+    ) -> None:
+        """
+        :param layout: What the groups share.
+        :param path: The restart file.
+        :param formatted: Whether to write text.
+        :param append: Continue a file that is there, after cutting off a group that was cut off.
+        :param keep_until: With `append`, a byte offset at the end of a record to cut back to.
+        :param overwrite: Without `append`, replace a file that is there.
+        :param sync_interval: Seconds between the times the file is forced to disk.
+        """
+        self.layout = layout
+        """What the groups share."""
+
+        self.writer = RecordWriter(
+            path,
+            formatted=formatted,
+            append=append,
+            keep_until=keep_until,
+            group_end="ENDSOL",
+            overwrite=overwrite,
+            sync_interval=sync_interval,
+        )
+        """The writer of the records."""
+
+        self.solution: dict[str, NumberArray[OneDimension]] = {
+            name: np.empty(layout.active_cells.shape[0], dtype=np.float64) for name in CELL_RECORDS
+        }
+        """Where each solution array is gathered and converted before it is written, reused by
+        every group."""
+
+        count = layout.n_wells
+        most = layout.most_connections
+        self.well_integers = np.zeros(count * WELL_ITEMS[0], dtype=np.int32)
+        """`IWEL`, reused by every group."""
+
+        self.well_targets = np.zeros(count * WELL_ITEMS[1], dtype=np.float64)
+        """`SWEL`, reused by every group."""
+
+        self.well_values = np.zeros(count * WELL_ITEMS[2], dtype=np.float64)
+        """`XWEL`, reused by every group."""
+
+        self.connection_integers = np.zeros(count * most * CONNECTION_ITEMS[0], dtype=np.int32)
+        """`ICON`, reused by every group."""
+
+        self.connection_constants = np.zeros(count * most * CONNECTION_ITEMS[1], dtype=np.float64)
+        """`SCON`, reused by every group."""
+
+        self.connection_values = np.zeros(count * most * CONNECTION_ITEMS[2], dtype=np.float64)
+        """`XCON`, reused by every group."""
+
+    def add_group(
+        self,
+        *,
+        sequence: Integer,
+        time: Number,
+        time_steps: Integer,
+        reservoir: "ReservoirState",
+        wells: "CompiledWellSystem | None" = None,
+        well_workspace: "WellsWorkspace | None" = None,
+    ) -> None:
+        """
+        Writes one group: the state of the reservoir and of the wells at one time.
+
+        :param sequence: The number of the report step, `0` for the state at the start.
+        :param time: The elapsed time, in the unit of the model.
+        :param time_steps: The accepted steps so far.
+        :param reservoir: The state of every cell.
+        :param wells: The compiled wells, with `well_workspace`. Left out at the start, when the
+            wells have not flowed.
+        :param well_workspace: The rates and totals of the wells.
+        :raises ValidationError: If a value does not fit its type in the file.
+        :raises OSError: If the disk refuses the write. The file is cut back to the last group.
+        """
+        pending = self.writer.pending
+        queued = len(pending)
+        try:
+            writing_wells = (
+                wells is not None and well_workspace is not None and self.layout.n_wells > 0
+            )
+            self.write_headers(
+                sequence=sequence, time=time, time_steps=time_steps, with_wells=writing_wells
+            )
+            if writing_wells:
+                self.write_wells(wells=wells, workspace=well_workspace)  # type: ignore[arg-type]
+
+            self.writer.add(name="STARTSOL", element_type=ElementType.MESSAGE)
+            self.write_solution(reservoir=reservoir)
+            self.writer.add(name="ENDSOL", element_type=ElementType.MESSAGE)
+            self.writer.commit()
+        except BaseException:
+            del pending[queued:]
+            raise
+
+    def write_headers(
+        self, *, sequence: Integer, time: Number, time_steps: Integer, with_wells: Boolean
+    ) -> None:
+        """
+        Adds `SEQNUM` and the three header records of a group.
+
+        :param sequence: The number of the report step.
+        :param time: The elapsed time, in the unit of the model.
+        :param time_steps: The accepted steps so far.
+        :param with_wells: Whether the group holds the records of the wells.
+        """
+        layout = self.layout
+        factors = layout.factors
+        file_time = time * factors[FileQuantity.TIME]
+        days = file_time if layout.unit_system is not UnitSystem.LAB else file_time / HOURS_PER_DAY
+        date = layout.start_date + datetime.timedelta(days=float(days))
+        nx, ny, nz = layout.dimensions
+        n_wells = layout.n_wells if with_wells else 0
+
+        integers = np.zeros(HEADER_ITEMS[0], dtype=np.int32)
+        integers[1] = FILE_VERSION
+        integers[2] = unit_code(layout.unit_system)
+        integers[8:11] = (nx, ny, nz)
+        integers[11] = layout.active_cells.shape[0]
+        oil, water, gas = layout.phases
+        integers[14] = (1 if oil else 0) + (2 if water else 0) + (4 if gas else 0)
+        integers[16] = n_wells
+        integers[17] = layout.most_connections if with_wells else 0
+        integers[24:28] = WELL_ITEMS
+        integers[32:35] = CONNECTION_ITEMS
+        integers[64:67] = (date.day, date.month, date.year)
+        integers[67] = time_steps
+        integers[68] = sequence
+        integers[94] = SIMULATOR_CODE
+        integers[102] = NOT_FOR_RESTART
+        integers[163] = n_wells
+        integers[206:208] = (date.hour, date.minute)
+        integers[410] = date.second * 1_000_000 + date.microsecond
+
+        logicals = np.zeros(HEADER_ITEMS[1], dtype=np.bool_)
+        logicals[0] = oil and gas
+        logicals[1] = oil and gas
+
+        doubles = np.zeros(HEADER_ITEMS[2], dtype=np.float64)
+        doubles[0] = file_time
+        start_days = day_number(layout.start_date)
+        doubles[160] = start_days
+        doubles[161] = start_days + float(days)
+
+        add = self.writer.add
+        add(name="SEQNUM", values=[sequence], element_type=ElementType.INTEGER)
+        add(name="INTEHEAD", values=integers, element_type=ElementType.INTEGER)
+        add(name="LOGIHEAD", values=logicals, element_type=ElementType.LOGICAL)  # type: ignore[arg-type]
+        add(name="DOUBHEAD", values=doubles, element_type=ElementType.DOUBLE)
+
+    def write_solution(self, *, reservoir: "ReservoirState") -> None:
+        """
+        Adds the solution arrays between `STARTSOL` and `ENDSOL` for the phases that flow.
+
+        :param reservoir: The state of every cell.
+        """
+        layout = self.layout
+        oil, water, gas = layout.phases
+        factors = layout.factors
+        arrays: list[tuple[str, typing.Any, Number]] = [
+            ("PRESSURE", reservoir.pressure, factors[FileQuantity.PRESSURE])
+        ]
+        if oil and gas:
+            arrays.append((
+                "RS",
+                reservoir.solution_gor,
+                factors[FileQuantity.SOLUTION_GAS_OIL_RATIO],
+            ))
+            arrays.append((
+                "RV",
+                reservoir.vaporized_oil_gas_ratio,
+                factors[FileQuantity.OIL_GAS_RATIO],
+            ))
+
+        if gas:
+            arrays.append(("SGAS", reservoir.gas_saturation, 1.0))
+        if water:
+            arrays.append(("SWAT", reservoir.water_saturation, 1.0))
+
+        for name, array, factor in arrays:
+            # The writer reads the values when the group is committed, so each array has its own
+            values = self.solution[name]
+            np.take(array, layout.active_cells, out=values, mode="clip")
+            if factor != 1.0:
+                values *= factor
+            self.writer.add(name=name, values=values, element_type=ElementType.REAL)  # type: ignore[arg-type]
+
+    def write_wells(self, *, wells: "CompiledWellSystem", workspace: "WellsWorkspace") -> None:
+        """
+        Adds the records of the wells and of their connections.
+
+        :param wells: The compiled wells.
+        :param workspace: The rates and totals of the wells.
+        """
+        layout = self.layout
+        factors = layout.factors
+        count = layout.n_wells
+        most = layout.most_connections
+        iwel, swel, xwel = self.well_integers, self.well_targets, self.well_values
+        icon, scon, xcon = (
+            self.connection_integers,
+            self.connection_constants,
+            self.connection_values,
+        )
+        iwel.fill(0)
+        swel.fill(UNSET)
+        xwel.fill(0.0)
+        icon.fill(0)
+        scon.fill(0.0)
+        xcon.fill(0.0)
+
+        perforations = wells.perforations
+        controls = wells.controls
+        liquid_rate = factors[FileQuantity.LIQUID_RATE]
+        gas_rate = factors[FileQuantity.GAS_RATE]
+        reservoir_rate = factors[FileQuantity.RESERVOIR_RATE]
+        liquid_volume = factors[FileQuantity.LIQUID_VOLUME]
+        gas_volume = factors[FileQuantity.GAS_VOLUME]
+        pressure = factors[FileQuantity.PRESSURE]
+        injector = 1
+
+        def finite(value: Number) -> Number:
+            return float(value) if np.isfinite(value) else 0.0
+
+        for row in range(count):
+            first = row * WELL_ITEMS[0]
+            kind = int(wells.well_kinds[row])
+            is_injector = kind == injector
+            rows = layout.well_connections[row]
+            head = layout.well_heads[row]
+            open_well = (
+                int(wells.schedule_statuses[row]) == 1 and int(wells.open_statuses[row]) == 1
+            )
+            mode = int(controls.control_modes[row])
+            phase = int(controls.injected_phases[row]) if is_injector else 0
+
+            iwel[first : first + 5] = (head[0], head[1], head[2], head[3], rows.shape[0])
+            iwel[first + 6] = (
+                WELL_TYPE_INJECTORS.get(phase, 4) if is_injector else WELL_TYPE_PRODUCER
+            )
+            if is_injector:
+                code = (
+                    INJECTOR_RATE_CODES.get(phase, 0)
+                    if mode == 0
+                    else INJECTOR_OTHER_CODES.get(mode, 0)
+                )
+            else:
+                code = PRODUCER_CONTROL_CODES.get(mode, 0)
+
+            iwel[first + 7] = code
+            iwel[first + 8] = code
+            iwel[first + 10] = 1 if open_well else 0
+
+            target = float(controls.target_rates[row])
+            if np.isfinite(target):
+                if is_injector and mode == 0:
+                    swel[row * WELL_ITEMS[1] + min(phase, 2)] = target * (
+                        gas_rate if phase == 2 else liquid_rate
+                    )
+                elif not is_injector and mode in PRODUCER_TARGET_ITEMS:
+                    item = PRODUCER_TARGET_ITEMS[mode]
+                    swel[row * WELL_ITEMS[1] + item] = target * (
+                        gas_rate if mode == 2 else reservoir_rate if mode == 4 else liquid_rate
+                    )
+
+            limit = float(controls.target_bhps[row])
+            if np.isfinite(limit):
+                swel[row * WELL_ITEMS[1] + 6] = limit * pressure
+
+            sign = -1.0 if is_injector else 1.0
+            oil = finite(workspace.surface_oil_rates[row]) * sign
+            water = finite(workspace.surface_water_rates[row]) * sign
+            gas = finite(workspace.surface_gas_rates[row]) * sign
+            total = (
+                finite(workspace.oil_rates[row])
+                + finite(workspace.water_rates[row])
+                + finite(workspace.gas_rates[row])
+            ) * sign
+            offset = row * WELL_ITEMS[2]
+            xwel[offset + 0] = oil * liquid_rate
+            xwel[offset + 1] = water * liquid_rate
+            xwel[offset + 2] = gas * gas_rate
+            xwel[offset + 3] = (oil + water) * liquid_rate
+            xwel[offset + 4] = total * reservoir_rate
+            xwel[offset + 6] = finite(workspace.bhps[row]) * pressure
+            xwel[offset + 5] = finite(workspace.thps[row]) * pressure
+            if not is_injector:
+                liquid = abs(oil) + abs(water)
+                xwel[offset + 7] = abs(water) / liquid if liquid > 0 else 0.0
+                xwel[offset + 8] = (
+                    abs(gas) / abs(oil) * factors[FileQuantity.GAS_OIL_RATIO] if oil else 0.0
+                )
+
+            first_total = 22 if is_injector else 18
+            xwel[offset + first_total] = (
+                finite(workspace.cumulative_oil_volumes[row]) * liquid_volume
+            )
+            xwel[offset + first_total + 1] = (
+                finite(workspace.cumulative_water_volumes[row]) * liquid_volume
+            )
+            xwel[offset + first_total + 2] = (
+                finite(workspace.cumulative_gas_volumes[row]) * gas_volume
+            )
+
+            for number, position in enumerate(rows.tolist()):
+                at = (row * most + number) * CONNECTION_ITEMS[0]
+                ijk = layout.connection_ijk[position * 3 : position * 3 + 3]
+                icon[at] = number + 1
+                icon[at + 1 : at + 4] = ijk
+                is_open = (
+                    int(perforations.completion_statuses[position]) == 1
+                    and int(perforations.row_statuses[position]) == 1
+                )
+                icon[at + 5] = 1 if is_open else 0
+                # The compiled connections keep no direction, so a connection reads as vertical
+                icon[at + 13] = 3
+                shift = (row * most + number) * CONNECTION_ITEMS[1]
+                scon[shift] = finite(perforations.well_indices[position])
+                scon[shift + 1] = finite(perforations.representative_depths[position])
+                scon[shift + 2] = 2.0 * finite(perforations.wellbore_radii[position])
+                level = (row * most + number) * CONNECTION_ITEMS[2]
+                xcon[level + 34] = finite(workspace.connection_pressures[position]) * pressure
+
+        add = self.writer.add
+        names: list[str] = []
+        for name in layout.well_names:
+            # Three words of 8 characters hold a name of up to 24, the first piece first
+            names.extend(name[at : at + 8] for at in (0, 8, 16))
+        add(name="IWEL", values=iwel, element_type=ElementType.INTEGER)
+        add(name="SWEL", values=swel, element_type=ElementType.REAL)
+        add(name="XWEL", values=xwel, element_type=ElementType.DOUBLE)
+        add(name="ZWEL", values=names, element_type=ElementType.CHARACTER)
+        add(name="ICON", values=icon, element_type=ElementType.INTEGER)
+        add(name="SCON", values=scon, element_type=ElementType.REAL)
+        add(name="XCON", values=xcon, element_type=ElementType.DOUBLE)
+
+    def close(self) -> None:
+        """Forces the file to disk and closes it."""
+        self.writer.close()
+
+
+class RestartFile:
+    """
+    A restart file read back: the groups it holds, found by the numbers of their report steps,
+    and the arrays of each read when they are asked for. Close it when done.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        """
+        :param path: The restart file, binary or text.
+        :raises OutputFormatError: If the file is damaged or a group has no `DOUBHEAD`.
+        """
+        self.file = RecordFile(path)
+        """The records of the file."""
+
+        try:
+            self.starts = self.file.entries.positions("SEQNUM")
+            """The position of the first record of each group."""
+
+            heads = self.file.entries.positions("DOUBHEAD")
+            ends = self.file.entries.positions("ENDSOL")
+            if not (self.starts.shape[0] == heads.shape[0] == ends.shape[0]):
+                # A group cut off before its end is not served
+                complete = min(self.starts.shape[0], heads.shape[0], ends.shape[0])
+                self.starts = self.starts[:complete]
+                heads = heads[:complete]
+                ends = ends[:complete]
+
+            self.ends = ends
+            """The position of the last record of each group."""
+
+            self.sequences = np.array(
+                [int(self.file.read(self.file.entries[int(at)])[0]) for at in self.starts],
+                dtype=np.int64,
+            )
+            """The number of the report step of each group."""
+
+            self.times = np.array(
+                [
+                    float(self.file.read(self.file.entries[int(at)], start=0, stop=1)[0])
+                    for at in heads
+                ],
+                dtype=np.float64,
+            )
+            """The elapsed time of each group, in the unit of the file."""
+        except BaseException:
+            self.file.close()
+            raise
+
+    def __len__(self) -> int:
+        return int(self.starts.shape[0])
+
+    def find(self, name: str, *, group: Integer) -> Integer | None:
+        """
+        Finds a record of one group.
+
+        :param name: The name of the record.
+        :param group: The position of the group in the file, from 0.
+        :returns: The position of the record among the records, `None` if the group has none.
+        """
+        positions = self.file.entries.positions(name)
+        low, high = int(self.starts[group]), int(self.ends[group])
+        inside = positions[(positions >= low) & (positions <= high)]
+        return int(inside[0]) if inside.shape[0] else None
+
+    def read(self, name: str, *, group: Integer) -> typing.Any:
+        """
+        Reads one record of one group.
+
+        :param name: The name of the record.
+        :param group: The position of the group in the file, from 0.
+        :returns: The elements of the record.
+        :raises KeyError: If the group has no such record.
+        """
+        position = self.find(name, group=group)
+        if position is None:
+            raise KeyError(f"Group {group} of the restart file has no record {name!r}.")
+        return self.file.read(self.file.entries[position])  # type: ignore[arg-type]
+
+    def cut_after(
+        self, *, time: Number, tolerance: Number = 1e-9
+    ) -> tuple[Integer, Integer, Integer]:
+        """
+        Finds where to cut the file back to keep the groups up to a time.
+
+        :param time: The elapsed time to keep up to, in the unit of the file.
+        :param tolerance: How much later than `time`, relatively, a group may be and be kept.
+        :returns: The number of groups kept, the number of the report step of the last of them
+            (`-1` if none), and the byte offset where the last kept group ends (`0` if none).
+        """
+        limit = time + abs(time) * tolerance + 1e-12
+        kept = int(np.searchsorted(self.times, limit, side="right"))
+        if kept == 0:
+            return 0, -1, 0
+
+        end = int(self.file.entries.ends[int(self.ends[kept - 1])])
+        return kept, int(self.sequences[kept - 1]), end
+
+    def close(self) -> None:
+        """Closes the file."""
+        self.file.close()
+
+    def __enter__(self) -> "RestartFile":
+        return self
+
+    def __exit__(self, *exception: typing.Any) -> None:
+        self.close()

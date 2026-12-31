@@ -1,11 +1,13 @@
 """Well-specific `Event`/`Action` implementations, built on `bores.schedule`."""
 
 import enum
+import logging
 import typing
 
 import attrs
 import numpy as np
 
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.schedule.actions import RunSequence
@@ -50,6 +52,7 @@ from bores.wells.controls import (
     WorkoverAction,
 )
 from bores.wells.groups import GroupControl, GroupInjectorControlMode
+from bores.wells.hydraulics.tubing_fluids import get_stb_to_volume_factor
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.mappings import (
     INJECTOR_CONTROL_MODE_MAP,
@@ -57,6 +60,7 @@ from bores.wells.mappings import (
     WELTARG_TARGET_FIELD,
     get_weltarg_limit,
 )
+from bores.wells.productivity import CELL_CONDITIONS_KEY, compute_productivity_index
 from bores.wells.runtime.compile import (
     FLUID_PHASE_TAG,
     GROUP_INJECTOR_MODE_TAG,
@@ -96,6 +100,7 @@ __all__ = [
     "SetGroupLimit",
     "SetGuideRates",
     "SetLimits",
+    "SetProductivityIndex",
     "SetWellControls",
     "SetWellLift",
     "SetWellTargets",
@@ -117,6 +122,8 @@ __all__ = [
     "targets_inactive_cells",
 ]
 
+
+logger = logging.getLogger(__name__)
 
 COMPLETION_MEANINGS = {0: "SHUT", 1: "OPEN"}
 """What each value of the compiled connections' open status is called in the log."""
@@ -760,6 +767,124 @@ class MultiplyConnectionFactors(WellAction):
                 names=self.well_names,
                 column="well_indices",
                 label="connection factor",
+                before=before,
+                meanings=None,
+                grid=model.reservoir.grid,
+                context=context,
+            )
+        return model
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetProductivityIndex(WellAction):
+    """
+    Scales the connection factors of a well, all by one factor, so that its productivity index
+    becomes a given value. A deck `WELPI` record loads as one of these.
+
+    The index is read from the state the run is at when the action fires, which is the state the
+    well is first resolved with in the step that follows: the connections' mobilities, volume
+    factors and ratios in their cells, and the connection factors now in effect. Only connections
+    in effect are scaled, as `MultiplyConnectionFactors` does, and only the open ones count toward
+    the index. A well with no flow to measure (no open connection, or cells with no mobility) is
+    left as it is, with a warning.
+
+    The action needs a run, which gives the state under `CELL_CONDITIONS_KEY` in
+    `ScheduleContext.extra`.
+    """
+
+    well_name: str
+    """The well to act on."""
+
+    productivity_index: Number
+    """
+    The index to give the well, in surface volume per time per pressure of the model's unit
+    system (gas by the volume it fills at the surface).
+    """
+
+    phases: tuple[FluidPhase, ...] = attrs.field(
+        converter=tuple, validator=attrs.validators.min_len(1)
+    )
+    """
+    The phases a producer's index is of: one, or oil and water for a liquid index. An injector's is
+    that of the phase it injects.
+    """
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Finds the well's index now and scales its connection factors to the given one.
+
+        :param model: The model to change.
+        :param context: The current moment's context, which carries the reader of the cells'
+            conditions and is used for the log.
+        :returns: `model`, with the well's connections scaled.
+        :raises ValidationError: If the context has no reader of the cells' conditions, as when the
+            schedule is advanced outside a run.
+        """
+        read_conditions = context.extra.get(CELL_CONDITIONS_KEY)
+        if read_conditions is None:
+            raise ValidationError(
+                f"The productivity index of well {self.well_name!r} can only be set in a run, "
+                "which gives the schedule the conditions of the cells."
+            )
+
+        well_rows, wells = resolve_wells(model=model, well_names=(self.well_name,))
+        rows, _ = get_many_matching_connection_rows(
+            perforations=wells.perforations,
+            well_rows=well_rows,
+            i=0,
+            j=0,
+            k1=0,
+            k2=0,
+            grid=None,
+            well_names=(self.well_name,),
+            active_only=True,
+        )
+        perforations = wells.perforations
+        open_rows = rows[perforations.completion_statuses[rows] == 1]
+        if open_rows.size == 0:
+            logger.warning(
+                "Well %s has no open connection, so its productivity index is not set.",
+                self.well_name,
+            )
+            return model
+
+        current = compute_productivity_index(
+            conditions=read_conditions(perforations.cell_indices[open_rows]),
+            well_indices=perforations.well_indices[open_rows],
+            phases=self.phases,
+            is_injector=wells.controls.well_kinds[well_rows[0]] == INJECTOR_KIND,
+            radial_flow_constant=getattr(c, f"RADIAL_FLOW_CONSTANT_{model.unit_system.name}"),
+            stb_to_volume_factor=get_stb_to_volume_factor(model.unit_system),
+        )
+        if not (np.isfinite(current) and current > 0.0):
+            logger.warning(
+                "Well %s has no flow to measure a productivity index from, so its connection "
+                "factors are not scaled to %g.",
+                self.well_name,
+                self.productivity_index,
+            )
+            return model
+
+        before = (
+            read_connection_column(
+                perforations=perforations, well_rows=well_rows, column="well_indices"
+            )
+            if is_logging_changes()
+            else None
+        )
+        perforations.multiply_well_index(row=rows, factor=self.productivity_index / current)
+        if before is not None:
+            log_connection_changes(
+                perforations=perforations,
+                well_rows=well_rows,
+                names=(self.well_name,),
+                column="well_indices",
+                label=(
+                    f"connection factor, for a productivity index of {self.productivity_index:g} "
+                    f"in place of {current:g},"
+                ),
                 before=before,
                 meanings=None,
                 grid=model.reservoir.grid,

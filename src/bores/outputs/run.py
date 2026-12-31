@@ -1,14 +1,17 @@
 """
-The summary files of a run as it goes: which files, where, and the object that writes a row to
-them at every accepted step.
+The result files of a run as it goes: which files, where, and the object that writes to them
+at every accepted step.
 
 `OutputPlan` says what a run writes. `RunOutputs` is what a run opens from it: it works out the
 vectors the case's schedule records, writes the specification file, appends one row for each
-accepted step to the summary file, and closes the files when the run ends, for any reason. A
-failed write does not stop the run. It is kept as an `OutputError`, logged once, and the write is
-tried again at the next step.
+accepted step to the summary file, appends a group to the restart file at the steps its cadence
+asks for, and closes the files when the run ends, for any reason. A run that is continued from a
+checkpoint cuts the files back to the checkpoint's time and appends to them. A failed write does
+not stop the run. It is kept as an `OutputError`, logged once, and the write is tried again at
+the next step.
 """
 
+import bisect
 import datetime
 import enum
 import logging
@@ -19,19 +22,51 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.filesystem.locks import FileLock
 from bores.filesystem.safety import check_name
 from bores.outputs.evaluation import RowReader
 from bores.outputs.naming import CaseFiles, OutputFile
-from bores.outputs.records import write_records
+from bores.outputs.records import RecordFile, write_records
+from bores.outputs.restart import (
+    RestartCadence,
+    RestartFile,
+    RestartLayout,
+    RestartMode,
+    RestartWriter,
+    build_restart_layout,
+)
+from bores.outputs.resume import find_summary_cut
 from bores.outputs.summary import (
+    DEFAULT_START_DATE,
+    SPECIFICATION_NAME_WIDTH,
+    SummaryFile,
     SummaryLayout,
     SummaryWriter,
     build_layout,
+    collect_columns,
+    factors_for,
     layout_records,
+    read_layout,
+    write_column_summary,
 )
+from bores.outputs.units import FileQuantity, file_unit_system, get_units, to_file_factor
 from bores.schedule.base import ScheduleContext, ScheduleItem
-from bores.schedule.summary import SHARED_VALUES_KEY, RecordSummary, Summary, get_workspace
-from bores.types import Boolean, FloatArray, Integer, Number, OneDimension, UnitSystem
+from bores.schedule.summary import (
+    SHARED_VALUES_KEY,
+    RecordSummary,
+    Summary,
+    SummaryReport,
+    get_workspace,
+)
+from bores.types import (
+    Boolean,
+    IntArray,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+    UnitSystem,
+)
 from bores.wells.summary import WellBottomHolePressure
 
 __all__ = [
@@ -40,12 +75,18 @@ __all__ = [
     "OutputError",
     "OutputFormat",
     "OutputPlan",
+    "ResumePoint",
     "RunOutputs",
     "collect_summary_quantities",
+    "count_report_steps",
 ]
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
+    from bores.reservoir.state import ReservoirState
+    from bores.timestep.targets import TimeTargets
+    from bores.wells.runtime.compile import CompiledWellSystem
+    from bores.wells.runtime.workspace import WellsWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -81,9 +122,17 @@ class OutputPlan:
     )
     """The forms to write the files in. Each is a file of its own, so both can be asked for."""
 
+    restart: RestartCadence | None = attrs.field(factory=RestartCadence)
+    """Which steps get a group in the restart file, `None` for no restart file. The state at the
+    start and at the end of the run is always written."""
+
+    column_summary: Boolean = False
+    """Whether to write the summary by vector (`ESMRY`) too when the run ends."""
+
     overwrite: Boolean = False
     """Whether to replace files that are there. Without it a run whose files exist is refused
-    before its first step."""
+    before its first step. A run that continues from a checkpoint appends to its files and
+    replaces nothing."""
 
     flush_interval: Number = DEFAULT_FLUSH_INTERVAL
     """Seconds between the times the summary file is forced to disk. Each step is written to the
@@ -146,8 +195,67 @@ class FormatFiles:
     summary: Path
     """The path of the summary file."""
 
+    restart: Path | None = None
+    """The path of the restart file, `None` if the plan writes none."""
+
     writer: SummaryWriter | None = None
     """The writer of the summary file, `None` until it is open and after it failed to open."""
+
+    restart_writer: RestartWriter | None = None
+    """The writer of the restart file, `None` until it is open and after it failed to open."""
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class ResumePoint:
+    """What a run that continues from a checkpoint tells its files."""
+
+    time: Number
+    """The elapsed time of the checkpoint, in the unit of the model."""
+
+    summary: SummaryReport | None = None
+    """The vectors the checkpoint recorded, which a summary file that is not there yet starts
+    with."""
+
+
+def describe_vectors(layout: SummaryLayout) -> list[tuple[str, str, Integer, str]]:
+    """
+    Describes the vectors of a layout as a specification file holds them, to tell whether two
+    layouts are of the same vectors. A name in a file is cut to the width of the file.
+
+    :param layout: The layout.
+    :returns: For each vector its keyword, name, number and unit.
+    """
+    return [
+        (
+            vector.mnemonic,
+            vector.name[:SPECIFICATION_NAME_WIDTH].strip(),
+            vector.number,
+            unit,
+        )
+        for vector, unit in zip(layout.vectors, layout.units, strict=True)
+    ]
+
+
+def count_report_steps(*, targets: "TimeTargets", time: Number, tolerance: Number) -> Integer:
+    """
+    Counts the times a run is made to land on, up to a time. This is the number of the report
+    step the run is at when it lands on `time`.
+
+    :param targets: The times the case lands on.
+    :param time: The elapsed time.
+    :param tolerance: How close a target must be to count as reached.
+    :returns: The number of targets at or before `time`, repeats of one time counted once and
+        the occurrences of a recurring target counted each.
+    """
+    reached = time + tolerance
+    count = bisect.bisect_right(targets.times, reached)
+    for target in targets.periodic:
+        if reached < target.start:
+            continue
+
+        last = target.end if target.end is not None and target.end < reached else reached
+        count += int((last - target.start) // target.every) + 1
+    return count
 
 
 def collect_summary_quantities(
@@ -176,16 +284,24 @@ class RunOutputs:
     the files are opened: a failure is kept in `errors`.
     """
 
-    def __init__(self, *, plan: OutputPlan) -> None:
+    def __init__(self, *, plan: OutputPlan, resume: Boolean = False) -> None:
         """
-        Checks that the files can be written, and makes their directory.
+        Checks that the files can be written, makes their directory, and takes the one claim to
+        write them.
 
         :param plan: Which files to write.
-        :raises FileExistsError: If a file is there and the plan does not allow replacing it.
+        :param resume: Whether the run continues from a checkpoint. The files that are there are
+            then kept, cut back to the checkpoint and appended to, and none is refused.
+        :raises FileExistsError: If a file is there and the plan does not allow replacing it,
+            and the run is not a continued one.
+        :raises FileLockError: If another run is writing files of the same name in the directory.
         :raises OSError: If the directory cannot be made.
         """
         self.plan = plan
         """What to write."""
+
+        self.resume = resume
+        """Whether the run continues from a checkpoint."""
 
         self.errors: list[OutputError] = []
         """The failures, one for each kind, with how many times each happened."""
@@ -199,13 +315,16 @@ class RunOutputs:
         self.layout: SummaryLayout | None = None
         """The vectors of the summary file, once the run has started."""
 
+        self.restart_layout: RestartLayout | None = None
+        """What the groups of the restart file share, once the run has started."""
+
         self.quantities: list[Summary[CompiledBlackOilModel]] = []
         """The vectors to read at each step, in the order of the file."""
 
         self.reader = RowReader(quantities=())
         """What reads the vectors into a row."""
 
-        self.values: FloatArray[OneDimension] = np.empty(0, dtype=np.float64)
+        self.values: NumberArray[OneDimension] = np.empty(0, dtype=np.float64)
         """The values of the vectors at the step in progress, reused for every step."""
 
         self.shared: dict[typing.Hashable, typing.Any] = {}
@@ -220,8 +339,27 @@ class RunOutputs:
         self.unit_system: UnitSystem | None = None
         """The unit system the values are in."""
 
+        self.start_date: datetime.datetime = DEFAULT_START_DATE
+        """The date that elapsed time `0` stands for."""
+
+        self.last_sequence: Integer = -1
+        """The number of the report step of the last group written to the restart file."""
+
+        self.last_period: tuple[Integer, Integer] | None = None
+        """The year and month of the last group written to the restart file."""
+
+        self.resume_point: ResumePoint | None = None
+        """Where the checkpoint is, for a run that continues."""
+
+        self.resume_cuts: dict[Path, tuple[Integer, Integer]] = {}
+        """For each restart file that continues, the step number it ends at and the byte offset to
+        cut it back to, found when the run starts."""
+
         self.closed = False
         """Whether the run has ended and the files are closed."""
+
+        self.lock: FileLock | None = None
+        """The claim on writing the files of this name in the directory."""
 
         names = plan.files
         for form in plan.formats:
@@ -231,21 +369,32 @@ class RunOutputs:
                     format=form,
                     specification=names.path(OutputFile.SMSPEC, formatted=formatted),
                     summary=names.path(OutputFile.UNSMRY, formatted=formatted),
+                    restart=names.path(OutputFile.UNRST, formatted=formatted)
+                    if plan.restart is not None
+                    else None,
                 )
             )
-        if not plan.overwrite:
+        self.column_path: Path | None = (
+            names.path(OutputFile.ESMRY) if plan.column_summary else None
+        )
+        """The path of the column summary, `None` if the plan writes none."""
+
+        if not plan.overwrite and not resume:
             there = [
                 path
                 for files in self.files
-                for path in (files.specification, files.summary)
-                if path.exists()
+                for path in (files.specification, files.summary, files.restart)
+                if path is not None and path.exists()
             ]
+            if self.column_path is not None and self.column_path.exists():
+                there.append(self.column_path)
             if there:
                 raise FileExistsError(
                     f"The files {', '.join(str(path) for path in there)} are there already. Give "
                     "`overwrite=True` to replace them, or another directory or name."
                 )
         plan.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = FileLock(path=plan.directory / f".{plan.name}.outputs.writer").acquire(wait=0)
 
     def start(
         self,
@@ -254,15 +403,27 @@ class RunOutputs:
         unit_system: UnitSystem,
         dimensions: tuple[Integer, Integer, Integer],
         start_date: datetime.datetime | None,
+        active_cells: IntArray[OneDimension] | None = None,
+        phases: tuple[Boolean, Boolean, Boolean] = (True, True, True),
+        wells: "CompiledWellSystem | None" = None,
+        resume_at: ResumePoint | None = None,
     ) -> None:
         """
         Works out the layout and opens the files. A file that cannot be opened is tried again at
-        the next step.
+        the next step. For a run that continues, the files that are there are checked against the
+        run and cut back to the checkpoint.
 
         :param quantities: The vectors to write by their keys.
         :param unit_system: The unit system the values are in.
         :param dimensions: The cells of the grid along `i`, `j` and `k`.
         :param start_date: The date that elapsed time `0` stands for.
+        :param active_cells: The natural index of each active cell, ascending. Every cell if
+            `None`.
+        :param phases: Whether oil, water and gas flow.
+        :param wells: The compiled wells, `None` for a case without.
+        :param resume_at: Where the checkpoint is, for a run that continues.
+        :raises ValidationError: If the run continues and a file that is there does not hold the
+            vectors of the run, or ends before the checkpoint.
         """
         self.unit_system = unit_system
         self.layout = build_layout(
@@ -271,40 +432,208 @@ class RunOutputs:
             dimensions=dimensions,
             start_date=start_date,
         )
+        self.start_date = self.layout.start_date
         self.quantities = [quantities[key] for key in self.layout.keys[2:]]
         self.values = np.empty(len(self.quantities), dtype=np.float64)
         self.reader = RowReader(quantities=self.quantities)
+        if self.plan.restart is not None:
+            if active_cells is None:
+                active_cells = np.arange(
+                    dimensions[0] * dimensions[1] * dimensions[2], dtype=np.int64
+                )
+            self.restart_layout = build_restart_layout(
+                dimensions=dimensions,
+                active_cells=active_cells,
+                unit_system=unit_system,
+                start_date=self.layout.start_date,
+                phases=phases,
+                wells=wells,
+            )
+        if self.resume and resume_at is not None:
+            self.check_resumable(resume_at=resume_at)
+        self.resume_point = resume_at
         self.open_files(step=0, time=0.0)
+
+    def check_resumable(self, *, resume_at: ResumePoint) -> None:
+        """
+        Checks the files that are there against the run that continues, and finds where each is
+        cut back to. A file that is not there is started new.
+
+        :param resume_at: Where the checkpoint is.
+        :raises ValidationError: If a summary file does not hold the vectors of the run or ends
+            before the checkpoint.
+        """
+        assert self.layout is not None and self.unit_system is not None
+        file_time = resume_at.time * to_file_factor(
+            quantity=FileQuantity.TIME, unit_system=self.unit_system
+        )
+        for files in self.files:
+            if files.specification.exists() and files.summary.exists():
+                with RecordFile(files.specification) as specification:
+                    existing, _ = read_layout(specification)
+                if describe_vectors(existing) != describe_vectors(self.layout):
+                    raise ValidationError(
+                        f"The files {str(files.specification)!r} and {str(files.summary)!r} "
+                        "hold other vectors than this run records, so a run cannot continue "
+                        "them. Give another name or directory, or `overwrite=True` to replace "
+                        "them, and run from the start."
+                    )
+
+                cut = find_summary_cut(path=files.summary, time=file_time)
+                if resume_at.time > 0 and (
+                    cut.last_time is None
+                    or not np.isclose(cut.last_time, np.float32(file_time), rtol=1e-6)
+                ):
+                    raise ValidationError(
+                        f"The summary file {str(files.summary)!r} ends at "
+                        f"{'no step' if cut.last_time is None else cut.last_time} and has no "
+                        f"step at the checkpoint's time {file_time:g}, so a run cannot continue "
+                        "it."
+                    )
+
+                self.resume_cuts[files.summary] = (cut.rows, cut.keep_until)
+            if files.restart is not None and files.restart.exists():
+                with RestartFile(files.restart) as restart:
+                    kept, last, keep_until = restart.cut_after(time=file_time)
+                    if kept:
+                        date = self.date_of_file_time(time=float(restart.times[kept - 1]))
+                        self.last_period = (date.year, date.month)
+                self.resume_cuts[files.restart] = (last, keep_until)
 
     def open_files(self, *, step: Integer, time: Number) -> None:
         """
-        Opens the files that are not open: the specification and the summary file.
+        Opens the files that are not open: the specification, the summary file and the restart
+        file.
 
         :param step: The step to name in a failure.
         :param time: The time to name in a failure.
         """
         assert self.layout is not None and self.unit_system is not None
         for files in self.files:
-            if files.writer is not None:
-                continue
-
             formatted = files.format is OutputFormat.FORMATTED
-            try:
-                write_records(
-                    path=files.specification,
-                    records=layout_records(self.layout),
-                    formatted=formatted,
-                )
-                files.writer = SummaryWriter(
-                    layout=self.layout,
-                    model_unit_system=self.unit_system,
-                    path=files.summary,
-                    formatted=formatted,
-                    overwrite=self.plan.overwrite,
-                    sync_interval=self.plan.flush_interval,
-                )
-            except Exception as error:
-                self.fail(target=str(files.summary), error=error, step=step, time=time)
+            if files.writer is None:
+                try:
+                    self.open_summary(files=files, formatted=formatted)
+                except Exception as error:
+                    self.fail(target=str(files.summary), error=error, step=step, time=time)
+            if files.restart is not None and files.restart_writer is None:
+                try:
+                    self.open_restart(files=files, formatted=formatted)
+                except Exception as error:
+                    self.fail(target=str(files.restart), error=error, step=step, time=time)
+
+    def open_summary(self, *, files: FormatFiles, formatted: Boolean) -> None:
+        """
+        Opens the summary file of one form, new or continued, and writes its specification.
+
+        :param files: The files of the form.
+        :param formatted: Whether they are text.
+        """
+        assert self.layout is not None and self.unit_system is not None
+        cut = self.resume_cuts.get(files.summary)
+        write_records(
+            path=files.specification,
+            records=layout_records(self.layout),
+            formatted=formatted,
+        )
+        if cut is not None:
+            rows, keep_until = cut
+            files.writer = SummaryWriter(
+                layout=self.layout,
+                model_unit_system=self.unit_system,
+                path=files.summary,
+                formatted=formatted,
+                append=True,
+                keep_until=keep_until,
+                first_step=rows,
+                sync_interval=self.plan.flush_interval,
+            )
+            return
+
+        files.writer = SummaryWriter(
+            layout=self.layout,
+            model_unit_system=self.unit_system,
+            path=files.summary,
+            formatted=formatted,
+            overwrite=self.plan.overwrite or self.resume,
+            sync_interval=self.plan.flush_interval,
+        )
+        resume_at = self.resume_point
+        if resume_at is not None and resume_at.summary is not None:
+            self.write_recorded(writer=files.writer, report=resume_at.summary)
+
+    def write_recorded(self, *, writer: SummaryWriter, report: SummaryReport) -> None:
+        """
+        Writes the steps a checkpoint's report holds, for a summary file the run starts new.
+
+        :param writer: The writer of the file.
+        :param report: What the checkpoint recorded.
+        """
+        assert self.layout is not None
+        present = [key for key in self.layout.keys[2:] if key in report.key_ids]
+        if not present:
+            return
+
+        table = collect_columns(report=report, keys=present)
+        values = np.full((table.times.shape[0], len(self.layout.keys) - 2), np.nan)
+        for column, key in enumerate(present):
+            values[:, self.layout.keys[2:].index(key)] = table.values[:, column]
+        for row in range(table.times.shape[0]):
+            writer.add_step(time=table.times[row], values=values[row], commit=False)
+        writer.commit()
+
+    def open_restart(self, *, files: FormatFiles, formatted: Boolean) -> None:
+        """
+        Opens the restart file of one form, new or continued.
+
+        :param files: The files of the form.
+        :param formatted: Whether they are text.
+        """
+        assert self.restart_layout is not None and files.restart is not None
+        cut = self.resume_cuts.get(files.restart)
+        if cut is not None:
+            last, keep_until = cut
+            files.restart_writer = RestartWriter(
+                layout=self.restart_layout,
+                path=files.restart,
+                formatted=formatted,
+                append=True,
+                keep_until=keep_until,
+                sync_interval=self.plan.flush_interval,
+            )
+            self.last_sequence = max(self.last_sequence, last)
+            return
+
+        files.restart_writer = RestartWriter(
+            layout=self.restart_layout,
+            path=files.restart,
+            formatted=formatted,
+            overwrite=self.plan.overwrite or self.resume,
+            sync_interval=self.plan.flush_interval,
+        )
+
+    def date_at(self, *, time: Number) -> datetime.datetime:
+        """
+        Gives the date of an elapsed time.
+
+        :param time: The elapsed time, in the unit of the model.
+        :returns: The date.
+        """
+        assert self.unit_system is not None
+        return self.date_of_file_time(
+            time=time * to_file_factor(quantity=FileQuantity.TIME, unit_system=self.unit_system)
+        )
+
+    def date_of_file_time(self, *, time: Number) -> datetime.datetime:
+        """
+        Gives the date of an elapsed time as a file counts it.
+
+        :param time: The elapsed time, in the unit of the file.
+        :returns: The date.
+        """
+        assert self.unit_system is not None
+        seconds = get_units(FileQuantity.TIME).file_si[file_unit_system(self.unit_system)]
+        return self.start_date + datetime.timedelta(seconds=float(time) * float(seconds))
 
     def get_extra(self, *, extra: typing.Mapping[str, object]) -> typing.Mapping[str, object]:
         """
@@ -364,6 +693,87 @@ class RunOutputs:
                 files.writer.add_step(time=time, values=self.values)
             except Exception as error:
                 self.fail(target=str(files.summary), error=error, step=step, time=time)
+
+    def is_restart_due(
+        self, *, time: Number, is_report: Boolean, report_steps: Integer
+    ) -> Boolean:
+        """
+        Says whether the restart file gets a group at an accepted step. The start and the end of
+        the run are decided by the caller.
+
+        :param time: The elapsed time of the step, in the unit of the model.
+        :param is_report: Whether the step landed on a time the case lands on.
+        :param report_steps: How many such times are reached, this one included.
+        :returns: Whether a group is wanted.
+        """
+        cadence = self.plan.restart
+        if cadence is None or self.closed or self.restart_layout is None:
+            return False
+
+        if cadence.mode is RestartMode.EVERY_STEP:
+            return True
+        if not is_report:
+            return False
+
+        if cadence.mode is RestartMode.REPORT_STEPS:
+            return report_steps % cadence.frequency == 0
+
+        date = self.date_at(time=time)
+        period = (date.year, date.month if cadence.mode is RestartMode.MONTHLY else 0)
+        last = self.last_period
+        if last is None:
+            return True
+
+        return period != (last[0], last[1] if cadence.mode is RestartMode.MONTHLY else 0)
+
+    def write_restart(
+        self,
+        *,
+        reservoir: "ReservoirState",
+        wells: "CompiledWellSystem | None",
+        well_workspace: "WellsWorkspace | None",
+        time: Number,
+        step: Integer,
+        report_steps: Integer,
+    ) -> None:
+        """
+        Appends a group to the restart files, with the state at an accepted step.
+
+        :param reservoir: The state of every cell.
+        :param wells: The compiled wells, `None` for the start, when the wells have not flowed.
+        :param well_workspace: The rates and totals of the wells.
+        :param time: The elapsed time of the step, in the unit of the model.
+        :param step: The accepted steps so far, 0 for the start.
+        :param report_steps: The times the case lands on that are reached, this one included.
+        """
+        if self.closed or self.restart_layout is None:
+            return
+
+        if any(files.restart is not None and files.restart_writer is None for files in self.files):
+            self.open_files(step=step, time=time)
+
+        sequence = 0 if step == 0 else max(report_steps, self.last_sequence + 1)
+        wrote = False
+        for files in self.files:
+            if files.restart_writer is None:
+                continue
+
+            try:
+                files.restart_writer.add_group(
+                    sequence=sequence,
+                    time=time,
+                    time_steps=step,
+                    reservoir=reservoir,
+                    wells=wells,
+                    well_workspace=well_workspace,
+                )
+                wrote = True
+            except Exception as error:
+                self.fail(target=str(files.restart), error=error, step=step, time=time)
+        if wrote:
+            self.last_sequence = sequence
+            date = self.date_at(time=time)
+            self.last_period = (date.year, date.month)
 
     def fill_initial_well_pressures(
         self, *, model: "CompiledBlackOilModel", context: ScheduleContext
@@ -439,7 +849,8 @@ class RunOutputs:
 
     def finish(self, *, step: Integer, time: Number) -> None:
         """
-        Forces the files to disk and closes them. It is safe to call twice and never raises.
+        Forces the files to disk and closes them, writes the column summary if the plan asks for
+        it, and lets go of the claim on the files. It is safe to call twice and never raises.
 
         :param step: The step to name in a failure.
         :param time: The time to name in a failure.
@@ -450,9 +861,46 @@ class RunOutputs:
         self.closed = True
         for files in self.files:
             writer, files.writer = files.writer, None
-            if writer is None:
-                continue
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception as error:
+                    self.fail(target=str(files.summary), error=error, step=step, time=time)
+
+            restart_writer, files.restart_writer = files.restart_writer, None
+            if restart_writer is not None:
+                try:
+                    restart_writer.close()
+                except Exception as error:
+                    self.fail(target=str(files.restart), error=error, step=step, time=time)
+
+        if self.column_path is not None:
             try:
-                writer.close()
+                self.write_columns()
             except Exception as error:
-                self.fail(target=str(files.summary), error=error, step=step, time=time)
+                self.fail(target=str(self.column_path), error=error, step=step, time=time)
+
+        lock, self.lock = self.lock, None
+        if lock is not None:
+            lock.release()
+
+    def write_columns(self) -> None:
+        """
+        Writes the column summary from the steps the summary file holds, which is the whole run
+        also when the run was continued.
+        """
+        assert self.column_path is not None and self.unit_system is not None
+        source = next((files.summary for files in self.files if files.summary.exists()), None)
+        if source is None or self.layout is None:
+            return
+
+        with SummaryFile(source) as file:
+            matrix = file.read_matrix(np.arange(len(file.layout.keys), dtype=np.int64))
+        factors = factors_for(layout=self.layout, model_unit_system=self.unit_system)
+        write_column_summary(
+            layout=self.layout,
+            model_unit_system=self.unit_system,
+            times=matrix[:, 0] / factors[0],
+            values=matrix[:, 2:] / factors[2:],
+            path=self.column_path,
+        )

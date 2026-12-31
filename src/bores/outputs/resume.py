@@ -1,0 +1,60 @@
+"""
+Where to cut the files of a run that is continued from a checkpoint.
+
+A run that is continued writes to the files the first run left. What the first run wrote after
+the checkpoint is the run that is about to happen again, so the files are cut back to the
+checkpoint's time first, and the continued run appends to them. The cut is made at the end of a
+whole step, so the files of a killed and continued run equal those of a run that was not killed.
+"""
+
+from pathlib import Path
+
+import attrs
+import numpy as np
+
+from bores.outputs.records import RecordFile
+from bores.types import Integer, Number
+
+__all__ = ["SummaryCut", "find_summary_cut"]
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SummaryCut:
+    """Where a summary file is cut back to, and what it keeps."""
+
+    rows: Integer
+    """The steps kept."""
+
+    keep_until: Integer
+    """The byte offset where the last kept step ends, `0` if none is kept."""
+
+    last_time: Number | None
+    """The time of the last kept step in the unit of the file, `None` if none is kept."""
+
+
+def find_summary_cut(*, path: Path, time: Number) -> SummaryCut:
+    """
+    Finds how much of a summary file to keep to continue a run from a time.
+
+    :param path: The `UNSMRY` file, binary or text.
+    :param time: The elapsed time to keep up to, in the unit of the file.
+    :returns: The steps up to and including `time`, which is where they end in the file.
+    """
+    with RecordFile(path) as file:
+        entries = file.entries
+        positions = entries.positions("PARAMS")
+        times = np.empty(positions.shape[0], dtype=np.float64)
+        for row, position in enumerate(positions.tolist()):
+            times[row] = float(file.read(entries[position], start=0, stop=1)[0])
+
+        # The times are 32-bit numbers in the file, so one is compared with the time as the file
+        # would have held it, give or take the last bit
+        limit = np.nextafter(np.float32(time), np.float32(np.inf))
+        kept = int(np.searchsorted(times, float(limit), side="right"))
+        if kept == 0:
+            return SummaryCut(rows=0, keep_until=0, last_time=None)
+        return SummaryCut(
+            rows=kept,
+            keep_until=int(entries.ends[int(positions[kept - 1])]),
+            last_time=float(times[kept - 1]),
+        )

@@ -1,8 +1,8 @@
 # outputs (`src/bores/outputs/`)
 
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
-`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built as the summary hook only: restart
-files, grid and text reports are not). The package is written from the file-format facts of the plan, not from any
+`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built: the run hook, restart files, column summary, lock and resume; grid and
+text reports are not). The package is written from the file-format facts of the plan, not from any
 other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
 `bores.filesystem` and `bores.serde.limits` is imported by `outputs/records/`.
 
@@ -66,6 +66,19 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 - Not confirmed against a file: the rate at a report time (plan 5.1), and ESMRY written by BORES was
   checked against the layout of one OPM wrote, not opened by another tool.
 
+## Restart file and resume (stage 3)
+
+- `restart.py`: `RestartCadence(mode=RestartMode.REPORT_STEPS|EVERY_STEP|YEARLY|MONTHLY, frequency=1)`, `build_restart_layout` (grid dimensions, active cells, phases, wells'
+  heads and connections, unit factors), `RestartWriter.add_group(sequence=, time=, time_steps=, reservoir=, wells=, well_workspace=)` (SEQNUM, INTEHEAD 411, LOGIHEAD 121, DOUBHEAD 229,
+  then for a group with wells IWEL SWEL XWEL ZWEL ICON SCON XCON, then STARTSOL, PRESSURE RS RV SGAS SWAT over the active cells, ENDSOL; a group is whole or cut off; header item 94 = 100 and
+  102 = 1 mark a file that cannot be restarted from; the well head is the first connection, a connection reads as vertical, the codes of a producer's control other than gas rate are unconfirmed;
+  XCON holds only the connection pressure), `RestartFile` (`sequences`, `times`, `read(name, group=)`, `cut_after(time=)`), `day_number`.
+- `resume.py`: `find_summary_cut(path=, time=)` (the steps up to a time and the byte offset they end at).
+- `run.py` adds `OutputPlan.restart` (default every report step; `None` for none), `column_summary`, `ResumePoint`, `count_report_steps` (the report step number is the count of targets reached,
+  forced to rise), and `RunOutputs(plan=, resume=)`: a lock `.NAME.outputs.writer` in the directory (`FileLockError`), `write_restart`, `is_restart_due`, ESMRY written in `finish` from the UNSMRY read back.
+  With `restart=` a run checks the SMSPEC against its vectors (`ValidationError`), cuts UNSMRY and UNRST back to the checkpoint's time and appends; files that are not there start new (the summary
+  with what the checkpoint recorded). A killed and continued run writes the same bytes as a whole one.
+
 ## The run hook (stage 3, summary only)
 
 - `run.py`: `OutputPlan(directory, name="CASE", formats=(OutputFormat.BINARY,), overwrite=False,
@@ -92,8 +105,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   accepted step's `advance_schedule` (the same point where the schedule records, so the row holds the
   step's rates and the totals up to and including it); `run_case`'s `finally` calls `finish`, so a run
   that breaks or is closed leaves readable files. `RunSummary.output_errors` is the live list. The time
-  goes to the `OUTPUT` phase. `outputs=None` costs one comparison a step. `outputs` with `restart` is
-  refused (`ValidationError`), and an ensemble refuses `outputs`.
+  goes to the `OUTPUT` phase. `outputs=None` costs one comparison a step. `outputs` with `restart` continues the files, and an ensemble refuses `outputs`.
 - The first row (time 0) holds what the reference runs hold in theirs (SPE1, SPE3, SPE9_CP): every rate and
   total `0`, the pressures and fluids in place of the initial state, and for a well in effect with an open
   connection `WBHP` equal to the pressure of the cell of its first open connection (SPE1: the injector 4782.3

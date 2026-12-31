@@ -82,6 +82,7 @@ from bores.wells.schedule import (
     SetGroupLimit,
     SetGuideRates,
     SetLimits,
+    SetProductivityIndex,
     SetWellControls,
     SetWellLift,
     SetWellTargets,
@@ -2395,7 +2396,7 @@ def load_well_schedule(
 
     Items that fall at the same time run in a fixed order, by the keyword they came from:
     `WELSPECS`, `WPIMULT`, `WLIFT`, `WCONPROD`, `WCONHIST`, `WCONINJE`, `WELTARG`, `WECON`, `GECON`,
-    `COMPDAT`, `WELOPEN`. Records of the same keyword at the same
+    `COMPDAT`, `WELOPEN`, `WELPI`. Records of the same keyword at the same
     time run in deck order. A `WELTARG` therefore fine-tunes the control a `WCONPROD` or
     `WCONINJE` at the same time sets, which is also how `load_controls_from_records` replays
     them. A `WELOPEN` comes after the `WCONPROD`/`WCONINJE` status and after `COMPDAT`, so it
@@ -2913,6 +2914,59 @@ def load_well_schedule(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"welopen:{record['well']}@{schedule_time}",
+            )
+        )
+
+    # A `WELPI` measures the index from the state, so it cannot be built into the model, and one at
+    # the start of the run is applied when the schedule first advances. It comes last among the
+    # items of its date, so the index is of the wells as the date's other keywords leave them.
+    welspecs_phases = {
+        record["well"]: str(record["phase"]) for record in deck_file.get_shared("WELSPECS") or empty
+    }
+    injector_names = {record["well"] for record in get_injector_records(deck_file)}
+    for record in deck_file.get_shared("WELPI") or empty:
+        schedule_time = record["schedule_time"]
+        if schedule_time < compiled_at or (schedule_time == compiled_at and compiled_at > 0.0):
+            continue
+
+        well_name = record["well"]
+        phase: FluidPhase | None = None
+        if well_name in injector_names:
+            phase = get_injected_phase_at(
+                get_injector_records(deck_file) or empty, well=well_name, time=schedule_time
+            )
+        if phase is not None:
+            phases = (phase,)
+            surface_rate_factor = (
+                factors["gas_surface_rate"]
+                if phase is FluidPhase.GAS
+                else factors["liquid_surface_rate"]
+            )
+        else:
+            preferred = welspecs_phases.get(well_name, "OIL")
+            phases = {
+                "OIL": (FluidPhase.OIL,),
+                "WATER": (FluidPhase.WATER,),
+                "GAS": (FluidPhase.GAS,),
+                "LIQ": (FluidPhase.OIL, FluidPhase.WATER),
+            }[preferred]
+            surface_rate_factor = (
+                factors["gas_surface_rate"]
+                if preferred == "GAS"
+                else factors["liquid_surface_rate"]
+            )
+        index = record["productivity_index"]
+        if phases == (FluidPhase.GAS,):
+            index = from_deck_gas_rate(index, deck_unit_system)
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetProductivityIndex(
+                    well_name=well_name,
+                    productivity_index=index * surface_rate_factor / factors["pressure"],
+                    phases=phases,
+                ),
+                name=f"welpi:{well_name}@{schedule_time}",
             )
         )
 

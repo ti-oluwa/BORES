@@ -89,6 +89,7 @@ from bores.simulation.runspec.schedule import (
     RetuneSolver,
     apply_solver_changes,
 )
+from bores.solvers.assembly.conditions import read_cell_conditions
 from bores.solvers.assembly.wells import refresh_well_layout
 from bores.solvers.newton.convergence import ConvergenceReport
 from bores.solvers.newton.ledger import build_ledger, compute_in_place_volumes
@@ -97,8 +98,17 @@ from bores.solvers.newton.quiescence import compute_quiescent_source
 from bores.solvers.newton.step import solve_timestep
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time, Timer
-from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
+from bores.types import (
+    Boolean,
+    FluidPhase,
+    IntArray,
+    Integer,
+    Number,
+    OneDimension,
+    UnitSystem,
+)
 from bores.utils import format_duration
+from bores.wells.productivity import CELL_CONDITIONS_KEY, CellConditions
 from bores.wells.runtime.compile import WellKind
 
 __all__ = ["run_case"]
@@ -738,8 +748,13 @@ def _run(
         finally:
             accepted_totals[OUTPUT] += tick() - building
 
+    def read_conditions(cells: IntArray[OneDimension]) -> CellConditions:
+        """Reads the conditions of cells at the state the run is at, for the schedule's actions."""
+        return read_cell_conditions(workspace=workspace, cells=cells)
+
     # What the schedule's actions and the summary vectors read of the run
     schedule_extra: dict[str, object] = {
+        CELL_CONDITIONS_KEY: read_conditions,
         "timer": timer,
         "summary_report": case.summary,
         "workspace": simulation_workspace,

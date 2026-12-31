@@ -235,7 +235,6 @@ ALTERNATIVES: Mapping[str, str] = {
     "RESTART": "Give `initial_state` to `load_case`.",
     "STONE1": "Pass `mixing_rule` to `load_case`.",
     "STONE2": "Pass `mixing_rule` to `load_case`.",
-    "WELPI": "Scale a well's connections with `WPIMULT`.",
 }
 """What to write or pass instead of a keyword that is not supported, where there is a way."""
 
@@ -255,7 +254,7 @@ SUPPORTED_KEYWORDS: str = (
     "RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2 "
     "SOF3 SOGCR SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL "
     "SWLPC SWOF SWOFLET SWU TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP "
-    "WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLIST WLPR WOIR WOIT WOPR "
+    "WCONINJH WCONPROD WDFAC WELOPEN WELPI WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLIST WLPR WOIR WOIT WOPR "
     "WOPT WPIMULT WTHP WWCT WWIR WWIT WWPR WWPT ZCORN"
 )
 """The keywords that are read and acted on in full, separated by spaces."""
@@ -407,7 +406,6 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
     ),
     ("The analytic aquifer it defines is not created.", "AQUFET"),
     ("Its limits on dissolution and vaporization are not applied.", "DRSDTCON DRSDTR VAPPARS"),
-    ("Productivity index rescaling is not applied.", "WELPI"),
     ("Closed wells are never tested for reopening.", "WTEST"),
     (
         "A limit or multiplier on a well's connections or injection is not applied.",
