@@ -140,8 +140,9 @@ def load_minimum_pore_volume(
 
     The deck gives it in reservoir volume: cubic metres (`METRIC`), reservoir barrels (`FIELD`) or
     cubic centimetres (`LAB`). It is returned in the volume unit pore volumes have here (m³, ft³
-    or cm³), so the two can be compared directly. `MINPVV` replaces the scalar limit, and the cells
-    it leaves unset have none.
+    or cm³), so the two can be compared directly. `MINPVV` replaces the scalar limit for the cells it
+    sets, and the cells it leaves unset keep the scalar limit, or have none if the deck gives no
+    scalar.
 
     :param deck_file: The deck to read.
     :returns: The minimum pore volume of every cell as an array when the deck has `MINPVV`,
@@ -150,10 +151,6 @@ def load_minimum_pore_volume(
     :raises ValidationError: If the deck gives both `MINPORV` and `MINPV`.
     """
     factor = c.BARRELS_TO_CUBIC_FEET if deck_file.unit_system == UnitSystem.FIELD else 1.0
-    vector = deck_file.get("MINPVV")
-    if vector is not None:
-        return np.asarray(vector, dtype=np.float64) * factor
-
     scalars = [
         float(record["minpv"])
         for record in (deck_file.get("MINPORV"), deck_file.get("MINPV"))
@@ -163,6 +160,15 @@ def load_minimum_pore_volume(
         raise ValidationError(
             "The deck gives both `MINPORV` and `MINPV`, which are the same limit. Give one."
         )
+
+    vector = deck_file.get("MINPVV")
+    if vector is not None:
+        limits = np.asarray(vector, dtype=np.float64) * factor
+        if scalars:
+            # A cell `MINPVV` leaves unset has the limit of `MINPORV` or `MINPV`
+            limits = np.where(limits > 0.0, limits, scalars[0] * factor)
+        return limits
+
     if not scalars:
         return None
     return scalars[0] * factor

@@ -152,6 +152,14 @@ class TestRunSettings:
                 limits, np.array([1.0, 2.0, 3.0, 4.0]) * c.BARRELS_TO_CUBIC_FEET
             )
 
+        def test_the_cells_a_vector_leaves_unset_keep_the_scalar(self) -> None:
+            limits = load_minimum_pore_volume(deck("MINPV\n 99 /\nMINPVV\n 1 0 3 0 /\n"))
+            np.testing.assert_allclose(limits, [1.0, 99.0, 3.0, 99.0])
+
+        def test_the_cells_a_vector_leaves_unset_have_no_limit_without_a_scalar(self) -> None:
+            limits = load_minimum_pore_volume(deck("MINPVV\n 1 0 3 0 /\n"))
+            np.testing.assert_allclose(limits, [1.0, 0.0, 3.0, 0.0])
+
         def test_a_deck_with_both_scalar_spellings_is_refused(self) -> None:
             with pytest.raises(ValidationError, match="MINPORV"):
                 load_minimum_pore_volume(deck("MINPV\n 1 /\nMINPORV\n 2 /\n"))
