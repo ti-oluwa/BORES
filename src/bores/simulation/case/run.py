@@ -73,6 +73,11 @@ from bores.simulation.monitoring.reports import (
     WellReport,
 )
 from bores.simulation.runspec.options.newton import NewtonOptions
+from bores.simulation.runspec.schedule import (
+    SOLVER_CHANGES_KEY,
+    RetuneSolver,
+    apply_solver_changes,
+)
 from bores.solvers.assembly.wells import refresh_well_layout
 from bores.solvers.newton.convergence import ConvergenceReport
 from bores.solvers.newton.ledger import build_ledger, compute_in_place_volumes
@@ -509,6 +514,10 @@ def _run(
     setup_started = clock.perf_counter()
     base_options = newton_options or runspec.newton_options
     options = base_options
+    step_limits = runspec.step_limit_options
+    # What a scheduled `RetuneSolver` queues; empty (and so free to check) unless a deck's later
+    # `TUNING` or a user's schedule changes the solver settings
+    solver_changes: dict[str, dict[str, typing.Any]] = {}
     if validate:
         # Raises `CaseValidationError` listing every error; warnings are logged
         with logs.timed(logger, "Validating the case", level=logging.INFO):
@@ -587,6 +596,22 @@ def _run(
                     unit_system=case.model.unit_system,
                     extra={"solver_workspace": workspace},
                 ),
+            )
+        # The solver settings in force at the checkpoint are those of the changes dated up to it,
+        # applied in order
+        for item in sorted(
+            (
+                item
+                for item in case.schedule.items
+                if isinstance(item.action, RetuneSolver)
+                and isinstance(item.event, TimeEvent)
+                and item.event.at <= restart.time
+            ),
+            key=lambda item: item.event.at,  # type: ignore[attr-defined]
+        ):
+            solver_changes.setdefault("newton_options", {}).update(item.action.newton_options)  # type: ignore[attr-defined]
+            solver_changes.setdefault("step_limit_options", {}).update(
+                item.action.step_limit_options  # type: ignore[attr-defined]
             )
         # The caches the checkpoint leaves out are empty, so the first step evaluates in full
         workspace.state.evaluated[0] = False
@@ -694,6 +719,7 @@ def _run(
         "workspace": simulation_workspace,
         "solver_workspace": workspace,
         "runspec": runspec,
+        SOLVER_CHANGES_KEY: solver_changes,
     }
 
     def advance_schedule(at: Number) -> Boolean:
@@ -850,6 +876,10 @@ def _run(
         )
         logs.set_log_fields(**log_fields)
         step_wall_started = clock.perf_counter()
+        if solver_changes:
+            base_options, step_limits = apply_solver_changes(
+                pending=solver_changes, options=base_options, step_limits=step_limits
+            )
         # One check a step, and no reading of the wells unless the debug log wants them
         watching_wells = is_logging_changes() and workspace.wells is not None
         statuses_before = read_open_statuses(workspace=workspace) if watching_wells else None
@@ -858,8 +888,8 @@ def _run(
         cuts = 0
         wasted_nanoseconds = 0
         while True:
-            limit = runspec.step_limit_options.maximum_pressure_change
-            saturation_limit = runspec.step_limit_options.maximum_saturation_change
+            limit = step_limits.maximum_pressure_change
+            saturation_limit = step_limits.maximum_saturation_change
             # The timer's relative balance limits can be retuned by the schedule, so they are read
             # for every step
             options = with_timer_balance_limits(

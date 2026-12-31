@@ -1,7 +1,6 @@
 """Building a `Timer` from the time-stepping keywords of a deck."""
 
 import typing
-import warnings
 
 import attrs
 
@@ -191,8 +190,8 @@ def load_timer(deck_file: DeckFile) -> Timer | None:
     `FIELD` and `METRIC`, hours for `LAB`), which is also what the `Timer` uses for the same unit
     system.
 
-    A `TUNING` that appears later in the schedule does not change this timer. It is warned about,
-    and `load_timer_schedule` gives the scheduled changes that follow it.
+    A `TUNING` that appears later in the schedule does not change this timer;
+    `load_timer_schedule` gives the scheduled changes that follow it.
 
     :param deck_file: The deck to read.
     :returns: The timer, or `None` if the deck has no schedule length to run for.
@@ -217,20 +216,6 @@ def load_timer(deck_file: DeckFile) -> Timer | None:
         max(settings["initial_step_size"], minimum_step_size), maximum_step_size
     )
 
-    later_times = sorted({
-        occurrence["schedule_time"]
-        for occurrence in get_tuning_occurrences(deck_file)
-        if occurrence.get("schedule_time", 0.0) != 0
-    })
-    if later_times:
-        warnings.warn(
-            "`TUNING` appears again at "
-            + ", ".join(f"{time:g}" for time in later_times)
-            + f" ({deck_file.unit_system.name} time unit). The timer built here only has the "
-            "settings from the start; `load_timer_schedule` gives the changes to apply at those "
-            "times.",
-            stacklevel=2,
-        )
     return Timer(
         simulation_time=simulation_time,
         unit_system=deck_file.unit_system,

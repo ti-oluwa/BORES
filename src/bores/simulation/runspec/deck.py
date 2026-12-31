@@ -24,6 +24,7 @@ from bores.types import Number, NumberArray, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 
 __all__ = [
+    "get_default_step_limits",
     "get_scheduled_at_start",
     "load_dissolution_limits",
     "load_equilibration_options",
@@ -32,6 +33,7 @@ __all__ = [
     "load_output_options",
     "load_run_spec",
     "load_saturation_options",
+    "read_tuning_settings",
 ]
 
 DIMENSION_SOURCES: tuple[tuple[str, str, str], ...] = (
@@ -275,6 +277,122 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
     return OutputOptions(**settings)
 
 
+def get_default_step_limits(unit_system: UnitSystem) -> StepLimitOptions:
+    """
+    :param unit_system: The unit system the pressure limit is expressed in.
+    :returns: The default step limits, with the pressure change in `unit_system`.
+    """
+    return StepLimitOptions().convert(
+        pressure_factor=get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
+    )
+
+
+def read_tuning_settings(
+    tuning: dict[str, dict[str, typing.Any]] | None, *, unit_system: UnitSystem
+) -> tuple[dict[str, typing.Any], dict[str, typing.Any]]:
+    """
+    Turns the solver items of one `TUNING` into settings of `NewtonOptions` and `StepLimitOptions`.
+
+    An item is taken only if the deck sets it to something other than its default, except the
+    maximum number of Newton iterations (`NEWTMX`), the target `CNV` (`TRGCNV`) and the pressure
+    change limit, which a deck with a `TUNING` has set even when it left them out.
+
+    :param tuning: One `TUNING` occurrence's groups, or `None` for no `TUNING`.
+    :param unit_system: The deck's unit system.
+    :returns: The `NewtonOptions` settings and the `StepLimitOptions` settings, by field name.
+    :raises ValidationError: If `NEWTMX` or `LITMAX` is below 1, `NEWTMN` is below 0 or above
+        `NEWTMX`, naming the item and its value.
+    """
+    newton_settings: dict[str, typing.Any] = {}
+    step_limit_settings: dict[str, typing.Any] = {}
+    iteration_items = (tuning or {}).get("iteration", {})
+    convergence_items = (tuning or {}).get("convergence", {})
+
+    def customised(items: dict[str, typing.Any], name: str) -> float | None:
+        """The item's value if the deck sets it to something other than its default."""
+        value = items.get(name)
+        if value is None or float(value) == TUNING_DEFAULTS[name]:
+            return None
+        return float(value)
+
+    # `NEWTMX` is taken even at its default (12), like the target `CNV` below: a deck with a
+    # `TUNING` keyword has set the limit, to its own default when it left the item out.
+    maximum_newton_iterations = iteration_items.get(
+        "maximum_newton_iterations",
+        TUNING_DEFAULTS["maximum_newton_iterations"] if tuning else None,
+    )
+    if maximum_newton_iterations is not None:
+        if int(maximum_newton_iterations) < 1:
+            raise ValidationError(
+                f"`TUNING` item `NEWTMX` (maximum_newton_iterations) is {maximum_newton_iterations}"
+                ", but it must be at least 1."
+            )
+        newton_settings["maximum_newton_iterations"] = int(maximum_newton_iterations)
+
+    maximum_linear_iterations = customised(iteration_items, "maximum_linear_iterations")
+    if maximum_linear_iterations is not None:
+        if int(maximum_linear_iterations) < 1:
+            raise ValidationError(
+                f"`TUNING` item `LITMAX` (maximum_linear_iterations) is {maximum_linear_iterations}"
+                ", but it must be at least 1."
+            )
+        newton_settings["maximum_linear_iterations"] = int(maximum_linear_iterations)
+
+    minimum_newton_iterations = customised(iteration_items, "minimum_newton_iterations")
+    if minimum_newton_iterations is not None:
+        if int(minimum_newton_iterations) < 0:
+            raise ValidationError(
+                f"`TUNING` item `NEWTMN` (minimum_newton_iterations) is {minimum_newton_iterations}"
+                ", but it cannot be negative."
+            )
+        newton_settings["minimum_newton_iterations"] = int(minimum_newton_iterations)
+    if (
+        maximum_newton_iterations is not None
+        and minimum_newton_iterations is not None
+        and int(minimum_newton_iterations) > int(maximum_newton_iterations)
+    ):
+        raise ValidationError(
+            f"`TUNING` item `NEWTMN` (minimum_newton_iterations) is {minimum_newton_iterations}, "
+            f"above `NEWTMX` (maximum_newton_iterations) of {maximum_newton_iterations}."
+        )
+
+    # The target `CNV` is taken even at its default (1e-3), unlike the other items: it is what
+    # the deck asks for, and a tolerance tighter than that sits at the noise of the residual.
+    target_cnv = convergence_items.get(
+        "target_nonlinear_convergence_error",
+        TUNING_DEFAULTS["target_nonlinear_convergence_error"] if tuning else None,
+    )
+    if target_cnv is not None and 100.0 * np.finfo(np.float64).eps <= float(target_cnv) <= 1e-2:
+        newton_settings["newton_tolerance"] = float(target_cnv)
+    # The target mass balance error is taken when the deck sets it. At its default (1e-7) it is
+    # left to the options, because Norne stalls at 1e-5 and tighter on a step it solves at 1e-3.
+    target_mbe = customised(convergence_items, "target_material_balance_error")
+    if target_mbe is not None and float(target_mbe) > 0.0:
+        newton_settings["mass_balance_tolerance"] = float(target_mbe)
+
+    maximum_cnv = customised(convergence_items, "maximum_nonlinear_convergence_error")
+    if maximum_cnv is not None and maximum_cnv > 0.0:
+        newton_settings["relaxed_newton_tolerance"] = maximum_cnv
+
+    maximum_pressure_change = customised(iteration_items, "maximum_pressure_change_per_time_step")
+    if maximum_pressure_change is None and tuning:
+        # A deck that has a `TUNING` keyword has set this limit, to the keyword's own default
+        # (1e6, in the deck's pressure units) when it left the item out, not to BORES's
+        maximum_pressure_change = float(
+            iteration_items.get("maximum_pressure_change_per_time_step")
+            or TUNING_DEFAULTS["maximum_pressure_change_per_time_step"]
+        )
+    if maximum_pressure_change is not None and maximum_pressure_change > 0.0:
+        step_limit_settings["maximum_pressure_change"] = maximum_pressure_change
+
+    maximum_saturation_change = customised(
+        iteration_items, "maximum_saturation_change_per_time_step"
+    )
+    if maximum_saturation_change is not None and maximum_saturation_change > 0.0:
+        step_limit_settings["maximum_saturation_change"] = maximum_saturation_change
+    return newton_settings, step_limit_settings
+
+
 def load_run_spec(deck_file: DeckFile) -> RunSpec:
     """
     Builds the run configuration a deck describes.
@@ -300,7 +418,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     - `output_options`: `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `INIT`, `GRIDFILE`,
       `RUNSUM`, `MESSAGES` and the `RPT*` report requests.
     - `newton_options`: the `TUNING` items in effect at the start, each only if the deck sets it to
-      something other than its default and within the range `NewtonOptions` accepts:
+      something other than its default and set to a valid value (see `read_tuning_settings`):
       `maximum_newton_iterations` (`NEWTMX`, taken at its default of 12 too when the deck has a `TUNING`), `minimum_newton_iterations` (`NEWTMN`), `maximum_linear_iterations` (`LITMAX`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
       `relaxed_newton_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
       1e-7) too when the deck has a `TUNING`.
@@ -310,8 +428,8 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
 
     :param deck_file: The deck to read.
     :returns: The run spec, in the deck's unit system.
-    :raises ValidationError: If the phases are declared inconsistently or the `TUNING` step sizes
-        cannot all hold.
+    :raises ValidationError: If the phases are declared inconsistently, the `TUNING` step sizes
+        cannot all hold, or a `TUNING` iteration limit is invalid (see `read_tuning_settings`).
     """
     from bores.wells.deck import load_well_solve_options
 
@@ -320,78 +438,14 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     if start_date is not None:
         options["start_date"] = start_date
 
-    newton_settings: dict[str, typing.Any] = {}
-    tuning = get_tuning_at_start(deck_file) or {}
-    iteration_items = tuning.get("iteration", {})
-    convergence_items = tuning.get("convergence", {})
-
-    def customised(items: dict[str, typing.Any], name: str) -> float | None:
-        """The item's value if the deck sets it to something other than its default."""
-        value = items.get(name)
-        if value is None or float(value) == TUNING_DEFAULTS[name]:
-            return None
-        return float(value)
-
-    # `NEWTMX` is taken even at its default (12), like the target `CNV` below: a deck with a
-    # `TUNING` keyword has set the limit, to its own default when it left the item out.
-    maximum_newton_iterations = iteration_items.get(
-        "maximum_newton_iterations",
-        TUNING_DEFAULTS["maximum_newton_iterations"] if tuning else None,
+    newton_settings, step_limit_settings = read_tuning_settings(
+        get_tuning_at_start(deck_file), unit_system=deck_file.unit_system
     )
-    if maximum_newton_iterations is not None and 1 <= int(maximum_newton_iterations) <= 50:
-        newton_settings["maximum_newton_iterations"] = int(maximum_newton_iterations)
-
-    maximum_linear_iterations = customised(iteration_items, "maximum_linear_iterations")
-    if maximum_linear_iterations is not None and maximum_linear_iterations > 0:
-        newton_settings["maximum_linear_iterations"] = int(maximum_linear_iterations)
-
-    minimum_newton_iterations = customised(iteration_items, "minimum_newton_iterations")
-    if minimum_newton_iterations is not None and 0 <= int(minimum_newton_iterations) <= 50:
-        newton_settings["minimum_newton_iterations"] = int(minimum_newton_iterations)
-
-    # The target `CNV` is taken even at its default (1e-3), unlike the other items: it is what
-    # the deck asks for, and a tolerance tighter than that sits at the noise of the residual.
-    target_cnv = convergence_items.get(
-        "target_nonlinear_convergence_error",
-        TUNING_DEFAULTS["target_nonlinear_convergence_error"] if tuning else None,
-    )
-    if target_cnv is not None and 100.0 * np.finfo(np.float64).eps <= float(target_cnv) <= 1e-2:
-        newton_settings["newton_tolerance"] = float(target_cnv)
-    # The target mass balance error is taken when the deck sets it. At its default (1e-7) it is
-    # left to the options, because Norne stalls at 1e-5 and tighter on a step it solves at 1e-3.
-    target_mbe = customised(convergence_items, "target_material_balance_error")
-    if target_mbe is not None and float(target_mbe) > 0.0:
-        newton_settings["mass_balance_tolerance"] = float(target_mbe)
-
-    maximum_cnv = customised(convergence_items, "maximum_nonlinear_convergence_error")
-    if maximum_cnv is not None and maximum_cnv > 0.0:
-        newton_settings["relaxed_newton_tolerance"] = maximum_cnv
-
-    step_limit_settings: dict[str, typing.Any] = {}
-    maximum_pressure_change = customised(iteration_items, "maximum_pressure_change_per_time_step")
-    if maximum_pressure_change is None and tuning:
-        # A deck that has a `TUNING` keyword has set this limit, to the keyword's own default
-        # (1e6, in the deck's pressure units) when it left the item out, not to BORES's
-        maximum_pressure_change = float(
-            iteration_items.get("maximum_pressure_change_per_time_step")
-            or TUNING_DEFAULTS["maximum_pressure_change_per_time_step"]
-        )
-    if maximum_pressure_change is not None and maximum_pressure_change > 0.0:
-        step_limit_settings["maximum_pressure_change"] = maximum_pressure_change
-
-    maximum_saturation_change = customised(
-        iteration_items, "maximum_saturation_change_per_time_step"
-    )
-    if maximum_saturation_change is not None and maximum_saturation_change > 0.0:
-        step_limit_settings["maximum_saturation_change"] = maximum_saturation_change
     if step_limit_settings:
         # The default pressure limit is in field units, so it is converted like `RunSpec` does
-        step_limit_options = StepLimitOptions().convert(
-            pressure_factor=get_conversion_factors(UnitSystem.FIELD, deck_file.unit_system)[
-                "pressure"
-            ]
+        options["step_limit_options"] = attrs.evolve(
+            get_default_step_limits(deck_file.unit_system), **step_limit_settings
         )
-        options["step_limit_options"] = attrs.evolve(step_limit_options, **step_limit_settings)
 
     physics_settings: dict[str, typing.Any] = load_dissolution_limits(deck_file)
     # A deck's well index has no regime constant, so a deck's index is the steady state one

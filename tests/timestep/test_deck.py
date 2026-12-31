@@ -1,6 +1,7 @@
 """Tests for `bores.timestep.deck`."""
 
 import typing
+import warnings
 
 import attrs
 import pytest
@@ -306,26 +307,13 @@ class TestLoadTimer:
         assert timer is not None
         assert (timer.initial_step_size, timer.maximum_step_size) == (2.0, 20.0)
 
-    def test_a_later_tuning_is_reported_not_silently_used(self) -> None:
+    def test_a_later_tuning_does_not_change_the_timer_and_is_not_warned_about(self) -> None:
         body = tuning("1") + "TSTEP\n 10 /\n" + tuning("2") + "TSTEP\n 5 /\n"
-        with pytest.warns(UserWarning, match="appears again at 10") as caught:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             timer = load_timer(deck(body))
-        assert len(caught) == 1
-        assert "load_timer_schedule" in str(caught[0].message)
         assert timer is not None
         assert timer.initial_step_size == 1.0
-
-    def test_every_later_time_is_listed_in_the_warning(self) -> None:
-        body = (
-            tuning()
-            + "TSTEP\n 10 /\n"
-            + tuning("2")
-            + "TSTEP\n 5 /\n"
-            + tuning("3")
-            + "TSTEP\n 5 /\n"
-        )
-        with pytest.warns(UserWarning, match="10, 15"):
-            load_timer(deck(body))
 
     def test_the_loaded_timer_runs_to_the_end_of_the_deck(self) -> None:
         timer = load_timer(deck(tuning("1 10 0.5") + "TSTEP\n 10 20 /\n"))
@@ -346,7 +334,6 @@ class TestLoadTimer:
         assert {3.0, 10.0, 20.0} <= set(landed)
 
 
-@pytest.mark.filterwarnings("ignore:`TUNING` appears again")
 class TestLoadTimerSchedule:
     """Each later `TUNING` that sets something becomes a scheduled change of the timer."""
 

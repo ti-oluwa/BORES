@@ -466,8 +466,18 @@ class TestRunSpecLoading:
                 load_run_spec(
                     deck_run_spec_loading("TUNING\n /\n /\n 99 /\n")
                 ).newton_options.maximum_newton_iterations
-                == 10
+                == 99
             )
+
+        @pytest.mark.parametrize(
+            ("iteration", "item"),
+            [("0", "NEWTMX"), ("12 -1", "NEWTMN"), ("5 6", "NEWTMN"), ("12 1 0", "LITMAX")],
+        )
+        def test_an_invalid_iteration_limit_raises_naming_the_item(
+            self, iteration: str, item: str
+        ) -> None:
+            with pytest.raises(ValidationError, match=item):
+                load_run_spec(deck_run_spec_loading(f"TUNING\n /\n /\n {iteration} /\n"))
 
         def test_convergence_targets_follow_the_tuning_items_a_deck_sets(self) -> None:
             options = load_run_spec(

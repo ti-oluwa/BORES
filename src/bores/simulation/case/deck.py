@@ -52,8 +52,10 @@ from bores.schedule.summary import Summary, SummaryReport, build_summary_schedul
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.deck import load_run_spec
+from bores.simulation.runspec.schedule import load_solver_schedule
 from bores.timestep import TimeTargetSource, build_time_targets
 from bores.timestep.deck import load_summary_quantities as load_timestep_summary_quantities
+from bores.timestep.deck import load_timer_schedule
 from bores.types import (
     Boolean,
     CellArray,
@@ -847,9 +849,14 @@ def load_case(
             multiplier_items = load_region_multiplier_schedule(
                 deck_file, regions=regions, unit_system=unit_system
             )
-            if multiplier_items:
+            # A `TUNING` after the start retunes the timer and the solver from its date
+            tuning_items = (*load_timer_schedule(deck_file), *load_solver_schedule(deck_file))
+            if multiplier_items or tuning_items:
                 schedule = Schedule(
-                    items=sorted([*schedule.items, *multiplier_items], key=get_item_start_time)
+                    items=sorted(
+                        [*schedule.items, *multiplier_items, *tuning_items],
+                        key=get_item_start_time,
+                    )
                 )
         except Exception as exc:
             raise CaseLoadError(f"Failed to load schedule from deck file: {title!r}.") from exc

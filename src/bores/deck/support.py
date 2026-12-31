@@ -291,7 +291,7 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "SPECGRID": "The number of cells is used. The number of reservoirs and the radial grid flag are not.",
     "STONE1": "The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.",
     "STONE2": "The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.",
-    "TUNING": "The time step sizes and growth, the cut after a failed step and the material balance tolerance are used. The iteration limits and the remaining items are not.",
+    "TUNING": "The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.",
     "WCONHIST": "The wet gas and natural gas liquid rates are not used.",
     "WECON": "The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.",
     "WELSEGS": "The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.",
@@ -469,8 +469,17 @@ USED_TUNING_ITEMS: frozenset[str] = frozenset({
     "maximum_time_step_increase_factor",
     "convergence_failure_cut_factor",
     "maximum_material_balance_error",
+    "maximum_newton_iterations",
+    "minimum_newton_iterations",
+    "maximum_linear_iterations",
+    "target_nonlinear_convergence_error",
+    "target_material_balance_error",
+    "maximum_nonlinear_convergence_error",
+    "maximum_pressure_change_per_time_step",
+    "maximum_saturation_change_per_time_step",
 })
-"""The `TUNING` items the timer reads."""
+"""The `TUNING` items the timer, the Newton options and the step limits read, at the start and at
+the date of each later `TUNING`."""
 
 ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
     "ADDZCORN": make_rules(
