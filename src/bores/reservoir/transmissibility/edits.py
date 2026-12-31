@@ -9,6 +9,8 @@ divided by the Darcy constant before it replaces a face.
 `TRANX`, `TRANY` and `TRANZ` give the transmissibility between a cell and its neighbour in the
 positive direction of the grid's indices. They are the transmissibility of the connection: they
 replace what is computed from the grid and the permeability, and no multiplier is applied to them.
+A `MULTIPLY` on them for cells the deck gives no value for multiplies what is computed, after every
+other multiplier.
 `EDITNNC` and `EDITNNCR` act on the connections between cells that are not neighbours in the
 grid's indices: the ones `NNC` gives and the ones the grid makes across a fault. A multiplier
 applies after every other multiplier, and a replacement is the final value.
@@ -25,6 +27,7 @@ from bores.constants import c
 from bores.datastructures import GridDimensions
 from bores.deck.core import DeckParseError
 from bores.deck.file import DeckFile
+from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import ValidationError
 from bores.types import (
     BooleanArray,
@@ -87,6 +90,19 @@ class TransmissibilityEdits:
     z_transmissibilities: NumberArray[OneDimension] | None = None
     """The same along the positive z direction (`TRANZ`), toward the next layer down."""
 
+    x_multipliers: NumberArray[OneDimension] | None = None
+    """
+    Shape `(n_cells,)` - what a `MULTIPLY` on `TRANX` makes of the transmissibility computed for
+    a cell that `TRANX` gives no value for, `1` where there is none. `None` when no `MULTIPLY`
+    names `TRANX`.
+    """
+
+    y_multipliers: NumberArray[OneDimension] | None = None
+    """The same along the positive y direction (`MULTIPLY` on `TRANY`)."""
+
+    z_multipliers: NumberArray[OneDimension] | None = None
+    """The same along the positive z direction (`MULTIPLY` on `TRANZ`)."""
+
     edited_cells: IntArray[TwoDimensions] = attrs.field(
         factory=lambda: np.empty((0, 2), dtype=np.int64)
     )
@@ -113,6 +129,9 @@ class TransmissibilityEdits:
                 self.x_transmissibilities,
                 self.y_transmissibilities,
                 self.z_transmissibilities,
+                self.x_multipliers,
+                self.y_multipliers,
+                self.z_multipliers,
             )
         )
 
@@ -167,15 +186,25 @@ class TransmissibilityEdits:
         volume_factor = get_deck_volume_factor(unit_system)
 
         cell_arrays: list[NumberArray[OneDimension] | None] = []
+        multiplier_arrays: list[NumberArray[OneDimension] | None] = []
         for name in CELL_KEYWORDS:
             values = deck_file.get(name)
             if values is None:
                 cell_arrays.append(None)
+                multiplier_arrays.append(None)
                 continue
 
             if (values < 0.0).any():
                 raise ValidationError(f"`{name}` has a negative transmissibility.")
             cell_arrays.append(typing.cast("NumberArray[OneDimension]", values * volume_factor))
+            # Cells the deck gives no value for start at 1, so what the operators made of them
+            # is a multiplier of what is computed
+            multipliers = deck_file.get(ArrayKeyword(name, default_value=1.0))
+            multiplier_arrays.append(
+                None
+                if multipliers is None or bool(np.all(multipliers[np.isnan(values)] == 1.0))
+                else typing.cast("NumberArray[OneDimension]", multipliers)
+            )
 
         cells: list[tuple[Integer, Integer]] = []
         values_list: list[Number] = []
@@ -213,6 +242,9 @@ class TransmissibilityEdits:
             x_transmissibilities=cell_arrays[0],
             y_transmissibilities=cell_arrays[1],
             z_transmissibilities=cell_arrays[2],
+            x_multipliers=multiplier_arrays[0],
+            y_multipliers=multiplier_arrays[1],
+            z_multipliers=multiplier_arrays[2],
             edited_cells=np.asarray(cells, dtype=np.int64).reshape(-1, 2),  # type: ignore[arg-type]
             edit_values=np.asarray(values_list, dtype=np.float64),  # type: ignore[arg-type]
             edit_replaces=np.asarray(replaces, dtype=np.bool_),  # type: ignore[arg-type]
@@ -327,6 +359,7 @@ def replace_face_transmissibilities(
         n_rows=n_rows,
     )
     n_cells = max(int(face_cells.max()) + 1, 1)
+    multipliers = (edits.x_multipliers, edits.y_multipliers, edits.z_multipliers)
     for axis, values in enumerate(edits.get_cell_transmissibilities()):
         if values is None:
             continue
@@ -334,6 +367,12 @@ def replace_face_transmissibilities(
         faces = np.flatnonzero(connections.axis == axis)
         wanted = values[connections.low[faces]]
         given = ~np.isnan(wanted)
+        scaling = multipliers[axis]
+        if scaling is not None:
+            # A face the deck gives no value for is multiplied, one it gives is replaced below
+            kept = faces[~given]
+            interior_transmissibilities[kept] *= scaling[connections.low[kept]]
+
         faces, wanted = faces[given], wanted[given]
         if len(faces) == 0:
             continue

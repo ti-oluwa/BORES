@@ -81,6 +81,34 @@ class TestTransmissibilityFromTheDeck:
             interior_value(grid, plain, 2, 6)
         )
 
+    def test_a_multiply_for_cells_the_deck_gives_no_value_for_multiplies_what_is_computed(
+        self,
+    ) -> None:
+        grid, plain = build("")
+        _, edited = build("EDIT\nMULTIPLY\n TRANX 0.25 1 2 1 1 1 1 /\n TRANZ 3 1 1 1 1 1 1 /\n/\n")
+        # The faces of cells 0 and 1 toward their next cell along x, and of cell 0 toward the layer
+        assert interior_value(grid, edited, 0, 1) == pytest.approx(
+            0.25 * interior_value(grid, plain, 0, 1)
+        )
+        assert interior_value(grid, edited, 1, 2) == pytest.approx(
+            0.25 * interior_value(grid, plain, 1, 2)
+        )
+        assert interior_value(grid, edited, 0, 4) == pytest.approx(
+            3.0 * interior_value(grid, plain, 0, 4)
+        )
+        # The others are not touched
+        assert interior_value(grid, edited, 2, 3) == pytest.approx(
+            interior_value(grid, plain, 2, 3)
+        )
+
+    def test_a_multiply_after_a_value_multiplies_the_value(self) -> None:
+        grid, _ = build("")
+        _, edited = build(
+            "EDIT\nEQUALS\n TRANX 2.0 1 1 1 1 1 1 /\n/\nMULTIPLY\n TRANX 0.5 1 1 1 1 1 1 /\n/\n"
+        )
+        expected = 1.0 * c.BARRELS_TO_CUBIC_FEET / get_darcy_flow_constant(UnitSystem.FIELD)
+        assert interior_value(grid, edited, 0, 1) == pytest.approx(expected)
+
 
 class TestEditsToNonNeighbourConnections:
     """`EDITNNC` and `EDITNNCR` change the connections between cells that are not neighbours."""
