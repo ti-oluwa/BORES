@@ -834,10 +834,12 @@ def build_solver_workspace(
         needs_no_transmissibility=(
             None if compiled_boundary is None else get_unconstrained_face_mask(compiled_boundary)
         ),
+        interior_faces=None if compiled_boundary is None else compiled_boundary.interior_faces,
+        interior_owners=None if compiled_boundary is None else compiled_boundary.interior_owners,
     )
     if compiled_boundary is not None:
         # The faces without a row hand their share of an influx to the others
-        has_row = np.zeros(compiled_boundary.n_boundary_faces, dtype=np.bool_)
+        has_row = np.zeros(compiled_boundary.n_faces, dtype=np.bool_)
         has_row[boundary_faces.position] = True
         compiled_boundary = restrict_to_faces(compiled_boundary, usable=has_row)
         check_boundary_phases(compiled=compiled_boundary, component_row=phase_system.component_row)

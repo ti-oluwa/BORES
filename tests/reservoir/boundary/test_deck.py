@@ -110,6 +110,7 @@ class TestAquctDefaultPressure:
         result = compute_default_aquifer_pressure(
             grid,
             face_positions=positions,
+            interior_owners=np.array([], dtype=np.int64),
             reservoir_pressure=pressure,
             datum_depth=9000.0,
             water_gradient=gradient,
@@ -130,6 +131,7 @@ class TestAquctDefaultPressure:
         result = compute_default_aquifer_pressure(
             grid,
             face_positions=np.array([face_position]),
+            interior_owners=np.array([], dtype=np.int64),
             reservoir_pressure=pressure,
             datum_depth=float(grid.cell_center_depths[cell]),
             water_gradient=0.433,
@@ -142,6 +144,7 @@ class TestAquctDefaultPressure:
             compute_default_aquifer_pressure(
                 grid,
                 face_positions=np.array([], dtype=np.int32),
+                interior_owners=np.array([], dtype=np.int64),
                 reservoir_pressure=np.zeros(grid.n_cells),
                 datum_depth=9000.0,
                 water_gradient=0.433,
@@ -204,3 +207,33 @@ class TestAquanconNextToAnInactiveCell:
         owners = grid.face_cell_indices[faces].max(axis=1)
         assert sorted(owners.tolist()) == [0, 2]
         assert (connections.influx_coefficients > 0.0).all()
+
+
+class TestAquanconNextToAnActiveCell:
+    """A record attaches to the face towards an active cell only when it says `YES`."""
+
+    @staticmethod
+    def resolve(connect_adjoining_active_cell: str):
+        from bores.grids.factories.cartesian import make_cartesian_grid
+        from bores.reservoir.boundary.deck import resolve_aquancon_connections
+
+        grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=100.0, dy=100.0, dz=50.0)
+        deck = DeckFile(
+            f"AQUANCON\n 1 1 2 1 1 1 1 I+ 1* 1.0 {connect_adjoining_active_cell} /\n/\n",
+            unit_system=UnitSystem.FIELD,
+        )
+        return grid, resolve_aquancon_connections(deck, grid, 1)
+
+    def test_yes_attaches_the_face_on_the_side_of_the_cell_of_the_box(self) -> None:
+        grid, connections = self.resolve("YES")
+        assert connections is not None
+        assert sorted(connections.interior_owners.tolist()) == [0, 1]
+        faces = grid.face_cell_indices[connections.interior_faces]
+        assert [set(pair) for pair in faces.tolist()] == [{0, 1}, {1, 2}]
+        assert len(connections.influx_coefficients) == len(connections.face_positions) + 2
+        assert (connections.influx_coefficients > 0.0).all()
+
+    @pytest.mark.parametrize("answer", ["NO", "1*"])
+    def test_no_leaves_the_face_out(self, answer: str) -> None:
+        _, connections = self.resolve(answer)
+        assert connections is None or len(connections.interior_faces) == 0

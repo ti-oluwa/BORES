@@ -48,6 +48,7 @@ from bores.types import (
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     TwoDimensions,
 )
@@ -223,17 +224,22 @@ class RowConnections(typing.NamedTuple):
 
 
 def build_active_mask(
-    *, grid: Grid, reservoir: Reservoir, minimum_pore_volume: Number | None
+    *,
+    grid: Grid,
+    reservoir: Reservoir,
+    minimum_pore_volume: Number | NumberArray[OneDimension] | None,
 ) -> BooleanCellArray:
     """
     Decides which cells get a row in the solver: the one place that does.
 
     A cell is active when the grid marks it active (every cell is when the grid has no statuses),
-    its pore volume reaches `minimum_pore_volume` (`MINPV`), and its pore volume is positive.
+    its pore volume reaches `minimum_pore_volume` (`MINPORV`, `MINPV` or `MINPVV`), and its pore
+    volume is positive.
 
     :param grid: Supplies the cell statuses.
-    :param reservoir: Supplies the pore volumes and the `MINPV` comparison.
-    :param minimum_pore_volume: Smallest pore volume a cell may have, `None` for no limit.
+    :param reservoir: Supplies the pore volumes and the minimum pore volume comparison.
+    :param minimum_pore_volume: Smallest pore volume a cell may have: one number for every cell, or
+        an array with one for each cell. `None` for no limit.
     :returns: Shape `(n_cells,)`, `True` for the cells that take part in the flow. Pass it to
         `build_active_cell_map`.
     """
@@ -400,24 +406,30 @@ def build_boundary_faces(
     darcy_constant: Number,
     gravity_constant: Number,
     needs_no_transmissibility: BooleanArray[OneDimension] | None = None,
+    interior_faces: IntArray[OneDimension] | None = None,
+    interior_owners: IntArray[OneDimension] | None = None,
 ) -> BoundaryFaces:
     """
-    Lists the boundary faces whose cell has a row, with their half-transmissibility and depth.
+    Lists the boundary faces whose cell has a row, with their half-transmissibility and depth,
+    and after them the interior faces a condition is attached to.
 
     :param grid: The grid.
     :param transmissibilities: Geometric transmissibilities of the grid.
     :param active: Which cells have rows.
     :param darcy_constant: Converts a geometric half-transmissibility to a flow one.
     :param gravity_constant: `gamma`, converting `density * depth` to pressure.
-    :param needs_no_transmissibility: Shape `(n_boundary_faces,)`. The faces whose flow does not
+    :param needs_no_transmissibility: Shape `(n_faces,)`. The faces whose flow does not
         use the half-transmissibility (an aquifer, a productivity index, a flux), which are kept
         when it is zero. `None` keeps none of them.
+    :param interior_faces: Global indices of the interior faces that are attached to. Their
+        positions come after the last boundary face, and their half-transmissibility is zero.
+    :param interior_owners: The cell each of `interior_faces` is attached on.
     :returns: The boundary faces. A face whose cell has no row is left out, and so is one whose
         half-transmissibility is zero unless `needs_no_transmissibility` keeps it.
     :raises ValidationError: If a half-transmissibility is negative or not finite.
     """
     face_ids = np.asarray(grid.boundary_face_indices)
-    if len(face_ids) == 0:
+    if len(face_ids) == 0 and (interior_faces is None or len(interior_faces) == 0):
         return BoundaryFaces(
             position=np.empty(0, dtype=INDEX_DTYPE),
             row=np.empty(0, dtype=INDEX_DTYPE),
@@ -428,6 +440,10 @@ def build_boundary_faces(
     face_cells = grid.face_cell_indices[face_ids]
     cells = np.maximum(face_cells[:, 0], face_cells[:, 1])
     transmissibility = darcy_constant * np.asarray(transmissibilities.boundary, dtype=np.float64)
+    if interior_faces is not None and interior_owners is not None:
+        face_ids = np.concatenate([face_ids, interior_faces])
+        cells = np.concatenate([cells, interior_owners])
+        transmissibility = np.concatenate([transmissibility, np.zeros(len(interior_faces))])
     if not np.all(np.isfinite(transmissibility)) or np.any(transmissibility < 0):
         raise ValidationError("Boundary transmissibilities must be finite and not negative.")
 

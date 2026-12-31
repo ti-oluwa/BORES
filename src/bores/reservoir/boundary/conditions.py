@@ -59,7 +59,7 @@ class BoundaryRegion:
 
     face_positions: IntArray[OneDimension]
     """
-    Shape `(n_faces,)` int32 - positions into `Grid.boundary_face_indices`.
+    Shape `(n_boundary,)` int32 - positions into `Grid.boundary_face_indices`.
 
     These are not global face indices. Use `grid.boundary_face_indices[face_positions]` 
     to recover global indices.
@@ -68,9 +68,24 @@ class BoundaryRegion:
     condition: BoundaryCondition
     """The boundary condition applied at the faces in this region."""
 
+    interior_faces: IntArray[OneDimension] | None = None
+    """
+    Shape `(n_interior,)` int64 - global indices of interior faces (faces with a cell on both
+    sides) the region is attached to as well, after its boundary faces. Only an aquifer or a
+    flux condition can be attached to one: its flow enters the cell in `interior_owners` and
+    depends on that cell alone, so the cell across the face takes no part. `None` for a region
+    with only boundary faces.
+    """
+
+    interior_owners: IntArray[OneDimension] | None = None
+    """
+    Shape `(n_interior,)` int64 - the cell each of `interior_faces` belongs to, one of the two
+    cells of the face. Given if and only if `interior_faces` is.
+    """
+
     face_weights: NumberArray[OneDimension] | None = None
     """
-    Shape `(n_faces,)`, same order as `face_positions`, not negative.
+    Shape `(n_faces,)`, same order as `face_positions` followed by `interior_faces`, not negative.
 
     For a `CarterTracyAquifer` or `FetkovichAquifer` it is how much of the aquifer's
     influx each face takes, in proportion to these values (for example each face's open
@@ -101,10 +116,40 @@ class BoundaryRegion:
             )
         object.__setattr__(self, "face_positions", face_positions)
 
+        if (self.interior_faces is None) != (self.interior_owners is None):
+            raise ValidationError(
+                f"Boundary region {self.name!r}: `interior_faces` and `interior_owners` go "
+                "together."
+            )
+        n_interior = 0
+        if self.interior_faces is not None and self.interior_owners is not None:
+            interior_faces = np.asarray(self.interior_faces, dtype=np.int64)
+            interior_owners = np.asarray(self.interior_owners, dtype=np.int64)
+            if interior_faces.ndim != 1 or interior_faces.shape != interior_owners.shape:
+                raise ValidationError(
+                    f"Boundary region {self.name!r}: `interior_faces` and `interior_owners` must "
+                    "be 1-D arrays of one length."
+                )
+            if interior_faces.size > 0 and (interior_faces.min() < 0 or interior_owners.min() < 0):
+                raise ValidationError(
+                    f"Boundary region {self.name!r}: `interior_faces` and `interior_owners` must "
+                    "not be negative."
+                )
+            if np.unique(np.stack([interior_faces, interior_owners]), axis=1).shape[1] != (
+                interior_faces.size
+            ):
+                raise ValidationError(
+                    f"Boundary region {self.name!r} lists an interior face more than once for "
+                    "one cell."
+                )
+            object.__setattr__(self, "interior_faces", interior_faces)
+            object.__setattr__(self, "interior_owners", interior_owners)
+            n_interior = interior_faces.size
+
         if self.face_weights is not None:
             face_weights = np.asarray(self.face_weights, dtype=np.float64)
-            if face_weights.shape != face_positions.shape:
-                raise ValidationError("`face_weights` must have one value per face position.")
+            if face_weights.shape != (face_positions.size + n_interior,):
+                raise ValidationError("`face_weights` must have one value per face.")
             if np.any(face_weights < 0.0) or not np.all(np.isfinite(face_weights)):
                 raise ValidationError("`face_weights` must be finite and not negative.")
             object.__setattr__(self, "face_weights", face_weights)
@@ -112,6 +157,12 @@ class BoundaryRegion:
     @property
     def unit_system(self) -> UnitSystem:
         return self.condition.unit_system
+
+    @property
+    def n_faces(self) -> int:
+        """Returns the number of faces the region holds, boundary and interior."""
+        n_interior = 0 if self.interior_faces is None else len(self.interior_faces)
+        return len(self.face_positions) + n_interior
 
     def convert(
         self,
@@ -123,7 +174,7 @@ class BoundaryRegion:
         """
         Returns a new `BoundaryRegion` with the condition rescaled to *target*.
 
-        `face_positions`, `face_weights` and `name` are copied unchanged.
+        `face_positions`, the interior faces, `face_weights` and `name` are copied unchanged.
 
         :param target: Target `UnitSystem`.
         :returns: New `BoundaryRegion` in *target* units.
@@ -131,6 +182,8 @@ class BoundaryRegion:
         return self.__class__(
             name=self.name,
             face_positions=self.face_positions.copy(),
+            interior_faces=None if self.interior_faces is None else self.interior_faces.copy(),
+            interior_owners=None if self.interior_owners is None else self.interior_owners.copy(),
             condition=self.condition.convert(target, table=table),
             face_weights=self.face_weights.copy() if self.face_weights is not None else None,
         )
@@ -164,7 +217,7 @@ class BoundaryRegion:
         return (
             f"{self.__class__.__name__}("
             f"name={self.name!r}, "
-            f"n_faces={len(self.face_positions)}, "
+            f"n_faces={self.n_faces}, "
             f"condition={self.condition!r}, "
             f"unit_system={self.unit_system!r}"
             f")"

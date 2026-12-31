@@ -108,7 +108,7 @@ class TestRestrictToFaces:
     def test_an_aquifers_weights_add_up_to_one_over_the_faces_kept(self) -> None:
         compiled, _ = compile_bottom(make_aquifer("fetkovich"), nx=4)
         positions = compiled.aquifers.face_positions
-        usable = np.zeros(compiled.n_boundary_faces, dtype=np.bool_)
+        usable = np.zeros(compiled.n_faces, dtype=np.bool_)
         usable[positions[:3]] = True
         restricted = restrict_to_faces(compiled, usable=usable)
         assert restricted.aquifers.face_positions.tolist() == positions[:3].tolist()
@@ -120,7 +120,7 @@ class TestRestrictToFaces:
     def test_a_total_flux_is_still_the_total_over_the_faces_kept(self) -> None:
         compiled = compile_flux(1000.0)
         positions = np.flatnonzero(compiled.static_flux_values != 0.0)
-        usable = np.zeros(compiled.n_boundary_faces, dtype=np.bool_)
+        usable = np.zeros(compiled.n_faces, dtype=np.bool_)
         usable[positions[:2]] = True
         restricted = restrict_to_faces(compiled, usable=usable)
         assert restricted.static_flux_values[positions[:2]].sum() == pytest.approx(1000.0)
@@ -128,7 +128,7 @@ class TestRestrictToFaces:
 
     def test_an_aquifer_left_with_no_face_delivers_nothing(self) -> None:
         compiled, _ = compile_bottom(make_aquifer("carter_tracy"), nx=2)
-        usable = np.zeros(compiled.n_boundary_faces, dtype=np.bool_)
+        usable = np.zeros(compiled.n_faces, dtype=np.bool_)
         with pytest.warns(UserWarning, match="no cell"):
             restricted = restrict_to_faces(compiled, usable=usable)
         assert restricted.aquifers.aquifer_constants[0] == 0.0

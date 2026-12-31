@@ -55,17 +55,17 @@ class BoundaryCache(typing.NamedTuple):
     """One iteration's worth of per-boundary-face solver input."""
 
     pressure_values: NumberArray[OneDimension]
-    """Shape `(n_boundary_faces,)`. Prescribed pressure at Dirichlet faces; `0.0` elsewhere."""
+    """Shape `(n_faces,)`. Prescribed pressure at Dirichlet faces; `0.0` elsewhere."""
 
     flux_values: NumberArray[OneDimension]
-    """Shape `(n_boundary_faces,)`. Prescribed flux at Neumann/Robin faces; `0.0` elsewhere."""
+    """Shape `(n_faces,)`. Prescribed flux at Neumann/Robin faces; `0.0` elsewhere."""
 
     is_dirichlet: BooleanArray[OneDimension]
-    """Shape `(n_boundary_faces,)`. `True` where a `PRESSURE`-type condition is active."""
+    """Shape `(n_faces,)`. `True` where a `PRESSURE`-type condition is active."""
 
     flux_derivatives: NumberArray[OneDimension]
     """
-    Shape `(n_boundary_faces,)`. Derivative of each face's flux with respect to the pressure of
+    Shape `(n_faces,)`. Derivative of each face's flux with respect to the pressure of
     the cell that owns it, for the Jacobian diagonal. `-PI` at a `ProductivityIndexBoundary`
     face, `w_i² · aquifer_rate_derivatives[row]` at an aquifer face, `0.0` elsewhere.
     """
@@ -380,7 +380,7 @@ def compute_boundary_cache(
         pressure_values = compiled.static_pressure_values.astype(resolved_dtype, copy=True)
         flux_values = compiled.static_flux_values.astype(resolved_dtype, copy=True)
         is_dirichlet = compiled.static_is_dirichlet.copy()
-        flux_derivatives = np.zeros(compiled.n_boundary_faces, dtype=resolved_dtype)
+        flux_derivatives = np.zeros(compiled.n_faces, dtype=resolved_dtype)
         rate_derivatives = np.zeros(n_aquifers, dtype=resolved_dtype)
 
     use_phase_pressures = phase_pressures is not None

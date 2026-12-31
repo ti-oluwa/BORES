@@ -10,7 +10,7 @@ from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.grids.utils import resolve_boundary_faces_for_box
+from bores.grids.utils import resolve_faces_for_box
 from bores.reservoir.boundary.aquifers.carter_tracy import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
 from bores.reservoir.boundary.base import BoundaryCondition, FluxBasis
@@ -99,45 +99,35 @@ def load_flux_aquifer(
 
 
 class AquiferConnections(typing.NamedTuple):
-    """The boundary faces one aquifer is attached to by `AQUANCON`, with their weights."""
+    """The faces one aquifer is attached to by `AQUANCON`, with their weights."""
 
     face_positions: IntArray[OneDimension]
     """Sorted boundary face positions (into `Grid.boundary_face_indices`)."""
 
+    interior_faces: IntArray[OneDimension]
+    """
+    Global indices of the interior faces the aquifer is attached to, which a record that sets
+    `connect_adjoining_active_cell` to `YES` adds. Sorted by face, then by cell.
+    """
+
+    interior_owners: IntArray[OneDimension]
+    """The cell each of `interior_faces` is attached on, in the same order."""
+
     influx_coefficients: NumberArray[OneDimension]
     """
-    Each face's influx coefficient, in the same order as `face_positions`. The
-    influx of an `AQUCT` or `AQUFETP` aquifer is shared between its faces in proportion
-    to these.
+    Each face's influx coefficient, in the same order as `face_positions` followed by
+    `interior_faces`. The influx of an `AQUCT` or `AQUFETP` aquifer is shared between its faces
+    in proportion to these.
     """
 
     area_ratios: NumberArray[OneDimension]
     """
     Each face's influx coefficient divided by the face's own area, in the same order as
-    `face_positions`. This is the connection multiplier when the coefficient is defaulted
+    `influx_coefficients`. This is the connection multiplier when the coefficient is defaulted
     to the face's area, and otherwise the explicit coefficient replaces the area. An `AQUFLUX`
     aquifer's rate through a face is its flux times the face's area times this, which is its
     flux times the influx coefficient.
     """
-
-
-def count_active_cells_in_box(grid: Grid, record: typing.Mapping[str, typing.Any]) -> Integer:
-    """
-    Returns the number of active cells in the IJK box of an `AQUANCON` record.
-
-    :param grid: Grid with structured dimensions and cell statuses. Without them nothing
-        can be counted and `0` is returned.
-    :param record: One parsed `AQUANCON` record, whose box is 1-based and inclusive.
-    :returns: How many of the box's cells are active.
-    """
-    if grid.dimensions is None or grid.cell_statuses is None:
-        return 0
-    nx, ny, nz = grid.dimensions
-    i = np.arange(max(record["i1"], 1) - 1, min(record["i2"], nx))
-    j = np.arange(max(record["j1"], 1) - 1, min(record["j2"], ny))
-    k = np.arange(max(record["k1"], 1) - 1, min(record["k2"], nz))
-    cells = (i[:, None, None] + nx * (j[None, :, None] + ny * k[None, None, :])).ravel()
-    return np.count_nonzero(grid.cell_statuses[cells] == 1)
 
 
 def resolve_aquancon_connections(
@@ -164,11 +154,12 @@ def resolve_aquancon_connections(
 
     A face between an active and an inactive cell is a boundary face of the grid (inactive cells
     are detached from it), so it is connected like a face on the edge of the grid, with the
-    active cell as its owner. A face towards another active cell is not a boundary face. A record
-    that sets `connect_adjoining_active_cell` to `YES` and has cells in its box whose face
-    adjoins another active cell is an error, since connecting those faces is not supported. A
-    cell that `claimed_cells` says another aquifer already holds is also an error, whichever of
-    its faces is connected.
+    active cell as its owner. A face towards another active cell is not a boundary face, and a
+    record leaves it out, unless it sets `connect_adjoining_active_cell` to `YES`: then the
+    aquifer is attached to the face on the side of the cell of the box, which owns it. Its
+    influx goes into that cell and depends only on the cell and the aquifer, so the cell across
+    the face takes no part. A cell that `claimed_cells` says another aquifer already holds is an
+    error, whichever of its faces is connected.
 
     :param deck_file: Parsed deck, read for its `AQUANCON` records.
     :param grid: Grid to resolve face positions against.
@@ -180,9 +171,7 @@ def resolve_aquancon_connections(
     :returns: The aquifer's connections, or `None` if `AQUANCON` has no records for
         `aquifer_id` or none of them resolved to a face.
     :raises ValidationError: If a record gives a negative influx coefficient or
-        connection multiplier, sets `connect_adjoining_active_cell` to `YES` where that
-        would connect a face that adjoins an active cell, or connects a cell that another
-        aquifer holds.
+        connection multiplier, or connects a cell that another aquifer holds.
     """
     records = deck_file.get_shared("AQUANCON") or []
     matching = [record for record in records if record["aquifer_id"] == aquifer_id]
@@ -191,6 +180,8 @@ def resolve_aquancon_connections(
 
     coefficients: dict[int, float] = {}
     face_areas: dict[int, float] = {}
+    interior_coefficients: dict[tuple[int, int], float] = {}
+    interior_areas: dict[tuple[int, int], float] = {}
     for record in matching:
         explicit = record["influx_coefficient"]
         multiplier = record["connection_multiplier"]
@@ -200,7 +191,7 @@ def resolve_aquancon_connections(
                 "`connection_multiplier` can not be negative."
             )
 
-        box_positions = resolve_boundary_faces_for_box(
+        box = resolve_faces_for_box(
             grid,
             i1=record["i1"],
             i2=record["i2"],
@@ -210,20 +201,15 @@ def resolve_aquancon_connections(
             k2=record["k2"],
             face_direction=record["face"],
             label=f"AQUANCON aquifer {aquifer_id}",
+            include_interior=record["connect_adjoining_active_cell"] == "YES",
         )
-        positions = [int(position) for position in box_positions]
+        positions = [int(position) for position in box.boundary_positions]
+        pairs = list(zip(box.interior_faces.tolist(), box.interior_owners.tolist(), strict=True))
 
-        if record["connect_adjoining_active_cell"] == "YES":
-            n_adjoining = count_active_cells_in_box(grid, record) - len(positions)
-            if n_adjoining > 0:
-                raise ValidationError(
-                    f"`AQUANCON` aquifer {aquifer_id!r}: `connect_adjoining_active_cell` is `YES` "
-                    f"and {n_adjoining} face(s) in the box adjoin an active cell, but connecting "
-                    "those faces is not supported. Only faces on the edge of the active grid can "
-                    "be connected."
-                )
-
-        owner_cells = grid.face_cell_indices[grid.boundary_face_indices[positions], 0].tolist()
+        owner_cells = [
+            *grid.face_cell_indices[grid.boundary_face_indices[positions], 0].tolist(),
+            *box.interior_owners.tolist(),
+        ]
         holders = {
             cell: claimed_cells[cell]
             for cell in owner_cells
@@ -236,15 +222,19 @@ def resolve_aquancon_connections(
                 "only be connected to one aquifer."
             )
 
-        if not positions:
-            continue
         areas = grid.face_areas[grid.boundary_face_indices[positions]] * length_factor**2
         for position, area in zip(positions, areas.tolist(), strict=True):
             base = explicit if explicit is not None else area
             coefficients[position] = coefficients.get(position, 0.0) + base * multiplier
             face_areas[position] = area
+        for pair, area in zip(
+            pairs, (grid.face_areas[box.interior_faces] * length_factor**2).tolist(), strict=True
+        ):
+            base = explicit if explicit is not None else area
+            interior_coefficients[pair] = interior_coefficients.get(pair, 0.0) + base * multiplier
+            interior_areas[pair] = area
 
-    if not coefficients:
+    if not coefficients and not interior_coefficients:
         warnings.warn(
             f"`AQUANCON` aquifer {aquifer_id!r}: every record resolved to no "
             "boundary faces. Not attaching this aquifer.",
@@ -253,16 +243,37 @@ def resolve_aquancon_connections(
         return None
 
     ordered = sorted(coefficients)
+    ordered_pairs = sorted(interior_coefficients)
     return AquiferConnections(
         face_positions=typing.cast("IntArray[OneDimension]", np.asarray(ordered, dtype=np.int32)),
+        interior_faces=typing.cast(
+            "IntArray[OneDimension]",
+            np.asarray([face for face, _ in ordered_pairs], dtype=np.int64),
+        ),
+        interior_owners=typing.cast(
+            "IntArray[OneDimension]",
+            np.asarray([owner for _, owner in ordered_pairs], dtype=np.int64),
+        ),
         influx_coefficients=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray([coefficients[position] for position in ordered], dtype=np.float64),
+            np.asarray(
+                [
+                    *(coefficients[position] for position in ordered),
+                    *(interior_coefficients[pair] for pair in ordered_pairs),
+                ],
+                dtype=np.float64,
+            ),
         ),
         area_ratios=typing.cast(
             "NumberArray[OneDimension]",
             np.asarray(
-                [coefficients[position] / face_areas[position] for position in ordered],
+                [
+                    *(coefficients[position] / face_areas[position] for position in ordered),
+                    *(
+                        interior_coefficients[pair] / interior_areas[pair]
+                        for pair in ordered_pairs
+                    ),
+                ],
                 dtype=np.float64,
             ),
         ),
@@ -321,6 +332,8 @@ def resolve_aquancon_region(
     return BoundaryRegion(
         name=label,
         face_positions=connections.face_positions,
+        interior_faces=connections.interior_faces,
+        interior_owners=connections.interior_owners,
         condition=condition,
         face_weights=face_weights if face_weights is not None else connections.influx_coefficients,
     )
@@ -330,6 +343,7 @@ def compute_default_aquifer_pressure(
     grid: Grid,
     *,
     face_positions: IntArray[OneDimension],
+    interior_owners: IntArray[OneDimension],
     reservoir_pressure: NumberArray[OneDimension],
     datum_depth: Number,
     water_gradient: Number,
@@ -346,19 +360,20 @@ def compute_default_aquifer_pressure(
 
     :param grid: The model's `Grid`.
     :param face_positions: Boundary face positions the aquifer is attached to.
+    :param interior_owners: The cells of the interior faces it is attached to as well.
     :param reservoir_pressure: Initial water-phase pressure of every cell, in the deck's
         unit system.
     :param datum_depth: Aquifer datum depth (positive down).
     :param water_gradient: Water pressure gradient, pressure per unit depth.
     :param length_factor: Multiplies depths measured on `grid` to give the units of
         `datum_depth`, for a grid that is not in the same unit system.
-    :param weights: One weight for each of `face_positions`, usually the connections'
-        influx coefficients. `None` weights every connection equally.
+    :param weights: One weight for each of `face_positions` and then of `interior_owners`, usually
+        the connections' influx coefficients. `None` weights every connection equally.
     :returns: Aquifer pressure at `datum_depth`.
     :raises ValidationError: If no attached cell is found.
     """
     face_indices = grid.boundary_face_indices[face_positions]
-    cell_indices = grid.face_cell_indices[face_indices, 0]
+    cell_indices = np.concatenate([grid.face_cell_indices[face_indices, 0], interior_owners])
     attached = cell_indices >= 0
     if not attached.any():
         raise ValidationError("The aquifer is not attached to any cell.")
@@ -442,6 +457,9 @@ def load_boundary_conditions(
                     grid.boundary_face_indices[connections.face_positions], 0
                 ]
                 claimed_cells.update(dict.fromkeys(owner_cells.tolist(), aquifer_id))
+                claimed_cells.update(
+                    dict.fromkeys(connections.interior_owners.tolist(), aquifer_id)
+                )
         return resolved_connections[aquifer_id]
 
     def get_water_gradient(record: typing.Mapping[str, typing.Any]) -> Number | None:
@@ -482,6 +500,7 @@ def load_boundary_conditions(
         return compute_default_aquifer_pressure(
             grid,
             face_positions=connections.face_positions,
+            interior_owners=connections.interior_owners,
             reservoir_pressure=reservoir_pressure,
             datum_depth=record["datum_depth"],
             water_gradient=water_gradient,

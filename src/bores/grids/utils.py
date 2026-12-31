@@ -22,7 +22,12 @@ from bores.types import (
     TwoDimensions,
 )
 
-__all__ = ["make_pyvista_mesh", "resolve_boundary_faces_for_box"]
+__all__ = [
+    "BoxFaces",
+    "make_pyvista_mesh",
+    "resolve_boundary_faces_for_box",
+    "resolve_faces_for_box",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +171,25 @@ def classify_boundary_faces(grid: Grid) -> dict[Side, IntArray[OneDimension]]:
     return result
 
 
+class BoxFaces(typing.NamedTuple):
+    """The faces an IJK box and a face direction resolve to."""
+
+    boundary_positions: IntArray[OneDimension]
+    """Sorted, de-duplicated positions into `Grid.boundary_face_indices` of the boundary faces."""
+
+    interior_faces: IntArray[OneDimension]
+    """
+    Global indices of the interior faces (faces with an active cell on both sides) of the box's
+    cells. Empty unless the faces were asked for.
+    """
+
+    interior_owners: IntArray[OneDimension]
+    """
+    The cell of the box each of `interior_faces` belongs to, in the same order. The face is
+    attached on that cell's side, whichever of the face's two cells it is.
+    """
+
+
 def resolve_boundary_faces_for_box(
     grid: Grid,
     *,
@@ -180,7 +204,52 @@ def resolve_boundary_faces_for_box(
 ) -> IntArray[OneDimension]:
     """
     Resolves a deck-style IJK box + face direction (as `AQUANCON` gives
-    it) to boundary face positions (into `Grid.boundary_face_indices`).
+    it) to boundary face positions (into `Grid.boundary_face_indices`), leaving out the faces
+    that have an active cell on both sides. See `resolve_faces_for_box`.
+
+    :param grid: Grid to resolve against. Must have `dimensions` set.
+    :param i1: 1-based start I index.
+    :param i2: 1-based end I index (inclusive).
+    :param j1: 1-based start J index.
+    :param j2: 1-based end J index (inclusive).
+    :param k1: 1-based start K index.
+    :param k2: 1-based end K index (inclusive).
+    :param face_direction: One of `'I+'`, `'I-'`, `'J+'`, `'J-'`, `'K+'`, `'K-'`.
+    :param label: Identifies the source record in warning and log messages.
+    :returns: Sorted, de-duplicated `int32` array of boundary face positions.
+    :raises ValidationError: If `face_direction` is invalid, or `grid` has
+        no resolvable `dimensions`.
+    """
+    return resolve_faces_for_box(
+        grid,
+        i1=i1,
+        i2=i2,
+        j1=j1,
+        j2=j2,
+        k1=k1,
+        k2=k2,
+        face_direction=face_direction,
+        label=label,
+        include_interior=False,
+    ).boundary_positions
+
+
+def resolve_faces_for_box(
+    grid: Grid,
+    *,
+    i1: Integer,
+    i2: Integer,
+    j1: Integer,
+    j2: Integer,
+    k1: Integer,
+    k2: Integer,
+    face_direction: str,
+    label: str = "box",
+    include_interior: Boolean = False,
+) -> BoxFaces:
+    """
+    Resolves a deck-style IJK box + face direction (as `AQUANCON` gives
+    it) to the boundary faces of the grid, and with `include_interior` also to the interior faces.
 
     For each cell in the 1-based, inclusive box, it finds the face in
     `face_direction` by dominant outward-normal axis/sign (same convention
@@ -192,8 +261,13 @@ def resolve_boundary_faces_for_box(
     - it is outside `grid`'s bounds, or has no face in `face_direction` (deck mistakes: one
       warning per reason per call, with the count and the first cells),
     - it is inactive, or its face in `face_direction` is an interior face, which has an active
-      neighbour (a boundary condition can only attach to a boundary face). The keyword specifies
-      this by default, so it is one `INFO` log record per call, with the counts and first cells.
+      neighbour, unless `include_interior` is on (a boundary condition can only attach to a
+      boundary face). The keyword specifies this by default, so it is one `INFO` log record per
+      call, with the counts and first cells.
+
+    With `include_interior` the interior face of such a cell is returned too, tagged with the cell
+    that owns it: a condition attached to it acts on that cell alone, whichever cell lies across
+    the face.
 
     When a cell has more than one face sharing `face_direction`'s
     dominant axis/sign (possible on irregular corner-point geometry), the
@@ -208,7 +282,8 @@ def resolve_boundary_faces_for_box(
     :param k2: 1-based end K index (inclusive).
     :param face_direction: One of `'I+'`, `'I-'`, `'J+'`, `'J-'`, `'K+'`, `'K-'`.
     :param label: Identifies the source record in warning and log messages.
-    :returns: Sorted, de-duplicated `int32` array of boundary face positions.
+    :param include_interior: Whether to return the interior faces of the box's cells as well.
+    :returns: The boundary face positions, and the interior faces with their owners.
     :raises ValidationError: If `face_direction` is invalid, or `grid` has
         no resolvable `dimensions`.
     """
@@ -275,7 +350,10 @@ def resolve_boundary_faces_for_box(
     position = np.where(matched_face >= 0, boundary_position_of_face[matched_face], -1)
 
     no_face_rows = candidate_rows[matched_face < 0]
-    interior_rows = candidate_rows[(matched_face >= 0) & (position < 0)]
+    is_interior = (matched_face >= 0) & (position < 0)
+    interior_rows = candidate_rows[is_interior]
+    interior_faces = matched_face[is_interior] if include_interior else matched_face[:0]
+    interior_owners = candidate_cells[is_interior] if include_interior else candidate_cells[:0]
 
     def describe(rows: IntArray[OneDimension]) -> str:
         shown = ", ".join(
@@ -288,35 +366,41 @@ def resolve_boundary_faces_for_box(
         warnings.warn(
             f"{label}: {len(outside_rows)} of {n_box} cells are outside grid bounds "
             f"({nx}x{ny}x{nz}) and were skipped (first: {describe(outside_rows)}).",
-            stacklevel=2,
+            stacklevel=3,
         )
     if len(no_face_rows):
         warnings.warn(
             f"{label}: {len(no_face_rows)} of {n_box} cells have no {face_direction!r} face and "
             f"were skipped (first: {describe(no_face_rows)}).",
-            stacklevel=2,
+            stacklevel=3,
         )
 
     # What the keyword specifies by default: one log record.
-    if len(inactive_rows) or len(interior_rows):
+    skipped_interior_rows = interior_rows[:0] if include_interior else interior_rows
+    if len(inactive_rows) or len(skipped_interior_rows):
         causes = []
-        if len(interior_rows):
+        if len(skipped_interior_rows):
             causes.append(
-                f"{len(interior_rows)} with an active neighbour across the {face_direction!r} "
-                f"face (first: {describe(interior_rows)})"
+                f"{len(skipped_interior_rows)} with an active neighbour across the "
+                f"{face_direction!r} face (first: {describe(skipped_interior_rows)})"
             )
         if len(inactive_rows):
             causes.append(f"{len(inactive_rows)} inactive (first: {describe(inactive_rows)})")
         logger.info(
             "%s: %d of %d cells skipped: %s",
             label,
-            len(interior_rows) + len(inactive_rows),
+            len(skipped_interior_rows) + len(inactive_rows),
             n_box,
             "; ".join(causes),
         )
 
-    return typing.cast(
-        "IntArray[OneDimension]", np.unique(position[position >= 0]).astype(np.int32)
+    pairs = np.unique(np.stack([interior_faces, interior_owners], axis=1), axis=0)
+    return BoxFaces(
+        boundary_positions=typing.cast(
+            "IntArray[OneDimension]", np.unique(position[position >= 0]).astype(np.int32)
+        ),
+        interior_faces=typing.cast("IntArray[OneDimension]", pairs[:, 0].astype(np.int64)),
+        interior_owners=typing.cast("IntArray[OneDimension]", pairs[:, 1].astype(np.int64)),
     )
 
 

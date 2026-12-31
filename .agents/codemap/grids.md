@@ -26,7 +26,7 @@ Point-in-cell tests from a cell's own face polygons (solid-angle fraction, trian
 
 ## utils.py (1025L)
 
-`classify_boundary_faces/cells` into the six `Side`s, `resolve_side`, `resolve_boundary_faces_for_box` (AQUANCON-style IJK box + face dir), `get_cells_on_side`,
+`classify_boundary_faces/cells` into the six `Side`s, `resolve_side`, `resolve_boundary_faces_for_box` (AQUANCON-style IJK box + face dir; boundary positions only) over `resolve_faces_for_box(include_interior=)` (returns `BoxFaces`: positions plus the interior faces with the box cell that owns each), `get_cells_on_side`,
 `make_pyvista_mesh` (+ exposed-cell filtering, VTK hexahedron ordering) — PyVista is an optional extra.
 
 ## factories/

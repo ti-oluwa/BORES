@@ -95,16 +95,16 @@ class BoundaryTerms(typing.NamedTuple):
     """This iteration's per-face values, refreshed in place."""
 
     flux_surface: BooleanArray[OneDimension]
-    """Shape `(n_boundary_faces,)` - whether a flux face's rate is a surface volume."""
+    """Shape `(n_faces,)` - whether a flux face's rate is a surface volume."""
 
     flux_phase: IntArray[OneDimension]
     """
-    Shape `(n_boundary_faces,)` int8 - the phase each flux, productivity index or aquifer face
+    Shape `(n_faces,)` int8 - the phase each flux, productivity index or aquifer face
     carries (`PHASE_TAGS`), `-1` at other faces.
     """
 
     inflow_phase: IntArray[OneDimension]
-    """Shape `(n_boundary_faces,)` int8 - the phase entering at a Dirichlet face, `-1` elsewhere."""
+    """Shape `(n_faces,)` int8 - the phase entering at a Dirichlet face, `-1` elsewhere."""
 
     cell_pressures: FloatArray[OneDimension]
     """Shape `(n_cells,)` - oil-column pressure of each cell, scattered from the rows."""
@@ -144,7 +144,7 @@ def build_boundary_terms(
         keep it, which is what an aquifer that has such a cell reads.
     :returns: The boundary terms.
     """
-    n_faces = compiled.n_boundary_faces
+    n_faces = compiled.n_faces
     flux_phase = compiled.static_flux_phases.astype(np.int8, copy=True)
     productivity = compiled.productivity_indices
     flux_phase[productivity.face_positions] = productivity.phases[productivity.row_of_face]
@@ -577,16 +577,16 @@ def assemble_boundary_faces(
     :param face_row: Shape `(n_faces,)` row of each face's cell.
     :param face_transmissibility: Shape `(n_faces,)` flow half-transmissibility.
     :param face_depth_difference: Shape `(n_faces,)` `gamma * (depth_cell - depth_face)`.
-    :param is_dirichlet: Shape `(n_boundary_faces,)` which faces prescribe a pressure.
-    :param pressure_values: Shape `(n_boundary_faces,)` prescribed pressures.
-    :param flux_values: Shape `(n_boundary_faces,)` reservoir volume rate into the reservoir.
-    :param flux_derivatives: Shape `(n_boundary_faces,)` derivative of that rate with respect
+    :param is_dirichlet: Shape `(n_faces,)` which faces prescribe a pressure.
+    :param pressure_values: Shape `(n_faces,)` prescribed pressures.
+    :param flux_values: Shape `(n_faces,)` reservoir volume rate into the reservoir.
+    :param flux_derivatives: Shape `(n_faces,)` derivative of that rate with respect
         to the pressure of the face's phase in its cell.
-    :param flux_phase: Shape `(n_boundary_faces,)` phase of each flux.
-    :param flux_surface: Shape `(n_boundary_faces,)` whether a flux that enters is a surface
+    :param flux_phase: Shape `(n_faces,)` phase of each flux.
+    :param flux_surface: Shape `(n_faces,)` whether a flux that enters is a surface
         volume: it then brings in the stock-tank mass of the phase, which does not depend on the
         cell's state.
-    :param inflow_phase: Shape `(n_boundary_faces,)` phase entering a Dirichlet face.
+    :param inflow_phase: Shape `(n_faces,)` phase entering a Dirichlet face.
     :param diagonal_slot: `BlockPattern.diagonal_slot`.
     :param properties: The cell properties evaluated at the current iterate.
     :param out_residual: Shape `(n_rows, n_components)`, added to.

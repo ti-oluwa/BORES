@@ -212,34 +212,50 @@ class CompiledBoundaryConditions(typing.NamedTuple):
     `compute_boundary_cache` every call, from `productivity_indices` or `aquifers`.
     """
 
-    n_boundary_faces: Integer
-    """Total boundary face count - `len(Grid.boundary_face_indices)`."""
+    n_faces: Integer
+    """
+    Number of faces a condition can attach to: the grid's boundary faces, `n_boundary_faces`, and
+    then the interior faces an aquifer or a flux is attached to, in the order of `interior_faces`.
+    A face's position is its index among them.
+    """
+
+    interior_faces: IntArray[OneDimension]
+    """
+    Shape `(n_interior,)`. Global indices of the interior faces that are attached to. The face at
+    position `len(Grid.boundary_face_indices) + i` is `interior_faces[i]`.
+    """
+
+    interior_owners: IntArray[OneDimension]
+    """
+    Shape `(n_interior,)`. The cell each of `interior_faces` is attached on, which receives what
+    the condition delivers there.
+    """
 
     static_pressure_values: NumberArray[OneDimension]
-    """Shape `(n_boundary_faces,)`. Every `ConstantPressureBoundary` face's value; `0.0` elsewhere."""
+    """Shape `(n_faces,)`. Every `ConstantPressureBoundary` face's value; `0.0` elsewhere."""
 
     static_flux_values: NumberArray[OneDimension]
-    """Shape `(n_boundary_faces,)`. Every `ConstantFluxBoundary` face's value; `0.0` elsewhere."""
+    """Shape `(n_faces,)`. Every `ConstantFluxBoundary` face's value; `0.0` elsewhere."""
 
     static_is_dirichlet: BooleanArray[OneDimension]
-    """Shape `(n_boundary_faces,)`. `True` only at a `ConstantPressureBoundary` face."""
+    """Shape `(n_faces,)`. `True` only at a `ConstantPressureBoundary` face."""
 
     static_flux_phases: IntArray[OneDimension]
     """
-    Shape `(n_boundary_faces,)`, int8. Phase tag (`PHASE_TAGS`) of a `ConstantFluxBoundary` face's
+    Shape `(n_faces,)`, int8. Phase tag (`PHASE_TAGS`) of a `ConstantFluxBoundary` face's
     flux; `-1` elsewhere. A productivity index face's tag is in `productivity_indices.phases`
     and an aquifer's phase is `AQUIFER_PHASE`.
     """
 
     static_flux_surface: BooleanArray[OneDimension]
     """
-    Shape `(n_boundary_faces,)`. `True` where a `ConstantFluxBoundary` face's flux is a surface
+    Shape `(n_faces,)`. `True` where a `ConstantFluxBoundary` face's flux is a surface
     volume (`ConstantFluxBoundary.surface`), `False` for a reservoir volume and elsewhere.
     """
 
     static_inflow_phases: IntArray[OneDimension]
     """
-    Shape `(n_boundary_faces,)`, int8. Phase tag of the fluid entering through a
+    Shape `(n_faces,)`, int8. Phase tag of the fluid entering through a
     `ConstantPressureBoundary` face; `-1` elsewhere.
     """
 
@@ -270,7 +286,7 @@ class CompiledBoundaryConditions(typing.NamedTuple):
 
     static_flux_regions: IntArray[OneDimension]
     """
-    Shape `(n_boundary_faces,)`. The row of `flux_region_totals` a `ConstantFluxBoundary` face
+    Shape `(n_faces,)`. The row of `flux_region_totals` a `ConstantFluxBoundary` face
     belongs to, `-1` elsewhere.
     """
 
@@ -324,18 +340,26 @@ def compute_constant_flux_values(
 
 
 def resolve_owner_cells(
-    reservoir: Reservoir, face_positions: IntArray[OneDimension]
+    reservoir: Reservoir,
+    face_positions: IntArray[OneDimension],
+    interior_owners: IntArray[OneDimension],
 ) -> IntArray[OneDimension]:
     """
-    Resolves boundary face positions to their owner cells, once, at compile time.
+    Resolves face positions to their owner cells, once, at compile time.
 
     :param reservoir: Supplies `.grid`.
-    :param face_positions: Positions into `Grid.boundary_face_indices`.
+    :param face_positions: Positions of boundary faces, then of the interior faces after them.
+    :param interior_owners: The cell of each interior face, in the order of the positions after
+        the last boundary face.
     :returns: Matching owner cell indices, same order and shape.
     """
     grid = reservoir.grid
-    global_face_indices = grid.boundary_face_indices[face_positions]
-    return typing.cast("IntArray[OneDimension]", grid.face_cell_indices[global_face_indices, 0])
+    boundary_indices = grid.boundary_face_indices
+    is_boundary = face_positions < len(boundary_indices)
+    owners = np.empty(face_positions.shape[0], dtype=np.int64)
+    owners[is_boundary] = grid.face_cell_indices[boundary_indices[face_positions[is_boundary]], 0]
+    owners[~is_boundary] = interior_owners[face_positions[~is_boundary] - len(boundary_indices)]
+    return typing.cast("IntArray[OneDimension]", owners)
 
 
 def compile_boundary_conditions(
@@ -364,12 +388,33 @@ def compile_boundary_conditions(
         boundary_conditions = boundary_conditions.convert(reservoir.unit_system)
 
     n_boundary_faces = len(reservoir.grid.boundary_face_indices)
-    static_pressure_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
-    static_flux_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
-    static_is_dirichlet = np.zeros(n_boundary_faces, dtype=np.bool_)
-    static_flux_phases = np.full(n_boundary_faces, NO_PHASE_TAG, dtype=np.int8)
-    static_flux_surface = np.zeros(n_boundary_faces, dtype=np.bool_)
-    static_inflow_phases = np.full(n_boundary_faces, NO_PHASE_TAG, dtype=np.int8)
+    # An interior face is attached on one of its cells, so a face and a cell make one slot. The
+    # slots come after the boundary faces, in the order the regions first name them.
+    slot_of_interior: dict[tuple[int, int], int] = {}
+    for region in boundary_conditions.regions:
+        if region.interior_faces is None or region.interior_owners is None:
+            continue
+        if not isinstance(
+            region.condition, (CarterTracyAquifer, FetkovichAquifer, ConstantFluxBoundary)
+        ):
+            raise ValidationError(
+                f"Boundary region {region.name!r} is attached to interior faces, which only an "
+                "aquifer or a constant flux can be."
+            )
+        for face, owner in zip(
+            region.interior_faces.tolist(), region.interior_owners.tolist(), strict=True
+        ):
+            slot_of_interior.setdefault((face, owner), n_boundary_faces + len(slot_of_interior))
+    interior_faces = np.array([face for face, _ in slot_of_interior], dtype=np.int64)
+    interior_owners = np.array([owner for _, owner in slot_of_interior], dtype=np.int64)
+    face_indices = np.concatenate([reservoir.grid.boundary_face_indices, interior_faces])
+    n_faces = n_boundary_faces + len(slot_of_interior)
+    static_pressure_values = np.zeros(n_faces, dtype=resolved_dtype)
+    static_flux_values = np.zeros(n_faces, dtype=resolved_dtype)
+    static_is_dirichlet = np.zeros(n_faces, dtype=np.bool_)
+    static_flux_phases = np.full(n_faces, NO_PHASE_TAG, dtype=np.int8)
+    static_flux_surface = np.zeros(n_faces, dtype=np.bool_)
+    static_inflow_phases = np.full(n_faces, NO_PHASE_TAG, dtype=np.int8)
 
     pi_regions: list[tuple[str, IntArray[OneDimension], Number, Number, FluidPhase]] = []
     aquifer_regions: list[
@@ -380,9 +425,9 @@ def compile_boundary_conditions(
             CarterTracyAquifer | FetkovichAquifer,
         ]
     ] = []
-    face_pi_row = np.full(n_boundary_faces, -1, dtype=np.int64)
-    face_aquifer_row = np.full(n_boundary_faces, -1, dtype=np.int64)
-    static_flux_regions = np.full(n_boundary_faces, -1, dtype=np.int64)
+    face_pi_row = np.full(n_faces, -1, dtype=np.int64)
+    face_aquifer_row = np.full(n_faces, -1, dtype=np.int64)
+    static_flux_regions = np.full(n_faces, -1, dtype=np.int64)
     flux_region_totals: list[Number] = []
     length_factor = get_conversion_factors(reservoir.grid.unit_system, reservoir.unit_system)[
         "length"
@@ -392,6 +437,21 @@ def compile_boundary_conditions(
         face_positions = typing.cast(
             "IntArray[OneDimension]", np.asarray(region.face_positions, dtype=np.int64)
         )
+        if region.interior_faces is not None and region.interior_owners is not None:
+            face_positions = typing.cast(
+                "IntArray[OneDimension]",
+                np.concatenate([
+                    face_positions,
+                    [
+                        slot_of_interior[face, owner]
+                        for face, owner in zip(
+                            region.interior_faces.tolist(),
+                            region.interior_owners.tolist(),
+                            strict=True,
+                        )
+                    ],
+                ]).astype(np.int64),
+            )
         if face_positions.shape[0] == 0:
             continue
 
@@ -426,9 +486,7 @@ def compile_boundary_conditions(
                 face_weights=region.face_weights,
                 face_areas=typing.cast(
                     "NumberArray[OneDimension]",
-                    reservoir.grid.face_areas[
-                        reservoir.grid.boundary_face_indices[face_positions]
-                    ],
+                    reservoir.grid.face_areas[face_indices[face_positions]],
                 ),
             )
         elif isinstance(condition, (CarterTracyAquifer, FetkovichAquifer)):
@@ -475,7 +533,7 @@ def compile_boundary_conditions(
         if kept_positions.shape[0] == 0:
             continue
 
-        owner_cells = resolve_owner_cells(reservoir, kept_positions)
+        owner_cells = resolve_owner_cells(reservoir, kept_positions, interior_owners)
         new_row = len(pi_names)
         pi_owner_cells.extend(owner_cells.tolist())
         pi_face_positions.extend(kept_positions.tolist())
@@ -541,9 +599,9 @@ def compile_boundary_conditions(
         if region_weights is not None:
             kept_weights = np.asarray(region_weights, dtype=np.float64)[kept_mask]
         else:
-            kept_weights = reservoir.grid.face_areas[
-                reservoir.grid.boundary_face_indices[kept_positions]
-            ].astype(np.float64)
+            kept_weights = reservoir.grid.face_areas[face_indices[kept_positions]].astype(
+                np.float64
+            )
 
         total_weight = kept_weights.sum()
         if not total_weight > 0.0:
@@ -552,7 +610,7 @@ def compile_boundary_conditions(
                 "there is nothing to share the aquifer's influx across."
             )
 
-        owner_cells = resolve_owner_cells(reservoir, kept_positions)
+        owner_cells = resolve_owner_cells(reservoir, kept_positions, interior_owners)
         normalized_weights = kept_weights / total_weight
         owner_depths = (
             np.asarray(reservoir.grid.cell_center_depths, dtype=np.float64)[owner_cells]
@@ -674,7 +732,9 @@ def compile_boundary_conditions(
         encroachable_waters=np.asarray(aquifer_encroachable_waters, dtype=resolved_dtype),  # type: ignore[arg-type]
     )
     compiled = CompiledBoundaryConditions(
-        n_boundary_faces=n_boundary_faces,
+        n_faces=n_faces,
+        interior_faces=interior_faces,
+        interior_owners=interior_owners,
         static_pressure_values=typing.cast("NumberArray[OneDimension]", static_pressure_values),
         static_flux_values=typing.cast("NumberArray[OneDimension]", static_flux_values),
         static_is_dirichlet=static_is_dirichlet,
@@ -693,7 +753,7 @@ def compile_boundary_conditions(
     # A later region may have taken faces of a `TOTAL` flux region: the faces it keeps share its total
     return compiled._replace(
         static_flux_values=share_total_fluxes(
-            compiled, usable=np.ones(n_boundary_faces, dtype=np.bool_)
+            compiled, usable=np.ones(n_faces, dtype=np.bool_)
         ).astype(resolved_dtype)
     )
 
@@ -707,7 +767,7 @@ def get_unconstrained_face_mask(
     half-transmissibility is zero.
 
     :param compiled: The compiled boundary conditions.
-    :returns: Shape `(n_boundary_faces,)`, `True` where the face has a condition that gives its
+    :returns: Shape `(n_faces,)`, `True` where the face has a condition that gives its
         flow without the half-transmissibility.
     """
     mask = (compiled.static_flux_values != 0.0) & ~compiled.static_is_dirichlet
@@ -723,8 +783,8 @@ def share_total_fluxes(
     Shares each `TOTAL` flux region's total over the faces it still holds and that are usable.
 
     :param compiled: The compiled boundary conditions.
-    :param usable: Shape `(n_boundary_faces,)`. `True` for each boundary face that may act.
-    :returns: Shape `(n_boundary_faces,)` the flux of every face. A face that is not usable
+    :param usable: Shape `(n_faces,)`. `True` for each boundary face that may act.
+    :returns: Shape `(n_faces,)` the flux of every face. A face that is not usable
         carries none of a `TOTAL` region's flux.
     """
     flux_values = compiled.static_flux_values.copy()
@@ -754,7 +814,7 @@ def restrict_to_faces(
     constant or productivity index, with a warning.
 
     :param compiled: The compiled boundary conditions.
-    :param usable: Shape `(n_boundary_faces,)`. `True` for each boundary face that has a row.
+    :param usable: Shape `(n_faces,)`. `True` for each boundary face that has a row.
     :returns: The compiled boundary conditions of the faces that remain.
     """
     aquifers = compiled.aquifers
