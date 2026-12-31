@@ -15,6 +15,7 @@ from bores.types import (
     Integer,
     NumberArray,
     OneDimension,
+    TwoDimensions,
 )
 
 __all__ = ["SortedConnections", "sort_connections"]
@@ -46,7 +47,7 @@ class SortedConnections:
 
 def sort_connections(
     *,
-    rows: IntArray[OneDimension],
+    rows: IntArray[TwoDimensions],
     transmissibility: NumberArray[OneDimension],
     row_to_cell: IntArray[OneDimension],
     dimensions: tuple[Integer, Integer, Integer],
