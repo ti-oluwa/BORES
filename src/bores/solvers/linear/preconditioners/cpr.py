@@ -23,10 +23,12 @@ import numpy.typing as npt
 from bores.solvers.linear.dense import compute_residual, invert_block
 from bores.solvers.linear.preconditioners.amg import apply_vcycle
 from bores.solvers.linear.preconditioners.data import (
+    DILU_SECOND_STAGE,
     ILU0_SECOND_STAGE,
     JACOBI_SECOND_STAGE,
     PreconditionerData,
 )
+from bores.solvers.linear.preconditioners.dilu import apply_dilu
 from bores.solvers.linear.preconditioners.ilu import apply_ilu0
 from bores.solvers.linear.preconditioners.jacobi import multiply_by_inverse_diagonals
 from bores.solvers.linear.workspace import MatrixData
@@ -290,8 +292,8 @@ def apply_second_stage(
     block: tuple, matrix: MatrixData, data: PreconditionerData, rhs: npt.NDArray, out: npt.NDArray
 ) -> None:
     """
-    Writes the second stage applied to `rhs` into `out`: the block ILU(0) sweep, the block
-    diagonal, or nothing (zero).
+    Writes the second stage applied to `rhs` into `out`: the block ILU(0) or DILU sweep, the
+    block diagonal, or nothing (zero).
 
     :param block: The block size tag.
     :param matrix: The matrix.
@@ -311,9 +313,25 @@ def apply_second_stage(
             scratch=data.scratch,
             domains=data.domains,
         )
+    elif data.parameters.second_stage == DILU_SECOND_STAGE:
+        apply_dilu(
+            block=block,
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            values=matrix.values,
+            inverses=data.ilu_inverses,
+            rhs=rhs,
+            out=out,
+            scratch=data.scratch,
+            domains=data.domains,
+        )
     elif data.parameters.second_stage == JACOBI_SECOND_STAGE:
         multiply_by_inverse_diagonals(
-            block=block, inverses=data.inverses, rhs=rhs, out=out, ranges=matrix.ranges
+            block=block,
+            inverses=data.inverses,
+            rhs=rhs,
+            out=out,
+            ranges=matrix.ranges,
         )
     else:
         for k in range(out.shape[0]):
@@ -371,7 +389,13 @@ def apply_cpr(
         pressure=amg.solution,
         out=residual,
     )
-    apply_second_stage(block=block, matrix=matrix, data=data, rhs=residual, out=out)
+    apply_second_stage(
+        block=block,
+        matrix=matrix,
+        data=data,
+        rhs=residual,
+        out=out,
+    )
     for row in range(n):
         out[row * size + unknown] += amg.solution[row]
 

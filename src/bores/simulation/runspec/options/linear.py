@@ -579,7 +579,9 @@ class CPROptions:
 
     second_stage: str = attrs.field(default="block_ilu0", validator=one_of(SECOND_STAGE_NAMES))
     """What follows the pressure solve: `"block_ilu0"`, a sweep with the block ILU(0) of the whole
-    system, `"block_jacobi"`, the block diagonal, or `"none"`, the pressure correction alone."""
+    system, `"block_dilu"`, the same with a DILU factorization, which changes the diagonal blocks
+    only and so holds no copy of the matrix, `"block_jacobi"`, the block diagonal, or `"none"`,
+    the pressure correction alone."""
 
     pressure: AMGOptions = attrs.field(factory=AMGOptions, converter=convert_amg_options)
     """The multigrid that solves the pressure equations. A mapping of its fields is accepted."""

@@ -44,12 +44,14 @@ from bores.solvers.linear.preconditioners.data import (
     BLOCK_JACOBI_KIND,
     CPR_KIND,
     DEFAULT_PARAMETERS,
+    DILU_SECOND_STAGE,
     ILU0_SECOND_STAGE,
     KINDS,
     PreconditionerData,
     PreconditionerParameters,
     SetupResult,
 )
+from bores.solvers.linear.preconditioners.dilu import factorize_dilu
 from bores.solvers.linear.preconditioners.ilu import (
     apply_ilu0,
     build_single_domain,
@@ -213,6 +215,30 @@ def setup_preconditioner(
                 factors=data.factors,
                 inverses=data.ilu_inverses,
                 markers=data.markers,
+                scratch=data.scratch,
+                domains=domains,
+                failures=failures,
+            )
+            row = get_first_failure(failures)
+
+        if kind == CPR_KIND and parameters.second_stage == DILU_SECOND_STAGE:
+            failures = workspace.get_array(
+                name="ilu_failures", shape=(domain_count,), dtype=np.int32
+            )
+            data = data._replace(
+                ilu_inverses=workspace.get_array(name="ilu_inverses", shape=shape)  # type: ignore[arg-type]
+            )
+            factorize_dilu(
+                block=workspace.block,
+                indptr=matrix.indptr,
+                indices=matrix.indices,
+                values=matrix.values,
+                diagonal_slots=matrix.diagonal_slots,
+                inverses=data.ilu_inverses,
+                pivot_blocks=workspace.get_array(
+                    name="dilu_blocks",
+                    shape=(domain_count, 2, size, size),  # type: ignore[arg-type]
+                ),
                 scratch=data.scratch,
                 domains=domains,
                 failures=failures,

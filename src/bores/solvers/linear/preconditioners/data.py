@@ -58,10 +58,14 @@ ILU0_SECOND_STAGE = 1
 JACOBI_SECOND_STAGE = 2
 """The second stage of CPR that is the block diagonal."""
 
+DILU_SECOND_STAGE = 3
+"""The second stage of CPR that is a block DILU sweep."""
+
 SECOND_STAGES: typing.Mapping[str, int] = {
     "none": NO_SECOND_STAGE,
     "block_ilu0": ILU0_SECOND_STAGE,
     "block_jacobi": JACOBI_SECOND_STAGE,
+    "block_dilu": DILU_SECOND_STAGE,
 }
 """The integer code of each second stage of CPR."""
 
@@ -142,10 +146,11 @@ class PreconditionerData(typing.NamedTuple):
     """Shape `(n_blocks, b, b)`. The ILU(0) factors."""
 
     ilu_inverses: npt.NDArray[np.float64]
-    """Shape `(n_rows, b, b)`. The inverted diagonal blocks of the ILU(0)'s `U`."""
+    """Shape `(n_rows, b, b)`. The inverted diagonal blocks of the ILU(0)'s `U`, or the diagonal
+    blocks of DILU."""
 
     domains: npt.NDArray[np.int32]
-    """The row where each ILU(0) domain starts, then the row count."""
+    """The row where each ILU(0) or DILU domain starts, then the row count."""
 
     markers: npt.NDArray[np.int32]
     """Shape `(n_rows,)`. Work space of the ILU(0) factorization."""
