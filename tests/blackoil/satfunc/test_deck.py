@@ -1,4 +1,4 @@
-"""Tests for `bores.deck.saturation_tables`: tables a deck writes in another form than SWOF/SGOF."""
+"""Tests for `bores.blackoil.satfunc.deck`: tables a deck writes in another form than SWOF/SGOF."""
 
 import numpy as np
 import pytest

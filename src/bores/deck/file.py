@@ -342,7 +342,6 @@ from bores.deck.keywords.summary import (
     WWPT,
 )
 from bores.deck.operators import Operation, resolve_operations
-from bores.deck.saturation_tables import TABLE_SOURCES, read_table_source
 from bores.logs import timed
 from bores.types import Integer, Number, TextOrPath, UnitSystem
 
@@ -730,6 +729,18 @@ def find_source_path(source: TextOrPath) -> Path | None:
         except (OSError, ValueError):
             return None
     return None
+
+
+def get_table_sources() -> typing.Mapping[str, tuple[str, ...]]:
+    """
+    Returns the keywords a deck can write in place of a saturation table keyword, by that keyword
+    (`bores.blackoil.satfunc.deck.TABLE_SOURCES`).
+
+    The saturation functions import this module, so they are imported only when first asked.
+    """
+    from bores.blackoil.satfunc.deck import TABLE_SOURCES
+
+    return TABLE_SOURCES
 
 
 class DeckFile:
@@ -1246,7 +1257,7 @@ class DeckFile:
         return (
             self._deck.has(name)
             or name in self._operation_targets
-            or any(self._deck.has(source) for source in TABLE_SOURCES.get(name, ()))
+            or any(self._deck.has(source) for source in get_table_sources().get(name, ()))
         )
 
     def has_many(self, *ks: str | Keyword[typing.Any]) -> dict[str, bool]:
@@ -1272,7 +1283,7 @@ class DeckFile:
         return {
             name: present
             or name in targets
-            or any(self._deck.has(source) for source in TABLE_SOURCES.get(name, ()))
+            or any(self._deck.has(source) for source in get_table_sources().get(name, ()))
             for name, present in self._deck.has_many(*names).items()
         }
 
@@ -1412,7 +1423,9 @@ class DeckFile:
         if key not in self._registry or not self.has(key):
             return None
 
-        if key in TABLE_SOURCES and not self._deck.has(key):
+        if key in get_table_sources() and not self._deck.has(key):
+            from bores.blackoil.satfunc.deck import read_table_source
+
             return read_table_source(self, key)
 
         if use_cache and key in self._cache:
