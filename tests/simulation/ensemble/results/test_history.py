@@ -106,3 +106,19 @@ class TestHistorySpace:
         for _ in range(history_module.HISTORY_SPACE_CHECK_LINES + 1):
             writer.write(kind="step", report=Line())  # type: ignore[arg-type]
         assert len(looks) == 2
+
+
+@pytest.mark.integration
+class TestCaseFilesOfMembers:
+    def test_each_member_writes_the_plan_into_its_own_directory(self, tmp_path: Path) -> None:
+        from bores.outputs.run import OutputPlan
+
+        plan = OutputPlan(directory=tmp_path / "unused", name="RUN", grid=False, initial=False)
+        output = EnsembleOutput(directory=tmp_path / "results", case_files=plan)
+        _, summary = drain(make_ensemble("a", "b", output=output))
+        assert sorted(summary.results) == ["a", "b"]
+        for member in ("a", "b"):
+            directory = tmp_path / "results" / "members" / member
+            assert (directory / "RUN.UNSMRY").exists()
+            assert (directory / "RUN.PRT").exists()
+        assert not (tmp_path / "unused").exists()

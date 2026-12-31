@@ -205,6 +205,7 @@ class EnsembleRun:
                 validate=validate,
                 profile=profile,
                 states=ensemble.output.states,
+                case_files=ensemble.output.case_files,
             )
             for member_id, member in self.members.items()
             if member_id not in self.summary.results_by_id

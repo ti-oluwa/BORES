@@ -231,6 +231,21 @@ for update in bores.run(case, outputs=plan):
 print(update.output_errors)  # a write that failed is listed here, the run goes on
 ```
 
+A plan also writes text reports next to those files. By default you get a `.PRT` with what was run, a line for every step, the material balance and how the run ended. You can ask for more, such as a table of the wells, the solver's own events (`.DBG`) or the messages of the run (`.MSG`). The messages come from the log and don't touch how you've set logging up, so the console shows what it showed before. If a report can't be written, the run goes on and the failure is listed in `output_errors`.
+
+```python
+from bores.outputs.reports import MessageLog, RunReport, StepTable, WellTable
+
+plan = bores.OutputPlan(
+    directory="results/spe1",
+    name="SPE1",
+    reports=(RunReport(), StepTable(), WellTable(every=5), MessageLog()),
+    overwrite=True,
+)
+```
+
+If you'd rather take the choices from the deck, `bores.OutputPlan.from_deck(deck, directory="results/spe1")` reads them from `RPTRST` (how often to write the restart file), `FMTOUT`, `INIT` and `RPTSCHED`, and names the files after the deck. For an ensemble, `bores.EnsembleOutput(directory=..., case_files=plan)` has each member write its own files into its own directory.
+
 If you stop a run and pick it up from a checkpoint with the same plan, the files are cut back to where the checkpoint was and the run goes on writing to them. The files end up the same as if the run had never stopped.
 
 ### Run many cases at once

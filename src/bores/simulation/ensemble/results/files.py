@@ -29,6 +29,9 @@ from bores.simulation.ensemble.results.formats import (
 from bores.simulation.ensemble.results.states import STATES_FILE, StateOutput, as_state_output
 from bores.types import Boolean, Integer
 
+if typing.TYPE_CHECKING:
+    from bores.outputs.run import OutputPlan
+
 __all__ = [
     "MAXIMUM_HISTORY_LINE_BYTES",
     "MAXIMUM_REPORT_BYTES",
@@ -200,6 +203,15 @@ class EnsembleOutput:
     that finished in an earlier run without states is run again.
     """
 
+    case_files: "OutputPlan | None" = None
+    """
+    The result files (summary, restart, grid, text reports) each member writes, as this plan says
+    them, into its own directory under `members/<id>`. The plan's `directory` is not used, and it
+    replaces what is there from an earlier attempt at the member. `None` writes none. Every member
+    writes the same grid and static properties files unless the plan has `grid=False` and
+    `initial=False`. Needs a `directory`.
+    """
+
     manifest_file: str = MANIFEST_FILE
     """Name of the file that marks the directory as holding results. A resume has to give the same,
     and its extension is the format of the file."""
@@ -237,6 +249,11 @@ class EnsembleOutput:
         if self.private and self.directory is None:
             raise ValidationError(
                 "`private` needs the `directory`: a temporary one is private already."
+            )
+        if self.case_files is not None and self.directory is None:
+            raise ValidationError(
+                "`case_files` needs the `directory` to write them to: a temporary directory "
+                "would hold the files of every member until the results are dropped."
             )
         if self.states is not None and self.directory is None:
             raise ValidationError(

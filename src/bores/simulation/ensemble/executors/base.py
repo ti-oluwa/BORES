@@ -38,6 +38,9 @@ from bores.simulation.monitoring.reports import RunInfo
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.types import Boolean, Integer, Number
 
+if typing.TYPE_CHECKING:
+    from bores.outputs.run import OutputPlan
+
 __all__ = [
     "Executor",
     "MemberEnded",
@@ -105,6 +108,9 @@ class MemberJob:
 
     states: StateOutput | None = None
     """The model states to write, `None` for none."""
+
+    case_files: "OutputPlan | None" = None
+    """The plan of the result files to write into `directory`, `None` for none."""
 
 
 @attrs.frozen(kw_only=True)

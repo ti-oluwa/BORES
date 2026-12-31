@@ -450,6 +450,9 @@ def _execute_member(
             validate=job.validate,
             profile=job.profile,
             handle=handle,
+            outputs=None
+            if job.case_files is None
+            else attrs.evolve(job.case_files, directory=job.directory, overwrite=True),
         )
         for item in stepper:
             saved: tuple[MemberEvent, ...] = ()

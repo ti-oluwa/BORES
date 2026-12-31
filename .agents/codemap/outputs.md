@@ -90,7 +90,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 - `OutputPlan.grid` and `.initial` (both on) write the files in `RunOutputs.start`, once, atomically; a failure goes to `output_errors`. Checked with the OPM tools on SPE3, SPE9_CP_SHORT and NNC_AND_EDITNNC: dimensions, active cells,
   coordinates and every property array agree; only the order of the NNC list differs from a reference run (ours is by cell numbers, theirs by the deck).
 
-## The run hook (stage 3, summary only)
+## The run hook (stage 3)
 
 - `run.py`: `OutputPlan(directory, name="CASE", formats=(OutputFormat.BINARY,), overwrite=False,
   flush_interval=30.0)` (frozen; `files` gives the `CaseFiles`), `OutputFormat` (`BINARY`, `FORMATTED`),
@@ -142,3 +142,28 @@ up to and including that step, so `(cum[n] - cum[n-1]) / dt` equals the rate at 
 A specification file holds names cut to 8 characters (a reference run does the same); the ESMRY holds them
 whole. A specification with a `STARTDAT` of 3 items (day, month, year) reads, and one with no units reads
 as metric with a warning.
+
+## Text reports, plans from a deck, ensembles (stages 5 and 6)
+
+- `reports/`: `ReportFormat` (hooks `start`, `step`, `reject`, `event`, `finish`; `extension` is an `OutputFile`, `log_level`
+  says which log records it wants) and the shipped `RunReport` (`.PRT`: header, warnings once each with a count, end status,
+  profile), `StepTable` (`.PRT`, one line per accepted step, heading every 50), `WellTable(every=)` (`.PRT`), `BalanceReport`
+  (`.PRT`, the ledger at the end), `ConvergenceLog` (`.DBG`, DEBUG records of the solver events) and `MessageLog` (`.MSG`, INFO and
+  up). Formats of one extension share a file in the order given. `tables.py` formats the lines, `sinks.py` has `CappedFileSink`
+  (a `FileSink` that stops with one line saying so, or rotates; `write_last` still writes the end), and `observer.py`
+  `ReportObserver(outputs=)`: a run adds it to its observers when `OutputPlan.reports` is not empty. It deep-copies the formats,
+  so a plan serves several runs, writes through a function that keeps a failure in `RunOutputs.errors` and never raises, and
+  listens to the log through `bores.logs.attach_sinks` narrowed to `run_id=<id>`, so two runs in a process keep apart.
+  `OutputPlan.reports` defaults to `DEFAULT_REPORTS` (`RunReport`, `StepTable`, `BalanceReport`); `()` writes none.
+- `logs/attach.py`: `attach_sinks(sinks=, level=, match=)` / `SinkAttachment.open/close` add a second `SinkHandler` beside the
+  one `configure_logging` made. The `bores` logger is lowered to the lowest level an open attachment asks for, and each handler that
+  was on it is held at the level it had, so a console does not fill up. Nested attachments share the lowering, the last to close restores it.
+- `deck.py`: `OutputPlan.from_deck(deck_file, directory=, name=None, **changes)` (`build_output_plan`). The restart file follows the first
+  `RPTRST` (`BASIC` 0 none, 1 and 2 every report step, 3 every `FREQ`th, 4 first of each year, 5 first of each month, 6 every step;
+  old positional form read too; no `RPTRST` means none), `FMTOUT` the text form, `INIT` the static file, `GRIDFILE` item 2 off
+  turns the grid file off, `RPTSCHED WELLS` adds `WellTable`, the file name is the case name. Mnemonics that ask for more arrays,
+  `GRIDFILE` item 1 and later `RPTRST`s that differ are warned about, not applied. `MULTOUT`, `RPTONLY` and `RUNSUM` have no effect.
+- `EnsembleOutput(case_files=OutputPlan)`: each member runs with that plan's files in its own `members/<id>` directory
+  (`MemberJob.case_files`, `attrs.evolve(plan, directory=..., overwrite=True)` in `executors/attempts.py`); needs a `directory`.
+- `records/shapes.py`: `as_number_vector`, `as_whole_vector`, `as_logical_vector`, `as_matrix` give an array the shape NumPy lost, so a
+  value reaching a `Record` or a reader needs no cast or ignore.

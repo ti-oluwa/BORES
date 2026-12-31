@@ -93,6 +93,7 @@ __all__ = [
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
+    from bores.deck import DeckFile
     from bores.reservoir.model import Reservoir
     from bores.reservoir.state import ReservoirState
     from bores.solvers.assembly.topology import Connections
@@ -177,6 +178,29 @@ class OutputPlan:
             raise ValidationError(
                 f"`flush_interval` is seconds and cannot be negative, not {self.flush_interval}."
             )
+
+    @classmethod
+    def from_deck(
+        cls,
+        deck_file: "DeckFile",
+        *,
+        directory: "str | Path",
+        name: str | None = None,
+        **changes: typing.Any,
+    ) -> "OutputPlan":
+        """
+        Makes the plan a deck asks for: the restart file by `RPTRST`, the text form by `FMTOUT`, the
+        static properties file by `INIT`, and the name of the deck's file for the name of the files.
+
+        :param deck_file: The deck.
+        :param directory: Where the files go.
+        :param name: The base name of the files, the name of the deck's file if left out.
+        :param changes: Fields of the plan to set instead of what the deck says.
+        :returns: The plan.
+        """
+        from bores.outputs.deck import build_output_plan
+
+        return build_output_plan(deck_file=deck_file, directory=directory, name=name, **changes)
 
     @property
     def files(self) -> CaseFiles:
