@@ -876,7 +876,7 @@ def _run(
         the run is at, `at`.
         """
         assert outputs is not None
-        if outputs.plan.restart is None:
+        if not outputs.plan.writes_restart:
             return
 
         is_start = summary.steps == 0

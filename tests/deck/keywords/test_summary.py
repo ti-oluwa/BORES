@@ -3,6 +3,7 @@
 import pytest
 
 from bores.deck import DeckFile
+from bores.deck.core import DeckParseError
 from bores.deck.keywords import summary as summary_keywords
 from bores.deck.keywords.summary import SummaryVectorKeyword
 
@@ -81,3 +82,31 @@ class TestRunSummary:
         deck = DeckFile(HEADER + "SUMMARY\nFOPR\nSCHEDULE\nTSTEP\n 1 /\n", encoding="utf-8")
         assert deck.has("RUNSUM") is False
         assert not deck.get("RUNSUM")
+
+
+class TestReportControlEntries:
+    """A report control reads the same entries whatever blanks surround the equals sign."""
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            "BASIC=2 FREQ=3",
+            "BASIC = 2 FREQ = 3",
+            "BASIC= 2 FREQ= 3",
+            "BASIC =2 FREQ =3",
+            "'BASIC = 2' 'FREQ = 3'",
+            "'BASIC=2' 'FREQ = 3'",
+        ],
+    )
+    def test_blanks_around_the_equals_sign_do_not_change_what_is_read(self, record: str) -> None:
+        (read,) = DeckFile(
+            HEADER + f"SCHEDULE\nRPTRST\n {record} /\nTSTEP\n 1 /\n", encoding="utf-8"
+        ).get("RPTRST")
+        assert read["mnemonics"] == {"BASIC": 2, "FREQ": 3}
+        assert read["flags"] == []
+
+    def test_an_equals_sign_with_nothing_around_it_is_refused(self) -> None:
+        with pytest.raises(DeckParseError, match="non-integer level"):
+            DeckFile(HEADER + "SCHEDULE\nRPTRST\n = /\nTSTEP\n 1 /\n", encoding="utf-8").get(
+                "RPTRST"
+            )

@@ -10,12 +10,15 @@ import pytest
 
 from bores.outputs.records import RecordFile
 from bores.outputs.restart import (
+    RestartCadence,
     RestartFile,
+    RestartMode,
+    RestartSchedule,
     RestartWriter,
     build_restart_layout,
     get_control_code,
 )
-from bores.outputs.run import OutputPlan
+from bores.outputs.run import OutputPlan, RunOutputs
 from bores.simulation.run import run
 from bores.types import UnitSystem
 from bores.units import get_darcy_flow_constant
@@ -224,3 +227,54 @@ class TestSolutionArrays:
         assert bool(logicals[1]) is vaporized
         assert ("RS" in names) is dissolved
         assert ("RV" in names) is vaporized
+
+
+class TestWhichStepsAreWritten:
+    """The decision `is_restart_due` makes for each accepted step."""
+
+    @staticmethod
+    def make_outputs(*, directory: Path, restart: RestartCadence | RestartSchedule) -> RunOutputs:
+        """Makes outputs that write a restart file."""
+        outputs = RunOutputs(plan=OutputPlan(directory=directory, restart=restart))
+        outputs.restart_layout = typing.cast("typing.Any", object())
+        outputs.start_date = datetime.datetime(2015, 1, 1)
+        outputs.unit_system = UnitSystem.FIELD
+        return outputs
+
+    @pytest.mark.parametrize(
+        ("mode", "frequency", "days", "expected"),
+        [
+            (RestartMode.YEARLY, 1, [100.0, 400.0, 800.0], [False, True, True]),
+            (RestartMode.YEARLY, 2, [400.0, 800.0, 1200.0], [False, True, False]),
+            (RestartMode.MONTHLY, 3, [20.0, 70.0, 100.0, 150.0], [False, False, True, False]),
+        ],
+    )
+    def test_a_yearly_or_monthly_cadence_writes_the_first_report_step_of_every_frequency_th_period(
+        self,
+        tmp_path: Path,
+        mode: RestartMode,
+        frequency: int,
+        days: list[float],
+        expected: list[bool],
+    ) -> None:
+        outputs = self.make_outputs(
+            directory=tmp_path, restart=RestartCadence(mode=mode, frequency=frequency)
+        )
+        outputs.last_period = (2015, 1)
+        decisions = []
+        for index, day in enumerate(days):
+            outputs.previous_row_time = day - 1.0
+            decided = outputs.is_restart_due(time=day, is_report=True, report_steps=index + 1)
+            decisions.append(decided)
+            if decided:
+                date = outputs.date_at(time=day)
+                outputs.last_period = (date.year, date.month)
+        assert decisions == expected
+
+    def test_the_cadence_in_force_when_the_step_began_decides(self, tmp_path: Path) -> None:
+        schedule = RestartSchedule(entries=((0.0, None), (10.0, RestartCadence())))
+        outputs = self.make_outputs(directory=tmp_path, restart=schedule)
+        outputs.previous_row_time = 9.0
+        assert not outputs.is_restart_due(time=10.0, is_report=True, report_steps=1)
+        outputs.previous_row_time = 10.0
+        assert outputs.is_restart_due(time=12.0, is_report=True, report_steps=2)

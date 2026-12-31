@@ -41,9 +41,11 @@ from bores.outputs.restart import (
     RestartFile,
     RestartLayout,
     RestartMode,
+    RestartSchedule,
     RestartWriter,
     build_restart_layout,
     date_after,
+    get_period_index,
 )
 from bores.outputs.resume import SummaryCut, find_summary_cut
 from bores.outputs.summary import (
@@ -140,9 +142,10 @@ class OutputPlan:
     )
     """The forms to write the files in. Each is a file of its own, so both can be asked for."""
 
-    restart: RestartCadence | None = attrs.field(factory=RestartCadence)
-    """Which steps get a group in the restart file, `None` for no restart file. The state at the
-    start and at the end of the run is always written."""
+    restart: RestartCadence | RestartSchedule | None = attrs.field(factory=RestartCadence)
+    """Which steps get a group in the restart file, `None` for no restart file. A `RestartSchedule`
+    changes the cadence as the run goes. The state at the start and at the end of the run is
+    always written."""
 
     column_summary: Boolean = False
     """Whether to write the summary by vector (`ESMRY`) too when the run ends."""
@@ -204,9 +207,35 @@ class OutputPlan:
         return build_output_plan(deck_file=deck_file, directory=directory, name=name, **changes)
 
     @property
+    def writes_restart(self) -> Boolean:
+        """Whether the plan writes a restart file."""
+        if isinstance(self.restart, RestartSchedule):
+            return self.restart.is_written
+        return self.restart is not None
+
+    @property
     def restart_is_every_step(self) -> Boolean:
-        """Whether the restart file gets a group at every accepted step."""
-        return self.restart is not None and self.restart.mode is RestartMode.EVERY_STEP
+        """Whether the restart file gets a group at every accepted step, whenever the cadence is
+        the one that asks for it."""
+        cadences = (
+            [cadence for _, cadence in self.restart.entries]
+            if isinstance(self.restart, RestartSchedule)
+            else [self.restart]
+        )
+        return any(
+            cadence is not None and cadence.mode is RestartMode.EVERY_STEP for cadence in cadences
+        )
+
+    def get_restart_cadence(self, *, time: Number) -> RestartCadence | None:
+        """
+        Gives the cadence of the restart file in force at a time.
+
+        :param time: The elapsed time, in the unit of the model.
+        :returns: The cadence, `None` for none.
+        """
+        if isinstance(self.restart, RestartSchedule):
+            return self.restart.at(time=time)
+        return self.restart
 
     @property
     def files(self) -> CaseFiles:
@@ -444,6 +473,12 @@ class RunOutputs:
         self.last_period: tuple[Integer, Integer] | None = None
         """The year and month of the last group written to the restart file."""
 
+        self.last_row_time: Number = 0.0
+        """The elapsed time of the last row given to `step`."""
+
+        self.previous_row_time: Number = 0.0
+        """The elapsed time of the row before it, which is when the last step began."""
+
         self.last_row_step: Integer = -1
         """The accepted steps of the run at the last row given to `step`."""
 
@@ -488,7 +523,7 @@ class RunOutputs:
                     specification=names.path(OutputFile.SMSPEC, formatted=formatted),
                     summary=names.path(OutputFile.UNSMRY, formatted=formatted),
                     restart=names.path(OutputFile.UNRST, formatted=formatted)
-                    if plan.restart is not None
+                    if plan.writes_restart
                     else None,
                     grid=names.path(OutputFile.EGRID, formatted=formatted) if plan.grid else None,
                     initial=names.path(OutputFile.INIT, formatted=formatted)
@@ -607,6 +642,8 @@ class RunOutputs:
             )
 
         self.resume_point = resume_at
+        if resume_at is not None:
+            self.last_row_time = resume_at.time
         self.open_files(step=0, time=0.0)
         if reservoir is not None and connections is not None:
             self.write_static(reservoir=reservoir, connections=connections)
@@ -742,7 +779,7 @@ class RunOutputs:
                     if (
                         kept
                         and time_targets is not None
-                        and self.plan.restart is not None
+                        and self.plan.writes_restart
                         and not self.plan.restart_is_every_step
                         and restart.times[kept - 1] > 0
                         and time_targets.snap(
@@ -940,6 +977,8 @@ class RunOutputs:
             return
 
         time = context.time
+        self.previous_row_time = self.last_row_time
+        self.last_row_time = time
         self.last_row_step = step
         self.last_row_is_report = is_report
         report = report_steps if is_report and report_steps > 0 else report_steps + 1
@@ -990,18 +1029,23 @@ class RunOutputs:
         return int(np.searchsorted(self.report_times, reached, side="right"))
 
     def is_restart_due(
-        self, *, time: Number, is_report: Boolean, report_steps: Integer
+        self,
+        *,
+        time: Number,
+        is_report: Boolean,
+        report_steps: Integer,
     ) -> Boolean:
         """
         Says whether the restart file gets a group at an accepted step. The start and the end of
-        the run are decided by the caller.
+        the run are decided by the caller. The cadence in force when the step began decides, as a
+        change of the deck takes effect from the step after it.
 
         :param time: The elapsed time of the step, in the unit of the model.
         :param is_report: Whether the step landed on a time the case lands on.
         :param report_steps: How many such times are reached, this one included.
         :returns: Whether a group is wanted.
         """
-        cadence = self.plan.restart
+        cadence = self.plan.get_restart_cadence(time=self.previous_row_time)
         if cadence is None or self.closed or self.restart_layout is None:
             return False
 
@@ -1014,12 +1058,16 @@ class RunOutputs:
             return report_steps % cadence.frequency == 0
 
         date = self.date_at(time=time)
-        period = (date.year, date.month if cadence.mode is RestartMode.MONTHLY else 0)
         last = self.last_period
         if last is None:
             return True
 
-        return period != (last[0], last[1] if cadence.mode is RestartMode.MONTHLY else 0)
+        # The first report step of a year or month, and of every `frequency`th of them
+        mode = cadence.mode
+        passed = get_period_index(date=date, mode=mode) - get_period_index(
+            date=datetime.datetime(last[0], last[1], 1), mode=mode
+        )
+        return passed >= cadence.frequency
 
     def write_restart(
         self,

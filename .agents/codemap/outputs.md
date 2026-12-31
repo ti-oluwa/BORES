@@ -164,11 +164,13 @@ as metric with a warning.
 - `logs/attach.py`: `attach_sinks(sinks=, level=, match=)` / `SinkAttachment.open/close` add a second `SinkHandler` beside the
   one `configure_logging` made. The `bores` logger is lowered to the lowest level an open attachment asks for, and each handler that
   was on it is held at the level it had, so a console does not fill up. Nested attachments share the lowering, the last to close restores it.
-- `deck.py`: `OutputPlan.from_deck(deck_file, directory=, name=None, **changes)` (`build_output_plan`). The restart file follows the first
-  `RPTRST` (`BASIC` 0 none, 1 and 2 every report step, 3 every `FREQ`th, 4 first of each year, 5 first of each month, 6 every step;
-  old positional form read too; no `RPTRST` means none), `FMTOUT` the text form, `INIT` the static file, `GRIDFILE` item 2 off
+- `deck.py`: `OutputPlan.from_deck(deck_file, directory=, name=None, **changes)` (`build_output_plan`). The restart file follows the
+  `RPTRST`s (`BASIC` 0 none, 1 and 2 every report step, 3 every `FREQ`th, 4 first of each year, 5 first of each month, each of those two
+  at every `FREQ`th period, 6 every step; old positional form read too; no `RPTRST` means none). `BASIC` and `FREQ` carry over to a later
+  `RPTRST` that leaves them out; a cadence that changes is a `RestartSchedule(entries=((time, cadence-or-None), ...))` in `OutputPlan.restart`
+  (`OutputPlan.get_restart_cadence(time=)`, `writes_restart`), and the cadence in force when a step began decides whether it is written, `FMTOUT` the text form, `INIT` the static file, `GRIDFILE` item 2 off
   turns the grid file off, `RPTSCHED WELLS` adds `WellTable`, the file name is the case name. Mnemonics that ask for more arrays,
-  `GRIDFILE` item 1 and later `RPTRST`s that differ are warned about, not applied. `MULTOUT`, `RPTONLY` and `RUNSUM` have no effect.
+  `GRIDFILE` item 1 are warned about, not applied. `MULTOUT`, `RPTONLY` and `RUNSUM` have no effect.
 - `EnsembleOutput(case_files=OutputPlan)`: each member runs with that plan's files in its own `members/<id>` directory
   (`MemberJob.case_files`, `attrs.evolve(plan, directory=..., overwrite=True)` in `executors/attempts.py`); needs a `directory`.
 - `records/shapes.py`: `as_number_vector`, `as_whole_vector`, `as_logical_vector`, `as_matrix` give an array the shape NumPy lost, so a

@@ -59,6 +59,7 @@ in this module because they only ever appear in the SUMMARY (and
 SCHEDULE) sections and share no shape with the vector selectors above.
 """
 
+import re
 import typing
 
 from bores.datastructures import GridDimensions
@@ -587,6 +588,9 @@ class MnemonicReportKeyword(Keyword[list[dict[str, typing.Any]]]):
         :returns: Its `"mnemonics"` and `"flags"`.
         :raises DeckParseError: If a level is not an integer, or the two forms are mixed.
         """
+        # Blanks may surround an equals sign (`BASIC = 2`), and a quoted entry may hold several
+        # (`'BASIC = 2'`), so the entries are put back together before they are read
+        tokens = re.sub(r"\s*=\s*", "=", " ".join(tokens)).split()
         is_flag = [token == "1*" or token.lstrip("+-").isdigit() for token in tokens]
         if tokens and all(is_flag):
             return {

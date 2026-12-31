@@ -2,17 +2,19 @@
 
 import logging
 import typing
+from collections.abc import Sequence
 from pathlib import Path
 
 from bores.outputs.reports.formats import WellTable
-from bores.outputs.restart import RestartCadence, RestartMode
+from bores.outputs.restart import RestartCadence, RestartMode, RestartSchedule
+from bores.types import Boolean, Number
 
 if typing.TYPE_CHECKING:
     from bores.deck import DeckFile
     from bores.outputs.run import OutputPlan
     from bores.simulation.runspec.options.output import OutputOptions, ReportRequest
 
-__all__ = ["build_output_plan", "get_restart_cadence"]
+__all__ = ["build_output_plan", "get_restart_cadence", "get_restart_schedule"]
 
 logger = logging.getLogger(__name__)
 
@@ -27,42 +29,107 @@ POSITION_OF_FREQ = 5
 """Where `FREQ` is among those items."""
 
 
-def get_restart_cadence(*, request: "ReportRequest") -> RestartCadence | None:
+def read_restart_request(
+    *, request: "ReportRequest"
+) -> tuple[Number | None, Number | None, Boolean]:
     """
-    Reads how often the restart file is written from one `RPTRST`.
-
-    `BASIC` 0 writes none, 1 and 2 at every report step, 3 at every `FREQ`th report step, 4 at the
-    first report step of each year, 5 at the first of each month and 6 at every time step.
+    Reads what one `RPTRST` says about when the restart file is written.
 
     :param request: The `RPTRST` request.
-    :returns: The cadence, `None` for no restart file.
+    :returns: The `BASIC` it gives and the `FREQ` it gives, `None` for one it leaves out, and
+        whether it asks for arrays with no say on when.
     """
     levels = {name.upper(): level for name, level in request.mnemonics}
     basic = levels.get("BASIC")
     frequency = levels.get("FREQ")
-    positional = [item for item in request.flags if isinstance(item, (int, float))]
+    # A position the deck leaves to its default is `None` and keeps its place
+    positional = list(request.flags)
     if basic is None and len(positional) > POSITION_OF_BASIC:
         basic = positional[POSITION_OF_BASIC]
 
     if frequency is None and len(positional) > POSITION_OF_FREQ:
         frequency = positional[POSITION_OF_FREQ]
 
+    asked = bool(levels) or any(flag for flag in positional)
+    return basic, frequency, asked
+
+
+def make_restart_cadence(
+    *, basic: Number | None, frequency: Number | None, asked: Boolean
+) -> RestartCadence | None:
+    """
+    Turns the `BASIC` and `FREQ` in force into a cadence.
+
+    `BASIC` 0 writes none, 1 and 2 at every report step, 3 at every `FREQ`th report step, 4 at the
+    first report step of each year, 5 at the first of each month, each of the last two at every
+    `FREQ`th of them, and 6 at every time step.
+
+    :param basic: The `BASIC` in force, `None` if no `RPTRST` gave one.
+    :param frequency: The `FREQ` in force, `None` if none was given.
+    :param asked: Whether arrays were asked for.
+    :returns: The cadence, `None` for no restart file.
+    """
     if basic is None:
-        # Arrays were asked for with no say on when, which Eclipse takes as every report step
-        return RestartCadence() if levels or positional else None
+        # Arrays were asked for with no say on when, which is every report step
+        return RestartCadence() if asked else None
 
     mode = int(basic)
+    every = max(1, int(frequency or 1))
     if mode <= 0:
         return None
     if mode in (1, 2):
         return RestartCadence()
     if mode == 3:
-        return RestartCadence(frequency=max(1, int(frequency or 1)))
+        return RestartCadence(frequency=every)
     if mode == 4:
-        return RestartCadence(mode=RestartMode.YEARLY)
+        return RestartCadence(mode=RestartMode.YEARLY, frequency=every)
     if mode == 5:
-        return RestartCadence(mode=RestartMode.MONTHLY)
+        return RestartCadence(mode=RestartMode.MONTHLY, frequency=every)
     return RestartCadence(mode=RestartMode.EVERY_STEP)
+
+
+def get_restart_cadence(*, request: "ReportRequest") -> RestartCadence | None:
+    """
+    Reads how often the restart file is written from one `RPTRST`.
+
+    :param request: The `RPTRST` request.
+    :returns: The cadence, `None` for no restart file.
+    """
+    basic, frequency, asked = read_restart_request(request=request)
+    return make_restart_cadence(basic=basic, frequency=frequency, asked=asked)
+
+
+def get_restart_schedule(
+    *, requests: Sequence["ReportRequest"]
+) -> RestartCadence | RestartSchedule | None:
+    """
+    Reads how often the restart file is written from every `RPTRST` of the deck, in the order
+    they take effect. A `BASIC` or `FREQ` that a later one leaves out stays as it was.
+
+    :param requests: The `RPTRST` requests, ascending by the time they take effect.
+    :returns: A cadence if it is the same from the start to the end, a schedule of cadences if
+        it changes, `None` if the deck never asks for a restart file.
+    """
+    basic: Number | None = None
+    frequency: Number | None = None
+    asked = False
+    entries: list[tuple[Number, RestartCadence | None]] = []
+    for request in requests:
+        new_basic, new_frequency, new_asked = read_restart_request(request=request)
+        basic = new_basic if new_basic is not None else basic
+        frequency = new_frequency if new_frequency is not None else frequency
+        asked = asked or new_asked
+        entries.append((
+            request.time,
+            make_restart_cadence(basic=basic, frequency=frequency, asked=asked),
+        ))
+
+    if not entries:
+        return None
+    cadences = {cadence for _, cadence in entries}
+    if len(cadences) == 1 and entries[0][0] <= 0:
+        return entries[0][1]
+    return RestartSchedule(entries=tuple(entries))
 
 
 def build_output_plan(
@@ -101,17 +168,10 @@ def build_output_plan(
         path = deck_file.path
         name = Path(path).stem if path is not None else DEFAULT_CASE_NAME
 
-    restart: RestartCadence | None = None
+    restart: RestartCadence | RestartSchedule | None = None
     requests = [request for request in options.report_requests if request.keyword == "RPTRST"]
     if requests:
-        restart = get_restart_cadence(request=requests[0])
-        later = [request for request in requests[1:] if request != requests[0]]
-        if later:
-            logger.warning(
-                "The deck changes `RPTRST` %d more time(s) after it first sets it. The restart "
-                "file follows the first.",
-                len(later),
-            )
+        restart = get_restart_schedule(requests=requests)
 
         extra = sorted({
             mnemonic.upper()
@@ -131,9 +191,24 @@ def build_output_plan(
     grid_off = deck_file.has("GRIDFILE") and not options.write_extended_grid_file
     wants_wells = any(
         request.keyword == "RPTSCHED"
-        and any(mnemonic.upper() == "WELLS" and level for mnemonic, level in request.mnemonics)
+        and any(
+            mnemonic.upper() == "WELLS" and level != 0 for mnemonic, level in request.mnemonics
+        )
         for request in options.report_requests
     )
+    if any(
+        request.keyword in ("RPTSCHED", "RPTSOL")
+        and (
+            request.flags
+            or any(mnemonic.upper() == "RESTART" for mnemonic, _ in request.mnemonics)
+        )
+        for request in options.report_requests
+    ):
+        logger.info(
+            "`RPTSCHED` and `RPTSOL` ask for a restart file with `RESTART` or by position, which "
+            "is not followed. `RPTRST` decides when the restart file is written."
+        )
+
     settings: dict[str, typing.Any] = {
         "directory": directory,
         "name": name,

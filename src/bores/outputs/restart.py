@@ -168,13 +168,54 @@ class RestartCadence:
     """Which steps are written."""
 
     frequency: Integer = 1
-    """With `REPORT_STEPS`, one report step in this many is written."""
+    """With `REPORT_STEPS`, one report step in this many is written. With `YEARLY` and `MONTHLY`,
+    one year or month in this many has its first report step written."""
 
     def __attrs_post_init__(self) -> None:
         if self.frequency < 1:
             raise ValidationError(
                 f"`frequency` counts report steps and is at least 1, not {self.frequency}."
             )
+
+
+def get_period_index(*, date: datetime.datetime, mode: RestartMode) -> Integer:
+    """
+    Numbers the year or the month a date is in, so that periods are told apart and counted.
+
+    :param date: The date.
+    :param mode: `YEARLY` for the year, `MONTHLY` for the month.
+    :returns: The year, or the months since the year 0.
+    """
+    return date.year if mode is RestartMode.YEARLY else 12 * date.year + date.month - 1
+
+
+@attrs.frozen(slots=True)
+class RestartSchedule:
+    """How often a run writes a group to its restart file when the deck changes that as the
+    run goes: the cadence in force from each time on."""
+
+    entries: tuple[tuple[Number, RestartCadence | None], ...]
+    """The time each cadence takes effect at, ascending, and the cadence from then on. `None`
+    for no groups. Before the first time, none are written."""
+
+    def at(self, *, time: Number) -> RestartCadence | None:
+        """
+        Gives the cadence in force at a time.
+
+        :param time: The elapsed time, in the unit of the model.
+        :returns: The cadence of the last entry at or before `time`, `None` if there is none.
+        """
+        cadence: RestartCadence | None = None
+        for start, entry in self.entries:
+            if start > time:
+                break
+            cadence = entry
+        return cadence
+
+    @property
+    def is_written(self) -> Boolean:
+        """Whether any entry writes groups."""
+        return any(cadence is not None for _, cadence in self.entries)
 
 
 @attrs.frozen(kw_only=True, slots=True)
