@@ -29,8 +29,10 @@ from bores.grids.factories.corner_point import InvertedCellPolicy
 from bores.grids.io.grdecl import grid_geometry_requirements
 from bores.initialization import (
     compute_water_phase_pressure,
+    describe_phases,
     initial_state_needs_equilibration,
     initialize_state_and_rock,
+    missing_initial_state_arrays,
 )
 from bores.precision import get_compute_dtype, get_dtype
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
@@ -282,8 +284,12 @@ def check_deck_requirements(
                 any_of_keywords=requirements["any_of"],
             )
 
-    if needs_equilibrium:
-        require("initial state", all_of_keywords=("EQUIL",))
+    if needs_equilibrium and not deck_file.has("EQUIL"):
+        missing_arrays = missing_initial_state_arrays(deck_file, phases=phases)
+        problems.append(
+            f"initial state: the {describe_phases(phases)} model needs `EQUIL` or explicit arrays "
+            "in `SOLUTION` for the whole state, and the deck lacks " + "; ".join(missing_arrays)
+        )
     if needs_wells:
         well_problem = find_well_keyword_problem(deck_file)
         if well_problem is not None:

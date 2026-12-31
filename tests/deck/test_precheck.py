@@ -133,7 +133,7 @@ class TestCaseRequirements:
             "rock: `PERMX`",
             "rock: one of `PORO`, `PORV`",
             "PVT: one of `PVTO`",
-            "initial state: `EQUIL`",
+            "initial state: the black-oil model needs `EQUIL` or explicit arrays",
         ):
             assert fragment in message
 

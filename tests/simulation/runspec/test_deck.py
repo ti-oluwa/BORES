@@ -2,6 +2,7 @@
 
 import warnings
 
+import attrs
 import numpy as np
 import pytest
 
@@ -14,7 +15,10 @@ from bores.deck.dimensions import DeckDimensionWarning, check_deck_dimensions, w
 from bores.deck.phases import DeckPhases, read_deck_phases
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.initialization import initial_state_needs_equilibration
+from bores.initialization import (
+    initial_state_needs_equilibration,
+    missing_initial_state_arrays,
+)
 from bores.reservoir.rock.model import Rock
 from bores.simulation.runspec.deck import (
     get_scheduled_at_start,
@@ -233,29 +237,99 @@ class TestRunSettings:
             )
             assert initial_state_needs_equilibration(deck_output_and_dissolution_options())
 
-        def test_a_model_without_oil_needs_only_pressure_and_both_saturations(self) -> None:
-            without_oil = Phases(
-                oil=False,
-                water=True,
-                gas=True,
+        @staticmethod
+        def phases_of(*, oil: bool, water: bool, gas: bool) -> Phases:
+            return Phases(
+                oil=oil,
+                water=water,
+                gas=gas,
                 dissolved_gas_in_oil=False,
                 vaporized_oil=False,
                 dissolved_gas_in_water=False,
                 vaporized_water=False,
                 co2_storage=False,
             )
-            saturations = "SWAT\n 4*0.2 /\nSGAS\n 4*0.8 /\n"
-            assert not initial_state_needs_equilibration(
-                deck_output_and_dissolution_options("PRESSURE\n 4*3000 /\n" + saturations),
-                phases=without_oil,
+
+        @pytest.mark.parametrize(
+            ("phases", "body", "needs_equilibration"),
+            [
+                pytest.param(
+                    dict(oil=False, water=True, gas=True),
+                    "PRESSURE\n 4*3000 /\nSWAT\n 4*0.2 /\n",
+                    False,
+                    id="gas-water: pressure and water give the gas",
+                ),
+                pytest.param(
+                    dict(oil=False, water=True, gas=True),
+                    "PRESSURE\n 4*3000 /\nSGAS\n 4*0.8 /\n",
+                    False,
+                    id="gas-water: pressure and gas give the water",
+                ),
+                pytest.param(
+                    dict(oil=False, water=True, gas=True),
+                    "SWAT\n 4*0.2 /\nSGAS\n 4*0.8 /\n",
+                    True,
+                    id="gas-water: no pressure",
+                ),
+                pytest.param(
+                    dict(oil=False, water=True, gas=True),
+                    "PRESSURE\n 4*3000 /\n",
+                    True,
+                    id="gas-water: no saturation",
+                ),
+                pytest.param(
+                    dict(oil=True, water=True, gas=False),
+                    "PRESSURE\n 4*3000 /\nSWAT\n 4*0.2 /\n",
+                    False,
+                    id="oil-water: pressure and water",
+                ),
+                pytest.param(
+                    dict(oil=True, water=True, gas=False),
+                    "PRESSURE\n 4*3000 /\nSOIL\n 4*0.8 /\n",
+                    False,
+                    id="oil-water: pressure and oil",
+                ),
+                pytest.param(
+                    dict(oil=True, water=False, gas=True),
+                    "PRESSURE\n 4*3000 /\nSGAS\n 4*0.2 /\n",
+                    False,
+                    id="oil-gas: pressure and gas",
+                ),
+                pytest.param(
+                    dict(oil=True, water=True, gas=False),
+                    "SWAT\n 4*0.2 /\n",
+                    True,
+                    id="oil-water: no pressure",
+                ),
+            ],
+        )
+        def test_a_two_phase_model_needs_pressure_and_one_saturation(
+            self, phases: dict[str, bool], body: str, needs_equilibration: bool
+        ) -> None:
+            assert (
+                initial_state_needs_equilibration(
+                    deck_output_and_dissolution_options(body), phases=self.phases_of(**phases)
+                )
+                is needs_equilibration
             )
-            assert initial_state_needs_equilibration(
-                deck_output_and_dissolution_options("PRESSURE\n 4*3000 /\nSWAT\n 4*0.2 /\n"),
-                phases=without_oil,
-            )
-            assert initial_state_needs_equilibration(
-                deck_output_and_dissolution_options(saturations), phases=without_oil
-            )
+
+        def test_what_is_missing_is_named_for_the_phases_of_the_model(self) -> None:
+            assert missing_initial_state_arrays(
+                deck_output_and_dissolution_options("SWAT\n 4*0.2 /\n"),
+                phases=self.phases_of(oil=True, water=True, gas=False),
+            ) == ["`PRESSURE`"]
+            assert missing_initial_state_arrays(
+                deck_output_and_dissolution_options("PRESSURE\n 4*3000 /\n"),
+                phases=self.phases_of(oil=True, water=True, gas=False),
+            ) == ["`SWAT` or `SOIL`"]
+            assert missing_initial_state_arrays(
+                deck_output_and_dissolution_options("PRESSURE\n 4*3000 /\n"),
+                phases=attrs.evolve(
+                    self.phases_of(oil=True, water=True, gas=True),
+                    dissolved_gas_in_oil=True,
+                    vaporized_oil=True,
+                ),
+            ) == ["2 of `SWAT`, `SGAS` and `SOIL`", "`RS`", "`RV`"]
 
 
 class TestRunSpecLoading:

@@ -69,6 +69,27 @@ class TestAbsentOilIsEnforced:
         np.testing.assert_array_equal(state.pressure, explicit["pressure"])
         assert not np.any(state.oil_bubble_point_pressure)
 
+    def test_the_gas_saturation_is_what_the_water_leaves(
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray[OneDimension]]
+    ) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            state = self.initialize(
+                gas_water_case,
+                pressure=explicit["pressure"],
+                water_saturation=explicit["water_saturation"],
+            )
+        np.testing.assert_allclose(state.gas_saturation, 1.0 - explicit["water_saturation"])
+
+    def test_a_missing_saturation_without_equilibration_data_is_named(
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray[OneDimension]]
+    ) -> None:
+        with pytest.raises(
+            ValidationError,
+            match="water and gas model is not covered: `water_saturation`, `gas_saturation` are",
+        ):
+            self.initialize(gas_water_case, pressure=explicit["pressure"])
+
     def test_equilibration_is_skipped_when_nothing_needs_it(
         self,
         gas_water_case: SimulationCase,

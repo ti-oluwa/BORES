@@ -22,6 +22,7 @@ equation (to verify the chapter).
 """
 
 import functools
+import logging
 import typing
 import warnings
 
@@ -90,12 +91,15 @@ from bores.types import (
 )
 from bores.units import get_hydrostatic_gradient_factor
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "EquilibriumArrays",
     "InitialCapillaryPressures",
     "check_absent_oil_field",
     "compute_initial_capillary_pressures",
     "compute_water_phase_pressure",
+    "describe_phases",
     "get_active_cells",
     "initial_state_needs_equilibration",
     "initialize_equilibrium_arrays",
@@ -103,6 +107,7 @@ __all__ = [
     "initialize_state_and_rock",
     "initialize_water_gas_state",
     "invert_capillary_pressure_curves",
+    "missing_initial_state_arrays",
     "warn_on_inconsistent_phase_state",
     "warn_on_unused_dissolution_data",
 ]
@@ -2414,6 +2419,8 @@ def initialize_equilibrium_arrays(
         eqlnum = equilibrium_region_index[first_cell]
         equilibrium_region = equilibrium.region(eqlnum)
         pvt_region = pvt.region(pvt_region_index[first_cell])
+        if phases is not None:
+            log_ignored_contacts(region=equilibrium_region, eqlnum=eqlnum, phases=phases)
 
         capillary_pressure: CapillaryPressureTable | None = None
         if satfunc is not None:
@@ -2521,6 +2528,33 @@ def initialize_equilibrium_arrays(
     return assembled
 
 
+def log_ignored_contacts(*, region: EquilibriumRegion, eqlnum: Integer, phases: Phases) -> None:
+    """
+    Logs the contacts an equilibration region gives for a phase the model does not have.
+
+    A model without gas has no gas-oil contact and one without water has no water-oil contact,
+    so the equilibration does not use them.
+
+    :param region: The equilibration region.
+    :param eqlnum: The number of the region, for the message.
+    :param phases: The phases of the model.
+    """
+    if not phases.gas and region.goc_depth is not None:
+        logger.debug(
+            "Equilibration region %s gives a gas-oil contact at %s, which the model without gas "
+            "does not use.",
+            eqlnum,
+            region.goc_depth,
+        )
+    if not phases.water and region.woc_depth is not None:
+        logger.debug(
+            "Equilibration region %s gives a water-oil contact at %s, which the model without "
+            "water does not use.",
+            eqlnum,
+            region.woc_depth,
+        )
+
+
 @numba.njit(cache=True)
 def all_finite(values: NumberArray[OneDimension]) -> Boolean:
     """Checks whether every value is finite, stopping at the first that is not."""
@@ -2530,31 +2564,83 @@ def all_finite(values: NumberArray[OneDimension]) -> Boolean:
     return True
 
 
+def missing_initial_state_arrays(
+    deck_file: DeckFile, *, phases: Phases | None = None
+) -> list[str]:
+    """
+    Lists what the deck still has to give for its initial state to be covered without
+    equilibration.
+
+    The state is covered when the deck gives the pressure and every saturation but one (the last
+    follows from the others adding to 1), so a model with two phases needs one saturation and a
+    model with one phase needs none. Any saturation of a present phase will do: a model with oil
+    and water takes `SWAT` or `SOIL`. A model that lets gas dissolve in oil also needs `RS`, and
+    one that lets oil vaporize also needs `RV`. A model without oil has no `RS`, `RV` or `SOIL`.
+
+    :param deck_file: The deck to read.
+    :param phases: The phases of the model, or `None` if the deck does not declare them, in which
+        case oil, water and gas are all taken as present.
+    :returns: What is missing, each entry naming the keyword, or the keywords any one of which would
+        do, with a leading count when more than one of them is needed. Empty when nothing is missing.
+    """
+    present = deck_file.has_many("PRESSURE", "RS", "RV", "SWAT", "SGAS", "SOIL")
+    has_oil = phases is None or phases.oil
+    has_water = phases is None or phases.water
+    has_gas = phases is None or phases.gas
+    missing: list[str] = []
+    if not present["PRESSURE"]:
+        missing.append("`PRESSURE`")
+
+    saturation_keywords = [
+        keyword
+        for keyword, exists in (("SWAT", has_water), ("SGAS", has_gas), ("SOIL", has_oil))
+        if exists
+    ]
+    given = sum(present[keyword] for keyword in saturation_keywords)
+    needed = len(saturation_keywords) - 1 - given
+    if needed > 0:
+        quoted = [f"`{keyword}`" for keyword in saturation_keywords if not present[keyword]]
+        if needed == 1:
+            missing.append(" or ".join(quoted))
+        else:
+            missing.append(f"{needed} of " + ", ".join(quoted[:-1]) + f" and {quoted[-1]}")
+
+    if has_oil and (phases is None or phases.dissolved_gas_in_oil) and not present["RS"]:
+        missing.append("`RS`")
+    if has_oil and (phases is None or phases.vaporized_oil) and not present["RV"]:
+        missing.append("`RV`")
+    return missing
+
+
 def initial_state_needs_equilibration(
     deck_file: DeckFile, *, phases: Phases | None = None
 ) -> bool:
     """
     Checks whether the deck leaves part of the initial state to equilibration.
 
-    The initial state is covered without it when the deck gives the pressure, the solution gas-oil
-    ratio (`RS`) and the vaporized oil-gas ratio (`RV`), and two of the three saturations
-    (`SWAT`, `SGAS`, `SOIL`), which fix the third. A model that does not let gas dissolve in oil
-    needs no `RS`, and one that does not let oil vaporize needs no `RV`. A model without oil has no `RS`, `RV` or `SOIL`
-    to give, so it needs the pressure and both of `SWAT` and `SGAS`.
-
     :param deck_file: The deck to read.
     :param phases: The phases of the model, or `None` if the deck does not declare them, in which
-        case oil is taken as present.
-    :returns: `True` if equilibration (`EQUIL`) is needed to fill in the rest.
+        case oil, water and gas are all taken as present.
+    :returns: `True` if equilibration (`EQUIL`) is needed to fill in the rest, that is, if
+        `missing_initial_state_arrays` finds anything missing.
     """
-    present = deck_file.has_many("PRESSURE", "RS", "RV", "SWAT", "SGAS", "SOIL")
-    if phases is not None and not phases.oil:
-        return not (present["PRESSURE"] and present["SWAT"] and present["SGAS"])
-    saturations_given = sum(present[name] for name in ("SWAT", "SGAS", "SOIL"))
-    needs_rs = phases is None or phases.dissolved_gas_in_oil
-    needs_rv = phases is None or phases.vaporized_oil
-    ratios_given = (present["RS"] or not needs_rs) and (present["RV"] or not needs_rv)
-    return not (present["PRESSURE"] and ratios_given and saturations_given >= 2)
+    return bool(missing_initial_state_arrays(deck_file, phases=phases))
+
+
+def describe_phases(phases: Phases | None) -> str:
+    """
+    Names the phases of a model for a message.
+
+    :param phases: The phases of the model, or `None` if they are not known.
+    :returns: For example `"oil and water"` or `"oil, water and gas"`, and `"black-oil"` when the
+        phases are not known.
+    """
+    if phases is None:
+        return "black-oil"
+    names = [phase.value for phase in phases.phases]
+    if len(names) < 2:
+        return "".join(names) or "empty"
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
 
 
 def derive_saturation_from_oil(
@@ -3669,16 +3755,18 @@ def initialize_state_and_rock(
                 explicit_oil_saturation, dtype=get_compute_dtype() if dtype is None else dtype
             ),
         )
+        has_water = phases is None or phases.water
+        has_gas = phases is None or phases.gas
         known_water = explicit["water_saturation"]
         known_gas = explicit["gas_saturation"]
-        if known_water is not None and known_gas is None:
+        if known_water is not None and known_gas is None and has_gas:
             explicit["gas_saturation"] = derive_saturation_from_oil(
                 known=known_water,
                 oil=explicit_oil_saturation,
                 known_name="water",
                 derived_name="gas",
             )
-        elif known_gas is not None and known_water is None:
+        elif known_gas is not None and known_water is None and has_water:
             explicit["water_saturation"] = derive_saturation_from_oil(
                 known=known_gas,
                 oil=explicit_oil_saturation,
@@ -3686,13 +3774,43 @@ def initialize_state_and_rock(
                 derived_name="water",
             )
         elif known_water is None and known_gas is None:
-            warnings.warn(
-                "An oil saturation was given without a water or gas saturation, which cannot say "
-                "how the rest splits between water and gas, so it is ignored.",
-                category=UserWarning,
-                stacklevel=2,
-            )
-            explicit_oil_saturation = None
+            if has_water and not has_gas:
+                explicit["water_saturation"] = typing.cast(
+                    CellArray, np.clip(1.0 - explicit_oil_saturation, 0.0, 1.0)
+                )
+            elif has_gas and not has_water:
+                explicit["gas_saturation"] = typing.cast(
+                    CellArray, np.clip(1.0 - explicit_oil_saturation, 0.0, 1.0)
+                )
+            else:
+                warnings.warn(
+                    "An oil saturation was given without a water or gas saturation, which "
+                    "cannot say how the rest splits between water and gas, so it is ignored.",
+                    category=UserWarning,
+                    stacklevel=2,
+                )
+                explicit_oil_saturation = None
+
+    # The saturation of the phase a model lacks is 0, and the last saturation of the phases it
+    # has is what the others leave, so a model with two phases needs one saturation, not two.
+    # Only a saturation that is known leaves the other to be derived, so this never stands in
+    # for equilibration.
+    if phases is not None:
+        known_water = explicit["water_saturation"]
+        known_gas = explicit["gas_saturation"]
+        if not phases.gas and known_gas is None and known_water is not None:
+            explicit["gas_saturation"] = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+        if not phases.water and known_water is None and known_gas is not None:
+            explicit["water_saturation"] = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+        if not phases.oil and phases.water and phases.gas:
+            if known_water is not None and known_gas is None:
+                explicit["gas_saturation"] = typing.cast(
+                    CellArray, np.clip(1.0 - np.asarray(known_water), 0.0, 1.0)
+                )
+            elif known_gas is not None and known_water is None:
+                explicit["water_saturation"] = typing.cast(
+                    CellArray, np.clip(1.0 - np.asarray(known_gas), 0.0, 1.0)
+                )
 
     # A model without oil has no dissolved gas or vaporized oil to derive, and a model that does
     # not let gas dissolve in oil or oil vaporize into gas has no use for that ratio, so only
@@ -3716,12 +3834,15 @@ def initialize_state_and_rock(
             if deck_file is not None and deck_file.get("EQUIL"):
                 equilibrium = Equilibrium.from_deck(deck_file).convert(unit_system)
             else:
-                missing = [field for field, value in explicit.items() if value is None]
+                missing = [field for field in equilibrated_fields if explicit[field] is None]
                 raise ValidationError(
-                    f"No explicit array/keyword and no `EQUIL` data available "
-                    f"for: {missing}. Supply `equilibrium`, a "
-                    "`deck_file` with an `EQUIL` keyword, or explicit arrays "
-                    "for these fields."
+                    f"The initial state of this {describe_phases(phases)} model is not covered: "
+                    f"{', '.join(f'`{field}`' for field in missing)} "
+                    f"{'is' if len(missing) == 1 else 'are'} not given, and there is no "
+                    "`EQUIL` data to derive "
+                    f"{'it' if len(missing) == 1 else 'them'} from. Give them as arguments or "
+                    "as deck keywords (a saturation that the others leave is derived), or "
+                    "supply `equilibrium` or a deck with `EQUIL`."
                 )
         equilibrium_arrays = initialize_equilibrium_arrays(
             reservoir=reservoir,
