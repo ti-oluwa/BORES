@@ -196,6 +196,7 @@ UPDATE_DEFAULTS = dict(
     relaxation=1.0,
     has_oil=True,
     maximum_pressure_change_relative=0.3,
+    maximum_pressure_fall_relative=0.5,
     maximum_saturation_change=0.2,
     maximum_ratio_change_relative=1.0,
     minimum_pressure=14.7,
@@ -314,9 +315,38 @@ class TestUpdateChopping:
         assert applied[0] == pytest.approx(expected)
         assert x[0] == pytest.approx(1000.0 + expected)
 
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [(-2000.0, -200.0), (2000.0, 800.0), (-150.0, -150.0)],
+        ids=["fall-limited", "rise-not", "small-fall"],
+    )
+    def test_a_fall_of_the_pressure_has_its_own_limit(
+        self, change: float, expected: float
+    ) -> None:
+        x, applied = update_one_row(
+            x=[1000.0, 0.3, 0.1],
+            dx=[change, 0.0, 0.0],
+            maximum_pressure_change_relative=0.8,
+            maximum_pressure_fall_relative=0.2,
+        )
+        assert applied[0] == pytest.approx(expected)
+        assert x[0] == pytest.approx(1000.0 + expected)
+
+    def test_the_change_limit_also_limits_a_fall(self) -> None:
+        _, applied = update_one_row(
+            x=[1000.0, 0.3, 0.1],
+            dx=[-2000.0, 0.0, 0.0],
+            maximum_pressure_change_relative=0.1,
+            maximum_pressure_fall_relative=0.5,
+        )
+        assert applied[0] == pytest.approx(-100.0)
+
     def test_the_pressure_stays_above_the_minimum(self) -> None:
         x, _ = update_one_row(
-            x=[20.0, 0.3, 0.1], dx=[-100.0, 0.0, 0.0], maximum_pressure_change_relative=1.0
+            x=[20.0, 0.3, 0.1],
+            dx=[-100.0, 0.0, 0.0],
+            maximum_pressure_change_relative=1.0,
+            maximum_pressure_fall_relative=1.0,
         )
         assert x[0] == pytest.approx(14.7)
 

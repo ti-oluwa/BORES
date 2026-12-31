@@ -294,6 +294,20 @@ class NewtonOptions:
     )
     """Largest pressure change of a cell in one Newton iteration, as a fraction of its pressure."""
 
+    maximum_pressure_fall_relative: Number = attrs.field(
+        default=0.5,
+        validator=attrs.validators.and_(
+            attrs.validators.gt(0.0),
+            attrs.validators.le(1.0),
+        ),
+    )
+    """
+    Largest fall of the pressure of a cell in one Newton iteration, as a fraction of its pressure.
+    `maximum_pressure_change_relative` limits it too, so the smaller of the two applies. A fall of
+    the whole pressure lands the cell far below where the fluid tables and the wells are sensible,
+    and Newton's method may not come back from there.
+    """
+
     maximum_ratio_change_relative: Number = attrs.field(
         default=1.0,
         validator=attrs.validators.gt(0.0),

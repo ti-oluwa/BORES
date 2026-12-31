@@ -178,6 +178,7 @@ def update_variables(
         water_column=system.water_column,
         switch_column=system.switch_column,
         maximum_pressure_change_relative=newton_options.maximum_pressure_change_relative,
+        maximum_pressure_fall_relative=newton_options.maximum_pressure_fall_relative,
         maximum_saturation_change=newton_options.maximum_newton_saturation_change,
         maximum_ratio_change_relative=newton_options.maximum_ratio_change_relative,
         minimum_pressure=workspace.static.minimum_pressure,

@@ -269,6 +269,7 @@ def apply_newton_update(
     water_column: Integer,
     switch_column: Integer,
     maximum_pressure_change_relative: Number,
+    maximum_pressure_fall_relative: Number,
     maximum_saturation_change: Number,
     maximum_ratio_change_relative: Number,
     minimum_pressure: Number,
@@ -292,8 +293,9 @@ def apply_newton_update(
 
     Each limit scales or clips the update of its own variables and keeps its sign:
 
-    - the pressure change is at most `maximum_pressure_change_relative` of the pressure, and the
-      pressure stays above `minimum_pressure`;
+    - the pressure change is at most `maximum_pressure_change_relative` of the pressure, a fall
+      at most `maximum_pressure_fall_relative` of it too, and the pressure stays above
+      `minimum_pressure`;
     - the water and gas saturation changes of a row are scaled by one common factor so that the
       larger is at most `maximum_saturation_change`, which keeps their direction;
     - a ratio that is an unknown changes by at most `maximum_ratio_change_relative` of the larger of
@@ -334,6 +336,7 @@ def apply_newton_update(
     :param water_column: Column of `Sw`, -1 if there is none.
     :param switch_column: Column of the third unknown, -1 if there is none.
     :param maximum_pressure_change_relative: Largest pressure change as a fraction of pressure.
+    :param maximum_pressure_fall_relative: Largest pressure fall as a fraction of pressure.
     :param maximum_saturation_change: Largest saturation change per iteration.
     :param maximum_ratio_change_relative: Largest ratio change as a fraction of its scale.
     :param minimum_pressure: Smallest pressure allowed.
@@ -419,8 +422,9 @@ def apply_newton_update(
                 step = relaxation * fraction
 
         change_pressure = step * update[row, 0]
-        limit = maximum_pressure_change_relative * x[row, 0]
-        change_pressure = min(max(change_pressure, -limit), limit)
+        rise = maximum_pressure_change_relative * x[row, 0]
+        fall = min(maximum_pressure_fall_relative, maximum_pressure_change_relative) * x[row, 0]
+        change_pressure = min(max(change_pressure, -fall), rise)
         change_pressure = max(change_pressure, minimum_pressure - x[row, 0])
 
         change_water = 0.0
