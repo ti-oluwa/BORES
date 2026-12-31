@@ -1061,6 +1061,9 @@ class TestTokenize:
     def test_a_repeat_group_expands_to_its_value(self) -> None:
         assert tokenize("3*1.5 2 'A B'") == ["1.5", "1.5", "1.5", "2", "A B"]
 
+    def test_a_comma_separates_values_but_not_inside_a_quoted_name(self) -> None:
+        assert tokenize("0.1, 0.2,0.3 'A, B'") == ["0.1", "0.2", "0.3", "A, B"]
+
     def test_a_bare_count_expands_to_defaults(self) -> None:
         assert tokenize("2*") == ["1*", "1*"]
 

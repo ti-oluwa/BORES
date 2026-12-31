@@ -756,7 +756,7 @@ def parse_repeat_token(token: str) -> tuple[int, str] | None:
 
 def tokenize(text: str, *, expand_repeats: bool = True) -> list[str]:
     """
-    Splits text into whitespace-separated tokens, expanding `N*value`
+    Splits text into tokens separated by whitespace or commas, expanding `N*value`
     repeat syntax and preserving quoted strings (with embedded whitespace)
     as single tokens.
 
@@ -797,6 +797,10 @@ def tokenize(text: str, *, expand_repeats: bool = True) -> list[str]:
 
     has_quotes = "'" in text or '"' in text
     stashed_text = QUOTED_RE.sub(stash, text) if has_quotes else text
+
+    if "," in stashed_text:
+        # A comma between values separates them like a space (quoted names were stashed above)
+        stashed_text = stashed_text.replace(",", " ")
 
     tokens: list[str] = []
     for raw_token in stashed_text.split():

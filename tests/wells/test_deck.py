@@ -33,6 +33,7 @@ from bores.wells.deck import (
     FIELD_SUMMARY_VECTORS,
     WELL_SUMMARY_VECTORS,
     apply_weltarg,
+    get_compdat_records,
     get_connection_factor_well_index,
     get_connection_radius,
     is_status_only_producer_record,
@@ -635,6 +636,32 @@ class TestConnectionFactorMultipliers:
         ]
         with pytest.raises(ValidationError, match=r"i=1, j=1, k1=1, k2=1 "):
             wpimult_perforations(records, current_time=1.0)
+
+
+class TestDefaultedWellLocations:
+    """What a well takes from its `WELSPECS` when its `COMPDAT` or `WELSPECS` leaves it out."""
+
+    def test_the_reference_depth_defaults_to_the_centre_of_the_first_connection(self) -> None:
+        _, well = load(k1=1, k2=3)
+        first = well.perforations[0]
+        assert well.reference_depth == pytest.approx(0.5 * (first.top_depth + first.bottom_depth))
+
+    def test_a_connection_that_leaves_out_its_column_and_row_lies_at_the_well_head(self) -> None:
+        grid = make_cartesian_grid(nx=10, ny=10, nz=3, dx=100.0, dy=100.0, dz=10.0)
+        deck = DeckFile(
+            HEADER
+            + "WELSPECS\n 'W' 'G' 4 6 1* 'OIL' /\n/\n"
+            + "COMPDAT\n 'W' 2* 1 2 'OPEN' 1* 1* 0.5 /\n/\n",
+            encoding="utf-8",
+        )
+        (well,) = get_compdat_records(deck)
+        assert (well["i"], well["j"]) == (4, 6)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            wells = load_wells_from_records(grid, deck.get(k.WELSPECS), get_compdat_records(deck))
+        assert [p.cell_index for p in wells["W"].perforations] == [
+            int(grid.dimensions.flat_index(3, 5, layer)) for layer in (0, 1)
+        ]
 
 
 class TestReenteredConnections:

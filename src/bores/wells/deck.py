@@ -468,10 +468,17 @@ def load_well_from_records(
     ]
 
     reference_depth = welspecs_record.get("reference_depth")
-    deepest_bottom_depth = max(
-        perforation.bottom_depth
-        for perforation in perforations
-        if perforation.bottom_depth is not None
+    # The default is the depth of the centre of the well's first connection
+    first_perforation = perforations[0]
+    first_depths = [
+        depth
+        for depth in (first_perforation.top_depth, first_perforation.bottom_depth)
+        if depth is not None
+    ]
+    first_center_depth = (
+        first_perforation.center_depth
+        if first_perforation.center_depth is not None
+        else sum(first_depths) / len(first_depths)
     )
     head_i, head_j = welspecs_record["i"], welspecs_record["j"]
     if not (1 <= head_i <= dims.nx and 1 <= head_j <= dims.ny):
@@ -498,7 +505,7 @@ def load_well_from_records(
         name=welspecs_record["well"],
         well_type=well_type,
         surface_location=surface_location,
-        reference_depth=reference_depth if reference_depth is not None else deepest_bottom_depth,
+        reference_depth=reference_depth if reference_depth is not None else first_center_depth,
         perforations=tuple(perforations),
         preferred_phase=preferred_phase,
         group=welspecs_record.get("group"),
@@ -589,7 +596,7 @@ def load_well_segments(
     :param deck_file: The deck to read from.
     :param wells: An already-built `Wells`, from `load_wells`.
     :param compdat_records: Every `COMPDAT` record in the deck. Defaults to
-        `deck_file.get_shared("COMPDAT")`.
+        `get_compdat_records(deck_file)`.
     :param current_time: The point on the schedule clock `wells` was built for, in the deck's
         time unit.
     :returns: `wells`, with every well named in a `WELSEGS` record
@@ -607,7 +614,7 @@ def load_well_segments(
         )
 
     resolved_compdat_records: typing.Sequence[typing.Mapping[str, typing.Any]] = (
-        compdat_records if compdat_records is not None else (deck_file.get_shared("COMPDAT") or [])
+        compdat_records if compdat_records is not None else get_compdat_records(deck_file)
     )
     return apply_well_segments(
         wells,
@@ -1219,6 +1226,44 @@ def load_history_producer_control_from_record(
         observed_gas_rate=gas_rate,
         unit_system=unit_system,
     )
+
+
+def get_compdat_records(deck_file: DeckFile) -> list[typing.Mapping[str, typing.Any]]:
+    """
+    Reads the `COMPDAT` records with the column and row of a defaulted connection filled in.
+
+    A connection that leaves `I` or `J` defaulted lies at the location of the well's head, which
+    its `WELSPECS` gives. The `WELSPECS` in force is the latest one at or before the record.
+
+    :param deck_file: The deck to read.
+    :returns: The records in file order. A record whose `I` and `J` are given is returned as read.
+    """
+    records = deck_file.get_shared("COMPDAT") or []
+    if all(record["i"] and record["j"] for record in records):
+        return list(records)
+
+    heads: dict[str, list[tuple[Number, Integer, Integer]]] = {}
+    for welspecs in deck_file.get_shared("WELSPECS") or []:
+        heads.setdefault(welspecs["well"], []).append((
+            welspecs.get("schedule_time", 0.0),
+            welspecs["i"],
+            welspecs["j"],
+        ))
+
+    resolved: list[typing.Mapping[str, typing.Any]] = []
+    for record in records:
+        if record["i"] and record["j"]:
+            resolved.append(record)
+            continue
+        candidates = heads.get(record["well"], [])
+        time = record.get("schedule_time", 0.0)
+        in_force = [head for head in candidates if head[0] <= time] or candidates[:1]
+        if not in_force:
+            resolved.append(record)
+            continue
+        _, head_i, head_j = in_force[-1]
+        resolved.append({**record, "i": record["i"] or head_i, "j": record["j"] or head_j})
+    return resolved
 
 
 def get_injector_records(deck_file: DeckFile) -> list[typing.Mapping[str, typing.Any]]:
@@ -1942,7 +1987,7 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> W
         )
 
     welspecs = deck_file.get_shared("WELSPECS") or []
-    compdat = deck_file.get_shared("COMPDAT") or []
+    compdat = get_compdat_records(deck_file)
     wconinje = get_injector_records(deck_file)
     wconprod = deck_file.get_shared("WCONPROD") or []
     wconhist = deck_file.get_shared("WCONHIST") or []
@@ -2825,7 +2870,7 @@ def load_well_schedule(
                 )
             )
 
-    for record in deck_file.get_shared("COMPDAT") or empty:
+    for record in get_compdat_records(deck_file) or empty:
         if not is_due(record):
             continue
         schedule_time = record["schedule_time"]

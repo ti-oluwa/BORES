@@ -250,8 +250,8 @@ COMPDAT = ScheduledRecordKeyword[str | float](
     expands_well_patterns=True,
     fields=[
         Field("well", str),
-        Field("i", int),
-        Field("j", int),
+        Field("i", int, required=False, default=0),
+        Field("j", int, required=False, default=0),
         Field("k1", int),
         Field("k2", int),
         Field(
@@ -289,7 +289,8 @@ schedule.
 Fields:
 
 - `well`: well name.
-- `i` / `j`: 1-based structured grid column of the connection.
+- `i` / `j`: 1-based structured grid column of the connection. `0` (or defaulted) means the
+  location of the well's head from its `WELSPECS`; `get_compdat_records` fills it in.
 - `k1` / `k2`: 1-based top/bottom layer of the connection
   interval (a single-layer connection has `k1 == k2`).
 - `status`: `OPEN`, `SHUT`, or `AUTO`.
