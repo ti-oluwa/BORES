@@ -262,6 +262,7 @@ from bores.deck.keywords.solution import (
     SOIL,
     SWAT,
     TEMPVD,
+    THPRES,
     tvdpf,
     tvdpf_tracer,
 )
@@ -578,6 +579,7 @@ SOLUTION_KEYWORDS = frozenset({
     RTEMP,
     RTEMPVD,
     TEMPVD,
+    THPRES,
     RSVD,
     RVVD,
     RVW,

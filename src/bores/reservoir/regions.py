@@ -7,6 +7,10 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
+from bores.reservoir.threshold_pressures import (
+    RegionThresholdPressures,
+    build_region_threshold_pressures,
+)
 from bores.reservoir.transmissibility.region_multipliers import (
     RegionMultipliers,
     build_region_multipliers,
@@ -195,12 +199,12 @@ def group_cells_by_region(
     stride = int(imbibition_region.max()) + 1 if use_imbibition_region else 1
     key_count = (int(saturation_region.max()) + 1) * stride
     if key_count > max(MAXIMUM_DIRECT_REGION_KEYS, 4 * size):
-        saturation_numbers, saturation_ranks = np.unique(saturation_region, return_inverse=True)
+        saturation_numbers, saturation_ranks = np.unique(saturation_region, return_inverse=True)  # type: ignore[assignment]
         saturation_region = typing.cast(
             IntCellArray, saturation_ranks.astype(saturation_region.dtype)
         )
         if use_imbibition_region:
-            imbibition_numbers, imbibition_ranks = np.unique(
+            imbibition_numbers, imbibition_ranks = np.unique(  # type: ignore[assignment]
                 imbibition_region, return_inverse=True
             )
             imbibition_region = typing.cast(
@@ -320,6 +324,13 @@ class Regions:
     `None` if the deck has none.
     """
 
+    threshold_pressures: RegionThresholdPressures | None = None
+    """
+    The `THPRES` threshold pressures between equilibration regions, or `None` if the deck has none
+    or does not list `THPRES` in `EQLOPTS`. They apply to the connections between cells of
+    different `equilibrium_region` numbers.
+    """
+
     numerical_aquifer: IntCellArray | None = None
     """
     Shape (n_cells,) - the number of the numerical aquifer (`AQUNUM`) each cell belongs to, `0`
@@ -387,6 +398,7 @@ class Regions:
             transmissibility_multipliers=build_region_multipliers(
                 deck_file, regions=multiplier_regions
             ),
+            threshold_pressures=build_region_threshold_pressures(deck_file),
             pvt_region=load_region_array(
                 deck_file,
                 "PVTNUM",

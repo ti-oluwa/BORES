@@ -266,6 +266,7 @@ from bores.deck.keywords.solution import (
     SW,
     SWAT,
     TEMPVD,
+    THPRES,
     tvdpf,
     tvdpf_tracer,
 )
@@ -628,6 +629,7 @@ __all__ = [
     "SWU",
     "TABDIMS",
     "TEMPVD",
+    "THPRES",
     "TIMESTEP",
     "TITLE",
     "TOPS",

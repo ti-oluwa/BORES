@@ -90,6 +90,7 @@ __all__ = [
     "SW",
     "SWAT",
     "TEMPVD",
+    "THPRES",
     "TRACER_NAME_MAX_LENGTH",
     "TVDPF_PATTERN",
     "TVDPF_PREFIX",
@@ -643,6 +644,31 @@ Fields:
   omitted.
 - `aquifer_temperature`: temperature of the influx water, for thermal runs; `None` if omitted.
 - `aquifer_pressure`: pressure of the aquifer; `None` if omitted.
+"""
+
+THPRES = RepeatedRecordKeyword[float](
+    "THPRES",
+    fields=[
+        Field("from_region", int),
+        Field("to_region", int),
+        Field("threshold_pressure", np.float64, required=False, default=None),
+    ],
+)
+"""
+`THPRES  REGION_FROM  REGION_TO  THRESHOLD_PRESSURE /` (one record per pair of equilibration
+regions) - the pressure difference that must be exceeded before a phase flows between two
+equilibration regions. Needs `THPRES` in `EQLOPTS`.
+
+Fields:
+
+- `from_region`: an equilibration (`EQLNUM`) region number.
+- `to_region`: the other region number. The threshold applies to flow either way, unless the deck
+  lists `IRREVERS` (not supported).
+- `threshold_pressure`: the pressure (psi in FIELD, barsa in METRIC). `None` if defaulted, which
+  makes it the pressure difference between the regions at the start of the run, so that nothing
+  flows between them until a pressure difference grows beyond what the initial state had.
+
+Multiple records are separated by `/` within a block and the block ends with a lone `/`.
 """
 
 RESTART = RestartKeyword()
