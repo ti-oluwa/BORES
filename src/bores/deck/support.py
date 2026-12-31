@@ -233,8 +233,6 @@ def build_table(
 
 ALTERNATIVES: Mapping[str, str] = {
     "RESTART": "Give `initial_state` to `load_case`.",
-    "STONE1": "Pass `mixing_rule` to `load_case`.",
-    "STONE2": "Pass `mixing_rule` to `load_case`.",
 }
 """What to write or pass instead of a keyword that is not supported, where there is a way."""
 
@@ -265,6 +263,9 @@ SUPPORTED_NOTES: Mapping[str, str] = {
     "FLUXNUM": "It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.",
     "AQUCT": "The initial salt concentration is outside the model and is not used.",
     "EQUIL": "The compositional items and the option for initializing the gas phase are outside the model and are not used.",
+    "STONE": "Selects Stone's second model, as `STONE2` does. A `mixing_rule` passed to `load_case` overrides it.",
+    "STONE1": "Selects Stone's first model, without the exponent that `STONE1EX` gives. A `mixing_rule` passed to `load_case` overrides it.",
+    "STONE2": "Selects Stone's second model. A `mixing_rule` passed to `load_case` overrides it.",
     "WCONINJE": "The steam ratios are outside the model and are not used.",
 }
 """The keywords that are used in full, though they hold items that belong to models this one does not have."""
@@ -287,8 +288,6 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "ROCKOPTS": "The region array that selects the rock tables is used. The stress, storage and equilibration options are not.",
     "SATOPTS": "`HYSTER` is used. `DIRECT`, `IRREVERS` and `SURFTENS` are read but change nothing.",
     "SPECGRID": "The number of cells is used. The number of reservoirs and the radial grid flag are not.",
-    "STONE1": "The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.",
-    "STONE2": "The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.",
     "TUNING": "The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.",
     "WCONHIST": "The wet gas and natural gas liquid rates are not used.",
     "SOURCE": "The enthalpy and temperature of the source are not used. The rate is the mass rate of the surface component, and a rate stays until it is stated again.",

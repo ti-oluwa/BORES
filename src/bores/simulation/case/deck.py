@@ -14,7 +14,7 @@ from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.model import BlackOilModel
 from bores.blackoil.pvt.regions import OIL_PVT_KEYWORDS, PVT, pvt_requirements
 from bores.blackoil.satfunc.curves import DEFAULT_CURVE_INTERPOLATION, CurveInterpolation
-from bores.blackoil.satfunc.regions import SATFUNC_KEYWORDS, SatFunc
+from bores.blackoil.satfunc.regions import SATFUNC_KEYWORDS, SatFunc, deck_mixing_rule_name
 from bores.blackoil.satfunc.relperm.tables import MinimumRelPerm
 from bores.constants import c
 from bores.deck.dimensions import warn_deck_dimensions
@@ -615,6 +615,12 @@ def load_case(
                 f"Failed to load saturation functions from deck file: {title!r}."
             ) from exc
     else:
+        deck_rule = deck_mixing_rule_name(deck_file)
+        if deck_rule is not None:
+            logger.info(
+                "The deck's three-phase oil model `%s` is overridden by the given saturation functions.",
+                deck_rule,
+            )
         satfunc = satfunc.convert(deck_unit_system)
 
     saturation_options = runspec.saturation_options

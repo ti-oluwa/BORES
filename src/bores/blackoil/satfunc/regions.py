@@ -36,6 +36,33 @@ from bores.validation import ValidationReport, validator
 
 logger = logging.getLogger(__name__)
 
+STONE_RULE_KEYWORDS: dict[str, str] = {
+    "STONE1": "stone_I_rule",
+    "STONE2": "stone_II_rule",
+    "STONE": "stone_II_rule",
+}
+"""The `RUNSPEC` keywords that choose the three-phase oil model, and the mixing rule each selects."""
+
+
+def deck_mixing_rule_name(deck_file: DeckFile) -> str | None:
+    """
+    Returns the mixing rule the deck's `STONE1`, `STONE2` or `STONE` keyword selects.
+
+    :param deck_file: The deck to read.
+    :returns: The registered rule name, or `None` if the deck has none of the keywords.
+    :raises ValidationError: If the deck asks for Stone's first and second model together.
+    """
+    found = {
+        keyword: rule for keyword, rule in STONE_RULE_KEYWORDS.items() if deck_file.has(keyword)
+    }
+    if len(set(found.values())) > 1:
+        raise ValidationError(
+            f"The deck asks for two three-phase oil models at once ({', '.join(found)}). "
+            "Keep one of `STONE1` and `STONE2`."
+        )
+    return next(iter(found.values()), None)
+
+
 __all__ = ["SATFUNC_KEYWORDS", "SatFunc"]
 
 SATFUNC_KEYWORDS = ("SWOF", "SGOF", "SWFN", "SGFN", "SGWFN")
@@ -295,9 +322,12 @@ class SatFunc:
 
         :param deck_file: Parsed `DeckFile` containing PROPS-section keywords.
         :param mixing_rule: Three-phase oil mixing rule (name or callable),
-            applied to every region's relative permeability table. By default `eclipse_rule`, the
-            default oil model for decks, or `baker_linear_rule` when the deck has hysteresis,
-            whose tables cannot read the oil curves at the oil saturation yet.
+            applied to every region's relative permeability table. By default the rule the deck's
+            `STONE1` (`stone_I_rule`) or `STONE2`/`STONE` (`stone_II_rule`) selects, else
+            `eclipse_rule`, the default oil model for decks, or `baker_linear_rule` when the deck
+            has hysteresis, whose tables cannot read the oil curves at the oil saturation yet.
+            A given rule overrides the deck's, and that is logged. The exponent of Stone's first
+            model (`STONE1EX`) is not read.
         :param keyword_family: `"first"`, `"second"`, or `"auto"` (default).
         :param number_of_base_points: Passed to relperm PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to relperm/capillay pressure PCHIP endpoint
@@ -335,10 +365,18 @@ class SatFunc:
         """
         dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         hysteresis = HysteresisOptions.from_deck(deck_file, relperm_model=relperm_model)
+        deck_rule = deck_mixing_rule_name(deck_file)
+        if mixing_rule is not None and deck_rule is not None:
+            logger.info(
+                "The deck's three-phase oil model `%s` is overridden by the given mixing rule.",
+                deck_rule,
+            )
         if mixing_rule is None:
-            # The default oil model for decks, which the tables with hysteresis cannot
-            # read yet, so they keep Baker's
-            mixing_rule = "baker_linear_rule" if hysteresis is not None else "eclipse_rule"
+            # The deck's own choice, else the default oil model for decks, which the tables
+            # with hysteresis cannot read yet, so they keep Baker's
+            mixing_rule = deck_rule or (
+                "baker_linear_rule" if hysteresis is not None else "eclipse_rule"
+            )
 
         if not deck_file.has_any(*SATFUNC_KEYWORDS):
             raise ValidationError(

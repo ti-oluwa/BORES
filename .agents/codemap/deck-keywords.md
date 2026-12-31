@@ -65,8 +65,6 @@ Counts: supported 283, partial 30, harmless 88, critical 251
 - `SATOPTS`: `HYSTER` is used. `DIRECT`, `IRREVERS` and `SURFTENS` are read but change nothing.
 - `SOURCE`: The enthalpy and temperature of the source are not used. The rate is the mass rate of the surface component, and a rate stays until it is stated again.
 - `SPECGRID`: The number of cells is used. The number of reservoirs and the radial grid flag are not.
-- `STONE1`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
-- `STONE2`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
 - `TUNING`: The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.
 - `WCONHIST`: The wet gas and natural gas liquid rates are not used.
 - `WDFACCOR`: The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell (that of the connection, its permeability thickness over the permeability of the cell, where the deck gave one), and it is added to the well's own `WDFAC` coefficient. The density and viscosity of the gas are held at the iterate in the derivative of the rate.
@@ -134,6 +132,9 @@ Counts: supported 283, partial 30, harmless 88, critical 251
 - `FLUXNUM`: It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.
 - `AQUCT`: The initial salt concentration is outside the model and is not used.
 - `EQUIL`: The compositional items and the option for initializing the gas phase are outside the model and are not used.
+- `STONE`: Selects Stone's second model, as `STONE2` does. A `mixing_rule` passed to `load_case` overrides it.
+- `STONE1`: Selects Stone's first model, without the exponent that `STONE1EX` gives. A `mixing_rule` passed to `load_case` overrides it.
+- `STONE2`: Selects Stone's second model. A `mixing_rule` passed to `load_case` overrides it.
 - `WCONINJE`: The steam ratios are outside the model and are not used.
 
 ## SUPPORTED
