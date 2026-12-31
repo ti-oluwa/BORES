@@ -861,8 +861,10 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
     )
     units = [str(word).strip() for word in spec["UNITS"].read()]
     start = typing.cast("IntArray[OneDimension]", spec["STARTDAT"].read()).tolist()
-    if (head is not None and head.shape[0] < 1) or dimens.shape[0] < 4 or len(start) < 6:
+    if (head is not None and head.shape[0] < 1) or dimens.shape[0] < 4 or len(start) < 3:
         raise OutputFormatError("A header record of the summary specification is too short.")
+    # Some files hold only the day, month and year
+    start += [0] * (6 - len(start))
     count = len(keywords)
     if int(dimens[0]) != count or len(units) != count:
         raise OutputFormatError(
@@ -878,6 +880,11 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
     if TIME_KEYWORD not in keywords:
         raise OutputFormatError("The summary specification has no TIME vector.")
     if head is None:
+        if not any(label for word, label in zip(keywords, units, strict=True) if word != "TIME"):
+            logger.warning(
+                "The summary specification states no unit system and labels no vector with a "
+                "unit, so its values are read as metric."
+            )
         # Some files state the units only by their labels
         unit_system = infer_unit_system(
             labels=[

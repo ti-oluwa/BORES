@@ -73,3 +73,11 @@ Support in other packages: `errors.OutputFormatError(StorageError)` (damaged fil
 Tests: `tests/outputs/` (marker `outputs`, `make test-outputs`). Round trips are exact by bits; files
 other simulators wrote (`/home/tioluwa/Projects/opm-tests/spe3`) read and write back to the same
 bytes where the directory exists. `test_resfo.py` cross-checks against `resfo` (LGPL, only in the `test` dependency group, `importorskip`).
+
+Conventions confirmed against reference runs (SPE1, SPE3, SPE9_CP; Eclipse and OPM Flow agree within solver
+tolerance): a summary row at time `t` holds the rates of the step that ends at `t`, and the cumulative totals
+up to and including that step, so `(cum[n] - cum[n-1]) / dt` equals the rate at `t[n]` (median error under
+1e-5 on SPE1 and SPE3). The run hook must record after an accepted step, once its volumes are accumulated.
+A specification file holds names cut to 8 characters (a reference run does the same); the ESMRY holds them
+whole. A specification with a `STARTDAT` of 3 items (day, month, year) reads, and one with no units reads
+as metric with a warning.
