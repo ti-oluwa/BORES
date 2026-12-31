@@ -57,18 +57,18 @@ from bores.schedule.base import Firings, ScheduleContext
 from bores.schedule.changes import is_logging_changes, log_change
 from bores.schedule.events import TimeEvent
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.changes import (
+    log_connection_changes,
+    log_limit_changes,
+    read_connection_statuses,
+    read_open_statuses,
+)
 from bores.simulation.case.checkpoint import (
     RunCheckpoint,
     apply_workspace_arrays,
     collect_workspace_arrays,
 )
 from bores.simulation.case.disabled import apply_disabled, describe_disabled
-from bores.simulation.case.limit_log import (
-    log_connection_changes,
-    log_limit_changes,
-    read_connection_statuses,
-    read_open_statuses,
-)
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import bores
-import bores.simulation.case.limit_log as case_limit_log
+import bores.simulation.case.changes as case_changes
 import bores.simulation.case.run as case_run
 from bores.blackoil.state import BlackOilModelState
 from bores.constants import get_constants
@@ -1634,7 +1634,7 @@ class TestWellChangesLog:
         before = np.array([1, 1, 1, 1, 0, 1])
         after = np.array([0, 1, 0, 0, 1, 1])
         with caplog.at_level(logging.DEBUG, logger="bores.schedule.changes"):
-            case_limit_log.log_connection_changes(
+            case_changes.log_connection_changes(
                 workspace=types.SimpleNamespace(wells=terms),  # type: ignore[arg-type]
                 before=before,
                 after=after,
