@@ -7,6 +7,7 @@ from typing_extensions import Self
 
 from bores.constants import Constants
 from bores.simulation.runspec.options.disabled import DisabledComponents
+from bores.simulation.runspec.options.memory import MemoryOptions
 from bores.simulation.runspec.options.model import (
     EquilibrationOptions,
     ModelDimensions,
@@ -90,6 +91,11 @@ class RunSpec:
     the unit system of the run.
     """
 
+    memory_options: MemoryOptions = attrs.field(
+        factory=MemoryOptions, metadata={"digest_unless_default": True}
+    )
+    """How much memory the run may use before it is refused or stopped."""
+
     disabled: DisabledComponents = attrs.field(
         factory=DisabledComponents, metadata={"digest_unless_default": True}
     )
@@ -121,6 +127,7 @@ class RunSpec:
             self.phase_options,
             self.output_options,
             self.well_solve,
+            self.memory_options,
         ):
             if options is not None:
                 options.validate(report=report)
@@ -155,6 +162,7 @@ class RunSpec:
         phase_options: Change[PhaseOptions] | Unset = UNSET,
         output_options: Change[OutputOptions] | Unset = UNSET,
         well_solve: Change[WellSolveOptions] | Unset = UNSET,
+        memory_options: Change[MemoryOptions] | Unset = UNSET,
         disabled: Change[DisabledComponents] | Unset = UNSET,
         data_check_only: Change[Boolean] | Unset = UNSET,
     ) -> Self:

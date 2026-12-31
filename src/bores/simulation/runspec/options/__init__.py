@@ -1,6 +1,7 @@
 """Simulation run options, grouped by what they configure."""
 
 from bores.simulation.runspec.options.disabled import BOUNDARY_KINDS, DisabledComponents
+from bores.simulation.runspec.options.memory import MemoryOptions
 from bores.simulation.runspec.options.model import (
     EquilibrationOptions,
     ModelDimensions,
@@ -19,6 +20,7 @@ __all__ = [
     "BOUNDARY_KINDS",
     "DisabledComponents",
     "EquilibrationOptions",
+    "MemoryOptions",
     "MessageLimits",
     "ModelDimensions",
     "NewtonOptions",

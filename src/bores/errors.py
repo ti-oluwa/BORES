@@ -1,6 +1,6 @@
 import typing
 
-from bores.types import Integer
+from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
     from bores.simulation.case.results import RunSummary
@@ -15,6 +15,7 @@ __all__ = [
     "EnsembleError",
     "EventError",
     "FileLockError",
+    "MemoryLimitError",
     "ModelCompilationError",
     "PreconditionerError",
     "ScheduleError",
@@ -97,6 +98,35 @@ class SimulationCaseError(SimulationError):
         """
         super().__init__(message)
         self.summary = summary
+
+
+class MemoryLimitError(SimulationCaseError):
+    """
+    Raised when a run needs more memory than its limit allows: before it starts, when the estimate
+    of what it allocates is over the limit, or while it runs, when the process holds more than the
+    limit. The message names the figures and what to change.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        summary: "RunSummary | None" = None,
+        step: Integer | None = None,
+        time: Number | None = None,
+    ) -> None:
+        """
+        :param message: The estimate or the use, the limit, what is available and what to change.
+        :param summary: What the run did until it was stopped. `None` if it had not started.
+        :param step: The accepted step the run had reached, `None` if the run had not started.
+        :param time: The simulation time in days the run had reached, `None` if it had not started.
+        """
+        super().__init__(message, summary=summary)
+        self.step = step
+        """The accepted step the run had reached, `None` if the run had not started."""
+
+        self.time = time
+        """The simulation time in days the run had reached, `None` if it had not started."""
 
 
 class CaseLoadError(SimulationCaseError):

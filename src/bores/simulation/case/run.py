@@ -56,6 +56,7 @@ from bores.simulation.case.checkpoint import (
     collect_workspace_arrays,
 )
 from bores.simulation.case.disabled import apply_disabled, describe_disabled
+from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
@@ -530,6 +531,9 @@ def _run(
     # The parts left out are gone before the timer learns of the schedule and before any array is built
     case = apply_disabled(case=case)
     case.sync_timer()
+
+    # A run too large for its memory limit is refused before any array of the solve exists
+    memory_guard = start_memory_guard(case=case, runspec=runspec)
 
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.
@@ -1018,6 +1022,8 @@ def _run(
         if outputs is not None:
             write_outputs(timer.elapsed_time)
             loop_mark = tick()
+        if memory_guard is not None and memory_guard.is_due(step=summary.steps):
+            memory_guard.check(summary=summary, time=timer.elapsed_time * days_per_unit)
         scheduled_stop = stopped
         stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop

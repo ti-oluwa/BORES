@@ -1611,6 +1611,18 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="fraction",
     ),
+    "MEMORY_FRACTION": Constant(
+        value=0.8,
+        description=(
+            "Part of the memory available to the process that a run may use. The run is refused when its estimated memory is over it, and stopped when the process holds more than it."
+        ),
+        unit="fraction",
+    ),
+    "MEMORY_CHECK_INTERVAL": Constant(
+        value=10,
+        description=("Accepted steps between two readings of the process memory in a run."),
+        unit="count",
+    ),
 }
 
 
