@@ -440,17 +440,17 @@ class TestRockAgainstSatfunc:
         )
         assert found == []
 
-    def test_a_region_without_a_capillary_pressure_curve_is_reported_for_each_keyword(
+    def test_regions_without_a_capillary_pressure_curve_are_reported_once_for_each_keyword(
         self,
     ) -> None:
         found = self.report("JFUNC\n BOTH 30 20 /\nSWATINIT\n 0.3 0.3 0.3 0.3 /\n", make_satfunc())
-        for region in (1, 2):
-            assert any(f"saturation region {region}" in m and "oil-water" in m for m in found)
-            assert any(f"saturation region {region}" in m and "gas-oil" in m for m in found)
-            assert any(
-                f"saturation region {region}" in m and "`SWATINIT` is given in 2" in m
-                for m in found
-            )
+        for curve in ("oil-water", "gas-oil"):
+            matching = [m for m in found if f"scales the {curve} curve" in m]
+            assert len(matching) == 1
+            assert "(2 in all)" in matching[0]
+        matching = [m for m in found if "`SWATINIT` is given in saturation region(s)" in m]
+        assert len(matching) == 1
+        assert "(2 in all)" in matching[0]
 
     def test_a_deck_with_neither_keyword_reports_nothing(self) -> None:
         assert self.report("", make_satfunc()) == []
