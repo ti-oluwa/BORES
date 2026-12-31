@@ -2,7 +2,7 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 276, partial 25, harmless 85, critical 263
+Counts: supported 280, partial 25, harmless 85, critical 259
 
 ## CRITICAL (effort to support in brackets)
 
@@ -29,9 +29,8 @@ Counts: supported 276, partial 25, harmless 85, critical 263
 - [medium] Directional saturation regions are not supported. `IMBNUMX IMBNUMY IMBNUMZ KRNUMX KRNUMY KRNUMZ`
 - [small] The analytic aquifer it defines is not created. `AQUFET`
 - [medium] Its limits on dissolution and vaporization are not applied. `DRSDTCON DRSDTR VAPPARS`
-- [small] Productivity index rescaling is not applied. `WELPI`
 - [medium] Closed wells are never tested for reopening. `WTEST`
-- [small] A limit or multiplier on a well's connections or injection is not applied. `FBHPDEF WELDRAW WINJCLN WINJDAM WINJFCNC WINJMULT WTMULT WVFPDP WVFPEXP`
+- [small] A limit or multiplier on a well's connections or injection is not applied. `WELDRAW WINJCLN WINJDAM WINJFCNC WINJMULT WVFPDP WVFPEXP`
 - [medium] The injected gas stream is not applied. `WELLSTRE WINJGAS`
 - [small] Economic limits on injectors and on connections are not applied. `CECON CSKIN WECONINJ`
 - [medium] Well cycling is not applied. `WCYCLE`
@@ -44,7 +43,6 @@ Counts: supported 276, partial 25, harmless 85, critical 263
 - [large] User defined quantities are not evaluated, so what depends on them is not applied. `ASSIGN DEFINE UDQ UDQPARAM UDT UNITS UPDATE`
 - [large] Conditional actions are not applied. `ACTIONG ACTIONW ACTIONX ENDACTIO PYACTION`
 - [medium] Segment devices (inflow control and valves) are not applied. `WSEGAICD WSEGHEAT WSEGSICD WSEGVALV`
-- [small] Well lists are not expanded, so records that name them are not applied. `WLIST`
 - [medium] Well trajectories are not applied. `COMPTRAJ WELTRAJ`
 - [large] Satellite production and injection are not applied. `GSATINJE GSATPROD GSATPTAB`
 - [large] The state is not read from a restart file, so a deck that restarts is refused when its initial state is made, unless the case gives its own. `RESTART SKIPREST`
@@ -128,7 +126,7 @@ Counts: supported 276, partial 25, harmless 85, critical 263
 ## SUPPORTED with a note
 
 - `EDITNNC`: The multiplier of the diffusivity is outside the model and is not used.
-- `EDITNNCR`: The diffusivity is outside the model and is not used.
+- `EDITNNCR`: The diffusivity is outside the model and is not used. The region multiplier applies once to the replaced value, where the reference applies it twice.
 - `FLUXNUM`: It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.
 - `AQUCT`: The initial salt concentration is outside the model and is not used.
 - `EQUIL`: The compositional items and the option for initializing the gas phase are outside the model and are not used.
@@ -139,9 +137,9 @@ Counts: supported 276, partial 25, harmless 85, critical 263
 AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFETP AQUFLUX AQUNUM
 AQUTAB BGKR BGSAT BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CO2STOR CO2STORE
 COMPDAT COORD COPY COPYREG DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV DZ DZV EDIT EHYSTR ENDBOX EQLNUM
-EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP FOIPG FOIPL FOIR FOIT
-FOPR FOPT FPORV FPR FPRH FPRP FWCT FWIP FWIPG FWIPL FWIR FWIT FWPR FWPT GAS GASWAT GDORIENT GRAVITY GRID
-GRIDUNIT GRUPTREE IKRG IKRGR IKRO IKRORG IKRORW IKRW IKRWR IMBNUM IPCG IPCW ISGCR ISGL ISGLPC ISGU ISOGCR
+EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FBHPDEF FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP FOIPG FOIPL
+FOIR FOIT FOPR FOPT FPORV FPR FPRH FPRP FWCT FWIP FWIPG FWIPL FWIR FWIT FWPR FWPT GAS GASWAT GDORIENT GRAVITY
+GRID GRIDUNIT GRUPTREE IKRG IKRGR IKRO IKRORG IKRORW IKRW IKRWR IMBNUM IPCG IPCW ISGCR ISGL ISGLPC ISGU ISOGCR
 ISOWCR ISWCR ISWL ISWLPC ISWU JFUNC KRG KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS MAXVALUE METRIC
 MINPORV MINPV MINPVV MINVALUE MULTFLT MULTIPLY MULTNUM MULTIREG MULTPV MULTREGT MULTX MULTX- MULTY MULTY-
 MULTZ MULTZ- NEWTON NOSIM NTG OIL OPERATE OPERATER OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO
@@ -150,5 +148,5 @@ ROCKTAB ROIP ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC R
 RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2 SOF3 SOGCR
 SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL SWLPC SWOF SWOFLET SWU
 TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP WCONINJH WCONPROD
-WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR WOPT WPIMULT WTHP WWCT WWIR WWIT WWPR
-WWPT ZCORN
+WDFAC WELOPEN WELPI WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLIST WLPR WOIR WOIT WOPR WOPT WPIMULT WTHP WTMULT
+WWCT WWIR WWIT WWPR WWPT ZCORN
