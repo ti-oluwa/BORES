@@ -27,7 +27,7 @@ import logging
 import types
 import typing
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 import attrs
 
@@ -104,6 +104,9 @@ class ItemRule:
 
     values: frozenset[str] | None = None
     """The upper-case values that are not used. `None` means any value other than the default."""
+
+    requires: str = ""
+    """A keyword the deck must also hold for the item to matter. Empty if it matters alone."""
 
 
 @attrs.frozen
@@ -348,7 +351,7 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
         "THPRES THPRESFT",
     ),
     (
-        "The older transmissibility calculation is not available, and it differs on grids that are not made of rectangular blocks.",
+        "The older transmissibility calculation is not available, and it differs on a corner-point grid (`COORD` and `ZCORN`).",
         "OLDTRAN",
     ),
     ("Its changes to the corner depths are not applied.", "ADDZCORN"),
@@ -520,6 +523,7 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
             note="Threshold pressures are not applied, so flow between regions starts at any "
             "pressure difference.",
             support=KeywordSupport.CRITICAL,
+            requires="THPRES",
         ),
         "IRREVERS": ItemRule(
             note="It only matters with threshold pressures, which are not applied."
@@ -613,6 +617,12 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
 })
 """For each partly supported keyword that has named items, the items that are not used."""
 
+OLDTRAN_ON_BLOCKS = KeywordStatus(
+    support=KeywordSupport.HARMLESS,
+    note="The grid is made of rectangular blocks (no `COORD` and `ZCORN`), where both transmissibility calculations agree.",
+)
+"""What `OLDTRAN` is on a grid without corner points."""
+
 SECTION_OVERRIDES: Mapping[tuple[str, str], KeywordStatus] = types.MappingProxyType({
     (name, "SCHEDULE"): KeywordStatus(
         support=KeywordSupport.CRITICAL,
@@ -688,7 +698,13 @@ def format_value(value: typing.Any) -> str:
 
 
 def find_unused_items(
-    deck_file: DeckFile, name: str, *, section: str, line: Integer, file: str
+    deck_file: DeckFile,
+    name: str,
+    *,
+    section: str,
+    line: Integer,
+    file: str,
+    present: Collection[str],
 ) -> list[KeywordFinding]:
     """
     Finds the items of a partly supported keyword that the deck sets and that are not used.
@@ -698,6 +714,7 @@ def find_unused_items(
     :param section: The section the keyword is first in.
     :param line: The line of its first record.
     :param file: The deck file, or empty.
+    :param present: The keywords the deck holds, for the rules that need another keyword.
     :returns: One finding for each item and value, at the line of the first record that sets it.
     """
     rules = ITEM_RULES[name]
@@ -722,7 +739,7 @@ def find_unused_items(
     for entry, entry_line in entries:
         for item, rule in rules.items():
             value = entry.get(item)
-            if value is None:
+            if value is None or (rule.requires and rule.requires not in present):
                 continue
             if rule.values is None:
                 hit = differs(value, defaults.get(item))
@@ -782,8 +799,12 @@ def check_keyword_support(
         KeywordSupport.HARMLESS: harmless,
     }
 
-    for name, (section, line) in deck_file.first_occurrences().items():
+    occurrences = deck_file.first_occurrences()
+    corner_point = "COORD" in occurrences and "ZCORN" in occurrences
+    for name, (section, line) in occurrences.items():
         status = SECTION_OVERRIDES.get((name, section)) or KEYWORD_SUPPORT.get(name)
+        if name == "OLDTRAN" and not corner_point:
+            status = OLDTRAN_ON_BLOCKS
         if status is None:
             if section == "SUMMARY":
                 status = KeywordStatus(support=KeywordSupport.HARMLESS, note=SUMMARY_VECTOR_NOTE)
@@ -806,7 +827,7 @@ def check_keyword_support(
             continue
         if status.support is KeywordSupport.PARTIAL and name in ITEM_RULES:
             for finding in find_unused_items(
-                deck_file, name, section=section, line=line, file=file
+                deck_file, name, section=section, line=line, file=file, present=occurrences
             ):
                 by_support[finding.support].append(finding)
             continue

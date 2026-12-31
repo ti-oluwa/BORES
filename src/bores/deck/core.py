@@ -652,7 +652,7 @@ def read_deck_file(path: Path, *, encoding: str) -> str:
 
 def is_lone_keyword(source: str) -> bool:
     """Checks whether a single-line `str` is nothing but one keyword, such as `METRIC`."""
-    return KEYWORD_LINE_RE.fullmatch(source) is not None
+    return LONE_KEYWORD_RE.fullmatch(source) is not None
 
 
 def resolve_source(
@@ -868,16 +868,43 @@ class Record(typing.NamedTuple):
 
 
 # A keyword name is a bare token of letters, digits and underscores starting
-# with a letter, 1-8 characters (the keyword length limit), optionally ending in `-`
+# with a letter, optionally ending in `-`
 # (`MULTX-`, `MULTY-`, `MULTZ-`), standing alone on its own line (only
 # whitespace or end-of-line after it). Keywords are case-insensitive, so
 # `poro` is the same keyword as `PORO`; `Deck` upper-cases every name it records.
 # The underscore is intentional because some simulator extensions use keywords
 # like `COORD_V`.
 KEYWORD_LINE_RE = re.compile(
-    r"^[ \t]*(?P<keyword>[A-Z][A-Z0-9_]{0,7}-?)[ \t]*(?:[=*#~_+:.|<>^!%&@]+[ \t]*)?\r?$",
+    r"^[ \t]*(?P<keyword>[A-Z][A-Z0-9_]*-?)[ \t]*(?:[=*#~_+:.|<>^!%&@]+[ \t]*)?\r?$",
     re.MULTILINE | re.IGNORECASE,
 )
+"""A line that holds one keyword name of any length. `read_keyword_name` gives the name it stands for."""
+
+LONE_KEYWORD_RE = re.compile(
+    r"^[ \t]*[A-Z][A-Z0-9_]{0,7}-?[ \t]*(?:[=*#~_+:.|<>^!%&@]+[ \t]*)?\r?$",
+    re.MULTILINE | re.IGNORECASE,
+)
+"""A line that is a keyword of at most 8 characters, which is what a one-line source can be."""
+
+KEYWORD_NAME_LENGTH = 8
+"""How many characters of a keyword name are read, whatever follows them is not."""
+
+
+def read_keyword_name(written: str) -> str:
+    """
+    Gives the keyword a name written in a deck stands for.
+
+    Only the first 8 characters of a name are read, so `TEMPERATURE` is `TEMPERAT`. A trailing
+    `-` (`MULTX-`) belongs to the name and is kept. The name is upper-cased.
+
+    :param written: The name as the deck has it.
+    :returns: The upper-case name of at most 8 characters, and the `-` if there is one.
+    """
+    name = written.upper()
+    if name.endswith("-"):
+        return name[:-1][:KEYWORD_NAME_LENGTH] + "-"
+    return name[:KEYWORD_NAME_LENGTH]
+
 
 # Keywords whose data is free text with no `/` terminator, i.e, the data simply
 # runs until the next keyword line. Without this exception, `_scan`'s
@@ -981,7 +1008,7 @@ class Deck:
             # (e.g. a title such as `SPE1`), even when it looks like a keyword.
             if (
                 keyword_lines
-                and keyword_lines[-1].group("keyword").upper() in FREE_TEXT_KEYWORDS
+                and read_keyword_name(keyword_lines[-1].group("keyword")) in FREE_TEXT_KEYWORDS
                 and not text[keyword_lines[-1].end() : match.start()].strip()
             ):
                 continue
@@ -998,7 +1025,7 @@ class Deck:
         counted_to = 0
         line = 1
         for idx, match in enumerate(keyword_lines):
-            keyword = match.group("keyword").upper()
+            keyword = read_keyword_name(match.group("keyword"))
             body_start = match.end()
             line += text.count("\n", counted_to, match.start())
             counted_to = match.start()
@@ -1030,7 +1057,7 @@ class Deck:
                         and not text[body_start:next_keyword_start].isspace()
                     ):
                         next_keyword = (
-                            keyword_lines[idx + 1].group("keyword").upper()
+                            read_keyword_name(keyword_lines[idx + 1].group("keyword"))
                             if idx + 1 < len(keyword_lines)
                             else None
                         )

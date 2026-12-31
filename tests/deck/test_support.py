@@ -37,6 +37,10 @@ FOOBAR
 GRID
 THPRES
  1 2 3 /
+COORD
+ 6*0 /
+ZCORN
+ 8*0 /
 SUMMARY
 FOPR
 FZZPR
@@ -98,9 +102,12 @@ class TestItemsOfPartialKeywords:
         ]
 
     def test_only_the_unsupported_mode_of_an_option_list_is_critical(self) -> None:
-        deck = DeckFile("METRIC\nEQLOPTS\n QUIESC MOBILE THPRES /\n")
+        deck = DeckFile("METRIC\nEQLOPTS\n QUIESC MOBILE THPRES /\nSOLUTION\nTHPRES\n 1 2 3 /\n")
         report = check_keyword_support(deck, strictness="low")
-        assert [f.item for f in report.critical] == ["THPRES"]
+        assert [(f.keyword, f.item) for f in report.critical] == [
+            ("EQLOPTS", "THPRES"),
+            ("THPRES", ""),
+        ]
         assert [f.item for f in report.partial] == ["MOBILE"]
 
     def test_a_later_record_of_a_keyword_read_only_at_the_start_is_named_with_its_line(
@@ -127,12 +134,12 @@ class TestItemsOfPartialKeywords:
 
 class TestWhatTheIndexCounts:
     def test_a_skipped_block_does_not_count(self) -> None:
-        deck = DeckFile("METRIC\nSKIP\nOLDTRAN\nENDSKIP\nOIL\n")
+        deck = DeckFile("METRIC\nSKIP\nTHPRES\n 1 2 3 /\nENDSKIP\nOIL\n")
         assert check_keyword_support(deck).critical == ()
 
     def test_a_block_skipped_only_by_other_runs_counts(self) -> None:
-        deck = DeckFile("METRIC\nSKIP300\nOLDTRAN\nENDSKIP\nOIL\n")
-        assert names(check_keyword_support(deck, strictness="low").critical) == ["OLDTRAN"]
+        deck = DeckFile("METRIC\nSKIP300\nTHPRES\n 1 2 3 /\nENDSKIP\nOIL\n")
+        assert names(check_keyword_support(deck, strictness="low").critical) == ["THPRES"]
 
     def test_a_keyword_is_judged_by_the_section_it_is_in(self) -> None:
         text = "METRIC\nGRID\nMULTZ\n 1 /\nSCHEDULE\nTSTEP\n 5 /\nMULTZ\n 0 /\n"
@@ -143,8 +150,8 @@ class TestWhatTheIndexCounts:
         assert (finding.keyword, finding.section) == ("MULTZ", "SCHEDULE")
 
     def test_the_name_is_read_in_any_case(self) -> None:
-        deck = DeckFile("METRIC\noldtran\n")
-        assert names(check_keyword_support(deck, strictness="low").critical) == ["OLDTRAN"]
+        deck = DeckFile("METRIC\nthpres\n 1 2 3 /\n")
+        assert names(check_keyword_support(deck, strictness="low").critical) == ["THPRES"]
 
 
 class TestKeywordStrictness:
@@ -212,3 +219,32 @@ class TestDescribeKeywordSupport:
     def test_a_supported_keyword_has_no_note(self) -> None:
         assert KEYWORD_SUPPORT["PERMX"].support is KeywordSupport.SUPPORTED
         assert KEYWORD_SUPPORT["PERMX"].note == ""
+
+
+class TestConditionalRules:
+    def test_an_option_whose_keyword_is_absent_changes_nothing(self) -> None:
+        deck = DeckFile("METRIC\nEQLOPTS\n THPRES /\n")
+        assert check_keyword_support(deck).critical == ()
+
+    def test_an_option_with_its_keyword_is_critical(self) -> None:
+        deck = DeckFile("METRIC\nEQLOPTS\n THPRES /\nSOLUTION\nTHPRES\n 1 2 3 /\n/\n")
+        findings = check_keyword_support(deck, strictness="low").critical
+        assert ("EQLOPTS", "THPRES") in [(f.keyword, f.item) for f in findings]
+
+    def test_the_older_transmissibility_is_harmless_on_a_block_grid(self) -> None:
+        report = check_keyword_support(DeckFile("METRIC\nGRID\nOLDTRAN\nDX\n 4*1 /\n"))
+        assert report.critical == ()
+        assert names(report.harmless) == ["OLDTRAN"]
+
+    def test_the_older_transmissibility_is_critical_on_a_corner_point_grid(self) -> None:
+        deck = DeckFile("METRIC\nGRID\nOLDTRAN\nCOORD\n 6*0 /\nZCORN\n 8*0 /\n")
+        assert names(check_keyword_support(deck, strictness="low").critical) == ["OLDTRAN"]
+
+
+class TestKeywordNames:
+    def test_a_name_longer_than_eight_characters_is_read_as_its_first_eight(self) -> None:
+        deck = DeckFile("METRIC\nGRID\nTHPRESSURES\n 1 2 3 /\n")
+        assert names(check_keyword_support(deck, strictness="low").unknown) == ["THPRESSU"]
+
+    def test_a_trailing_dash_is_part_of_the_name(self) -> None:
+        assert "MULTX-" in DeckFile("METRIC\nGRID\nMULTX-\n 1 /\n").keywords
