@@ -20,7 +20,7 @@ from bores.solvers.linear import status
 from bores.solvers.linear.border import Border
 from bores.solvers.linear.preconditioners.data import PreconditionerData
 from bores.solvers.linear.preconditioners.dispatch import apply_preconditioner
-from bores.solvers.linear.solvers.matvec import (
+from bores.solvers.linear.krylov.matvec import (
     MAXIMUM_REPLACEMENTS,
     STAGNATION_WINDOW,
     apply_system,

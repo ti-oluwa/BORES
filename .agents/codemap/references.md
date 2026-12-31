@@ -80,7 +80,7 @@ code before the references pass and was left as it was.
   the chop of a saturation that crosses its critical value, Peaceman (1977). The relaxation and
   stagnation safeguards, and the `CNV` and `MB` measures, are BORES's own or common practice.
 - `linear/system.py`: Eisenstat and Walker (1996) forcing term, Dembo, Eisenstat and Steihaug (1982).
-- `linear/solvers/`: van der Vorst (1992) BiCGSTAB, Saad and Schultz (1986) GMRES.
+- `linear/krylov/`: van der Vorst (1992) BiCGSTAB, Saad and Schultz (1986) GMRES.
 - `linear/preconditioners/`: Meijerink and van der Vorst (1977) ILU(0) (with BORES's domains), Wallis
   (1983) and Wallis, Kendall and Little (1985) for CPR, Notay (2010) for the pairing aggregation.
 - `timestep/control.py`: heuristics, no paper. `simulation/ensemble/sampling.py`: McKay, Beckman and

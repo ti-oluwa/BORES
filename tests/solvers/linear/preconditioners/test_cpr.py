@@ -8,7 +8,7 @@ from bores.solvers.linear import status
 from bores.solvers.linear.border import EMPTY_BORDER
 from bores.solvers.linear.preconditioners.data import KINDS
 from bores.solvers.linear.preconditioners.dispatch import setup_preconditioner
-from bores.solvers.linear.solvers.krylov import DEFAULT_PARAMETERS, krylov_solve
+from bores.solvers.linear.krylov.dispatch import DEFAULT_PARAMETERS, krylov_solve
 from tests.solvers.linear.factories import make_grid_matrix, make_operator, make_right_hand_side
 
 NAMES = pytest.mark.parametrize("name", sorted(KINDS))

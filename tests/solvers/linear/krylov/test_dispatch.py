@@ -1,4 +1,4 @@
-"""Tests for `bores.solvers.linear.solvers.krylov`."""
+"""Tests for `bores.solvers.linear.krylov.dispatch`."""
 
 import numpy as np
 import pytest
@@ -12,12 +12,12 @@ from bores.solvers.linear.preconditioners.dispatch import (
     apply_preconditioner_to,
     setup_preconditioner,
 )
-from bores.solvers.linear.solvers.bicgstab import (
+from bores.solvers.linear.krylov.bicgstab import (
     get_bicgstab_parameters,
     solve_bicgstab,
 )
-from bores.solvers.linear.solvers.gmres import get_gmres_parameters, solve_gmres
-from bores.solvers.linear.solvers.krylov import (
+from bores.solvers.linear.krylov.gmres import get_gmres_parameters, solve_gmres
+from bores.solvers.linear.krylov.dispatch import (
     DEFAULT_PARAMETERS,
     KrylovResult,
     krylov_solve,

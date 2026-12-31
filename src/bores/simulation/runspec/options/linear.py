@@ -33,19 +33,19 @@ from bores.solvers.linear.preconditioners.data import (
     PreconditionerParameters,
     get_preconditioner_parameters,
 )
-from bores.solvers.linear.solvers.bicgstab import (
+from bores.solvers.linear.krylov.bicgstab import (
     BREAKDOWN_FACTOR,
     MAXIMUM_RESTARTS,
     BiCGSTABParameters,
     get_bicgstab_parameters,
 )
-from bores.solvers.linear.solvers.gmres import (
+from bores.solvers.linear.krylov.gmres import (
     GMRES_RESTART,
     REORTHOGONALIZATION_FACTOR,
     GMRESParameters,
     get_gmres_parameters,
 )
-from bores.solvers.linear.solvers.matvec import MAXIMUM_REPLACEMENTS, STAGNATION_WINDOW
+from bores.solvers.linear.krylov.matvec import MAXIMUM_REPLACEMENTS, STAGNATION_WINDOW
 from bores.types import AMGSmootherStr, Integer, Number
 
 __all__ = [

@@ -98,10 +98,10 @@ def solve(*, case: str, directory: Path) -> None:
 
     from bores.solvers.linear import status
     from bores.solvers.linear.border import build_empty_border
+    from bores.solvers.linear.krylov.dispatch import DEFAULT_PARAMETERS, krylov_solve
     from bores.solvers.linear.preconditioners.amg import get_amg_parameters
     from bores.solvers.linear.preconditioners.data import get_preconditioner_parameters
     from bores.solvers.linear.preconditioners.dispatch import setup_preconditioner
-    from bores.solvers.linear.solvers.krylov import DEFAULT_PARAMETERS, krylov_solve
     from bores.solvers.linear.workspace import build_linear_workspace
 
     data = np.load(directory / f"{case}.npz")

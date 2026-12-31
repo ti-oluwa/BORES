@@ -1,1 +1,1 @@
-"""Tests for `bores.solvers.linear.solvers`."""
+"""Tests for `bores.solvers.linear.krylov`."""

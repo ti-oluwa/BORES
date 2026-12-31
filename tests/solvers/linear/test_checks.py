@@ -6,7 +6,7 @@ import pytest
 from bores.errors import ValidationError
 from bores.solvers.linear import checks
 from bores.solvers.linear.preconditioners.data import get_preconditioner_parameters
-from bores.solvers.linear.solvers.bicgstab import get_bicgstab_parameters
+from bores.solvers.linear.krylov.bicgstab import get_bicgstab_parameters
 from tests.solvers.linear.factories import make_grid_matrix, make_right_hand_side
 
 

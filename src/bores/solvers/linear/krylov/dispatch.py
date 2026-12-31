@@ -26,12 +26,12 @@ import numpy.typing as npt
 
 from bores.solvers.linear.border import Border
 from bores.solvers.linear.preconditioners.data import PreconditionerData
-from bores.solvers.linear.solvers.bicgstab import (
+from bores.solvers.linear.krylov.bicgstab import (
     BiCGSTABParameters,
     get_bicgstab_parameters,
     solve_bicgstab,
 )
-from bores.solvers.linear.solvers.gmres import (
+from bores.solvers.linear.krylov.gmres import (
     GMRESParameters,
     get_gmres_parameters,
     solve_gmres,

@@ -62,8 +62,8 @@ from bores.solvers.linear.scaling import (
     get_method_codes,
     unscale_solution,
 )
-from bores.solvers.linear.solvers.direct import sparse_solve
-from bores.solvers.linear.solvers.krylov import krylov_solve
+from bores.solvers.linear.direct import sparse_solve
+from bores.solvers.linear.krylov.dispatch import krylov_solve
 from bores.solvers.linear.workspace import LinearWorkspace, build_linear_workspace
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
