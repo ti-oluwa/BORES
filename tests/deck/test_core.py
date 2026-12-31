@@ -1334,3 +1334,81 @@ class TestIntegerArrays:
     def test_numbers_written_as_floats_that_are_whole_are_accepted(self) -> None:
         deck = make_arrays_and_schedule_correctness("SATNUM\n 1.0 2e0 3 /\n")
         assert deck.get("SATNUM").tolist() == [1, 2, 3]
+
+
+class TestRegionOperators:
+    """`EQUALREG`, `ADDREG`, `MULTIREG` and `COPYREG` act on the cells of one region."""
+
+    GRID = "4 1 1"
+    REGIONS = "FLUXNUM\n 1 2 2 1 /\nMULTNUM\n 2 2 1 1 /\nPORO\n 0.1 0.2 0.3 0.4 /\n"
+
+    def read(self, body: str, name: str = "PORO") -> list[Number]:
+        deck = make_arrays_and_schedule_correctness(self.REGIONS + body, grid=self.GRID)
+        return np.round(deck.get(name), 6).tolist()
+
+    def test_a_record_without_a_region_set_takes_the_flux_regions(self) -> None:
+        assert self.read("EQUALREG\n PORO 0.5 2 /\n/\n") == [0.1, 0.5, 0.5, 0.4]
+
+    @pytest.mark.parametrize(
+        ("record", "expected"),
+        [
+            ("EQUALREG\n PORO 0.5 1 M /\n/\n", [0.1, 0.2, 0.5, 0.5]),
+            ("ADDREG\n PORO 1 1 F /\n/\n", [1.1, 0.2, 0.3, 1.4]),
+            ("MULTIREG\n PORO 10 2 'M' /\n/\n", [1.0, 2.0, 0.3, 0.4]),
+        ],
+    )
+    def test_the_operator_changes_only_the_cells_of_its_region(
+        self, record: str, expected: list[Number]
+    ) -> None:
+        assert self.read(record) == expected
+
+    def test_a_copy_of_a_region_leaves_the_other_cells_of_the_target_alone(self) -> None:
+        values = self.read("PERMX\n 5 6 7 8 /\nCOPYREG\n PERMX PORO 2 /\n/\n", name="PORO")
+        assert values == [0.1, 6.0, 7.0, 0.4]
+
+    def test_the_region_numbers_are_those_at_the_place_of_the_record(self) -> None:
+        body = "EQUALREG\n PORO 0.9 1 /\n/\nFLUXNUM\n 2 2 2 2 /\nEQUALREG\n PORO 0.8 1 /\n/\n"
+        assert self.read(body) == [0.9, 0.2, 0.3, 0.9]
+
+
+class TestExpressionOperators:
+    """`OPERATE` and `OPERATER` set an array from a function of another."""
+
+    GRID = "4 1 1"
+    PRELUDE = "PORO\n 0.1 0.2 0.3 0.4 /\nPERMX\n 1 2 3 4 /\nOPERNUM\n 1 1 2 2 /\n"
+
+    def read(self, body: str, name: str = "PORO") -> list[Number]:
+        deck = make_arrays_and_schedule_correctness(self.PRELUDE + body, grid=self.GRID)
+        return np.round(deck.get(name), 6).tolist()
+
+    @pytest.mark.parametrize(
+        ("function", "parameters", "expected"),
+        [
+            ("MULTA", "2 1", [3.0, 5.0, 7.0, 9.0]),
+            ("MAXLIM", "2.5", [1.0, 2.0, 2.5, 2.5]),
+            ("MINLIM", "2.5", [2.5, 2.5, 3.0, 4.0]),
+            ("MULTP", "3 2", [3.0, 12.0, 27.0, 48.0]),
+            ("POLY", "3 2", [3.1, 12.2, 27.3, 48.4]),
+            ("SLOG", "1 1", [100.0, 1000.0, 10000.0, 100000.0]),
+            ("INV", "", [1.0, 0.5, 1 / 3, 0.25]),
+        ],
+    )
+    def test_a_function_gives_the_values_the_deck_defines(
+        self, function: str, parameters: str, expected: list[Number]
+    ) -> None:
+        record = f"OPERATE\n PORO 6* {function} PERMX {parameters} /\n/\n"
+        assert self.read(record) == pytest.approx(expected, abs=1e-5)
+
+    def test_a_record_that_names_no_box_takes_the_box_of_the_record_before_it(self) -> None:
+        body = "OPERATE\n PORO 1 2 1 1 1 1 ADDX PERMX 10 /\n PORO 6* MULTX PERMX 100 /\n/\n"
+        assert self.read(body) == [100.0, 200.0, 0.3, 0.4]
+
+    def test_a_function_over_a_region_leaves_the_other_cells_alone(self) -> None:
+        record = "OPERATER\n PORO 2 MULTA PERMX 10 0 /\n/\n"
+        assert self.read(record) == [0.1, 0.2, 30.0, 40.0]
+
+    def test_a_function_the_deck_does_not_define_is_refused(self) -> None:
+        with pytest.raises(DeckParseError, match="TANH"):
+            make_arrays_and_schedule_correctness(
+                self.PRELUDE + "OPERATE\n PORO 6* TANH PERMX /\n/\n", grid=self.GRID, strict=True
+            ).get("PORO")

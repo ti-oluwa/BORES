@@ -524,7 +524,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
                     operation,
                     dims,
                     resolve_source=lambda _name, _operation=operation: self._resolve_source(
-                        deck, dims, _operation, operations, work, copy_depth + 1
+                        deck, dims, _operation, _name, operations, work, copy_depth + 1
                     ),
                 )
         if np.issubdtype(self.dtype, np.integer):
@@ -559,17 +559,20 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         deck: Deck,
         dims: GridDimensions,
         operation: Operation,
+        name: str,
         operations: list[Operation],
         work: CopyWork,
         copy_depth: Integer,
     ) -> FloatArray[OneDimension] | None:
         """
-        Resolves the source array of a `COPY` *as of* the point in the file where the `COPY`
-        itself occurs, not as the source ends up after later events.
+        Resolves an array the operation reads (the source of a `COPY`, the source or the region
+        numbers of an operator over regions or an expression) *as of* the point in the file where
+        the operation itself occurs, not as the array ends up after later events.
 
         :param deck: Scanned deck.
         :param dims: Resolved grid dimensions.
-        :param operation: The `COPY` operation.
+        :param operation: The operation that reads the array.
+        :param name: Upper-cased name of the array to read.
         :param operations: Every resolved operation in the deck.
         :param work: See `_resolve`.
         :param copy_depth: Depth of the source array in the chain of copies, `1` for a source
@@ -580,8 +583,6 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
             for the sources are more than `MAXIMUM_COPY_BYTES`, or more records are replayed for
             them than the deck allows.
         """
-        name = operation.source
-        assert name is not None
         if copy_depth > MAXIMUM_COPY_DEPTH:
             raise DeckParseError(
                 f"`COPY` records are chained more than MAXIMUM_COPY_DEPTH ({MAXIMUM_COPY_DEPTH}) "
@@ -590,12 +591,13 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
 
         # The source's own default and short form, when known from the keyword registry. The name
         # based guess (multiplier arrays start at 1.0, others at 0.0) is only a fallback.
-        default = operation.source_default
+        if name == operation.source:
+            default, column_shape = operation.source_default, operation.source_column_shape
+        else:
+            default, column_shape = operation.region_default, None
         if default is None:
             default = 1.0 if name.startswith("MULT") else 0.0
-        probe = ArrayKeyword(
-            name, default_value=default, column_shape=operation.source_column_shape
-        )
+        probe = ArrayKeyword(name, default_value=default, column_shape=column_shape)
 
         _, orders = probe._events(deck, dims, operations, work)
         replayed = bisect.bisect_left(orders, operation.order)
