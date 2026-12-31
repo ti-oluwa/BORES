@@ -16,7 +16,7 @@ from bores.blackoil.satfunc.hysteresis import (
     as_hysteresis_tables,
     get_hysteresis_roles,
 )
-from bores.blackoil.satfunc.relperm.mixing_rules import MixingRule
+from bores.blackoil.satfunc.relperm.mixing_rules import MixingRule, get_mixing_rule
 from bores.blackoil.satfunc.relperm.tables import (
     MinimumRelPerm,
     RelativePermeabilityTable,
@@ -30,7 +30,7 @@ from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
 from bores.errors import NotSupportedError, ValidationError
 from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
-from bores.types import Boolean, Integer, RelPermHysteresisModel, Spacing, UnitSystem
+from bores.types import Boolean, Integer, Number, RelPermHysteresisModel, Spacing, UnitSystem
 from bores.units import UnitConversionTable, resolve_unit_conversion_table
 from bores.validation import ValidationReport, validator
 
@@ -61,6 +61,18 @@ def deck_mixing_rule_name(deck_file: DeckFile) -> str | None:
             "Keep one of `STONE1` and `STONE2`."
         )
     return next(iter(found.values()), None)
+
+
+def deck_stone_exponents(deck_file: DeckFile) -> list[Number]:
+    """
+    Returns the exponent of Stone's first model the deck's `STONE1EX` gives each saturation region.
+
+    :param deck_file: The deck to read.
+    :returns: One exponent per record of the keyword, in region order, empty if the deck has none.
+        A region after the last record, or one whose record is defaulted, has 1.
+    """
+    tables = deck_file.get("STONE1EX") or []
+    return [float(table[0]["exponent"]) if table else 1.0 for table in tables]
 
 
 __all__ = ["SATFUNC_KEYWORDS", "SatFunc"]
@@ -327,7 +339,8 @@ class SatFunc:
             `eclipse_rule`, the default oil model for decks, or `baker_linear_rule` when the deck
             has hysteresis, whose tables cannot read the oil curves at the oil saturation yet.
             A given rule overrides the deck's, and that is logged. The exponent of Stone's first
-            model (`STONE1EX`) is not read.
+            model (`STONE1EX`, one per region, 1 where not given) goes with `stone_I_rule`,
+            whichever way that is chosen, and is ignored, with a warning, by any other rule.
         :param keyword_family: `"first"`, `"second"`, or `"auto"` (default).
         :param number_of_base_points: Passed to relperm PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to relperm/capillay pressure PCHIP endpoint
@@ -377,6 +390,21 @@ class SatFunc:
             mixing_rule = deck_rule or (
                 "baker_linear_rule" if hysteresis is not None else "eclipse_rule"
             )
+
+        stone_exponents = deck_stone_exponents(deck_file)
+        if any(exponent != 1.0 for exponent in stone_exponents):
+            rule = get_mixing_rule(mixing_rule) if isinstance(mixing_rule, str) else mixing_rule
+            if not getattr(rule, "takes_exponent", False):
+                logger.warning(
+                    "`STONE1EX` is ignored: the three-phase oil model `%s` takes no exponent.",
+                    rule,
+                )
+                stone_exponents = []
+            elif hysteresis is not None:
+                raise NotSupportedError(
+                    "`STONE1EX` is not supported with hysteresis yet: the hysteresis tables read "
+                    "Stone's first model without an exponent."
+                )
 
         if not deck_file.has_any(*SATFUNC_KEYWORDS):
             raise ValidationError(
@@ -494,6 +522,11 @@ class SatFunc:
                     deck_file=deck_file,
                     satnum=satnum,
                     mixing_rule=mixing_rule,
+                    stone_exponent=(
+                        stone_exponents[region_index]
+                        if region_index < len(stone_exponents)
+                        else 1.0
+                    ),
                     keyword_family=keyword_family,
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,

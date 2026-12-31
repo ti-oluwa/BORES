@@ -46,6 +46,8 @@ code before the references pass and was left as it was.
 - `satfunc/capillary_pressure/models/`: Brooks and Corey (1964), Leverett (1941), van Genuchten (1980).
 - `satfunc/relperm/mixing_rules.py`: Baker (1988), Stone (1970, 1973), Aziz and Settari (1979), Fayers
   and Matthews (1984). Stone II is bounded to `[0, kr_max]`, which the published form is not.
+  Stone I's exponent `n` (`STONE1EX`) powers the whole factor `So* / ((1 - Sw*)(1 - Sg*))`; the form with
+  `n = 1` is the published one.
 - `satfunc/hysteresis.py`, and `relperm/hysteresis/` (already cited): Land (1968), Killough (1976),
   Carlson (1981); `capillary_pressure/hysteresis/` (already cited): Killough (1976) with a curvature
   parameter.
@@ -65,7 +67,7 @@ code before the references pass and was left as it was.
   adds the influence table (`AQUTAB`) and `restrict_to_faces`, which the papers do not have.
 - `reservoir/transmissibility/`: the two-point flux approximation (Aziz and Settari, 1979; Peaceman,
   1977). `reservoir/rock/compressibility.py`: the `ROCK` and `ROCKTAB` behaviour, no paper.
-  `reservoir/rock/scaling/jfunction.py`: Leverett (1941). `reservoir/equilibrium.py`,
+  `reservoir/rock/scaling/jfunction.py`: Leverett (1941). `reservoir/equilibrium/regions.py`,
   `initialization.py`: hydrostatic columns by fourth-order Runge-Kutta and capillary-gravity
   equilibrium; Ertekin, Abou-Kassem and King (2001) as a general reference.
 - `grids/base.py`: Newell's method for polygons, and the divergence theorem for volumes and centroids.

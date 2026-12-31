@@ -78,6 +78,9 @@ __all__ = [
     "evaluate_two_phase_relperm_table",
 ]
 
+UNIT_EXPONENT = np.ones(1, dtype=np.float64)
+"""The exponent of a rule that takes none."""
+
 NO_RULE = 9
 """The rule id of a table with no mixing rule: the smaller oil curve, ties to the oil-water one."""
 
@@ -128,6 +131,7 @@ def mix_oil_curves(
     sorw: Number,
     sorg: Number,
     minimum_mobile_pore_space: Number,
+    exponent: Number,
 ) -> tuple[Number, tuple[Number, ...]]:
     """
     Mixes the two oil curves with a built-in rule, and returns the oil relative permeability and
@@ -138,6 +142,7 @@ def mix_oil_curves(
     (see `resolve_mixing_rule_id`), so it takes the Baker branch.
 
     :param rule: The rule id, `NO_RULE` for none. An id that is none of those would act as none.
+    :param exponent: The exponent of `stone_I_rule`, 1 for the other rules.
     :returns: The oil relative permeability and the partials of the rule.
     """
     # `eclipse_rule` arrives here as this id too, with its oil curves read at the oil saturation
@@ -192,6 +197,7 @@ def mix_oil_curves(
                 residual_oil_saturation_water=sorw,
                 residual_oil_saturation_gas=sorg,
                 minimum_mobile_pore_space=minimum_mobile_pore_space,
+                exponent=exponent,
             ),
             mixing_rules._stone_I_derivatives(
                 kro_w=kro_w,
@@ -204,6 +210,7 @@ def mix_oil_curves(
                 residual_oil_saturation_water=sorw,
                 residual_oil_saturation_gas=sorg,
                 minimum_mobile_pore_space=minimum_mobile_pore_space,
+                exponent=exponent,
             ),
         )
     if rule == mixing_rules.MIN_RULE:
@@ -229,6 +236,7 @@ def evaluate_relperm_table_chunk(
     swc_input: NumberArray[OneDimension],
     sorw_input: NumberArray[OneDimension],
     sorg_input: NumberArray[OneDimension],
+    exponent_input: NumberArray[OneDimension],
     scaled: Boolean,
     endpoints: CellEndpoints,
     saturation_epsilon: Number,
@@ -252,6 +260,7 @@ def evaluate_relperm_table_chunk(
     :param swc_input: The same for connate water.
     :param sorw_input: The same for residual oil to water.
     :param sorg_input: The same for residual oil to gas.
+    :param exponent_input: The same for the exponent of `stone_I_rule`.
     :param scaled: Whether the curves are scaled to `endpoints`.
     :param endpoints: The region's end-points, indexed by position in the region.
     :param saturation_epsilon: Tolerance for a saturation sum to count as 1.
@@ -340,6 +349,7 @@ def evaluate_relperm_table_chunk(
             sorw=element_at(array=sorw_input, index=i),
             sorg=element_at(array=sorg_input, index=i),
             minimum_mobile_pore_space=minimum_mobile_pore_space,
+            exponent=element_at(array=exponent_input, index=i),
         )
         out.krw[cell] = krw
         out.kro[cell] = kro
@@ -381,6 +391,7 @@ def evaluate_relperm_table_chunks(
     swc_input: NumberArray[OneDimension],
     sorw_input: NumberArray[OneDimension],
     sorg_input: NumberArray[OneDimension],
+    exponent_input: NumberArray[OneDimension],
     scaled: Boolean,
     endpoints: CellEndpoints,
     saturation_epsilon: Number,
@@ -408,6 +419,7 @@ def evaluate_relperm_table_chunks(
             swc_input=swc_input,
             sorw_input=sorw_input,
             sorg_input=sorg_input,
+            exponent_input=exponent_input,
             scaled=scaled,
             endpoints=endpoints,
             saturation_epsilon=saturation_epsilon,
@@ -686,6 +698,7 @@ def evaluate_relperm_table(request: FusedRequest) -> Boolean:
         swc_input=inputs["irreducible_water_saturation"],
         sorw_input=inputs["residual_oil_saturation_water"],
         sorg_input=inputs["residual_oil_saturation_gas"],
+        exponent_input=inputs.get("stone_exponent", UNIT_EXPONENT),
         scaled=scaled,
         endpoints=request.endpoints if request.endpoints is not None else NO_ENDPOINTS,
         saturation_epsilon=c.SATURATION_EPSILON,

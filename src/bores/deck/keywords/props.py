@@ -67,7 +67,7 @@ from bores.deck.keywords.base import (
     Table,
     TableKeyword,
 )
-from bores.deck.keywords.parsers import fraction, uppercase, yes_no
+from bores.deck.keywords.parsers import fraction, positive, uppercase, yes_no
 from bores.deck.operators import Operation
 from bores.types import Number
 
@@ -131,6 +131,7 @@ __all__ = [
     "SOGCR",
     "SOWCR",
     "STCOND",
+    "STONE1EX",
     "SWATINIT",
     "SWCON",
     "SWCR",
@@ -843,6 +844,22 @@ Each table contains rows:
 
 Used in three-phase runs with the second saturation-function family
 alongside `SWFN` and `SGFN`.
+"""
+
+STONE1EX = TableKeyword(
+    "STONE1EX",
+    columns=[Field("exponent", positive, required=False, default=1.0)],
+)
+"""
+`STONE1EX  N /` - the exponent of Stone's first model for three-phase oil relative permeability.
+
+One record per saturation region, each closed by `/`. A defaulted record, or a region with no
+record, takes 1, which is Stone's own form. Read with `STONE1`, which selects the model.
+
+Columns:
+
+- `exponent`: the exponent applied to the oil saturation factor and to the two water and gas
+  factors of the model, positive [-].
 """
 
 

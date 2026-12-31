@@ -2,7 +2,7 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 284, partial 30, harmless 88, critical 250
+Counts: supported 288, partial 28, harmless 88, critical 250
 
 ## CRITICAL (effort to support in brackets)
 
@@ -133,7 +133,8 @@ Counts: supported 284, partial 30, harmless 88, critical 250
 - `AQUCT`: The initial salt concentration is outside the model and is not used.
 - `EQUIL`: The compositional items and the option for initializing the gas phase are outside the model and are not used.
 - `STONE`: Selects Stone's second model, as `STONE2` does. A `mixing_rule` passed to `load_case` overrides it.
-- `STONE1`: Selects Stone's first model, without the exponent that `STONE1EX` gives. A `mixing_rule` passed to `load_case` overrides it.
+- `STONE1`: Selects Stone's first model, with the exponent `STONE1EX` gives. A `mixing_rule` passed to `load_case` overrides it.
+- `STONE1EX`: The exponent applies with `STONE1`, and is ignored by another model. It is refused for a deck with hysteresis.
 - `STONE2`: Selects Stone's second model. A `mixing_rule` passed to `load_case` overrides it.
 - `WCONINJE`: The steam ratios are outside the model and are not used.
 

@@ -264,7 +264,8 @@ SUPPORTED_NOTES: Mapping[str, str] = {
     "AQUCT": "The initial salt concentration is outside the model and is not used.",
     "EQUIL": "The compositional items and the option for initializing the gas phase are outside the model and are not used.",
     "STONE": "Selects Stone's second model, as `STONE2` does. A `mixing_rule` passed to `load_case` overrides it.",
-    "STONE1": "Selects Stone's first model, without the exponent that `STONE1EX` gives. A `mixing_rule` passed to `load_case` overrides it.",
+    "STONE1": "Selects Stone's first model, with the exponent `STONE1EX` gives. A `mixing_rule` passed to `load_case` overrides it.",
+    "STONE1EX": "The exponent applies with `STONE1`, and is ignored by another model. It is refused for a deck with hysteresis.",
     "STONE2": "Selects Stone's second model. A `mixing_rule` passed to `load_case` overrides it.",
     "WCONINJE": "The steam ratios are outside the model and are not used.",
 }

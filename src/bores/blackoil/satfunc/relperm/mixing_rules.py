@@ -184,6 +184,12 @@ class MixingRule:
     that follow from it.
     """
 
+    takes_exponent: bool = False
+    """
+    Whether the rule takes the `stone_exponent` argument, an exponent given per saturation
+    region. The tables pass it only to a rule for which this is set.
+    """
+
     def __attrs_post_init__(self) -> None:
         # If the wrapped callable advertises its own partial_derivatives,
         # promote it automatically (protocol-compatible class pattern).
@@ -213,7 +219,9 @@ class MixingRule:
         irreducible_water_saturation: NumberOrArray[NDimension],
         residual_oil_saturation_water: NumberOrArray[NDimension],
         residual_oil_saturation_gas: NumberOrArray[NDimension],
+        stone_exponent: NumberOrArray[NDimension] | None = None,
     ) -> NumberOrArray[NDimension]:
+        extra = {} if stone_exponent is None else {"stone_exponent": stone_exponent}
         return self.func(
             kro_w=kro_w,
             kro_g=kro_g,
@@ -226,6 +234,7 @@ class MixingRule:
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=residual_oil_saturation_water,
             residual_oil_saturation_gas=residual_oil_saturation_gas,
+            **extra,
         )
 
     def partial_derivatives(
@@ -242,6 +251,7 @@ class MixingRule:
         residual_oil_saturation_water: NumberOrArray[NDimension],
         residual_oil_saturation_gas: NumberOrArray[NDimension],
         epsilon: Number | None = None,
+        stone_exponent: NumberOrArray[NDimension] | None = None,
     ) -> MixingRulePartialDerivatives:
         """
         Returns the seven partial derivatives of this mixing rule.
@@ -269,10 +279,12 @@ class MixingRule:
         :param residual_oil_saturation_gas: Residual oil saturation to gas flood.
         :param epsilon: Step size for central differences (fallback path only).
             Defaults to the `FINITE_DIFFERENCE_EPSILON` constant.
+        :param stone_exponent: The exponent of a rule with `takes_exponent`, else `None`.
         :return: A `MixingRulePartialDerivatives` dictionary.
         """
         if epsilon is None:
             epsilon = c.FINITE_DIFFERENCE_EPSILON
+        extra = {} if stone_exponent is None else {"stone_exponent": stone_exponent}
         if self._dfunc is not None:
             derivatives = self._dfunc(
                 kro_w=kro_w,
@@ -286,6 +298,7 @@ class MixingRule:
                 irreducible_water_saturation=irreducible_water_saturation,
                 residual_oil_saturation_water=residual_oil_saturation_water,
                 residual_oil_saturation_gas=residual_oil_saturation_gas,
+                **extra,
             )
             if isinstance(derivatives, Mapping):
                 return derivatives  # type: ignore[return-value]
@@ -603,6 +616,7 @@ def get_mixing_rule_partial_derivatives(
     residual_oil_saturation_water: NumberOrArray[NDimension],
     residual_oil_saturation_gas: NumberOrArray[NDimension],
     epsilon: Number | None = None,
+    stone_exponent: NumberOrArray[NDimension] | None = None,
 ) -> MixingRulePartialDerivatives:
     """
     Computes the partial derivatives of a mixing rule with respect to each of its
@@ -630,6 +644,7 @@ def get_mixing_rule_partial_derivatives(
     :param residual_oil_saturation_gas: Residual oil saturation to gas flood.
     :param epsilon: Finite difference step size (fallback path only).
         Defaults to the `FINITE_DIFFERENCE_EPSILON` constant.
+    :param stone_exponent: The exponent of a rule with `takes_exponent`, else `None`.
     :return: A `MixingRulePartialDerivatives` dictionary.
     """
     if epsilon is None:
@@ -648,6 +663,7 @@ def get_mixing_rule_partial_derivatives(
             residual_oil_saturation_water=residual_oil_saturation_water,
             residual_oil_saturation_gas=residual_oil_saturation_gas,
             epsilon=epsilon,
+            stone_exponent=stone_exponent,
         )
     return compute_central_difference_partial_derivatives(
         rule=rule,
@@ -1564,6 +1580,7 @@ def _stone_I_terms(
     residual_oil_saturation_water: Number,
     residual_oil_saturation_gas: Number,
     minimum_mobile_pore_space: Number,
+    exponent: Number = 1.0,
 ) -> tuple[bool, Number, Number, bool, Number, Number, Number, Number, Number, Number, Number]:
     """
     Returns intermediate quantities of Stone I (Aziz-Settari normalization, with the
@@ -1574,9 +1591,10 @@ def _stone_I_terms(
         D     = 1 - swc - Som
         So*   = (So - Som) / D,   Sw* = (Sw - swc) / D,   Sg* = Sg / D
         Y     = 1 - Sw*,          Z   = 1 - Sg*
-        kro   = (kro_w * kro_g / krocw) * So* / (Y * Z)
+        kro   = (kro_w * kro_g / krocw) * (So* / (Y * Z)) ** exponent
 
-    where `Sw - swc` is floored at zero.
+    where `Sw - swc` is floored at zero. An `exponent` of 1 gives Stone's form with no power
+    taken.
 
     :return: `(usable, krocw, gas_range, alpha_active, D, So*, Sw - swc, Y, Z, C, kro)`.
         `usable` is False where `So <= Som` or a denominator is below
@@ -1612,7 +1630,11 @@ def _stone_I_terms(
                 y,
                 z,
                 c,
-                c * so_star / (y * z),
+                (
+                    c * so_star / (y * z)
+                    if exponent == 1.0
+                    else c * (so_star / (y * z)) ** exponent
+                ),
             )
     return (False, krocw, gas_range, alpha_active, 1.0, 0.0, mobile_water, 1.0, 1.0, 0.0, 0.0)
 
@@ -1629,6 +1651,7 @@ def _stone_I_value(
     residual_oil_saturation_water: Number,
     residual_oil_saturation_gas: Number,
     minimum_mobile_pore_space: Number,
+    exponent: Number = 1.0,
 ) -> Number:
     terms = _stone_I_terms(
         kro_w=kro_w,
@@ -1641,6 +1664,7 @@ def _stone_I_value(
         residual_oil_saturation_water=residual_oil_saturation_water,
         residual_oil_saturation_gas=residual_oil_saturation_gas,
         minimum_mobile_pore_space=minimum_mobile_pore_space,
+        exponent=exponent,
     )
     return min(max(terms[10], 0.0), terms[1])
 
@@ -1657,6 +1681,7 @@ def _stone_I_derivatives(
     residual_oil_saturation_water: Number,
     residual_oil_saturation_gas: Number,
     minimum_mobile_pore_space: Number,
+    exponent: Number = 1.0,
 ) -> tuple[Number, Number, Number, Number, Number, Number, Number]:
     usable, krocw, gas_range, alpha_active, d, so_star, mobile_water, y, z, c, raw = (
         _stone_I_terms(
@@ -1670,6 +1695,7 @@ def _stone_I_derivatives(
             residual_oil_saturation_water=residual_oil_saturation_water,
             residual_oil_saturation_gas=residual_oil_saturation_gas,
             minimum_mobile_pore_space=minimum_mobile_pore_space,
+            exponent=exponent,
         )
     )
     if not (usable and raw > 0.0 and raw < krocw):
@@ -1684,14 +1710,25 @@ def _stone_I_derivatives(
     y_prime = mobile_water * d_gas / (d * d)
     z_prime = -1.0 / d + gas_saturation * d_gas / (d * d)
     base = so_star / (y * z)
+    # The slope of `base ** exponent` is `exponent * base ** (exponent - 1)` times that of `base`
+    power = base if exponent == 1.0 else base**exponent
+    chain = 1.0 if exponent == 1.0 else exponent * base ** (exponent - 1.0)
     d_sw = (
-        c * so_star / (y * y * z * d) if water_saturation > irreducible_water_saturation else 0.0
+        chain * c * so_star / (y * y * z * d)
+        if water_saturation > irreducible_water_saturation
+        else 0.0
     )
-    d_so = c / (d * y * z)
-    d_sg = c * (
-        so_star_prime / (y * z) - so_star * y_prime / (y * y * z) - so_star * z_prime / (y * z * z)
+    d_so = chain * c / (d * y * z)
+    d_sg = (
+        chain
+        * c
+        * (
+            so_star_prime / (y * z)
+            - so_star * y_prime / (y * y * z)
+            - so_star * z_prime / (y * z * z)
+        )
     )
-    return kro_g / krocw * base, kro_w / krocw * base, 0.0, 0.0, d_sw, d_so, d_sg
+    return kro_g / krocw * power, kro_w / krocw * power, 0.0, 0.0, d_sw, d_so, d_sg
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -1707,6 +1744,7 @@ def _stone_I_value_loop(
     swc: NumberArray[OneDimension],
     sorw: NumberArray[OneDimension],
     sorg: NumberArray[OneDimension],
+    eta: NumberArray[OneDimension],
     size: int,
     epsilon: Number,
     out: NumberArray[OneDimension],
@@ -1723,6 +1761,7 @@ def _stone_I_value_loop(
             residual_oil_saturation_water=element_at(array=sorw, index=i),
             residual_oil_saturation_gas=element_at(array=sorg, index=i),
             minimum_mobile_pore_space=epsilon,
+            exponent=element_at(array=eta, index=i),
         )
 
 
@@ -1739,6 +1778,7 @@ def _stone_I_value_parallel_loop(
     swc: NumberArray[OneDimension],
     sorw: NumberArray[OneDimension],
     sorg: NumberArray[OneDimension],
+    eta: NumberArray[OneDimension],
     size: int,
     epsilon: Number,
     out: NumberArray[OneDimension],
@@ -1755,6 +1795,7 @@ def _stone_I_value_parallel_loop(
             residual_oil_saturation_water=element_at(array=sorw, index=i),
             residual_oil_saturation_gas=element_at(array=sorg, index=i),
             minimum_mobile_pore_space=epsilon,
+            exponent=element_at(array=eta, index=i),
         )
 
 
@@ -1771,6 +1812,7 @@ def _stone_I_derivative_loop(
     swc: NumberArray[OneDimension],
     sorw: NumberArray[OneDimension],
     sorg: NumberArray[OneDimension],
+    eta: NumberArray[OneDimension],
     size: int,
     epsilon: Number,
 ) -> tuple[
@@ -1801,6 +1843,7 @@ def _stone_I_derivative_loop(
             residual_oil_saturation_water=element_at(array=sorw, index=i),
             residual_oil_saturation_gas=element_at(array=sorg, index=i),
             minimum_mobile_pore_space=epsilon,
+            exponent=element_at(array=eta, index=i),
         )
     return d0, d1, d2, d3, d4, d5, d6
 
@@ -1818,6 +1861,7 @@ def _stone_I_derivative_parallel_loop(
     swc: NumberArray[OneDimension],
     sorw: NumberArray[OneDimension],
     sorg: NumberArray[OneDimension],
+    eta: NumberArray[OneDimension],
     size: int,
     epsilon: Number,
 ) -> tuple[
@@ -1848,6 +1892,7 @@ def _stone_I_derivative_parallel_loop(
             residual_oil_saturation_water=element_at(array=sorw, index=i),
             residual_oil_saturation_gas=element_at(array=sorg, index=i),
             minimum_mobile_pore_space=epsilon,
+            exponent=element_at(array=eta, index=i),
         )
     return d0, d1, d2, d3, d4, d5, d6
 
@@ -1865,6 +1910,7 @@ def stone_I_rule(
     irreducible_water_saturation: NumberOrArray[NDimension],
     residual_oil_saturation_water: NumberOrArray[NDimension],
     residual_oil_saturation_gas: NumberOrArray[NDimension],
+    stone_exponent: NumberOrArray[NDimension] = 1.0,
 ) -> NumberOrArray[NDimension]:
     """
     Returns Stone's first model (Stone, 1970) in the Aziz-Settari normalization, with the
@@ -1875,12 +1921,26 @@ def stone_I_rule(
         So*   = (So - Som) / (1 - swc - Som)
         Sw*   = (Sw - swc) / (1 - swc - Som)
         Sg*   = Sg / (1 - swc - Som)
-        kro   = krocw * So* * beta_w * beta_g
-        beta_w = (kro_w / krocw) / (1 - Sw*)
-        beta_g = (kro_g / krocw) / (1 - Sg*)
+        kro   = krocw * So*^n * beta_w * beta_g
+        beta_w = (kro_w / krocw) / (1 - Sw*)^n
+        beta_g = (kro_g / krocw) / (1 - Sg*)^n
 
-    with `krocw = kr_max`. Honors the two-phase limits exactly. The result is zero at
-    or below `Som` and is bounded to `[0, kr_max]`.
+    with `krocw = kr_max` and `n = stone_exponent`, which is 1 for Stone's own form, so that
+    `kro = (kro_w * kro_g / krocw) * (So* / ((1 - Sw*) (1 - Sg*)))^n`. Honors the two-phase
+    limits exactly for any `n`. The result is zero at or below `Som` and is bounded to
+    `[0, kr_max]`.
+
+    The exponent `n` is the one the deck gives as `STONE1EX`, one value per saturation region.
+
+    :param stone_exponent: The exponent `n`, positive. Default 1.
+
+    References:
+        Stone, H. L. (1970). Probability model for estimating three-phase relative
+            permeability. Journal of Petroleum Technology 22(2), 214-218.
+        Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science
+            Publishers, London.
+        Fayers, F. J. and Matthews, J. D. (1984). Evaluation of normalized Stone's methods for
+            estimating three-phase relative permeabilities. SPE Journal 24(2), 224-232.
     """
     return run_rule(  # type: ignore[arg-type]
         _stone_I_value_loop,
@@ -1897,6 +1957,7 @@ def stone_I_rule(
         irreducible_water_saturation,
         residual_oil_saturation_water,
         residual_oil_saturation_gas,
+        stone_exponent,
     )
 
 
@@ -1914,6 +1975,7 @@ def _(
     irreducible_water_saturation: NumberOrArray[NDimension],
     residual_oil_saturation_water: NumberOrArray[NDimension],
     residual_oil_saturation_gas: NumberOrArray[NDimension],
+    stone_exponent: NumberOrArray[NDimension] = 1.0,
 ) -> tuple[
     NumberOrArray[NDimension],
     NumberOrArray[NDimension],
@@ -1925,13 +1987,14 @@ def _(
 ]:
     """
     Returns exact gradient of `stone_I_rule` with respect to its arguments, treating the three
-    saturations as independent. With `C = kro_w * kro_g / krocw` and `f = C * So* / (Y Z)`:
+    saturations as independent. With `C = kro_w * kro_g / krocw`, `B = So* / (Y Z)`,
+    `f = C B^n` and `P = n B^(n-1)` (`P = 1` for `n = 1`):
 
-        d/dkro_w = (kro_g / krocw) So* / (Y Z)
-        d/dkro_g = (kro_w / krocw) So* / (Y Z)
-        d/dSw    = C So* / (Y² Z D)          (zero when Sw <= swc)
-        d/dSo    = C / (D Y Z)
-        d/dSg    = C [So*' / (Y Z) - So* Y' / (Y² Z) - So* Z' / (Y Z²)]
+        d/dkro_w = (kro_g / krocw) B^n
+        d/dkro_g = (kro_w / krocw) B^n
+        d/dSw    = P C So* / (Y² Z D)        (zero when Sw <= swc)
+        d/dSo    = P C / (D Y Z)
+        d/dSg    = P C [So*' / (Y Z) - So* Y' / (Y² Z) - So* Z' / (Y Z²)]
 
     where `Dg = dD/dSg = (sorw - sorg) / (1 - swc - sorg)` while `0 < alpha < 1`
     (else 0), and
@@ -1957,8 +2020,11 @@ def _(
         irreducible_water_saturation,
         residual_oil_saturation_water,
         residual_oil_saturation_gas,
+        stone_exponent,
     )
 
+
+stone_I_rule.takes_exponent = True
 
 BUILTIN_RULES = tuple(
     (rule, rule_id, rule.func, rule._dfunc)

@@ -324,6 +324,63 @@ class TestRuleFormulas:
         inputs["oil_saturation"] = 0.1  # Som is above this
         assert float(get_mixing_rule("stone_I_rule")(**inputs)) == pytest.approx(0.0, abs=1e-15)
 
+    @pytest.mark.parametrize("exponent", [0.7, 1.5, 2.0])
+    def test_stone_I_raises_its_factor_to_the_exponent(self, exponent: float) -> None:
+        sw, sg = 0.4, 0.2
+        inputs = _rule_inputs(sw, sg, 0.9)
+        so = 1.0 - sw - sg
+        alpha = 1.0 - sg / (1.0 - SWC - SORG)
+        som = alpha * SORW + (1.0 - alpha) * SORG
+        mobile = 1.0 - SWC - som
+        so_star, sw_star, sg_star = (so - som) / mobile, (sw - SWC) / mobile, sg / mobile
+        factor = so_star / ((1.0 - sw_star) * (1.0 - sg_star))
+        expected = inputs["kro_w"] * inputs["kro_g"] / 0.9 * factor**exponent
+        rule = get_mixing_rule("stone_I_rule")
+        assert float(rule(**inputs, stone_exponent=exponent)) == pytest.approx(expected)
+
+    def test_stone_I_with_exponent_one_is_the_form_without_one(self) -> None:
+        rule = get_mixing_rule("stone_I_rule")
+        rng = np.random.default_rng(5)
+        for _ in range(50):
+            inputs = _rule_inputs(rng.uniform(0.22, 0.7), rng.uniform(0.02, 0.5), 0.8)
+            assert float(rule(**inputs, stone_exponent=1.0)) == float(rule(**inputs))
+            assert float(
+                rule.partial_derivatives(**inputs, stone_exponent=1.0)["dkro_dsg_explicit"]
+            ) == float(rule.partial_derivatives(**inputs)["dkro_dsg_explicit"])
+
+    @pytest.mark.parametrize("exponent", [0.7, 1.5, 2.0])
+    def test_stone_I_partials_with_an_exponent_match_central_differences(
+        self, exponent: float
+    ) -> None:
+        rule = get_mixing_rule("stone_I_rule")
+        rng = np.random.default_rng(2)
+        for _ in range(100):
+            inputs = _rule_inputs(rng.uniform(0.22, 0.7), rng.uniform(0.02, 0.5), 0.8)
+            inputs["oil_saturation"] = rng.uniform(0.2, 0.6)
+            inputs["kro_w"] = rng.uniform(0.05, 0.8)
+            inputs["kro_g"] = rng.uniform(0.05, 0.8)
+            analytical = rule.partial_derivatives(**inputs, stone_exponent=exponent)
+            for name, argument in {
+                "dkro_dkro_w": "kro_w",
+                "dkro_dkro_g": "kro_g",
+                "dkro_dsw_explicit": "water_saturation",
+                "dkro_dso_explicit": "oil_saturation",
+                "dkro_dsg_explicit": "gas_saturation",
+            }.items():
+                step = 1e-6
+                plus = dict(inputs, **{argument: inputs[argument] + step})
+                minus = dict(inputs, **{argument: inputs[argument] - step})
+                numerical = (
+                    float(rule(**plus, stone_exponent=exponent))
+                    - float(rule(**minus, stone_exponent=exponent))
+                ) / (2.0 * step)
+                assert float(analytical[name]) == pytest.approx(numerical, rel=1e-4, abs=1e-6)
+
+    def test_stone_I_honors_the_two_phase_limits_for_any_exponent(self) -> None:
+        rule = get_mixing_rule("stone_I_rule")
+        inputs = _rule_inputs(SWC, 0.0, 0.8)
+        assert float(rule(**inputs, stone_exponent=2.5)) == pytest.approx(0.8)
+
     def test_stone_II_matches_the_normalized_form(self) -> None:
         inputs = _rule_inputs(0.4, 0.2, 0.8)
         krocw = 0.8

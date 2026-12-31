@@ -815,6 +815,7 @@ def _resample_three_phase_relperm_table(
         oil_water_table=oil_water_table,
         gas_oil_table=gas_oil_table,
         mixing_rule=mixing_rule if mixing_rule is not None else table.mixing_rule,
+        stone_exponent=table.stone_exponent,
     )
 
 
@@ -1078,6 +1079,7 @@ def as_three_phase_relperm_table(
         oil_water_table=oil_water_table,
         gas_oil_table=gas_oil_table,
         mixing_rule=mixing_rule,
+        stone_exponent=getattr(table, "stone_exponent", 1.0),
     )
 
 

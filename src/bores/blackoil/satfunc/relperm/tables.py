@@ -2359,6 +2359,12 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
     If `None`, falls back to `min(kro_w, kro_g)`.
     """
 
+    stone_exponent: Number = 1.0
+    """
+    The exponent of a mixing rule that takes one (`stone_I_rule`), for this table's region. The
+    deck gives it as `STONE1EX`. Ignored by the other rules.
+    """
+
     supports_vector: Boolean = attrs.field(init=False, repr=False, default=True)
     """Flag indicating support for array inputs."""
 
@@ -2387,6 +2393,11 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         mixing_rule = self.mixing_rule
         if isinstance(mixing_rule, str):
             object.__setattr__(self, "mixing_rule", get_mixing_rule(mixing_rule))
+
+        if not (np.isfinite(self.stone_exponent) and self.stone_exponent > 0.0):
+            raise ValidationError(
+                f"`stone_exponent` must be a positive number, got {self.stone_exponent!r}."
+            )
 
     @property
     def dtype(self) -> np.dtype:
@@ -2462,28 +2473,33 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         Returns what the mixing rule needs besides the two-phase values: the oil relative
         permeability at connate water and the connate water and residual oil saturations. Those
         of the table, or, for cells with their own end-points, each cell's. A cell that gives no
-        `KRO` keeps the table's oil relative permeability.
+        `KRO` keeps the table's oil relative permeability. A rule that takes an exponent also gets
+        the table's, as `stone_exponent`.
 
         :param endpoints: End-points of the cells, or `None` for those of the table.
         :returns: Keyword arguments of the mixing rule.
         """
         if endpoints is None:
-            return dict(
+            inputs = dict(
                 kr_max=self.get_oil_relperm_endpoint(),
                 irreducible_water_saturation=self.get_connate_water_saturation(),
                 residual_oil_saturation_water=self.get_residual_oil_saturation_water(),
                 residual_oil_saturation_gas=self.get_residual_oil_saturation_gas(),
             )
-        return dict(
-            kr_max=np.where(
-                np.isnan(endpoints.maximum_oil_relperm),
-                self.get_oil_relperm_endpoint(),
-                endpoints.maximum_oil_relperm,
-            ),
-            irreducible_water_saturation=endpoints.connate_water,
-            residual_oil_saturation_water=endpoints.critical_oil_water,
-            residual_oil_saturation_gas=endpoints.critical_oil_gas,
-        )
+        else:
+            inputs = dict(
+                kr_max=np.where(
+                    np.isnan(endpoints.maximum_oil_relperm),
+                    self.get_oil_relperm_endpoint(),
+                    endpoints.maximum_oil_relperm,
+                ),
+                irreducible_water_saturation=endpoints.connate_water,
+                residual_oil_saturation_water=endpoints.critical_oil_water,
+                residual_oil_saturation_gas=endpoints.critical_oil_gas,
+            )
+        if getattr(self.mixing_rule, "takes_exponent", False):
+            inputs["stone_exponent"] = self.stone_exponent
+        return inputs
 
     def reads_oil_curves_at_oil_saturation(self) -> bool:
         """Whether the mixing rule takes the two oil curves read at the cell's oil saturation."""
@@ -2925,6 +2941,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
         dtype: npt.DTypeLike = None,
+        stone_exponent: Number = 1.0,
     ) -> "ThreePhaseRelPermTable":
         """
         Builds a `ThreePhaseRelPermTable` for one saturation region from a `DeckFile`.
@@ -2963,6 +2980,8 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :param satnum: 1-based saturation region number (default region = 1).
             Region index is given as `region_index = max(satnum - 1, 0)`.
         :param mixing_rule: Three-phase oil mixing rule (name or callable).
+        :param stone_exponent: The exponent of the mixing rule when it takes one, the region's
+            `STONE1EX`.
             `None` falls back to `min(kro_w, kro_g)`.
         :param keyword_family: `"first"`, `"second"`, or `"auto"` (default).
         :param number_of_base_points: Passed to PCHIP grid scaling.
@@ -3042,7 +3061,10 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             **shared_kwargs,
         )
         return cls(
-            oil_water_table=oil_water_table, gas_oil_table=gas_oil_table, mixing_rule=mixing_rule
+            oil_water_table=oil_water_table,
+            gas_oil_table=gas_oil_table,
+            mixing_rule=mixing_rule,
+            stone_exponent=stone_exponent,
         )
 
     @validator

@@ -95,3 +95,42 @@ class TestDeckMixingRuleChoice:
     def test_both_stone_models_are_refused(self) -> None:
         with pytest.raises(ValidationError, match="STONE1"):
             self.rule_of("STONE1\nSTONE2\n")
+
+
+class TestDeckStoneExponent:
+    """`STONE1EX` gives the exponent of Stone's first model, one per saturation region."""
+
+    @staticmethod
+    def exponents(body: str, regions: int = 1, **kwargs: object) -> list[float]:
+        satfunc = SatFunc.from_deck(
+            deck(body + SWOF * regions + SGOF * regions), dtype=np.float64, **kwargs
+        )
+        return [satfunc[n].relative_permeability.stone_exponent for n in range(1, regions + 1)]
+
+    def test_each_region_gets_its_own_exponent(self) -> None:
+        assert self.exponents("STONE1\nSTONE1EX\n 1.5 /\n 2 /\n", regions=2) == [1.5, 2.0]
+
+    def test_a_defaulted_or_missing_record_is_one(self) -> None:
+        assert self.exponents("STONE1\nSTONE1EX\n 1* /\n 3 /\n", regions=3) == [1.0, 3.0, 1.0]
+
+    def test_a_deck_without_the_keyword_has_one(self) -> None:
+        assert self.exponents("STONE1\n") == [1.0]
+
+    def test_the_exponent_changes_the_oil_relative_permeability(self) -> None:
+        def oil(body: str) -> float:
+            satfunc = SatFunc.from_deck(deck(body + SWOF + SGOF), dtype=np.float64)
+            return float(satfunc[1].relative_permeability.evaluate(0.4, 0.4, 0.2)["oil"])
+
+        assert oil("STONE1\nSTONE1EX\n 2 /\n") != pytest.approx(oil("STONE1\n"), rel=1e-3)
+        assert oil("STONE1\nSTONE1EX\n 1 /\n") == oil("STONE1\n")
+
+    def test_a_model_without_an_exponent_ignores_it_with_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="bores.blackoil.satfunc.regions"):
+            assert self.exponents("STONE2\nSTONE1EX\n 2 /\n") == [1.0]
+        assert "STONE1EX" in caplog.text
+
+    def test_a_non_positive_exponent_is_refused(self) -> None:
+        with pytest.raises(Exception, match="positive"):
+            DeckFile("METRIC\nSTONE1EX\n 0 /\n").get("STONE1EX")

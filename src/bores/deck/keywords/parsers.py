@@ -17,6 +17,7 @@ __all__ = [
     "FRACTION_TOLERANCE",
     "fault_face",
     "fraction",
+    "positive",
     "preferred_phase",
     "uppercase",
     "yes_no",
@@ -78,6 +79,22 @@ def fraction(value: typing.Any) -> np.float64:
     number = np.float64(value)
     if not -FRACTION_TOLERANCE <= number <= 1.0 + FRACTION_TOLERANCE:
         raise ValidationError(f"Expected a value between 0 and 1, got {value!r}.")
+    return number
+
+
+def positive(value: typing.Any) -> np.float64:
+    """
+    Converts a raw token to a float that must be above zero.
+
+    Used by exponents, where zero or a negative number can only be a typo.
+
+    :param value: Raw token.
+    :returns: The value as a `np.float64`.
+    :raises ValidationError: If the value is not above zero, or is not a finite number.
+    """
+    number = np.float64(value)
+    if not (np.isfinite(number) and number > 0.0):
+        raise ValidationError(f"Expected a positive number, got {value!r}.")
     return number
 
 
