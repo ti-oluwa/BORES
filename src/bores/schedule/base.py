@@ -14,6 +14,7 @@ from typing_extensions import Self
 from bores.constants import c
 from bores.errors import ActionError, EventError, StopSimulation, ValidationError
 from bores.logs import log_event
+from bores.schedule.changes import is_logging_changes, reset_trigger, set_trigger
 from bores.serde.base import Serializable
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, UnitSystem
@@ -432,12 +433,16 @@ class Schedule(typing.Generic[ModelT]):
             if not occurred:
                 continue
 
+            token = set_trigger(item.name) if is_logging_changes() else None
             try:
                 model = item.action(model, context)
             except PASSTHROUGH_EXCEPTIONS:
                 raise
             except Exception as exc:
                 raise ActionError(f"Action failed for schedule item {item.name!r}.") from exc
+            finally:
+                if token is not None:
+                    reset_trigger(token)
 
             fired += 1
             log_event(

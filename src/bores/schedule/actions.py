@@ -6,6 +6,7 @@ import attrs
 
 from bores.errors import StopSimulation
 from bores.schedule.base import Action, ModelT, ScheduleContext, is_carried_by_checkpoint
+from bores.schedule.changes import is_logging_changes, log_change, time_label
 
 __all__ = ["EndRun", "NoOp", "RunSequence"]
 
@@ -30,9 +31,16 @@ class EndRun(Action[ModelT]):
         Always raises. Never returns.
 
         :param model: The model being scheduled against. Unused.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :raises StopSimulation: Always, with `reason` as its message.
         """
+        if is_logging_changes():
+            log_change(
+                subject="The run",
+                change=f"ends ({self.reason})",
+                time=context.time,
+                time_unit=time_label(context.unit_system),
+            )
         raise StopSimulation(self.reason)
 
 

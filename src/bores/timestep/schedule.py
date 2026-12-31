@@ -6,6 +6,7 @@ import attrs
 
 from bores.errors import ActionError
 from bores.schedule.base import Action, ModelT, ScheduleContext
+from bores.schedule.changes import describe_change, is_logging_changes, log_change, time_label
 from bores.timestep.control import Timer
 from bores.types import Boolean, Number
 
@@ -46,5 +47,28 @@ class RetuneTimer(Action[ModelT]):
                 f"`RetuneTimer` needs the run's `Timer` in `context.extra[{TIMER_CONTEXT_KEY!r}]`, "
                 f"but found {type(timer).__name__}."
             )
+
+        before = (
+            {name: getattr(timer, name) for name in self.settings}
+            if is_logging_changes()
+            else None
+        )
         timer.retune(self.settings)
+        if before is not None:
+            changes = [
+                part
+                for name, value in before.items()
+                if (
+                    part := describe_change(
+                        label=name.replace("_", " "), before=value, after=getattr(timer, name)
+                    )
+                )
+            ]
+            if changes:
+                log_change(
+                    subject="Timer",
+                    change="; ".join(changes),
+                    time=context.time,
+                    time_unit=time_label(context.unit_system),
+                )
         return model

@@ -3,7 +3,6 @@ Reservoir changes a schedule makes: the `MULTREGT` multipliers between regions, 
 record of the `SCHEDULE` section is written at.
 """
 
-import logging
 import typing
 
 import attrs
@@ -11,20 +10,76 @@ import attrs
 from bores.deck.file import DeckFile
 from bores.reservoir.regions import Regions
 from bores.reservoir.transmissibility.region_multipliers import (
+    PAIR_SHIFT,
     RegionMultipliers,
     build_region_multipliers,
 )
 from bores.schedule.base import Action, ScheduleContext, ScheduleItem
+from bores.schedule.changes import (
+    MAX_NAMES_LISTED,
+    is_logging_changes,
+    log_change,
+    time_label,
+)
 from bores.schedule.events import TimeEvent
-from bores.types import UnitSystem
-from bores.units import TIME_UNIT_PER_UNIT_SYSTEM, get_conversion_factors, get_darcy_flow_constant
+from bores.types import Number, UnitSystem
+from bores.units import get_conversion_factors, get_darcy_flow_constant
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
 
 __all__ = ["SetRegionMultipliers", "load_region_multiplier_schedule"]
 
-logger = logging.getLogger(__name__)
+
+def read_multipliers(tables: typing.Iterable[RegionMultipliers]) -> dict[str, Number]:
+    """
+    :param tables: The multipliers in effect.
+    :returns: Each multiplier by what it applies to, such as `"MULTNUM regions 2-3"` or
+        `"MULTNUM region 4"` for the connections within one.
+    """
+    values: dict[str, Number] = {}
+    for table in tables:
+        array = table.array.upper()
+        for key, value in zip(table.pair_keys.tolist(), table.pair_values.tolist(), strict=True):
+            low, high = key >> PAIR_SHIFT, key & ((1 << PAIR_SHIFT) - 1)
+            values[f"{array} regions {low}-{high}"] = value
+        for key, value in zip(table.same_keys.tolist(), table.same_values.tolist(), strict=True):
+            values[f"{array} region {key}"] = value
+    return values
+
+
+def log_multiplier_changes(
+    *,
+    before: typing.Iterable[RegionMultipliers],
+    after: typing.Iterable[RegionMultipliers],
+    context: ScheduleContext,
+) -> None:
+    """
+    Logs the transmissibility multipliers that are not what they were, a multiplier that was not
+    set counting as 1.
+
+    :param before: The multipliers in effect before.
+    :param after: The multipliers in effect now.
+    :param context: The moment the action fired, for the time.
+    """
+    old = read_multipliers(before)
+    new = read_multipliers(after)
+    changes = [
+        f"{name} transmissibility x{old.get(name, 1.0):g} -> x{new.get(name, 1.0):g}"
+        for name in {**old, **new}
+        if old.get(name, 1.0) != new.get(name, 1.0)
+    ]
+    if not changes:
+        return
+
+    shown = "; ".join(changes[:MAX_NAMES_LISTED])
+    more = f"; ... ({len(changes)} changed in all)" if len(changes) > MAX_NAMES_LISTED else ""
+    log_change(
+        subject="Region multipliers:",
+        change=shown + more,
+        time=context.time,
+        time_unit=time_label(context.unit_system),
+    )
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -62,17 +117,18 @@ class SetRegionMultipliers(Action["CompiledBlackOilModel"]):
         if reservoir.regions is None:
             return model
 
+        before = (
+            tuple(reservoir.regions.transmissibility_multipliers or ())
+            if is_logging_changes()
+            else None
+        )
         reservoir.regions = attrs.evolve(
             reservoir.regions, transmissibility_multipliers=self.tables
         )
         reservoir.invalidate_transmissibilities()
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug(
-                "Set the region multipliers, %d table(s), at %g %s.",
-                len(self.tables),
-                context.time,
-                TIME_UNIT_PER_UNIT_SYSTEM[context.unit_system],
-            )
+        if before is not None:
+            log_multiplier_changes(before=before, after=self.tables, context=context)
+
         workspace = context.extra.get("solver_workspace")
         if workspace is None:
             return model

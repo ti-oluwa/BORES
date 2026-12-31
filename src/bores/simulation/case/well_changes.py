@@ -1,7 +1,9 @@
-"""Debug log of the wells a step opened or shut, with the reason when the solver or a limit did it."""
+"""
+Debug log of the wells a step's solve opened or shut, with the economic limit or the group limit
+that did it. What a schedule action changes is logged by the action, through `bores.schedule.changes`.
+"""
 
-import logging
-
+from bores.schedule.changes import log_change
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import IntArray, Integer, Number, OneDimension
 from bores.wells.base import CompletionStatus
@@ -12,9 +14,7 @@ from bores.wells.runtime.compile import (
     get_well_open_status,
 )
 
-__all__ = ["is_logging_changes", "log_well_changes", "read_open_statuses"]
-
-logger = logging.getLogger(__name__)
+__all__ = ["log_well_changes", "read_open_statuses"]
 
 STATUS_VERBS = {
     CompletionStatus.OPEN: "opened",
@@ -31,14 +31,6 @@ QUANTITY_LABELS = {
     EconomicQuantity.GAS_RATE: "gas rate",
 }
 """How the economic limits are named in the log."""
-
-
-def is_logging_changes() -> bool:
-    """
-    :returns: Whether the debug log of this module is on, which the run asks once a step before it
-        reads any status.
-    """
-    return logger.isEnabledFor(logging.DEBUG)
 
 
 def read_open_statuses(*, workspace: SolverWorkspace) -> IntArray[OneDimension] | None:
@@ -67,7 +59,7 @@ def describe_limit_violation(*, workspace: SolverWorkspace, row: Integer) -> str
     if limit_row == UNSET_INT or limits.kinds[limit_row] != LimitKind.ECONOMIC:
         return None
 
-    quantity = ECONOMIC_QUANTITY_FROM_TAG[int(limits.quantities[limit_row])]
+    quantity = ECONOMIC_QUANTITY_FROM_TAG[int(limits.quantities[limit_row])]  # type: ignore[arg-type]
     oil = abs(float(terms.workspace.surface_oil_rates[row]))
     water = abs(float(terms.workspace.surface_water_rates[row]))
     gas = abs(float(terms.workspace.surface_gas_rates[row]))
@@ -91,18 +83,18 @@ def log_well_changes(
     before: IntArray[OneDimension],
     after: IntArray[OneDimension],
     time: Number,
-    by_solver: bool,
+    time_unit: str,
 ) -> None:
     """
-    Logs, at DEBUG, each well whose open status differs between two readings. The caller reads
-    the statuses only when DEBUG is on.
+    Logs, at DEBUG, each well whose open status differs between two readings taken either side of
+    a solve, with the economic limit or group limit that did it. The caller reads the statuses
+    only when `is_logging_changes()`.
 
     :param workspace: The solver workspace.
-    :param before: The statuses before.
-    :param after: The statuses after.
-    :param time: The simulation time reached, in days.
-    :param by_solver: Whether the solver's step made the change (an economic limit or a group
-        shut-in) and not a schedule action.
+    :param before: The statuses before the solve.
+    :param after: The statuses after it.
+    :param time: The simulation time reached.
+    :param time_unit: The label of the unit of `time`.
     """
     terms = workspace.wells
     if terms is None:
@@ -111,13 +103,11 @@ def log_well_changes(
     names = terms.compiled.names
     for row in (before != after).nonzero()[0].tolist():
         status = get_well_open_status(tag=int(after[row]))
-        if not by_solver:
-            cause = "by the schedule"
-        else:
-            violation = describe_limit_violation(workspace=workspace, row=row)
-            cause = (
-                f"by an economic limit ({violation})"
-                if violation is not None
-                else "by a group limit"
-            )
-        logger.debug("Well %s %s %s at t=%g d.", names[row], STATUS_VERBS[status], cause, time)
+        violation = describe_limit_violation(workspace=workspace, row=row)
+        log_change(
+            subject=f"Well {names[row]}",
+            change=STATUS_VERBS[status],
+            time=time,
+            time_unit=time_unit,
+            cause=f"an economic limit ({violation})" if violation is not None else "a group limit",
+        )

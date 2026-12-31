@@ -17,7 +17,6 @@ import collections
 import collections.abc
 import datetime
 import fnmatch
-import logging
 import math
 import typing
 
@@ -35,6 +34,7 @@ from bores.schedule.base import (
     ScheduleContext,
     ScheduleItem,
 )
+from bores.schedule.changes import is_logging_changes, list_names, log_change, time_label
 from bores.schedule.events import IntervalEvent, TimeEvent, TimeStepEvent
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
@@ -49,7 +49,7 @@ from bores.types import (
     TwoDimensions,
     UnitSystem,
 )
-from bores.units import TIME_UNIT_PER_UNIT_SYSTEM, get_conversion_factors, get_current_date
+from bores.units import get_conversion_factors, get_current_date
 
 if typing.TYPE_CHECKING:
     import pandas as pd  # type: ignore[import]
@@ -124,8 +124,6 @@ class SummaryRecord(Serializable):
     date: datetime.datetime | None = None
     """The calendar date this value was recorded at, if tracked."""
 
-
-logger = logging.getLogger(__name__)
 
 NO_TIME_STEP = int(np.iinfo(np.int64).min)
 """Stands in for a missing time-step index in the report's integer columns."""
@@ -1050,12 +1048,12 @@ class RecordSummary(Action[ModelT]):
             time_step=context.time_step,
             date=date,
         )
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug(
-                "Summary recorded %d vectors at %g %s.",
-                len(self.keys),
-                context.time,
-                TIME_UNIT_PER_UNIT_SYSTEM[context.unit_system],
+        if is_logging_changes():
+            log_change(
+                subject="The summary report",
+                change=f"recorded {len(self.keys)} vectors ({list_names(self.keys)})",
+                time=context.time,
+                time_unit=time_label(context.unit_system),
             )
         return model
 

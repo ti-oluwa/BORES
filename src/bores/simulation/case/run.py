@@ -48,6 +48,7 @@ from bores.profiling import (
 )
 from bores.reservoir.schedule import SetRegionMultipliers
 from bores.schedule.base import Firings, ScheduleContext
+from bores.schedule.changes import is_logging_changes, log_change
 from bores.schedule.events import TimeEvent
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.checkpoint import (
@@ -59,11 +60,7 @@ from bores.simulation.case.disabled import apply_disabled, describe_disabled
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
-from bores.simulation.case.well_changes import (
-    is_logging_changes,
-    log_well_changes,
-    read_open_statuses,
-)
+from bores.simulation.case.well_changes import log_well_changes, read_open_statuses
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
@@ -609,6 +606,18 @@ def _run(
                 stacklevel=2,
             )
 
+        if is_logging_changes():
+            log_change(
+                subject="The run",
+                change=(
+                    f"restarted from a checkpoint of step {restart.steps} "
+                    f"({restart.firings_applied} schedule item firing(s) carried)"
+                ),
+                time=restart.time * days_per_unit,
+                time_unit="d",
+                cause="the restart",
+            )
+
         summary.steps = restart.steps
         summary.rejections = restart.rejections
         summary.newton_iterations = restart.newton_iterations
@@ -951,6 +960,7 @@ def _run(
 
         if interrupted:
             break
+
         timer.accept_step(
             step_size,
             newton_iterations=result.iterations,
@@ -995,6 +1005,7 @@ def _run(
         step_wall = clock.perf_counter() - step_wall_started
         summary.step_seconds += step_wall
         summary.wall_time = clock.perf_counter() - started - held
+
         step_report: StepReport | None = None
         if observers or metrics or callable(yield_states):
             states_before = accepted_totals[OUTPUT]
@@ -1023,7 +1034,6 @@ def _run(
             # The states a metric built are inside this interval, so they are not added twice
             accepted_totals[OUTPUT] = states_before + (tick() - accepted)
 
-        statuses_solved = None
         if statuses_before is not None:
             statuses_solved = read_open_statuses(workspace=workspace)
             assert statuses_solved is not None
@@ -1032,27 +1042,20 @@ def _run(
                 before=statuses_before,
                 after=statuses_solved,
                 time=timer.elapsed_time * days_per_unit,
-                by_solver=True,
+                time_unit="d",
             )
+
         scheduling = tick()
         stopped = advance_schedule(timer.elapsed_time)
-        if statuses_solved is not None:
-            statuses_scheduled = read_open_statuses(workspace=workspace)
-            assert statuses_scheduled is not None
-            log_well_changes(
-                workspace=workspace,
-                before=statuses_solved,
-                after=statuses_scheduled,
-                time=timer.elapsed_time * days_per_unit,
-                by_solver=False,
-            )
         loop_mark = tick()
         accepted_totals[SCHEDULE] += loop_mark - scheduling
         if outputs is not None:
             write_outputs(timer.elapsed_time)
             loop_mark = tick()
+
         if memory_guard is not None and memory_guard.is_due(step=summary.steps):
             memory_guard.check(summary=summary, time=timer.elapsed_time * days_per_unit)
+
         scheduled_stop = stopped
         stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop

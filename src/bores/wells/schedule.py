@@ -1,7 +1,6 @@
 """Well-specific `Event`/`Action` implementations, built on `bores.schedule`."""
 
 import enum
-import logging
 import typing
 
 import attrs
@@ -11,6 +10,7 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.schedule.actions import RunSequence
 from bores.schedule.base import Action, ScheduleContext
+from bores.schedule.changes import is_logging_changes
 from bores.schedule.events import ThresholdEvent
 from bores.types import (
     Boolean,
@@ -24,8 +24,23 @@ from bores.types import (
     UnitConversionFactors,
     UnitSystem,
 )
-from bores.units import TIME_UNIT_PER_UNIT_SYSTEM, get_conversion_factors
+from bores.units import get_conversion_factors
 from bores.wells.base import CompletionStatus, WellStatus
+from bores.wells.changes import (
+    CONTROL_LABELS,
+    log_connection_changes,
+    log_control_changes,
+    log_group_control_changes,
+    log_group_limit_changes,
+    log_limit_changes,
+    log_status_changes,
+    read_connection_column,
+    read_controls,
+    read_group_controls,
+    read_group_limit,
+    read_limits,
+    read_statuses,
+)
 from bores.wells.controls import (
     EconomicQuantity,
     InjectorControlMode,
@@ -103,37 +118,11 @@ __all__ = [
 ]
 
 
-logger = logging.getLogger(__name__)
+COMPLETION_MEANINGS = {0: "SHUT", 1: "OPEN"}
+"""What each value of the compiled connections' open status is called in the log."""
 
-
-def describe_statuses(status: CompletionStatus | tuple[CompletionStatus, ...]) -> str:
-    """
-    Names the status an action sets, for the log.
-
-    :param status: One status for every well, or one for each.
-    :returns: The status in lower case, or the statuses joined by commas.
-    """
-    if isinstance(status, CompletionStatus):
-        return status.name.lower()
-    return ",".join(item.name.lower() for item in status)
-
-
-def log_well_action(*, what: str, targets: typing.Sequence[str], context: ScheduleContext) -> None:
-    """
-    Logs at debug level what a schedule action did and to which wells or group, and when.
-
-    :param what: What was done, as a phrase that the targets follow, such as `"Shut"`.
-    :param targets: The names of the wells or the group the action acted on.
-    :param context: The moment the action fired, for the time and its unit.
-    """
-    if logger.isEnabledFor(logging.DEBUG):
-        logger.debug(
-            "%s %s at %g %s.",
-            what,
-            ", ".join(targets),
-            context.time,
-            TIME_UNIT_PER_UNIT_SYSTEM[context.unit_system],
-        )
+SCHEDULE_MEANINGS = {0: "PENDING", 1: "ACTIVE"}
+"""What each value of the compiled connections' schedule status is called in the log."""
 
 
 def resolve_well(
@@ -549,8 +538,21 @@ class ActivateWells(WellAction):
         :returns: `model`, with every named well activated.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(what="Activated", targets=self.well_names, context=context)
+        before = (
+            read_statuses(wells=wells, well_rows=well_rows, label="schedule status")
+            if is_logging_changes()
+            else None
+        )
         wells.set_schedule_status(well_row=well_rows, status=WellStatus.ACTIVE)
+        if before is not None:
+            log_status_changes(
+                wells=wells,
+                well_rows=well_rows,
+                names=self.well_names,
+                label="schedule status",
+                before=before,
+                context=context,
+            )
         return model
 
 
@@ -603,14 +605,24 @@ class UpdateWellStatuses(WellAction):
         :returns: `model`, with the wells or targeted connections patched.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(
-            what=f"Set status {describe_statuses(self.status)} on",
-            targets=self.well_names,
-            context=context,
-        )
         status = broadcast_or_match(self.status, count=len(self.well_names), field_name="status")
+        logging_changes = is_logging_changes()
         if not (self.i or self.j or self.k1 or self.k2):
+            before = (
+                read_statuses(wells=wells, well_rows=well_rows, label="open status")
+                if logging_changes
+                else None
+            )
             wells.set_open_status(well_row=well_rows, status=status)
+            if before is not None:
+                log_status_changes(
+                    wells=wells,
+                    well_rows=well_rows,
+                    names=self.well_names,
+                    label="open status",
+                    before=before,
+                    context=context,
+                )
             return model
 
         rows, counts = get_many_matching_connection_rows(
@@ -626,7 +638,27 @@ class UpdateWellStatuses(WellAction):
         )
         if isinstance(status, (list, tuple, np.ndarray)):
             status = expand_values(status, counts=counts)
+
+        before_connections = (
+            read_connection_column(
+                perforations=wells.perforations, well_rows=well_rows, column="completion_statuses"
+            )
+            if logging_changes
+            else None
+        )
         wells.perforations.set_completion_status(row=rows, status=status)
+        if before_connections is not None:
+            log_connection_changes(
+                perforations=wells.perforations,
+                well_rows=well_rows,
+                names=self.well_names,
+                column="completion_statuses",
+                label="connection open status",
+                before=before_connections,
+                meanings=COMPLETION_MEANINGS,
+                grid=model.reservoir.grid,
+                context=context,
+            )
         return model
 
 
@@ -695,9 +727,6 @@ class MultiplyConnectionFactors(WellAction):
         :returns: `model`, with the targeted connections patched.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(
-            what="Multiplied the connection factors of", targets=self.well_names, context=context
-        )
         multiplier = broadcast_or_match(
             self.multiplier, count=len(self.well_names), field_name="multiplier"
         )
@@ -715,7 +744,27 @@ class MultiplyConnectionFactors(WellAction):
         )
         if isinstance(multiplier, (list, tuple, np.ndarray)):
             multiplier = expand_values(multiplier, counts=counts)
+
+        before = (
+            read_connection_column(
+                perforations=wells.perforations, well_rows=well_rows, column="well_indices"
+            )
+            if is_logging_changes()
+            else None
+        )
         wells.perforations.multiply_well_index(row=rows, factor=as_number_or_array(multiplier))
+        if before is not None:
+            log_connection_changes(
+                perforations=wells.perforations,
+                well_rows=well_rows,
+                names=self.well_names,
+                column="well_indices",
+                label="connection factor",
+                before=before,
+                meanings=None,
+                grid=model.reservoir.grid,
+                context=context,
+            )
         return model
 
 
@@ -760,10 +809,14 @@ class ActivateCompletions(WellAction):
         :returns: `model`, with the targeted connections activated.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(
-            what="Activated the completions of", targets=self.well_names, context=context
-        )
         perforations = wells.perforations
+        before = (
+            read_connection_column(
+                perforations=perforations, well_rows=well_rows, column="schedule_statuses"
+            )
+            if is_logging_changes()
+            else None
+        )
         active = get_well_status_tag(WellStatus.ACTIVE)
         grid = model.reservoir.grid if (self.i or self.j or self.k1 or self.k2) else None
         matched_any = False
@@ -805,6 +858,7 @@ class ActivateCompletions(WellAction):
                 ]
                 if not waiting:
                     continue
+
                 for ordinal in in_effect:
                     perforations.set_schedule_status(
                         row=by_ordinal[ordinal], status=WellStatus.PENDING
@@ -819,6 +873,19 @@ class ActivateCompletions(WellAction):
             raise ValidationError(
                 f"None of the wells {list(self.well_names)} has a connection at "
                 f"i={self.i}, j={self.j}, k1={self.k1}, k2={self.k2}."
+            )
+
+        if before is not None:
+            log_connection_changes(
+                perforations=perforations,
+                well_rows=well_rows,
+                names=self.well_names,
+                column="schedule_statuses",
+                label="connection schedule status",
+                before=before,
+                meanings=SCHEDULE_MEANINGS,
+                grid=model.reservoir.grid,
+                context=context,
             )
         return model
 
@@ -879,8 +946,12 @@ class SetWellControls(WellAction):
         :raises ValidationError: If a mode doesn't apply to its well's kind. Nothing is changed.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(what="Changed the controls of", targets=self.well_names, context=context)
         controls = wells.controls
+        before = (
+            read_controls(controls=controls, well_rows=well_rows, labels=CONTROL_LABELS)
+            if is_logging_changes()
+            else None
+        )
         count = len(self.well_names)
         modes = as_list(self.mode, count=count, field_name="mode")
         check_control_mode_kind(
@@ -892,6 +963,7 @@ class SetWellControls(WellAction):
         controls.set_control_mode(well_row=well_rows, mode=modes)
         if self.observed_rates is not None:
             controls.observed_rates[well_rows] = self.observed_rates
+
         if self.target_rate is not None:
             controls.set_target_rate(
                 well_row=well_rows,
@@ -899,6 +971,7 @@ class SetWellControls(WellAction):
                     broadcast_or_match(self.target_rate, count=count, field_name="target_rate")
                 ),
             )
+
         if self.target_bhp is not None:
             controls.set_target_bhp(
                 well_row=well_rows,
@@ -906,6 +979,7 @@ class SetWellControls(WellAction):
                     broadcast_or_match(self.target_bhp, count=count, field_name="target_bhp")
                 ),
             )
+
         if self.target_thp is not None:
             controls.set_target_thp(
                 well_row=well_rows,
@@ -913,6 +987,7 @@ class SetWellControls(WellAction):
                     broadcast_or_match(self.target_thp, count=count, field_name="target_thp")
                 ),
             )
+
         if self.injected_phase is not None:
             controls.set_injected_phase(
                 well_row=well_rows,
@@ -920,6 +995,7 @@ class SetWellControls(WellAction):
                     self.injected_phase, count=count, field_name="injected_phase"
                 ),
             )
+
         if self.efficiency_factor is not None:
             controls.set_efficiency_factor(
                 well_row=well_rows,
@@ -929,12 +1005,23 @@ class SetWellControls(WellAction):
                     )
                 ),
             )
+
         if self.guide_rate is not None:
             controls.set_guide_rate(
                 well_row=well_rows,
                 value=as_number_or_array(
                     broadcast_or_match(self.guide_rate, count=count, field_name="guide_rate")
                 ),
+            )
+
+        if before is not None:
+            log_control_changes(
+                controls=controls,
+                well_rows=well_rows,
+                names=self.well_names,
+                before=before,
+                unit_system=model.unit_system,
+                context=context,
             )
         return model
 
@@ -1017,8 +1104,16 @@ class SetWellTargets(WellAction):
             apply to its kind, or names a target with no value given.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(what="Changed the targets of", targets=self.well_names, context=context)
         controls = wells.controls
+        logging_changes = is_logging_changes()
+        before = (
+            read_controls(controls=controls, well_rows=well_rows, labels=CONTROL_LABELS)
+            if logging_changes
+            else None
+        )
+        before_limits = (
+            read_limits(limits=controls.limits, well_rows=well_rows) if logging_changes else None
+        )
         count = len(self.well_names)
         control_modes = broadcast_or_match(
             self.control_mode, count=count, field_name="control_mode"
@@ -1064,6 +1159,7 @@ class SetWellTargets(WellAction):
                     f"Well {well_name!r} names control mode {one_mode.name}, which needs "
                     "a value, but none was given."
                 )
+
             if self.unit_system is not None and self.unit_system != model.unit_system:
                 value = float(typing.cast(Number, value)) * get_target_conversion_factor(
                     factors=get_conversion_factors(self.unit_system, model.unit_system),
@@ -1073,6 +1169,7 @@ class SetWellTargets(WellAction):
                     if is_injector
                     else None,
                 )
+
             if as_limit is not None:
                 kind, quantity, bound = as_limit
                 limit_writes.append((well_name, well_row, kind, quantity, bound, value))
@@ -1096,9 +1193,28 @@ class SetWellTargets(WellAction):
                 else controls.limits.set_max_value
             )
             setter(row=np.asarray([row]), value=write[5])  # type: ignore[arg-type]
+
         for target_field, pairs in by_target_field.items():
             setter = TARGET_SETTERS[target_field]
             setter(controls, [row for row, _ in pairs], [value for _, value in pairs])
+
+        if before is not None and before_limits is not None:
+            log_control_changes(
+                controls=controls,
+                well_rows=well_rows,
+                names=self.well_names,
+                before=before,
+                unit_system=model.unit_system,
+                context=context,
+            )
+            log_limit_changes(
+                limits=controls.limits,
+                well_rows=well_rows,
+                names=self.well_names,
+                before=before_limits,
+                unit_system=model.unit_system,
+                context=context,
+            )
         return model
 
 
@@ -1290,12 +1406,22 @@ class SetLimits(WellAction):
             limit from the start of the run.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(what="Set the limits of", targets=self.well_names, context=context)
         limits = wells.controls.limits
+        before = read_limits(limits=limits, well_rows=well_rows) if is_logging_changes() else None
         if self.mode == ApplicationMode.ONE_TO_ONE:
             self.apply_one_to_one(limits=limits, well_rows=well_rows)
         else:
             self.apply_all(limits=limits, well_rows=well_rows)
+
+        if before is not None:
+            log_limit_changes(
+                limits=limits,
+                well_rows=well_rows,
+                names=self.well_names,
+                before=before,
+                unit_system=model.unit_system,
+                context=context,
+            )
         return model
 
     def apply_one_to_one(
@@ -1315,6 +1441,7 @@ class SetLimits(WellAction):
                 f"{type(self).__name__} in `ONE_TO_ONE` mode needs exactly {count} `kinds` (one per "
                 f"well in `well_names`); got {len(self.kinds)}."
             )
+
         quantities = as_list(self.quantities, count=count, field_name="quantities")
         rows = find_limit_rows(
             limits=limits,
@@ -1421,8 +1548,8 @@ class ClearLimits(WellAction):
         :returns: `model`, with the limits cleared.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(what="Cleared the limits of", targets=self.well_names, context=context)
         limits = wells.controls.limits
+        before = read_limits(limits=limits, well_rows=well_rows) if is_logging_changes() else None
         kinds = {int(kind) for kind in self.kinds}
         rows = [
             row
@@ -1440,6 +1567,15 @@ class ClearLimits(WellAction):
             economic_array = np.asarray(economic, dtype=np.intp)
             limits.set_workover_action(row=economic_array, action=WorkoverAction.NONE)  # type: ignore[arg-type]
             limits.set_end_run(row=economic_array, end_run=False)  # type: ignore[arg-type]
+        if before is not None:
+            log_limit_changes(
+                limits=limits,
+                well_rows=well_rows,
+                names=self.well_names,
+                before=before,
+                unit_system=model.unit_system,
+                context=context,
+            )
         return model
 
 
@@ -1482,7 +1618,6 @@ class SetGroupLimit(WellAction):
         :raises ValidationError: If the group had no matching limit from the start of the run.
         """
         group_row, wells = resolve_group(model=model, group_name=self.group_name)
-        log_well_action(what="Set a limit of", targets=(self.group_name,), context=context)
         limits: CompiledGroupLimits = wells.group_controls.limits  # type: ignore[union-attr]
         row = limits.find_limit_row(group_row=group_row, quantity=self.quantity)
         if row is None:
@@ -1490,6 +1625,7 @@ class SetGroupLimit(WellAction):
                 f"Group {self.group_name!r} has no `ECONOMIC` limit for {self.quantity!r} from "
                 "the start of the run, and a limit cannot be added mid-run."
             )
+        before = read_group_limit(limits=limits, row=row) if is_logging_changes() else None
         if self.min_value is not None:
             limits.set_min_value(row=row, value=self.min_value)
         if self.max_value is not None:
@@ -1498,6 +1634,15 @@ class SetGroupLimit(WellAction):
             limits.set_workover_action(row=row, action=self.workover_action)
         if self.end_run is not None:
             limits.set_end_run(row=row, end_run=self.end_run)
+        if before is not None:
+            log_group_limit_changes(
+                group_name=self.group_name,
+                quantity=self.quantity,
+                before=before,
+                after=read_group_limit(limits=limits, row=row),
+                unit_system=model.unit_system,
+                context=context,
+            )
         return model
 
 
@@ -1529,8 +1674,10 @@ class SetGroupControl(WellAction):
         :raises ValidationError: If the group has no row, or the mode is not of its kind.
         """
         group_row, wells = resolve_group(model=model, group_name=self.group_name)
-        log_well_action(what="Changed the control of", targets=(self.group_name,), context=context)
         controls = typing.cast("CompiledGroupControls", wells.group_controls)
+        before = (
+            read_group_controls(controls=controls, row=group_row) if is_logging_changes() else None
+        )
         control = self.control.convert(model.unit_system)
         is_injector_mode = isinstance(control.mode, GroupInjectorControlMode)
         if is_injector_mode != (controls.group_kinds[group_row] == GroupKind.INJECTOR):
@@ -1549,6 +1696,14 @@ class SetGroupControl(WellAction):
                 UNSET_INT
                 if control.injected_phase is None
                 else FLUID_PHASE_TAG[control.injected_phase]
+            )
+        if before is not None:
+            log_group_control_changes(
+                group_name=self.group_name,
+                before=before,
+                after=read_group_controls(controls=controls, row=group_row),
+                unit_system=model.unit_system,
+                context=context,
             )
         return model
 
@@ -1577,9 +1732,22 @@ class SetGuideRates(WellAction):
         :raises ValidationError: If a well has no row, or a number of values does not match.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
-        log_well_action(what="Set the guide rates of", targets=self.well_names, context=context)
+        before = (
+            read_controls(controls=wells.controls, well_rows=well_rows, labels=("guide rate",))
+            if is_logging_changes()
+            else None
+        )
         values = as_list(self.guide_rates, count=len(self.well_names), field_name="guide_rates")
         wells.controls.set_guide_rate(well_row=well_rows, value=np.asarray(values, dtype=float))  # type: ignore[arg-type]
+        if before is not None:
+            log_control_changes(
+                controls=wells.controls,
+                well_rows=well_rows,
+                names=self.well_names,
+                before=before,
+                unit_system=model.unit_system,
+                context=context,
+            )
         return model
 
 
@@ -1751,8 +1919,14 @@ class SetWellLift(WellAction):
         :raises ValidationError: If an ALQ is given for an injector, or a value is invalid.
         """
         well_row, wells = resolve_well(model=model, well_name=self.well_name)
-        log_well_action(what="Changed the lift of", targets=(self.well_name,), context=context)
         controls = wells.controls
+        lift_labels = ("VFP table", "artificial lift quantity", "efficiency factor")
+        well_rows = np.asarray([well_row], dtype=np.intp)
+        before = (
+            read_controls(controls=controls, well_rows=well_rows, labels=lift_labels)
+            if is_logging_changes()
+            else None
+        )
         if (
             self.artificial_lift_quantity is not None
             and controls.well_kinds[well_row] == INJECTOR_KIND
@@ -1789,6 +1963,15 @@ class SetWellLift(WellAction):
             )
         if self.efficiency_factor is not None:
             controls.set_efficiency_factor(well_row=well_row, value=self.efficiency_factor)
+        if before is not None:
+            log_control_changes(
+                controls=controls,
+                well_rows=well_rows,
+                names=(self.well_name,),
+                before=before,
+                unit_system=model.unit_system,
+                context=context,
+            )
         return model
 
 

@@ -1603,7 +1603,7 @@ class TestWellChangesLog:
         )
 
     def test_a_well_shut_by_an_economic_limit_is_logged_with_the_limit_it_breached(self, caplog):
-        with caplog.at_level(logging.DEBUG, logger="bores.simulation.case.well_changes"):
+        with caplog.at_level(logging.DEBUG, logger="bores.schedule.changes"):
             list(run_case(self.make_limited_case()))
         messages = [record.getMessage() for record in caplog.records]
         shut = [message for message in messages if "shut by an economic limit" in message]
@@ -1613,9 +1613,9 @@ class TestWellChangesLog:
         )
 
     def test_nothing_is_logged_when_debug_is_off(self, caplog):
-        with caplog.at_level(logging.INFO, logger="bores.simulation.case.well_changes"):
+        with caplog.at_level(logging.INFO, logger="bores.schedule.changes"):
             list(run_case(self.make_limited_case()))
-        assert not [r for r in caplog.records if r.name.endswith("well_changes")]
+        assert not [r for r in caplog.records if r.name == "bores.schedule.changes"]
 
 
 class TestRunWithoutWells:
