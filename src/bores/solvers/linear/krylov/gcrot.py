@@ -187,9 +187,10 @@ def solve_gcrot(
     :param border: The low-rank term, empty for none.
     :param rhs: The right-hand side.
     :param x: The solution, written.
-    :param work: Shape `(3, n)`, work vectors.
-    :param basis: Shape `(m + 1, n)`, the Krylov basis of a cycle.
-    :param preconditioned: Shape `(m, n)`, the preconditioner applied to each basis vector.
+    :param work: Shape `(6, n)`, work vectors.
+    :param basis: Shape `(m + 1, n)`, the Krylov basis of a cycle, of `BASIS_DTYPE`.
+    :param preconditioned: Shape `(m, n)`, the preconditioner applied to each basis vector, of
+        `BASIS_DTYPE`.
     :param products: Shape `(k, n)`, the kept `c`.
     :param directions: Shape `(k, n)`, the kept `u`.
     :param projections: Shape `(k, m)`, the components along the `c` of each step.
@@ -210,6 +211,9 @@ def solve_gcrot(
     r = work[0]
     direction = work[1]
     product = work[2]
+    u = work[3]
+    z = work[4]
+    w = work[5]
     notices = 0
     for i in range(n):
         x[i] = 0.0
@@ -303,48 +307,56 @@ def solve_gcrot(
             if total >= maximum_iterations:
                 break
 
+            for k in range(n):
+                u[k] = basis[j, k]
+
             apply_preconditioner(
                 block=block,
                 matrix=matrix,
                 data=data,
                 border=border,
-                rhs=basis[j],
-                out=preconditioned[j],
+                rhs=u,
+                out=z,
             )
+            # The matrix is applied to the correction as it is stored, so the two agree
+            for k in range(n):
+                preconditioned[j, k] = z[k]
+                z[k] = preconditioned[j, k]
+
             apply_system(
                 block=block,
                 matrix=matrix,
                 border=border,
-                x=preconditioned[j],
-                out=basis[j + 1],
+                x=z,
+                out=w,
             )
-            before = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+            before = np.sqrt(dot(a=w, b=w))
             for i in range(count):
-                coefficient = dot(a=basis[j + 1], b=products[i])
+                coefficient = dot(a=w, b=products[i])
                 projections[i, j] = coefficient
                 for k in range(n):
-                    basis[j + 1, k] -= coefficient * products[i, k]
+                    w[k] -= coefficient * products[i, k]
 
             for i in range(j + 1):
-                coefficient = dot(a=basis[j + 1], b=basis[i])
+                coefficient = dot(a=w, b=basis[i])
                 hessenberg[i, j] = coefficient
                 for k in range(n):
-                    basis[j + 1, k] -= coefficient * basis[i, k]
+                    w[k] -= coefficient * basis[i, k]
 
-            after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+            after = np.sqrt(dot(a=w, b=w))
             if after <= parameters.reorthogonalization_factor * before:
                 for i in range(count):
-                    coefficient = dot(a=basis[j + 1], b=products[i])
+                    coefficient = dot(a=w, b=products[i])
                     projections[i, j] += coefficient
                     for k in range(n):
-                        basis[j + 1, k] -= coefficient * products[i, k]
+                        w[k] -= coefficient * products[i, k]
 
                 for i in range(j + 1):
-                    coefficient = dot(a=basis[j + 1], b=basis[i])
+                    coefficient = dot(a=w, b=basis[i])
                     hessenberg[i, j] += coefficient
                     for k in range(n):
-                        basis[j + 1, k] -= coefficient * basis[i, k]
-                after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+                        w[k] -= coefficient * basis[i, k]
+                after = np.sqrt(dot(a=w, b=w))
 
             if not np.isfinite(after):
                 return status.NON_FINITE_VECTOR, total, np.nan, notices
@@ -352,7 +364,7 @@ def solve_gcrot(
             hessenberg[j + 1, j] = after
             if after > 0.0:
                 for k in range(n):
-                    basis[j + 1, k] /= after
+                    basis[j + 1, k] = w[k] / after
 
             for i in range(j):
                 first = hessenberg[i, j]

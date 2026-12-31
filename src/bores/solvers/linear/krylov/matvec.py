@@ -13,12 +13,23 @@ from bores.solvers.linear.workspace import MatrixData
 from bores.types import Number
 
 __all__ = [
+    "COMPRESSED_BASIS_TOLERANCE",
     "MAXIMUM_REPLACEMENTS",
     "STAGNATION_WINDOW",
     "apply_system",
     "compute_true_residual",
     "dot",
 ]
+
+COMPRESSED_BASIS_TOLERANCE = 1e-6
+"""The tightest relative tolerance for which the Krylov bases of the GMRES family are stored in
+single precision. They are most of what these solvers hold, and only their directions need to be
+good: the preconditioner, the matrix product, the orthogonalization sums and the residual that
+decides convergence stay in double precision (compressed basis GMRES: Aliaga, Anzt, Gruetzmacher,
+Quintana-Orti & Tomas, 2023, Compressed basis GMRES on high-performance graphics processing units,
+International Journal of High Performance Computing Applications 37(2), 82-100). One cycle of such
+a basis cannot reduce the residual by much more than single precision allows, so a tighter
+tolerance keeps the bases in double precision, which needs fewer iterations there."""
 
 MAXIMUM_REPLACEMENTS = 2
 """The most times a solve replaces the residual it tracks by the true one and goes on, after the

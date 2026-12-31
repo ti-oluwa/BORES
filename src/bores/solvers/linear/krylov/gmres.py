@@ -120,7 +120,7 @@ def solve_gmres(
     :param rhs: The right-hand side.
     :param x: The solution, written.
     :param work: Shape `(3, n)`, work vectors.
-    :param basis: Shape `(m + 1, n)`, the Krylov basis of a cycle.
+    :param basis: Shape `(m + 1, n)`, the Krylov basis of a cycle, of `BASIS_DTYPE`.
     :param hessenberg: Shape `(m + 1, m)`, the Hessenberg matrix of a cycle.
     :param rotations: Shape `(4, m + 1)`, the cosines and sines of the rotations, the reduced
         right-hand side and the coefficients of the solution.
@@ -134,6 +134,8 @@ def solve_gmres(
     r = work[0]
     z = work[1]
     u = work[2]
+    # The residual is not needed once a cycle has started, so its vector takes each new basis vector
+    w = work[0]
     notices = 0
     for i in range(n):
         x[i] = 0.0
@@ -213,23 +215,23 @@ def solve_gmres(
                 matrix=matrix,
                 border=border,
                 x=z,
-                out=basis[j + 1],
+                out=w,
             )
-            before = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+            before = np.sqrt(dot(a=w, b=w))
             for i in range(j + 1):
-                coefficient = dot(a=basis[j + 1], b=basis[i])
+                coefficient = dot(a=w, b=basis[i])
                 hessenberg[i, j] = coefficient
                 for k in range(n):
-                    basis[j + 1, k] -= coefficient * basis[i, k]
+                    w[k] -= coefficient * basis[i, k]
 
-            after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+            after = np.sqrt(dot(a=w, b=w))
             if after <= parameters.reorthogonalization_factor * before:
                 for i in range(j + 1):
-                    coefficient = dot(a=basis[j + 1], b=basis[i])
+                    coefficient = dot(a=w, b=basis[i])
                     hessenberg[i, j] += coefficient
                     for k in range(n):
-                        basis[j + 1, k] -= coefficient * basis[i, k]
-                after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+                        w[k] -= coefficient * basis[i, k]
+                after = np.sqrt(dot(a=w, b=w))
 
             if not np.isfinite(after):
                 return status.NON_FINITE_VECTOR, total, np.nan, notices
@@ -237,7 +239,7 @@ def solve_gmres(
             hessenberg[j + 1, j] = after
             if after > 0.0:
                 for k in range(n):
-                    basis[j + 1, k] /= after
+                    basis[j + 1, k] = w[k] / after
 
             for i in range(j):
                 first = hessenberg[i, j]

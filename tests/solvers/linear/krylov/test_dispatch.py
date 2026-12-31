@@ -479,6 +479,38 @@ class TestCompiledSpecializations:
         assert run(5) != run(30)
 
 
+class TestCompressedBasis:
+    """The Krylov bases are single precision only for a tolerance single precision can reach."""
+
+    @pytest.mark.parametrize(
+        ("tolerance", "dtype"), [(1e-3, np.float32), (1e-8, np.float64)], ids=["loose", "tight"]
+    )
+    @pytest.mark.parametrize("solver", ["gmres", "fgmres", "gcrot"])
+    def test_the_basis_is_kept_in_the_precision_the_tolerance_needs(
+        self, solver: str, tolerance: float, dtype: type
+    ) -> None:
+        matrix = make_grid_matrix(shape=(8, 8, 4), size=3, seed=3, heterogeneity=1.0)
+        rhs = make_right_hand_side(matrix=matrix)
+        workspace, data_matrix, data = prepare(matrix=matrix, name="block_ilu0")
+
+        result = krylov_solve(
+            workspace=workspace,
+            matrix=data_matrix,
+            data=data,
+            border=EMPTY_BORDER,
+            rhs=rhs,
+            solver=solver,
+            tolerance=tolerance,
+            maximum_iterations=50,
+            parameters=DEFAULT_PARAMETERS[solver],
+        )
+
+        assert result.code == status.CONVERGED
+        assert workspace.arrays[f"{solver}_basis"].dtype == dtype
+        residual = np.linalg.norm(matrix.to_scipy() @ result.solution - rhs)
+        assert residual <= tolerance * np.linalg.norm(rhs)
+
+
 class TestRecycling:
     """GCROT starting from the pairs an earlier solve on the workspace kept."""
 

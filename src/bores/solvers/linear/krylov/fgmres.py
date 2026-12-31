@@ -110,9 +110,10 @@ def solve_fgmres(
     :param border: The low-rank term, empty for none.
     :param rhs: The right-hand side.
     :param x: The solution, written.
-    :param work: Shape `(1, n)`, work vector.
-    :param basis: Shape `(m + 1, n)`, the Krylov basis of a cycle.
-    :param preconditioned: Shape `(m, n)`, the preconditioner applied to each basis vector.
+    :param work: Shape `(3, n)`, work vectors.
+    :param basis: Shape `(m + 1, n)`, the Krylov basis of a cycle, of `BASIS_DTYPE`.
+    :param preconditioned: Shape `(m, n)`, the preconditioner applied to each basis vector, of
+        `BASIS_DTYPE`.
     :param hessenberg: Shape `(m + 1, m)`, the Hessenberg matrix of a cycle.
     :param rotations: Shape `(4, m + 1)`, the cosines and sines of the rotations, the reduced
         right-hand side and the coefficients of the solution.
@@ -125,6 +126,10 @@ def solve_fgmres(
     n = rhs.shape[0]
     restart = parameters.restart
     r = work[0]
+    u = work[1]
+    z = work[2]
+    # The residual is not needed once a cycle has started, so its vector takes each new basis vector
+    w = work[0]
     notices = 0
     for i in range(n):
         x[i] = 0.0
@@ -190,36 +195,44 @@ def solve_fgmres(
             if total >= maximum_iterations:
                 break
 
+            for k in range(n):
+                u[k] = basis[j, k]
+
             apply_preconditioner(
                 block=block,
                 matrix=matrix,
                 data=data,
                 border=border,
-                rhs=basis[j],
-                out=preconditioned[j],
+                rhs=u,
+                out=z,
             )
+            # The matrix is applied to the correction as it is stored, so the two agree
+            for k in range(n):
+                preconditioned[j, k] = z[k]
+                z[k] = preconditioned[j, k]
+
             apply_system(
                 block=block,
                 matrix=matrix,
                 border=border,
-                x=preconditioned[j],
-                out=basis[j + 1],
+                x=z,
+                out=w,
             )
-            before = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+            before = np.sqrt(dot(a=w, b=w))
             for i in range(j + 1):
-                coefficient = dot(a=basis[j + 1], b=basis[i])
+                coefficient = dot(a=w, b=basis[i])
                 hessenberg[i, j] = coefficient
                 for k in range(n):
-                    basis[j + 1, k] -= coefficient * basis[i, k]
+                    w[k] -= coefficient * basis[i, k]
 
-            after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+            after = np.sqrt(dot(a=w, b=w))
             if after <= parameters.reorthogonalization_factor * before:
                 for i in range(j + 1):
-                    coefficient = dot(a=basis[j + 1], b=basis[i])
+                    coefficient = dot(a=w, b=basis[i])
                     hessenberg[i, j] += coefficient
                     for k in range(n):
-                        basis[j + 1, k] -= coefficient * basis[i, k]
-                after = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
+                        w[k] -= coefficient * basis[i, k]
+                after = np.sqrt(dot(a=w, b=w))
 
             if not np.isfinite(after):
                 return status.NON_FINITE_VECTOR, total, np.nan, notices
@@ -227,7 +240,7 @@ def solve_fgmres(
             hessenberg[j + 1, j] = after
             if after > 0.0:
                 for k in range(n):
-                    basis[j + 1, k] /= after
+                    basis[j + 1, k] = w[k] / after
 
             for i in range(j):
                 first = hessenberg[i, j]

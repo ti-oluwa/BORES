@@ -60,6 +60,7 @@ from bores.solvers.linear.krylov.idrs import (
     get_idrs_parameters,
     solve_idrs,
 )
+from bores.solvers.linear.krylov.matvec import COMPRESSED_BASIS_TOLERANCE
 from bores.solvers.linear.preconditioners.data import PreconditionerData
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from bores.types import Boolean, Integer, Number
@@ -134,6 +135,7 @@ def krylov_solve(
     """
     n = workspace.n_unknowns
     solution = workspace.get_vector("solution")
+    basis_dtype = np.float32 if tolerance >= COMPRESSED_BASIS_TOLERANCE else np.float64
     if solver == "bicgstab":
         code, iterations, residual, notices = solve_bicgstab(
             block=workspace.block,
@@ -156,9 +158,17 @@ def krylov_solve(
             border=border,
             rhs=rhs,
             x=solution,
-            work=workspace.get_array(name="fgmres_vectors", shape=(1, n)),  # type: ignore[arg-type]
-            basis=workspace.get_array(name="fgmres_basis", shape=(restart + 1, n)),  # type: ignore[arg-type]
-            preconditioned=workspace.get_array(name="fgmres_preconditioned", shape=(restart, n)),  # type: ignore[arg-type]
+            work=workspace.get_array(name="fgmres_vectors", shape=(3, n)),  # type: ignore[arg-type]
+            basis=workspace.get_array(
+                name="fgmres_basis",
+                shape=(restart + 1, n),  # type: ignore[arg-type]
+                dtype=basis_dtype,
+            ),
+            preconditioned=workspace.get_array(
+                name="fgmres_preconditioned",
+                shape=(restart, n),  # type: ignore[arg-type]
+                dtype=basis_dtype,
+            ),
             hessenberg=workspace.get_array(name="fgmres_hessenberg", shape=(restart + 1, restart)),
             rotations=workspace.get_array(name="fgmres_rotations", shape=(4, restart + 1)),
             tolerance=float(tolerance),
@@ -175,9 +185,17 @@ def krylov_solve(
             border=border,
             rhs=rhs,
             x=solution,
-            work=workspace.get_array(name="gcrot_vectors", shape=(3, n)),  # type: ignore[arg-type]
-            basis=workspace.get_array(name="gcrot_basis", shape=(restart + 1, n)),  # type: ignore[arg-type]
-            preconditioned=workspace.get_array(name="gcrot_preconditioned", shape=(restart, n)),  # type: ignore[arg-type]
+            work=workspace.get_array(name="gcrot_vectors", shape=(6, n)),  # type: ignore[arg-type]
+            basis=workspace.get_array(
+                name="gcrot_basis",
+                shape=(restart + 1, n),  # type: ignore[arg-type]
+                dtype=basis_dtype,
+            ),
+            preconditioned=workspace.get_array(
+                name="gcrot_preconditioned",
+                shape=(restart, n),  # type: ignore[arg-type]
+                dtype=basis_dtype,
+            ),
             products=workspace.get_array(name="gcrot_products", shape=(recycle, n)),  # type: ignore[arg-type]
             directions=workspace.get_array(name="gcrot_directions", shape=(recycle, n)),  # type: ignore[arg-type]
             projections=workspace.get_array(name="gcrot_projections", shape=(recycle, restart)),
@@ -224,7 +242,11 @@ def krylov_solve(
             rhs=rhs,
             x=solution,
             work=workspace.get_array(name="gmres_vectors", shape=(3, n)),  # type: ignore[arg-type]
-            basis=workspace.get_array(name="gmres_basis", shape=(restart + 1, n)),  # type: ignore[arg-type]
+            basis=workspace.get_array(
+                name="gmres_basis",
+                shape=(restart + 1, n),  # type: ignore[arg-type]
+                dtype=basis_dtype,
+            ),
             hessenberg=workspace.get_array(name="gmres_hessenberg", shape=(restart + 1, restart)),
             rotations=workspace.get_array(name="gmres_rotations", shape=(4, restart + 1)),
             tolerance=float(tolerance),
