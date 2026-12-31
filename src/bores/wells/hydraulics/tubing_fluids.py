@@ -925,8 +925,13 @@ def build_tubing_fluid_table(
             dtype=resolved_dtype,
         )
 
-    bubble_points = np.asarray(dataset.oil.bubble_point_pressures, dtype=np.float64)
-    highest_bubble_point = bubble_points.max()
+    # Dead oil (`PVDO`, `PVCDO`) has no bubble points: it holds no gas and is read at each pressure
+    dead_oil = dataset.oil.bubble_point_pressures is None
+    highest_bubble_point = (
+        max_pressure
+        if dead_oil
+        else np.asarray(dataset.oil.bubble_point_pressures, dtype=np.float64).max()
+    )
     oil_pressures = np.minimum(pressures, highest_bubble_point)
     if highest_bubble_point < max_pressure:
         logger.info(
@@ -943,7 +948,7 @@ def build_tubing_fluid_table(
             raise ValidationError(f"The PVT table of {table.phase.value} has no {name}.")
         return np.asarray(result, dtype=np.float64)
 
-    oil_kwargs = {"bubble_point_pressure": oil_pressures}
+    oil_kwargs = {} if dead_oil else {"bubble_point_pressure": oil_pressures}
     water_kwargs = {} if salinity is None else {"salinity": salinity}
     columns = {
         "oil_formation_volume_factors": read_table(
@@ -955,8 +960,12 @@ def build_tubing_fluid_table(
         "gas_formation_volume_factors": read_table(
             gas_table, "formation_volume_factor", pressures, temperature
         ),
-        "solution_gas_oil_ratios": read_table(
-            oil_table, "solution_gas_to_oil_ratio", oil_pressures, temperature, **oil_kwargs
+        "solution_gas_oil_ratios": (
+            np.zeros_like(pressures)
+            if dead_oil
+            else read_table(
+                oil_table, "solution_gas_to_oil_ratio", oil_pressures, temperature, **oil_kwargs
+            )
         ),
         "oil_densities": read_table(
             oil_table, "density", oil_pressures, temperature, **oil_kwargs
@@ -1014,10 +1023,11 @@ def build_tubing_fluid_table(
     # undersaturated curves of the PVT tables are not straight just above the bubble point, so a
     # narrow step would give a compressibility that is too high.
     step = 0.1 * (max_pressure - min_pressure)
-    undersaturated_kwargs = {
-        "solution_gor": solution_ratios,
-        "bubble_point_pressure": oil_pressures,
-    }
+    undersaturated_kwargs = (
+        {}
+        if dead_oil
+        else {"solution_gor": solution_ratios, "bubble_point_pressure": oil_pressures}
+    )
     stepped_pressures = oil_pressures + step
     stepped_density = read_table(
         oil_table, "density", stepped_pressures, temperature, **undersaturated_kwargs

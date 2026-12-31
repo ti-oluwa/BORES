@@ -3,8 +3,11 @@
 import numpy as np
 import pytest
 
+from bores.blackoil.pvt.regions import PVT
+from bores.deck.file import DeckFile
 from bores.wells.hydraulics.tubing_fluids import (
     TubingFluidTable,
+    build_tubing_fluid_table,
     compute_connection_surface_rates,
     evaluate_tubing_state,
 )
@@ -147,3 +150,48 @@ class TestWaterVaporInTheTubing:
 
         assert surface_water(is_injector=False) == pytest.approx(100.0 + 1.0e-3 * 10.0 / 0.01)
         assert surface_water(is_injector=True) == pytest.approx(100.0)
+
+
+DEAD_OIL_DECK = """RUNSPEC
+FIELD
+OIL
+GAS
+WATER
+GRID
+PROPS
+PVDO
+ 400 1.012 1.16
+ 1600 1.004 1.164
+ 6000 0.99 1.18 /
+PVDG
+ 400 5.9 0.013
+ 1600 1.3 0.0158
+ 6000 0.4 0.026 /
+PVTW
+ 4000 1.03 3e-6 0.3 2e-6 /
+DENSITY
+ 53 64 0.05 /
+"""
+
+
+class TestDeadOil:
+    """Oil with no bubble points builds a column with no gas in the oil."""
+
+    @pytest.fixture(scope="class")
+    def table(self) -> TubingFluidTable:
+        pvt = PVT.from_deck(DeckFile(DEAD_OIL_DECK), temperature=200.0, dtype=np.float64)
+        return build_tubing_fluid_table(
+            pvt_tables=pvt.region(1).tables, temperature=200.0, gas_liquid_surface_tension=20.0
+        )
+
+    def test_every_column_is_finite(self, table: TubingFluidTable) -> None:
+        for name in table._fields:
+            assert np.all(np.isfinite(np.asarray(getattr(table, name)))), name
+
+    def test_the_oil_is_read_at_each_pressure_and_holds_no_gas(
+        self, table: TubingFluidTable
+    ) -> None:
+        assert not np.any(table.solution_gas_oil_ratios)
+        state = evaluate_tubing_state(table, 1600.0, 500.0, 0.0, 0.0)
+        assert state.sample.dissolved_gas_oil_ratio == 0.0
+        assert state.sample.formation_volume_factors.oil == pytest.approx(1.004, rel=1e-3)
