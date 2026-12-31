@@ -497,14 +497,14 @@ def compile_boundary_conditions(
             )
         elif isinstance(condition, (CarterTracyAquifer, FetkovichAquifer)):
             row = len(aquifer_regions)
-            aquifer_regions.append((region.name, face_positions, region.face_weights, condition))
+            aquifer_regions.append((region.name, face_positions, region.face_weights, condition))  # type: ignore[arg-type]
             face_aquifer_row[face_positions] = row
         elif isinstance(condition, ProductivityIndexBoundary):
             pi_condition = condition
             row = len(pi_regions)
             pi_regions.append((
                 region.name,
-                face_positions,
+                face_positions,  # type: ignore[arg-type]
                 pi_condition.pressure_boundary,
                 pi_condition.productivity_index,
                 pi_condition.phase,
@@ -539,7 +539,7 @@ def compile_boundary_conditions(
         if kept_positions.shape[0] == 0:
             continue
 
-        owner_cells = resolve_owner_cells(reservoir, kept_positions, interior_owners)
+        owner_cells = resolve_owner_cells(reservoir, kept_positions, interior_owners)  # type: ignore[arg-type]
         new_row = len(pi_names)
         pi_owner_cells.extend(owner_cells.tolist())
         pi_face_positions.extend(kept_positions.tolist())
@@ -616,7 +616,7 @@ def compile_boundary_conditions(
                 "there is nothing to share the aquifer's influx across."
             )
 
-        owner_cells = resolve_owner_cells(reservoir, kept_positions, interior_owners)
+        owner_cells = resolve_owner_cells(reservoir, kept_positions, interior_owners)  # type: ignore[arg-type]
         normalized_weights = kept_weights / total_weight
         owner_depths = (
             np.asarray(reservoir.grid.cell_center_depths, dtype=np.float64)[owner_cells]
@@ -739,8 +739,8 @@ def compile_boundary_conditions(
     )
     compiled = CompiledBoundaryConditions(
         n_faces=n_faces,
-        interior_faces=interior_faces,
-        interior_owners=interior_owners,
+        interior_faces=interior_faces,  # type: ignore[arg-type]
+        interior_owners=interior_owners,  # type: ignore[arg-type]
         static_pressure_values=typing.cast("NumberArray[OneDimension]", static_pressure_values),
         static_flux_values=typing.cast("NumberArray[OneDimension]", static_flux_values),
         static_is_dirichlet=static_is_dirichlet,

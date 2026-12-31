@@ -228,15 +228,15 @@ def resolve_aquancon_connections(
             )
 
         areas = grid.face_areas[grid.boundary_face_indices[positions]] * length_factor**2
-        attached_positions.append(positions)
-        attached_areas.append(areas)
+        attached_positions.append(positions)  # type: ignore[arg-type]
+        attached_areas.append(areas)  # type: ignore[arg-type]
         attached_coefficients.append(
             (areas if explicit is None else np.full(len(areas), explicit)) * multiplier
         )
         interior_areas = grid.face_areas[interior_faces] * length_factor**2
-        attached_faces.append(interior_faces)
-        attached_owners.append(interior_owners)
-        attached_interior_areas.append(interior_areas)
+        attached_faces.append(interior_faces)  # type: ignore[arg-type]
+        attached_owners.append(interior_owners)  # type: ignore[arg-type]
+        attached_interior_areas.append(interior_areas)  # type: ignore[arg-type]
         attached_interior_coefficients.append(
             (interior_areas if explicit is None else np.full(len(interior_areas), explicit))
             * multiplier
