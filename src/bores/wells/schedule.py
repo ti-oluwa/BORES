@@ -60,7 +60,11 @@ from bores.wells.mappings import (
     WELTARG_TARGET_FIELD,
     get_weltarg_limit,
 )
-from bores.wells.productivity import CELL_CONDITIONS_KEY, compute_productivity_index
+from bores.wells.productivity import (
+    CELL_CONDITIONS_KEY,
+    ConditionsReader,
+    compute_productivity_index,
+)
 from bores.wells.runtime.compile import (
     FLUID_PHASE_TAG,
     GROUP_INJECTOR_MODE_TAG,
@@ -97,9 +101,9 @@ __all__ = [
     "MultiplyWellTargets",
     "OpenWells",
     "RateThreshold",
+    "SetConnectionSkins",
     "SetGroupControl",
     "SetGroupLimit",
-    "SetConnectionSkins",
     "SetGuideRates",
     "SetLimits",
     "SetProductivityIndex",
@@ -824,7 +828,9 @@ class SetProductivityIndex(WellAction):
         :raises ValidationError: If the context has no reader of the cells' conditions, as when the
             schedule is advanced outside a run.
         """
-        read_conditions = context.extra.get(CELL_CONDITIONS_KEY)
+        read_conditions = typing.cast(
+            "ConditionsReader | None", context.extra.get(CELL_CONDITIONS_KEY)
+        )
         if read_conditions is None:
             raise ValidationError(
                 f"The productivity index of well {self.well_name!r} can only be set in a run, "
@@ -853,8 +859,8 @@ class SetProductivityIndex(WellAction):
             return model
 
         current = compute_productivity_index(
-            conditions=read_conditions(perforations.cell_indices[open_rows]),
-            well_indices=perforations.well_indices[open_rows],
+            conditions=read_conditions(perforations.cell_indices[open_rows]),  # type: ignore[arg-type]
+            well_indices=perforations.well_indices[open_rows],  # type: ignore[arg-type]
             phases=self.phases,
             is_injector=wells.controls.well_kinds[well_rows[0]] == INJECTOR_KIND,
             radial_flow_constant=getattr(c, f"RADIAL_FLOW_CONSTANT_{model.unit_system.name}"),
@@ -1060,7 +1066,7 @@ class SetConnectionSkins(WellAction):
             if is_logging_changes()
             else None
         )
-        perforations.multiply_well_index(row=rows, factor=old_resistances / new_resistances)
+        perforations.multiply_well_index(row=rows, factor=old_resistances / new_resistances)  # type: ignore[arg-type]
         perforations.resistances[rows] = new_resistances
         perforations.skins[rows] = self.skin
         if before is not None:
@@ -1869,6 +1875,7 @@ class ClearLimits(WellAction):
         ]
         if not rows:
             return model
+
         row_array = np.asarray(rows, dtype=np.intp)
         limits.set_min_value(row=row_array, value=np.nan)  # type: ignore[arg-type]
         limits.set_max_value(row=row_array, value=np.nan)  # type: ignore[arg-type]
@@ -1877,6 +1884,7 @@ class ClearLimits(WellAction):
             economic_array = np.asarray(economic, dtype=np.intp)
             limits.set_workover_action(row=economic_array, action=WorkoverAction.NONE)  # type: ignore[arg-type]
             limits.set_end_run(row=economic_array, end_run=False)  # type: ignore[arg-type]
+
         if before is not None:
             log_limit_changes(
                 limits=limits,
@@ -1935,6 +1943,7 @@ class SetGroupLimit(WellAction):
                 f"Group {self.group_name!r} has no `ECONOMIC` limit for {self.quantity!r} from "
                 "the start of the run, and a limit cannot be added mid-run."
             )
+
         before = read_group_limit(limits=limits, row=row) if is_logging_changes() else None
         if self.min_value is not None:
             limits.set_min_value(row=row, value=self.min_value)
@@ -1944,6 +1953,7 @@ class SetGroupLimit(WellAction):
             limits.set_workover_action(row=row, action=self.workover_action)
         if self.end_run is not None:
             limits.set_end_run(row=row, end_run=self.end_run)
+
         if before is not None:
             log_group_limit_changes(
                 group_name=self.group_name,
@@ -1996,6 +2006,7 @@ class SetGroupControl(WellAction):
                 f"{'an injection' if not is_injector_mode else 'a production'} group, and "
                 f"{control.mode} is a mode of the other kind."
             )
+
         tags = GROUP_INJECTOR_MODE_TAG if is_injector_mode else GROUP_PRODUCER_MODE_TAG
         controls.control_modes[group_row] = tags[control.mode]  # type: ignore[index]
         controls.target_rates[group_row] = (
@@ -2007,6 +2018,7 @@ class SetGroupControl(WellAction):
                 if control.injected_phase is None
                 else FLUID_PHASE_TAG[control.injected_phase]
             )
+
         if before is not None:
             log_group_control_changes(
                 group_name=self.group_name,
@@ -2233,7 +2245,7 @@ class SetWellLift(WellAction):
         lift_labels = ("VFP table", "artificial lift quantity", "efficiency factor")
         well_rows = np.asarray([well_row], dtype=np.intp)
         before = (
-            read_controls(controls=controls, well_rows=well_rows, labels=lift_labels)
+            read_controls(controls=controls, well_rows=well_rows, labels=lift_labels)  # type: ignore[arg-type]
             if is_logging_changes()
             else None
         )
@@ -2273,10 +2285,11 @@ class SetWellLift(WellAction):
             )
         if self.efficiency_factor is not None:
             controls.set_efficiency_factor(well_row=well_row, value=self.efficiency_factor)
+
         if before is not None:
             log_control_changes(
                 controls=controls,
-                well_rows=well_rows,
+                well_rows=well_rows,  # type: ignore[arg-type]
                 names=(self.well_name,),
                 before=before,
                 unit_system=model.unit_system,
@@ -2387,6 +2400,7 @@ def check_thp_references(*, well_system: "WellSystem", schedule: "Schedule | Non
                         (name, f"schedule item {item.name!r} (limit)")
                         for name in action.well_names
                     )
+
     missing = [
         f"well {name!r} is asked for a tubing head pressure by {source}"
         for name, source in asks

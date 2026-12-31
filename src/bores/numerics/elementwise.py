@@ -233,7 +233,10 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
         """Options passed through to numba when compiling."""
 
         super().__init__(
-            py_func, identity=None, cache=cache, targetoptions=dict(self.numba_options)
+            py_func,
+            identity=None,
+            cache=bool(cache),
+            targetoptions=dict(self.numba_options),
         )
         self.py_func = py_func
         """The scalar implementation."""
@@ -390,6 +393,7 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
                 f"{self.__name__}() takes {self.argument_count} arguments but {given} were given. "
                 f"Valid arguments are: {', '.join(names)}."
             )
+
         if given == self.argument_count and not kwargs:
             return args
 
@@ -438,6 +442,7 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
             if value.__class__ in PLAIN_NUMBER_TYPES:
                 operands.append(value)
                 continue
+
             if not isinstance(value, (np.ndarray, np.generic)):
                 try:
                     value = np.asarray(value)
@@ -446,11 +451,13 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
                         f"{self.__name__}() argument {name!r} of type "
                         f"{type(value).__name__!r} cannot be converted to an array of numbers."
                     ) from error
+
             if value.dtype.kind not in SUPPORTED_DTYPE_KINDS:
                 raise TypeError(
                     f"{self.__name__}() argument {name!r} has dtype {value.dtype}, but only "
                     "boolean, integer and floating point operands are supported."
                 )
+
             if isinstance(value, np.ndarray):
                 shapes.append(value.shape)
             operands.append(value)
@@ -475,7 +482,7 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
             range or NaN, or a validator rejects the arguments.
         """
         for argument in self.argument_checks:
-            value = values[argument.index]
+            value = values[argument.index]  # type: ignore[arg-type]
             if value.__class__ in PLAIN_NUMBER_TYPES:
                 low = high = value
             elif isinstance(value, np.ndarray):
@@ -488,9 +495,11 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
 
             if (low is not None and low != low) or (high is not None and high != high):
                 raise ValidationError(f"`{argument.name}` must not be NaN.")
+
             for limit in argument.lower_limits:
                 if low <= limit.value if limit.strict else low < limit.value:  # type: ignore[operator]
                     raise ValidationError(limit.message)
+
             for limit in argument.upper_limits:
                 if high > limit.value:  # type: ignore[operator]
                     raise ValidationError(limit.message)

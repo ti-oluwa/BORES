@@ -288,6 +288,7 @@ def resolve_memory_limit(*, options: MemoryOptions) -> MemoryLimit | None:
 
     if not candidates:
         return None
+
     limit, source = min(candidates)
     return MemoryLimit(
         limit=limit, process_bytes=process_bytes, available=available, source=source

@@ -752,7 +752,7 @@ def check_keyword_support(
     deck_file: DeckFile,
     *,
     strictness: KeywordStrictness = "high",
-    stacklevel: Integer = 2,
+    stacklevel: int = 2,
 ) -> KeywordSupportReport:
     """
     Checks which of a deck's keywords the loaders support, before anything is loaded.
@@ -810,6 +810,7 @@ def check_keyword_support(
                     )
                 )
                 continue
+
         if status.support is KeywordSupport.SUPPORTED:
             continue
         if status.support is KeywordSupport.PARTIAL and name in ITEM_RULES:
@@ -818,6 +819,7 @@ def check_keyword_support(
             ):
                 by_support[finding.support].append(finding)
             continue
+
         by_support[status.support].append(
             KeywordFinding(
                 keyword=name,
@@ -845,6 +847,7 @@ def check_keyword_support(
             len(report.harmless),
             ", ".join(finding.keyword for finding in report.harmless),
         )
+
     if report.critical:
         problem = (
             f"The deck holds {len(report.critical)} keyword findings that are not supported and "

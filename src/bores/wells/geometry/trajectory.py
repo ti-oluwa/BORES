@@ -13,7 +13,7 @@ import attrs
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.types import Boolean, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = ["TrajectoryStation", "WellLateral", "WellTrajectory"]
 
@@ -259,10 +259,10 @@ class WellLateral:
     does in a deck, so they overlap the measured depths of the branch it leaves.
     """
 
-    branch: int
+    branch: Integer
     """This lateral's branch number, `2` or more."""
 
-    parent_branch: int
+    parent_branch: Integer
     """The branch whose bore this lateral leaves, `1` for the main bore."""
 
     junction_measured_depth: Number

@@ -58,12 +58,14 @@ def format_duration(seconds: Number) -> str:
         return "0 µs"
     if seconds < 1e-3:
         return f"{seconds * 1e6:.0f} µs"
+
     if seconds < 1.0:
         milliseconds = seconds * 1e3
         if round(milliseconds, 0) >= 1000.0:
             return "1.00 s"
         digits = 0 if milliseconds >= 100.0 else 1 if milliseconds >= 10.0 else 2
         return f"{milliseconds:.{digits}f} ms"
+
     if round(seconds, 2) < 60.0:
         return f"{seconds:.2f} s"
 
