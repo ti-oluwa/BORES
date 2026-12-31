@@ -1355,13 +1355,6 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="fraction",
     ),
-    "VAPOR_VOLUME_MODEL_TOLERANCE": Constant(
-        value=0.05,
-        description=(
-            "Relative difference between the Bg of a PVTGW row of gas holding less water than it could and the Bg of the model that the vapor adds its volume to the gas, above which the table warns."
-        ),
-        unit="fraction",
-    ),
     "WATER_VAPOR_TABLE_WARN_TOLERANCE": Constant(
         value=0.01,
         description=(

@@ -265,7 +265,7 @@ def compute_masses(
                             stacklevel=3,
                         )
                     # Only gas with no liquid water beside it holds less than it could, and its
-                    # vapor adds its volume to the gas
+                    # vapor adds its volume to the gas, as the gas of CO2 storage has it
                     holds_less = (sw <= 0.0) & (held < rvw)
                     wet_per_ratio = inverse_volume_correction * rho_w_sc / rho_g_sc
                     vapor_volume_factor = np.where(
@@ -274,8 +274,8 @@ def compute_masses(
                     rvw = np.where(holds_less, held, rvw)
                     vapor_tables = pvt_region.tables.gas.get_water_vapor_tables()
                     if vapor_tables is not None:
-                        # The gas of a model with oil takes the change of its `1/Bg` that the
-                        # `PVTGW` rows give, not the model of the volume of the vapor
+                        # The gas of `PVTGW` takes the change of its `1/Bg` that the rows give,
+                        # not the model of the volume of the vapor
                         vapor_volume_factor = None
                         inverse_fvf_excess = read_inverse_fvf_excess(
                             tables=vapor_tables,

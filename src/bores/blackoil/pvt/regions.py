@@ -1438,7 +1438,6 @@ def build_gas_data_from_pvtgw(
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
     dtype: npt.DTypeLike = None,
-    with_oil: Boolean = False,
 ) -> PVTData:
     """
     Builds the `PVTData` of a gas that carries water as vapor from a parsed `PVTGW` record set.
@@ -1447,13 +1446,12 @@ def build_gas_data_from_pvtgw(
     rows of `(rvw, bg, viscosity)`. The row with the largest `Rvw` in a group is the saturated
     state at that pressure, the gas in contact with water, whatever the order of the rows.
 
-    The solver tracks gas that holds less water than it could through the water the gas takes up,
-    by the volume of the vapor (see `get_water_vapor_volume_ratios`), so the table keeps the
-    saturated state only: `formation_volume_factor_table` and `viscosity_table` are the saturated
-    row of each group, `vaporized_water_ratio_table` is its `Rvw`, and the density is that of the
-    gas with its vapor, `(ρg,SC + f·Rvw·ρw,SC) / Bg`. The tables are isothermal, so they are
-    broadcast over the temperature axis. The other rows of a group are checked against that model
-    of the volume of the vapor, and the table warns where they differ from it.
+    The gas's own tables are the saturated row of each pressure, as a gas that carries no water in
+    them: `formation_volume_factor_table` and `viscosity_table` are that row, and the density is
+    that of the gas without the water, which its vapor adds. The vapor is read from every row
+    through `PVTData.water_vapor` (see `build_water_vapor_data_from_pvtgw`), so gas that holds
+    less water than it could takes the `Bg` and viscosity of the deck's own rows. The tables are
+    isothermal, so they are broadcast over the temperature axis.
 
     :param pvtgw_records: List of row dicts with keys `"pressure"`, `"vaporized_wgr"`, `"fvf"`,
         `"viscosity"`.
@@ -1461,10 +1459,6 @@ def build_gas_data_from_pvtgw(
     :param temperature: Reservoir temperature.
     :param unit_system: Unit system of the deck.
     :param dtype: Array dtype; defaults to `get_compute_dtype()`.
-    :param with_oil: Whether the model has oil. The gas then holds the saturated row of each
-        pressure as a gas that carries no water in its tables, and its vapor is read through
-        `PVTData.water_vapor` from every row (see `build_water_vapor_data_from_pvtgw`). The
-        density is that of the gas without the water, which the vapor adds.
     :returns: `PVTData` for the gas phase.
     :raises ValidationError: If fewer than two pressures are given, a `Bg`, a viscosity or an
         `Rvw` is not positive, or `DENSITY` gives no water or gas density.
@@ -1483,36 +1477,18 @@ def build_gas_data_from_pvtgw(
             "vapor adds to the gas."
         )
     gas_density = density_record["gas"]
-    water_density = density_record["water"]
 
-    stb_to_volume = get_stb_to_volume_factor(unit_system)
     pressure_values, pressure_rows = _read_pvtgw_rows(
         pvtgw_records=pvtgw_records, unit_system=unit_system, dtype=dtype
     )
     n_pressures = len(pressure_values)
-    saturated_rvw = np.empty(n_pressures, dtype=dtype)
     saturated_fvf = np.empty(n_pressures, dtype=dtype)
     saturated_viscosity = np.empty(n_pressures, dtype=dtype)
-    worst_mismatch = 0.0
-    for index, (rvw, fvf, viscosity) in enumerate(pressure_rows):
-        saturated_rvw[index] = rvw[-1]
+    for index, (_, fvf, viscosity) in enumerate(pressure_rows):
         saturated_fvf[index] = fvf[-1]
         saturated_viscosity[index] = viscosity[-1]
-        wetness = 1.0 + stb_to_volume * water_density / gas_density * rvw
-        modelled = fvf[-1] * wetness / wetness[-1]
-        worst_mismatch = max(worst_mismatch, float(np.max(np.abs(fvf / modelled - 1.0))))
 
-    if worst_mismatch > c.VAPOR_VOLUME_MODEL_TOLERANCE and not with_oil:
-        warnings.warn(
-            "`PVTGW` rows of gas that holds less water than it could give a Bg that differs by "
-            f"up to {worst_mismatch:.1%} from the volume the vapor adds to the gas, which is what "
-            "is used for such gas. Only the saturated row of each pressure is read.",
-            UserWarning,
-            stacklevel=4,
-        )
-
-    carried_water = 0.0 if with_oil else stb_to_volume * saturated_rvw * water_density
-    density = (gas_density + carried_water) / saturated_fvf
+    density = gas_density / saturated_fvf
     dbg_dp = PchipInterpolator(pressure_values, saturated_fvf).derivative(1)(pressure_values)
     compressibility = _broadcast_to_2d(
         (-(1.0 / saturated_fvf) * dbg_dp).astype(dtype, copy=False), n_t
@@ -1534,24 +1510,15 @@ def build_gas_data_from_pvtgw(
         viscosity_table=typing.cast(
             "FloatArray[TwoDimensions]", _broadcast_to_2d(saturated_viscosity, n_t)
         ),
-        vaporized_water_ratio_table=(
-            None
-            if with_oil
-            else typing.cast("FloatArray[TwoDimensions]", _broadcast_to_2d(saturated_rvw, n_t))
-        ),
         density_table=typing.cast(
             "FloatArray[TwoDimensions]", _broadcast_to_2d(density.astype(dtype, copy=False), n_t)
         ),
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", compressibility),
-        water_vapor=(
-            build_water_vapor_data_from_pvtgw(
-                pvtgw_records=pvtgw_records,
-                density_record=density_record,
-                unit_system=unit_system,
-                dtype=dtype,
-            )
-            if with_oil
-            else None
+        water_vapor=build_water_vapor_data_from_pvtgw(
+            pvtgw_records=pvtgw_records,
+            density_record=density_record,
+            unit_system=unit_system,
+            dtype=dtype,
         ),
         dtype=dtype,
         unit_system=unit_system,
@@ -2322,7 +2289,6 @@ def load_pvt_regions(
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
                 dtype=dtype,
-                with_oil=bool(water_vapor_with_oil),
             )
         elif pvtg_records is not None and region_idx < len(pvtg_records):
             gas_data = build_gas_data_from_pvtg(

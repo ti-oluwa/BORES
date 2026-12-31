@@ -11,6 +11,7 @@ from bores.errors import ValidationError
 from bores.types import (
     Boolean,
     FloatArray,
+    FluidPhase,
     Integer,
     Number,
     OneDimension,
@@ -320,3 +321,70 @@ class TestWaterVaporPass:
             "dρg_drvw",
         ):
             assert getattr(general, field)[0] == pytest.approx(getattr(fused, field)[0], rel=1e-12)
+
+
+GAS_WATER_PHASES = Phases(
+    oil=False,
+    water=True,
+    gas=True,
+    dissolved_gas_in_oil=False,
+    vaporized_oil=False,
+    dissolved_gas_in_water=False,
+    vaporized_water=True,
+    co2_storage=False,
+)
+
+
+class TestGasAndWaterVaporPass:
+    """The gas of a model with no oil takes the rows of its `PVTGW` as the model with oil does."""
+
+    @pytest.fixture(scope="class")
+    def gas_water_pvt(self) -> PVT:
+        deck = DeckFile(
+            f"RUNSPEC\nFIELD\nGAS\nWATER\nVAPWAT\nGRID\nPROPS\n{make_pvtgw()}{PVTW}{DENSITY}"
+        )
+        return PVT.from_deck(
+            deck, temperature=TEMPERATURE, dtype=np.float64, phases=GAS_WATER_PHASES
+        )
+
+    def evaluate_gas(self, pvt: PVT, *, pressure: Number, rvw: Number) -> PVTCache:
+        cache = make_new_cache(n_cells=1, dtype=np.float64, water_vapor=True)
+        ones = np.ones(1)
+        return compute_pvt_cache(
+            pressure=ones * pressure,
+            temperature=ones * TEMPERATURE,
+            solution_gas_oil_ratio=ones * 0.0,
+            pvt_region=np.ones(1, dtype=np.int32),
+            pvt=pvt,
+            out=cache,
+            dtype=np.float64,
+            vaporized_water_ratio=ones * rvw,
+            gas_is_saturated=np.array([True]),
+            water_is_saturated=np.array([True]),
+            gas_solubility_in_water=ones * 0.0,
+            phases=frozenset({FluidPhase.GAS, FluidPhase.WATER}),
+        )
+
+    @pytest.mark.parametrize(
+        ("gas_property", "derivative"),
+        [
+            ("gas_formation_volume_factor", "dbg_drvw"),
+            ("gas_viscosity", "dμg_drvw"),
+            ("gas_density", "dρg_drvw"),
+        ],
+    )
+    def test_the_derivative_with_respect_to_the_vapor_follows_a_central_difference(
+        self, gas_water_pvt: PVT, gas_property: str, derivative: str
+    ) -> None:
+        saturated = float(
+            gas_water_pvt.region(1).tables.gas.vaporized_water_gas_ratio(  # type: ignore[union-attr]
+                pressure=np.array([PRESSURE]), temperature=np.array([TEMPERATURE])
+            )[0]
+        )
+        held = 0.4 * saturated
+        step = saturated * 1e-3
+        cache = self.evaluate_gas(gas_water_pvt, pressure=PRESSURE, rvw=held)
+        up = self.evaluate_gas(gas_water_pvt, pressure=PRESSURE, rvw=held + step)
+        down = self.evaluate_gas(gas_water_pvt, pressure=PRESSURE, rvw=held - step)
+        slope = (getattr(up, gas_property)[0] - getattr(down, gas_property)[0]) / (2 * step)
+        assert getattr(cache, derivative)[0] == pytest.approx(slope, rel=1e-6)

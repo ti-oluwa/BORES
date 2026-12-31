@@ -24,10 +24,12 @@ water, and `R rho_o,sc f / B` for oil vaporized in gas, with `f` the stock-tank 
 that reconciles gas-oil ratio units (`Rvw rho_w,sc f / B` for water vaporized in gas). They sum to
 the phase density the PVT cache reports.
 
-**Dry rows beside oil.** In a row with no liquid water whose gas holds less water than it could
-(`DRY_SATURATED`, `DRY_UNDERSATURATED_GAS`) the column of `Sw` holds `Rvw`: the water saturation is
-zero with no derivative, and the gas properties take their derivative with respect to `Rvw` from
-the PVT cache in that column.
+**Dry rows.** In a row with no liquid water whose gas holds less water than it could, the column of
+`Rvw` is the unknown: that of `Sw` beside oil (`DRY_SATURATED`, `DRY_UNDERSATURATED_GAS`), where the
+water saturation is zero with no derivative, and the switching column of a gas and water model
+(`DRY_GAS`). The gas properties take their derivative with respect to `Rvw` from the PVT cache in
+that column. A gas with no `PVTGW` rows in its tables (CO2 storage) takes its volume from the vapor
+it holds instead.
 """
 
 import numba
@@ -643,6 +645,11 @@ def build_cell_properties(
             if has_gas:
                 undersaturated = row_tag == UNDERSATURATED_GAS or row_tag == DRY_UNDERSATURATED_GAS
                 dry = row_tag == DRY_GAS
+                # The gas of a `PVTGW` table has the properties of its rows in the cache, in the
+                # column of its `Rvw`. A gas with none (CO2 storage) takes its volume from the
+                # vapor it holds
+                tabulated_vapor = pvt.dbg_drvw.shape[0] > 0
+                vapor_column = water_column if dry_water else switch_column
                 vapor_volume = 0.0
                 saturated_wetness = 1.0
                 wetness = 1.0
@@ -660,7 +667,7 @@ def build_cell_properties(
                         ratios[row, VAPOR_WATER] = x[row, switch_column]
                     else:
                         ratios[row, VAPOR_WATER] = pvt.vaporized_water_gas_ratio[cell]
-                    if dry:
+                    if dry and not tabulated_vapor:
                         # The cache's volume factor is that of gas saturated with its vapor, and the
                         # vapor adds its volume to the gas that carries it
                         vapor_volume = (
@@ -681,10 +688,10 @@ def build_cell_properties(
                     scratch_volume_factor_derivatives[0, GAS, j] = pvt.dbg_dp[cell] * d_pressure
                     scratch_viscosity_derivatives[0, GAS, j] = pvt.dμg_dp[cell] * d_pressure
                     density_derivatives[row, GAS, j] = pvt.dρg_dp[cell] * d_pressure
-                    if dry_water:
-                        # No liquid water beside oil: the ratio is the unknown of the water
-                        # column, and the cache holds the properties of the gas with that vapor
-                        if j == water_column:
+                    if dry_water or (dry and tabulated_vapor):
+                        # No liquid water: the ratio is the unknown of its column, and the cache
+                        # holds the properties of the gas with that vapor
+                        if j == vapor_column:
                             scratch_ratio_derivatives[0, VAPOR_WATER, j] = 1.0
                             scratch_volume_factor_derivatives[0, GAS, j] += pvt.dbg_drvw[cell]
                             scratch_viscosity_derivatives[0, GAS, j] += pvt.dμg_drvw[cell]
