@@ -206,6 +206,7 @@ UPDATE_DEFAULTS = dict(
     row_to_cell=np.array([0], dtype=np.int32),
     water_vapor_curve=np.array([2e-5]),
     gas_presence_saturation=1e-3,
+    oil_presence_saturation=1e-3,
     can_dry_with_oil=False,
 )
 
@@ -253,6 +254,14 @@ class TestChopAtTheRegimeEdge:
         fraction = (0.05 + 2e-6) / 0.1
         assert applied == pytest.approx([40.0 * fraction, 0.04 * fraction, -(0.05 + 2e-6)])
         assert x[2] == pytest.approx(-2e-6)
+
+    def test_a_saturated_row_in_the_water_zone_is_not_chopped_at_the_edge(self) -> None:
+        # No oil is left (Sw 0.9995) to dissolve the gas of a row, so the row has no regime to
+        # switch to and its gas may pass zero in one step
+        _, applied = update_one_row(
+            x=[1000.0, 0.9995, 0.0], dx=[40.0, 0.0, -0.1], water_column=1, switch_column=2
+        )
+        assert applied == pytest.approx([40.0, 0.0, -0.1])
 
     def test_a_ratio_passing_its_saturated_value_takes_the_part_that_reaches_it(self) -> None:
         x, applied = update_one_row(

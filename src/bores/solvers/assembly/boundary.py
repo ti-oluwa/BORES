@@ -288,6 +288,10 @@ class AquiferFaces(typing.NamedTuple):
     phase_slope: FloatArray[TwoDimensions]
     """Shape `(n_faces, n_variables)`: how the phase pressure of each face's cell moves with each unknown."""
 
+    share: FloatArray[OneDimension]
+    """What part of each face's flux the phase carries: one for fluid that enters, and the phase's
+    share of the mobility of the cell for fluid that leaves."""
+
 
 def select_aquifer_faces(
     *, workspace: "SolverWorkspace", aquifer: Integer, row_of_position: IntArray[OneDimension]
@@ -319,6 +323,25 @@ def select_aquifer_faces(
     if phase < 0:
         return None
 
+    component_row = workspace.phase_system.component_row
+    properties = workspace.properties
+    rate = boundary.cache.flux_values[positions]
+    share = np.ones(rows.shape[0])
+    for face in np.flatnonzero(rate <= 0.0):
+        total_mobility = 0.0
+        phase_mobility = 0.0
+        for other in range(3):
+            if component_row[other] < 0:
+                continue
+            other_mobility = (
+                properties.relative_permeabilities[rows[face], other]
+                / properties.viscosities[rows[face], other]
+            )
+            total_mobility += other_mobility
+            if other == phase:
+                phase_mobility = other_mobility
+        share[face] = phase_mobility / total_mobility if total_mobility > 0.0 else 0.0
+
     return AquiferFaces(
         derivative=derivative,
         phase=phase,
@@ -326,6 +349,7 @@ def select_aquifer_faces(
         weights=aquifers.face_weights[start:stop][valid],  # type: ignore[arg-type]
         rate=boundary.cache.flux_values[positions],  # type: ignore[arg-type]
         phase_slope=workspace.properties.phase_pressure_derivatives[rows, phase, :],  # type: ignore[arg-type]
+        share=share,
     )
 
 
@@ -368,7 +392,7 @@ def get_aquifer_coupling(
         if selected is None:
             continue
 
-        derivative, phase, rows, weights, rate, phase_slope = selected
+        derivative, phase, rows, weights, rate, phase_slope, share = selected
         # How the pressure of each face's phase moves with each unknown of its cell
         coupling = derivative * np.outer(weights, weights)
         np.fill_diagonal(coupling, 0.0)
@@ -378,7 +402,7 @@ def get_aquifer_coupling(
             equation = system.component_row[system.pairs[pair, 0]]
             keep = ~((rate > 0.0) & (system.pairs[pair, 0] != phase))
             scale = workspace.static.inverse_reference_densities[equation]
-            owner = -scale * properties.partial_densities[rows, pair] * keep
+            owner = -scale * properties.partial_densities[rows, pair] * keep * share
             for column in range(n_variables):
                 values = owner[:, None] * coupling * phase_slope[None, :, column]
                 i, j = np.nonzero(values)
@@ -476,7 +500,7 @@ def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | No
         if selected is None:
             continue
 
-        derivative, phase, rows, weights, rate, phase_slope = selected
+        derivative, phase, rows, weights, rate, phase_slope, share = selected
         # The slope of the phase pressure of every cell in every unknown, weighted: one vector
         # for every term of this aquifer
         v_entries = weights[:, None] * phase_slope[:, :n_variables]
@@ -487,7 +511,7 @@ def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | No
             equation = system.component_row[system.pairs[pair, 0]]
             keep = ~((rate > 0.0) & (system.pairs[pair, 0] != phase))
             scale = workspace.static.inverse_reference_densities[equation]
-            owner = -scale * properties.partial_densities[rows, pair] * keep * weights
+            owner = -scale * properties.partial_densities[rows, pair] * keep * weights * share
             used = np.flatnonzero(owner)
             if used.size == 0 or v_row.size == 0:
                 continue

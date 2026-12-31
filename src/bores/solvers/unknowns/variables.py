@@ -283,6 +283,7 @@ def apply_newton_update(
     row_to_cell: IntArray[OneDimension],
     water_vapor_curve: FloatArray[OneDimension],
     gas_presence_saturation: Number,
+    oil_presence_saturation: Number,
     can_dry_with_oil: Boolean,
     out_applied: FloatArray[TwoDimensions],
 ) -> None:
@@ -350,6 +351,9 @@ def apply_newton_update(
     :param water_vapor_curve: Shape `(n_cells,)` saturated `Rvw` of each cell, the scale of the
         `Rvw` of a dry row.
     :param gas_presence_saturation: Smallest gas saturation that counts as gas being present.
+    :param oil_presence_saturation: Smallest oil saturation that counts as oil being present: a
+        saturated row of a model with oil that has less has no oil to dissolve its gas in, so it
+        has no regime to switch to and is not chopped.
     :param can_dry_with_oil: Whether the system has `DRY_SATURATED` (a model with oil whose gas
         carries water).
     :param out_applied: Shape `(n_rows, n_variables)`, written with the change actually applied.
@@ -382,7 +386,10 @@ def apply_newton_update(
             start = x[row, switch_column]
             raw = relaxation * update[row, switch_column]
             if has_gas_saturation:
-                leaves_gas = can_leave_saturated or row_tag == DRY_SATURATED
+                has_regime = can_leave_saturated
+                if has_regime and has_oil and water_column >= 0:
+                    has_regime = 1.0 - x[row, water_column] > oil_presence_saturation
+                leaves_gas = has_regime or row_tag == DRY_SATURATED
                 if leaves_gas and raw < 0.0 and start + raw < 0.0 and start > -margin:
                     fraction = (start + margin) / -raw
                 elif can_go_dry and raw > 0.0 and start + raw > 1.0 and start < gas_ceiling:

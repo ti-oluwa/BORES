@@ -109,6 +109,7 @@ def update_variables(
         row_to_cell=row_to_cell,
         water_vapor_curve=pvt.vaporized_water_gas_ratio,  # type: ignore[arg-type]
         gas_presence_saturation=workspace.static.gas_presence_saturation,
+        oil_presence_saturation=workspace.static.oil_presence_saturation,
         can_dry_with_oil=can_dry_with_oil,
         out_applied=state.applied_update,
     )

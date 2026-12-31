@@ -709,3 +709,40 @@ class TestWholeJacobianWithWellsAndAquifers:
         np.testing.assert_allclose(
             analytic, numeric, rtol=0.0, atol=self.RELATIVE_TOLERANCE * largest
         )
+
+
+class TestAquiferFaceShare:
+    """What part of its flux each face of an aquifer gives to the phase the aquifer carries."""
+
+    @staticmethod
+    def select(*, initial_pressure: float):
+        from bores.solvers.assembly.boundary import select_aquifer_faces
+
+        _, workspace = make_bounded_case(
+            name="three_phase_capillary",
+            sides={"west": make_aquifer(model="fetkovich", initial_pressure=initial_pressure)},
+        )
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+        row_of_position = np.full(workspace.boundary.cache.flux_values.shape[0], -1)
+        faces = workspace.topology.boundary_faces
+        row_of_position[faces.position] = faces.row
+        return workspace, select_aquifer_faces(
+            workspace=workspace, aquifer=0, row_of_position=row_of_position
+        )
+
+    def test_fluid_entering_is_not_held_back_by_the_mobility_of_the_cell(self) -> None:
+        _, selected = self.select(initial_pressure=9000.0)
+        assert selected is not None
+        assert (selected.rate > 0.0).all()
+        np.testing.assert_array_equal(selected.share, 1.0)
+
+    def test_fluid_leaving_takes_the_share_of_the_mobility_of_the_phase(self) -> None:
+        workspace, selected = self.select(initial_pressure=100.0)
+        assert selected is not None
+        assert (selected.rate <= 0.0).all()
+        properties = workspace.properties
+        mobility = properties.relative_permeabilities / properties.viscosities
+        expected = mobility[selected.rows, selected.phase] / mobility[selected.rows].sum(axis=1)
+        np.testing.assert_allclose(selected.share, expected)
+        assert (selected.share < 1.0).all()
