@@ -422,3 +422,21 @@ The two candidates on other decks (`default` / `pre_sweep` / `strength_threshold
 12.6 s; synthetic 30,400 18.3 / 14.8 / 17.8 s (170 / 135 / 166 Newton); Norne 30 steps 34.9 to 40.3 / 39.6
 / 35.7 s (154 / 178 / 157 Newton). Nothing was adopted: `pre_sweep` hurts SPE9 and Norne and the rest is
 within noise. The `HIGH_LINEAR_ITERATIONS` hint now names `pre_sweep`, not the K-cycle.
+
+## L3 result: Newton iterations on the synthetic 30,400-cell model
+
+The increase comes from the looser linear solve. CPR reaches 1e-3 in two or three iterations and leaves a
+less accurate update, above all in the saturations. Tightening it, or using ILU(0), which lands further
+below the tolerance, brings the Newton count back, at no gain in wall time:
+
+| Linear solve | Newton | Wall s |
+| --- | --- | --- |
+| CPR, 1e-3 (default) | 170 | 18.4 |
+| CPR, 1e-4 | 150 | 18.7 |
+| CPR, 1e-6 | 133 | 21.8 |
+| ILU(0), 1e-3 | 137 | 19.1 |
+| ILU(0), 1e-4 | 133 | 23.4 |
+| CPR, 1e-3, Eisenstat and Walker forcing | 307 | 30.3 |
+
+Nothing changes: the default is the fastest. `pre_sweep` also brings it to 135 Newton (14.8 s), but costs
+time on SPE9 and Norne (L1).
