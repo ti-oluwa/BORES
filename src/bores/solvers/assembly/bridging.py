@@ -112,6 +112,7 @@ def get_half_transmissibility(
             projected += permeability * face_unit_normals[face, axis] * offset
             squared += offset * offset
         projected = abs(projected)
+
     if squared > 0.0:
         return face_areas[face] * projected / squared
     return 0.0
@@ -190,12 +191,14 @@ def walk_down_removed_cells(
             next_face = below_face[current]
             if next_face < 0:
                 break
+
             next_cell = face_lower_cell[next_face]
             if active_mask[next_cell]:
                 bottom[entry] = next_cell
                 last_face[entry] = next_face
                 last_removed[entry] = current
                 break
+
             if not removed[next_cell]:
                 break
             current = next_cell
@@ -274,6 +277,7 @@ def get_bridge_side(
     both = kept + gone
     if both <= 0.0:
         return 0.0
+
     geometric = kept * gone / both
     if geometric <= 0.0:
         return 0.0
@@ -332,8 +336,8 @@ def get_bridge_transmissibilities(
             face=first_face[entry],
             cell=top[entry],
             removed_cell=first_removed[entry],
-            overlap=overlap,
-            interior_transmissibility=interior[face_slot[first_face[entry]]],
+            overlap=overlap,  # type: ignore[arg-type]
+            interior_transmissibility=interior[face_slot[first_face[entry]]],  # type: ignore[arg-type]
             uses_side_offsets=uses_side_offsets,
             face_cell_indices=face_cell_indices,
             face_areas=face_areas,
@@ -349,8 +353,8 @@ def get_bridge_transmissibilities(
             face=last_face[entry],
             cell=bottom[entry],
             removed_cell=last_removed[entry],
-            overlap=overlap,
-            interior_transmissibility=interior[face_slot[last_face[entry]]],
+            overlap=overlap,  # type: ignore[arg-type]
+            interior_transmissibility=interior[face_slot[last_face[entry]]],  # type: ignore[arg-type]
             uses_side_offsets=uses_side_offsets,
             face_cell_indices=face_cell_indices,
             face_areas=face_areas,
@@ -403,9 +407,9 @@ def build_bridges(
     below_face = np.empty(n_cells, dtype=np.int64)
     face_lower_cell = np.empty(grid.n_faces, dtype=np.int64)
     find_faces_below(
-        faces=faces_all,
-        face_cell_indices=np.asarray(grid.face_cell_indices),
-        face_areas=np.asarray(grid.face_areas, dtype=np.float64),
+        faces=faces_all,  # type: ignore[arg-type]
+        face_cell_indices=np.asarray(grid.face_cell_indices),  # type: ignore[arg-type]
+        face_areas=np.asarray(grid.face_areas, dtype=np.float64),  # type: ignore[arg-type]
         layer=dimensions.nx * dimensions.ny,
         below_face=below_face,
         face_lower_cell=face_lower_cell,
@@ -421,12 +425,12 @@ def build_bridges(
     bottom = np.empty(len(starts), dtype=np.int64)
     last_removed = np.empty(len(starts), dtype=np.int64)
     walk_down_removed_cells(
-        starts=starts,
+        starts=starts,  # type: ignore[arg-type]
         below_face=below_face,
-        below_cell=below_cell,
+        below_cell=below_cell,  # type: ignore[arg-type]
         face_lower_cell=face_lower_cell,
         active_mask=active_mask,
-        removed=removed,
+        removed=removed,  # type: ignore[arg-type]
         bottom=bottom,
         last_face=last_face,
         last_removed=last_removed,
@@ -454,35 +458,35 @@ def build_bridges(
     empty_two = np.empty((0, 3), dtype=np.float64)
     series = np.empty(len(top), dtype=np.float64)
     get_bridge_transmissibilities(
-        top=top,
-        bottom=bottom,
-        first_face=first_face,
-        last_face=last_face,
-        first_removed=first_removed,
-        last_removed=last_removed,
-        face_slot=slot,
-        interior=interior,
-        uses_side_offsets=uses_side_offsets,
-        face_cell_indices=np.asarray(grid.face_cell_indices),
-        face_areas=np.asarray(grid.face_areas, dtype=np.float64),
-        face_unit_normals=np.asarray(grid.face_unit_normals, dtype=np.float64),
-        face_side_offsets=(
+        top=top,  # type: ignore[arg-type]
+        bottom=bottom,  # type: ignore[arg-type]
+        first_face=first_face,  # type: ignore[arg-type]
+        last_face=last_face,  # type: ignore[arg-type]
+        first_removed=first_removed,  # type: ignore[arg-type]
+        last_removed=last_removed,  # type: ignore[arg-type]
+        face_slot=slot,  # type: ignore[arg-type]
+        interior=interior,  # type: ignore[arg-type]
+        uses_side_offsets=uses_side_offsets,  # type: ignore[arg-type]
+        face_cell_indices=np.asarray(grid.face_cell_indices),  # type: ignore[arg-type]
+        face_areas=np.asarray(grid.face_areas, dtype=np.float64),  # type: ignore[arg-type]
+        face_unit_normals=np.asarray(grid.face_unit_normals, dtype=np.float64),  # type: ignore[arg-type]
+        face_side_offsets=(  # type: ignore[arg-type]
             np.asarray(grid.face_side_offsets, dtype=np.float64)
             if uses_side_offsets
             else np.empty((0, 2, 3), dtype=np.float64)
         ),
         face_centroids=empty_two
         if uses_side_offsets
-        else np.asarray(grid.face_centroids, dtype=np.float64),
+        else np.asarray(grid.face_centroids, dtype=np.float64),  # type: ignore[arg-type]
         cell_centroids=empty_two
         if uses_side_offsets
-        else np.asarray(grid.cell_centroids, dtype=np.float64),
-        kx=np.ascontiguousarray(kx, dtype=np.float64),
-        ky=np.ascontiguousarray(ky, dtype=np.float64),
-        kz=np.ascontiguousarray(kz, dtype=np.float64),
+        else np.asarray(grid.cell_centroids, dtype=np.float64),  # type: ignore[arg-type]
+        kx=np.ascontiguousarray(kx, dtype=np.float64),  # type: ignore[arg-type]
+        ky=np.ascontiguousarray(ky, dtype=np.float64),  # type: ignore[arg-type]
+        kz=np.ascontiguousarray(kz, dtype=np.float64),  # type: ignore[arg-type]
         series=series,
     )
     usable = series > 0.0
     if not usable.any():
         return None
-    return Bridges(owners=top[usable], neighbours=bottom[usable], transmissibility=series[usable])
+    return Bridges(owners=top[usable], neighbours=bottom[usable], transmissibility=series[usable])  # type: ignore[arg-type]
