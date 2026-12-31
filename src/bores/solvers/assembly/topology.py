@@ -40,6 +40,7 @@ from bores.errors import ValidationError
 from bores.grids.base import CellStatus, Grid
 from bores.reservoir.model import Reservoir
 from bores.reservoir.transmissibility import ConnectionTransmissibilities
+from bores.solvers.assembly.bridging import Bridges
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -98,6 +99,10 @@ class ConnectionKind:
 
     NNC = 1
     """A non-neighbour connection."""
+
+    BRIDGE = 2
+    """A connection across cells that the minimum pore volume removes, from `Bridges`. It keeps
+    the transmissibility it was built with when the transmissibilities of the grid change."""
 
 
 class ActiveCells(typing.NamedTuple):
@@ -274,6 +279,7 @@ def build_connections(
     darcy_constant: Number,
     gravity_constant: Number,
     keep_zero: Boolean = False,
+    bridges: "Bridges | None" = None,
 ) -> Connections:
     """
     Joins interior faces and NNCs into one list of connections between rows.
@@ -297,6 +303,8 @@ def build_connections(
     :param keep_zero: Whether a connection of zero transmissibility between two rows is kept, so
         that a later change of the transmissibilities (`update_connection_transmissibilities`) can
         open it.
+    :param bridges: The connections across the cells that the minimum pore volume removes, put
+        after the NNCs. Their geometric transmissibility is scaled by `darcy_constant` here.
     :returns: The connections, with the depth term of each.
     :raises ValidationError: If a transmissibility is negative or not finite. That is an error
         upstream, not a connection to drop quietly.
@@ -324,6 +332,13 @@ def build_connections(
         flow_transmissibility.append(np.asarray(transmissibilities.nnc))  # type: ignore[arg-type]
         kinds.append(np.full(len(nnc_cells), ConnectionKind.NNC, dtype=np.int8))
         sources.append(np.arange(len(nnc_cells)))
+
+    if bridges is not None and bridges.get_count() > 0:
+        owners.append(bridges.owners)
+        neighbours.append(bridges.neighbours)
+        flow_transmissibility.append(darcy_constant * np.asarray(bridges.transmissibility))  # type: ignore[arg-type]
+        kinds.append(np.full(bridges.get_count(), ConnectionKind.BRIDGE, dtype=np.int8))
+        sources.append(np.arange(bridges.get_count()))
 
     if not owners:
         return _empty_connections()
@@ -395,7 +410,9 @@ def update_connection_transmissibilities(
     position = np.where(
         is_face, position_of_face[np.where(is_face, source, 0)], len(face_ids) + source
     )
-    connections.transmissibility[:] = flow[position]
+    is_bridge = connections.kind == ConnectionKind.BRIDGE
+    position = np.where(is_bridge, 0, position)
+    connections.transmissibility[~is_bridge] = flow[position[~is_bridge]]
 
 
 def build_boundary_faces(

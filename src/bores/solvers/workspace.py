@@ -42,6 +42,7 @@ from bores.solvers.assembly.boundary import (
     build_boundary_terms,
     check_boundary_phases,
 )
+from bores.solvers.assembly.bridging import build_bridges
 from bores.solvers.assembly.topology import (
     ActiveCells,
     BlockPattern,
@@ -817,6 +818,7 @@ def build_solver_workspace(
         keep_zero=any(
             isinstance(item.action, SetRegionMultipliers) for item in case.schedule.items
         ),
+        bridges=build_bridges(grid=grid, reservoir=reservoir, active_mask=active_mask),
     )
     pattern = build_block_pattern(n_rows=active.n_rows, connections=connections)
     row_connections = build_row_connections(

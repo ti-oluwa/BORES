@@ -88,7 +88,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 - `connections.py`: `sort_connections(rows=, transmissibility=, row_to_cell=, dimensions=, minimum_pair_transmissibility=)` splits the solver's connections into `TRANX/Y/Z` (the flow transmissibility to the next cell along each
   axis, summed over faces) and the list of other pairs (faults, deck NNCs) with their summed transmissibility, ascending by the cell numbers. Two cells of one column with only inactive cells between
   them count as neighbours along `k` (the upper cell holds the value in `TRANZ`, not a listed pair), and a listed pair under `MINIMUM_PAIR_TRANSMISSIBILITY` (1e-6 in the unit of the files) is left out.
-  Not done: the solver makes no connection across a thick cell that `MINPV` removes (only across zero-thickness cells), so `TRANZ` of such a cell is 0 where the reference holds the bridged value (14 cells of MINPV300).
+  The solver bridges the cells that `MINPV` removes in a deck with `PINCH` (`solvers/assembly/bridging.py`), so those pairs reach this sorting as ordinary connections and land in `TRANZ`; on MINPV300 24 `TRANZ` cells differ from the reference by under 1% and one (a cell the deck gives no porosity) is missing.
 - `grid.py`: `write_grid_file`, `build_grid_records` (FILEHEAD, MAPUNITS/MAPAXES if the grid has them, GRIDUNIT, GRIDHEAD, COORD, ZCORN, ACTNUM from the solver's active cells, ENDGRID, then NNCHEAD/NNC1/NNC2 for the
   pairs), `get_corner_point_arrays` (the `COORD`/`ZCORN` the grid keeps in `grid.metadata`; boxes of a Cartesian grid are rebuilt; any other grid raises `GridExportError`), `get_cell_thickness` (`DZ`: the mean of the four corner
   distances, not the bounding box).
