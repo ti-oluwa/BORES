@@ -2,7 +2,7 @@
 
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
 `.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built: the run hook, restart files, column summary, lock and resume; stage 4 built: grid and static properties files; text reports are not). The package is written from the file-format facts of the plan, not from any
-other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
+other implementation (BORES is AGPL-3.0), and nothing outside `bores.types`, `bores.errors`,
 `bores.files` and `bores.serde.limits` is imported by `outputs/records/`.
 
 ## records/ (stage 1)
@@ -50,7 +50,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   place, RB for pore volumes). SI is written as METRIC.
 - `keywords.py`: `VECTOR_QUANTITIES` (mnemonic to quantity, every vector BORES records), `VectorScope`
   (first letter), `parse_key`/`build_key` (`WBHP:PROD`, `ROIP:2`, `BPR:7,7,4` to keyword, name and number,
-  a cell is `i + nx*(j-1) + nx*ny*(k-1)`).
+  a cell is `i + nx*(j-1) + nx*ny*(k-1)`; the flow between two regions is `ROFR:1-2`, numbered `first + 32768*(second+10)` as the reference numbers it, `REGION_FLOW_MNEMONICS`; the rates are `LIQUID_RATE`/`GAS_RATE` and the totals `LIQUID_VOLUME`/`GAS_VOLUME`, in the units of the wells).
 - `naming.py`: `to_file_text` (a name as printable ASCII: marks dropped, the rest `?`; used for the vector names of the specification and the keys of the ESMRY, and the well names of the restart file), `OutputFile` (extension and text twin), `SeparateFile` (`.S0001`/`.A0001`, `.X0001`/`.F0001`),
   `CaseFiles(directory, name)` with `path`, `step_path`, `separate_steps`, `from_path`.
 - `summary.py`: `write_summary_files(report=, directory=, name=, unit_system=, dimensions=, start_date=, ...)`
