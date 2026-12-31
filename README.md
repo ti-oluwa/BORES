@@ -361,13 +361,13 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 
 **Not there yet:**
 
-- Deck keywords `TRANX`, `TRANY`, `TRANZ`, `MULTPV`, `EDITNNC`, `MINPORV`, `MINPVV` and `THPRES` are not read (you get a warning). `PPCWMAX`, `DIRECT`, and plain Killough and Carlson hysteresis on parametric curves aren't supported either.
+- Some deck keywords are still not supported in the black-oil core. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, compositional, radial grids, local grid refinement, dual porosity, surface networks and gas lift. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), and directional end point scaling (`DIRECT`). A deck with a keyword BORES can't honour is refused by default. Pass `keyword_strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results are **not** validated against other proven simulators. Use them to learn, to explore, and to compare cases with each other, not as the final answer.
 
 **Planned**, in no fixed order:
 
-- **The run report.** A text report of the run next to the result files, and the well-by-well files (RFT).
+- **Well-by-well files.** The RFT files, with the state along each well at the report steps.
 - **A standard visualization suite.** Time series, maps and 3D views of a run, with the same look everywhere.
 - **A results analysis suite.** Recovery factor, sweep efficiency, material balance checks and comparisons between runs and ensemble members.
 - **A command-line interface.** `bores` on the command line for most of what the Python API does, such as validating a deck, running it, and looking at the results.
