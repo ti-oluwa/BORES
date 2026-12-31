@@ -19,7 +19,7 @@ You tell it about a field (its rock, its fluids, its wells and what you plan to 
 It's made for students, researchers and engineers who want to see how a simulator works, change it, and script it. You can try an idea in minutes, or set a few hundred cases running overnight.
 
 > [!IMPORTANT]
-> BORES is for **education, research and prototyping**. It isn't production-grade, and its results haven't been validated against other simulators "yet". Please don't use it for business or regulatory decisions.
+> BORES is for **education, research and prototyping**. It isn't production-grade, and its results have only been compared with another simulator on a limited set of cases. Please don't use it for business or regulatory decisions.
 
 **Documentation:** [https://ti-oluwa.github.io/BORES](https://ti-oluwa.github.io/BORES)
 
@@ -363,7 +363,7 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 
 - Some deck keywords are still not supported in the black-oil core. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, compositional, radial grids, local grid refinement, dual porosity, surface networks and gas lift. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), and directional end point scaling (`DIRECT`). A deck with a keyword BORES can't honour is refused by default. Pass `keyword_strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
-- Results are **not** validated against other proven simulators. Use them to learn, to explore, and to compare cases with each other, not as the final answer.
+- Results have been compared with another proven simulator on the SPE1, SPE3 and SPE9 comparison cases, the Egg model and many small decks, one keyword at a time. Pressures and rates mostly agree to a fraction of a percent, but that covers only those cases, and not every feature has a comparison. Use the results to learn, to explore, and to compare cases with each other, not as the final answer.
 
 **Planned**, in no fixed order:
 
