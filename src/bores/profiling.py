@@ -11,7 +11,6 @@ boundary between two phases, and the nanoseconds between two readings are added 
 ended. This module imports nothing from the solvers or the simulation.
 """
 
-# TODO: Rename this file (profile.py) to profiling.py
 import os
 import typing
 
@@ -288,7 +287,7 @@ class RunProfile:
         :param wall_time: The run's wall time in seconds.
         :returns: The block, without a trailing newline.
         """
-        from bores.logs.utils import format_duration
+        from bores.utils import format_duration
 
         total = max(wall_time, self.timed_seconds())
         lines = [

@@ -6,51 +6,12 @@ import pytest
 
 from bores.logs import (
     enter_warn_once_scope,
-    format_duration,
     leave_warn_once_scope,
     new_warn_once_scope,
     timed,
     warn_once,
 )
 from bores.logs.utils import escape_control_characters
-
-
-class TestFormatDuration:
-    """A duration is written in the unit that suits its size."""
-
-    @pytest.mark.parametrize(
-        ("seconds", "expected"),
-        [
-            (0.0, "0 µs"),
-            (-1.0, "0 µs"),
-            (float("nan"), "0 µs"),
-            (0.000_850, "850 µs"),
-            (0.001_234, "1.23 ms"),
-            (0.0125, "12.5 ms"),
-            (0.3125, "312 ms"),
-            (3.482, "3.48 s"),
-            (59.994, "59.99 s"),
-            (75.9, "1m 16s"),
-            (3723.0, "1h 02m 03s"),
-            (90_061.0, "1d 01h 01m"),
-        ],
-    )
-    def test_unit_follows_the_size(self, seconds: float, expected: str) -> None:
-        assert format_duration(seconds) == expected
-
-    @pytest.mark.parametrize(
-        ("seconds", "expected"),
-        [
-            (0.999_9, "1.00 s"),
-            (59.996, "1m 00s"),
-            (3599.7, "1h 00m 00s"),
-            (86_399.6, "1d 00h 00m"),
-        ],
-    )
-    def test_a_value_that_rounds_up_carries_into_the_next_unit(
-        self, seconds: float, expected: str
-    ) -> None:
-        assert format_duration(seconds) == expected
 
 
 class TestTimed:

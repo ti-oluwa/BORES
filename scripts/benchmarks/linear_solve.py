@@ -161,7 +161,7 @@ def run_case(*, name: str, options: dict[str, object]) -> dict[str, object]:
 
     import bores.solvers.linear.system as linear_system
     from bores.deck import DeckFile
-    from bores.profile import (
+    from bores.profiling import (
         ASSEMBLY,
         LINEAR_ITERATIONS,
         LINEAR_SETUP,

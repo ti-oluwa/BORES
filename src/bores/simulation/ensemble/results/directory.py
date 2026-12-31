@@ -26,7 +26,7 @@ from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.filesystem.names import get_path_length_problem
 from bores.filesystem.safety import join_below
-from bores.profile import RunProfile
+from bores.profiling import RunProfile
 from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary

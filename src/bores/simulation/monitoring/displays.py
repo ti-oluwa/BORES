@@ -6,12 +6,12 @@ import logging
 import typing
 
 from bores.errors import ValidationError
-from bores.logs.utils import format_duration
 from bores.simulation.monitoring.metrics import render_metrics
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.panel import LivePanelObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 from bores.types import Integer
+from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
     from bores.simulation.case.results import RunSummary

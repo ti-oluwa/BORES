@@ -35,7 +35,7 @@ import typing
 
 from bores.errors import SimulationError, WellConvergenceError
 from bores.logs import log_event
-from bores.profile import (
+from bores.profiling import (
     ASSEMBLY,
     CONVERGENCE,
     LINEARIZATIONS,
@@ -180,7 +180,7 @@ def run_newton(
     :param time: The time at the end of the step, which an aquifer reads.
     :param newton_options: Tolerance, iteration limit, update limits and stagnation settings.
     :param profile: Where the time of each phase and the counts of the loop are added, a list as
-        `bores.profile.new_profile` makes it. `None` takes no reading.
+        `bores.profiling.new_profile` makes it. `None` takes no reading.
     :returns: How the loop ended. `workspace.state` holds the last iterate, converged or not.
     """
     tolerance = newton_options.newton_tolerance

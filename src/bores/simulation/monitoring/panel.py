@@ -9,8 +9,8 @@ import time as clock
 import typing
 
 from bores.errors import ValidationError
-from bores.logs.utils import format_duration, warn_once
-from bores.profile import NUMBER_OF_SOLVER_PHASES, PHASE_LABELS
+from bores.logs.utils import warn_once
+from bores.profiling import NUMBER_OF_SOLVER_PHASES, PHASE_LABELS
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 from bores.simulation.monitoring.safety import (
@@ -23,6 +23,7 @@ from bores.simulation.monitoring.safety import (
     write_line,
 )
 from bores.types import Integer, Number
+from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
     from rich.console import Console

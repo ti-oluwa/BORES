@@ -10,10 +10,10 @@ import attrs
 import numpy as np
 
 from bores.dataframes import Column, build_dataframe
-from bores.logs.utils import format_duration
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 from bores.types import Number, NumberArray, OneDimension
+from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
     import pandas as pd

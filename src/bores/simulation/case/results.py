@@ -10,7 +10,7 @@ import typing
 import attrs
 
 from bores.blackoil.state import BlackOilModelState
-from bores.profile import RunProfile
+from bores.profiling import RunProfile
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.monitoring.reports import StepReport

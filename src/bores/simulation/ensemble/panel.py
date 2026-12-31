@@ -15,7 +15,7 @@ import attrs
 
 from bores.errors import ValidationError
 from bores.filesystem.files import atomic_write
-from bores.logs.utils import format_duration, warn_once
+from bores.logs.utils import warn_once
 from bores.simulation.ensemble.displays import describe_counts
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.monitoring.panel import (
@@ -37,6 +37,7 @@ from bores.simulation.monitoring.safety import (
     write_line,
 )
 from bores.types import Boolean, Integer, Number
+from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
     from rich.console import Console

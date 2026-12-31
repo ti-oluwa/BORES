@@ -33,7 +33,7 @@ from bores.errors import (
     TimingError,
     ValidationError,
 )
-from bores.profile import (
+from bores.profiling import (
     CONTROL,
     LINEAR_ITERATIONS,
     LINEARIZATIONS,
@@ -77,6 +77,7 @@ from bores.solvers.newton.step import solve_timestep
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time, Timer
 from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
+from bores.utils import format_duration
 from bores.wells.runtime.compile import WellKind
 
 __all__ = ["run_case"]
@@ -369,7 +370,7 @@ def run_case(
                 summary.steps,
                 summary.rejections,
                 summary.newton_iterations,
-                logs.format_duration(summary.wall_time),
+                format_duration(summary.wall_time),
                 run_id=handle.id,
                 steps=summary.steps,
                 cuts=summary.rejections,

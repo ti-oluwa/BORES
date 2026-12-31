@@ -19,7 +19,7 @@ from bores.types import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["array", "clip", "is_array", "parallel_chunks"]
+__all__ = ["array", "clip", "format_duration", "is_array", "parallel_chunks"]
 
 
 @contextlib.contextmanager
@@ -35,6 +35,42 @@ def parallel_chunks(*, chunk_size: Integer) -> typing.Iterator[None]:
         yield
     finally:
         numba.set_parallel_chunksize(previous)
+
+
+def format_duration(seconds: Number) -> str:
+    """
+    Writes a duration in the unit that suits its size: `850 µs`, `312 ms`, `4.25 s`, `2m 03s`,
+    `1h 02m 03s` or `2d 03h 04m`.
+
+    Milliseconds keep three significant digits, seconds two decimals, and from a minute up the
+    parts are whole units, so the text never claims more precision than a wall clock has.
+
+    :param seconds: The duration in seconds. Negative or NaN reads as zero.
+    :returns: The text.
+    """
+    seconds = float(seconds)
+    if not seconds > 0.0:
+        return "0 µs"
+    if seconds < 1e-3:
+        return f"{seconds * 1e6:.0f} µs"
+    if seconds < 1.0:
+        milliseconds = seconds * 1e3
+        if round(milliseconds, 0) >= 1000.0:
+            return "1.00 s"
+        digits = 0 if milliseconds >= 100.0 else 1 if milliseconds >= 10.0 else 2
+        return f"{milliseconds:.{digits}f} ms"
+    if round(seconds, 2) < 60.0:
+        return f"{seconds:.2f} s"
+
+    total = round(seconds)
+    days, remainder = divmod(total, 86_400)
+    hours, remainder = divmod(remainder, 3_600)
+    minutes, whole_seconds = divmod(remainder, 60)
+    if days:
+        return f"{days}d {hours:02d}h {minutes:02d}m"
+    if hours:
+        return f"{hours}h {minutes:02d}m {whole_seconds:02d}s"
+    return f"{minutes}m {whole_seconds:02d}s"
 
 
 def array(obj: typing.Any, **kwargs: typing.Any):

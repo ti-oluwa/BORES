@@ -6,12 +6,13 @@ import logging
 import typing
 
 from bores.errors import ValidationError
-from bores.logs.utils import escape_control_characters, format_duration
+from bores.logs.utils import escape_control_characters
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.monitoring.displays import Display, progress_logger
 from bores.simulation.monitoring.metrics import render_metrics
 from bores.simulation.monitoring.reports import RunInfo
 from bores.types import Integer, Number
+from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
     from bores.simulation.ensemble.results.base import (

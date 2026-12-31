@@ -1,4 +1,4 @@
-"""Tests for `bores.profile` and the run's and the solver's use of it."""
+"""Tests for `bores.profiling` and the run's and the solver's use of it."""
 
 import logging
 import sys
@@ -6,7 +6,7 @@ import tracemalloc
 
 import pytest
 
-from bores.profile import (
+from bores.profiling import (
     ASSEMBLY,
     ATTEMPTS,
     LINEAR_SOLVE,
@@ -184,7 +184,7 @@ class TestProfileMemory:
                 snapshot = tracemalloc.take_snapshot()
             finally:
                 tracemalloc.stop()
-            traces = snapshot.filter_traces([tracemalloc.Filter(True, "*profile.py")])
+            traces = snapshot.filter_traces([tracemalloc.Filter(True, "*profiling.py")])
             return sum(statistic.size for statistic in traces.statistics("filename"))
 
         assert abs(retained(30) - retained(5)) < 1024

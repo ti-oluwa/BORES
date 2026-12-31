@@ -33,7 +33,7 @@ import numpy.typing as npt
 import scipy.sparse as sparse
 
 from bores.errors import SimulationError, SolverError
-from bores.profile import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
+from bores.profiling import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
 from bores.simulation.runspec.options.linear import KernelParameters, make_kernel_parameters
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.boundary import (
@@ -560,7 +560,7 @@ def solve_linear_system(
         without it.
     :param memory: What the earlier solves of this Newton loop left, updated.
     :param profile: Where the time of the matrix build (`LINEAR_SETUP`), of the solve
-        (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.profile.new_profile`
+        (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.profiling.new_profile`
         makes it. `None` takes no reading.
     :returns: The relative residual, the iterations of the attempt that solved and the clock reading
         at its end.

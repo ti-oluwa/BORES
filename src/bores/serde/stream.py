@@ -15,11 +15,11 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.errors import StorageError, StreamError
-from bores.logs.utils import format_duration
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import DataStore, EntryMeta
 from bores.serde.utils import close_iterator
 from bores.types import Boolean, Integer, Number
+from bores.utils import format_duration
 
 __all__ = ["DataStream", "StreamProgress"]
 

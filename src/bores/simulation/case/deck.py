@@ -31,7 +31,6 @@ from bores.initialization import (
     initial_state_needs_equilibration,
     initialize_state_and_rock,
 )
-from bores.logs.utils import format_duration
 from bores.precision import get_compute_dtype, get_dtype
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
@@ -65,6 +64,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import get_conversion_factors
+from bores.utils import format_duration
 from bores.wells.deck import (
     deck_defines_wells,
     find_well_keyword_problem,

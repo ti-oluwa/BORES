@@ -80,7 +80,6 @@ from bores.logs.sinks import StderrSink as StderrSink
 from bores.logs.sinks import StdoutSink as StdoutSink
 from bores.logs.sinks import resolve_sink as resolve_sink
 from bores.logs.utils import enter_warn_once_scope as enter_warn_once_scope
-from bores.logs.utils import format_duration as format_duration
 from bores.logs.utils import leave_warn_once_scope as leave_warn_once_scope
 from bores.logs.utils import new_warn_once_scope as new_warn_once_scope
 from bores.logs.utils import reset_warn_once as reset_warn_once
