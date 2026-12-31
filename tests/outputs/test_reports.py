@@ -132,6 +132,17 @@ class TestCappedFileSink:
         assert sum("limit" in line for line in lines) == 1
         assert len(lines) < 10
 
+    def test_the_limit_counts_the_bytes_written_not_the_characters(self, tmp_path: Path) -> None:
+        sink = CappedFileSink(tmp_path / "A.PRT", maximum_bytes=100)
+        for _ in range(20):
+            sink.write_line("é" * 10)
+        sink.close()
+        # A line is 20 bytes and a newline, so five lines take the file past 100 bytes where
+        # counting characters would have let ten through
+        lines = (tmp_path / "A.PRT").read_text(encoding="utf-8").splitlines()
+        assert sink.stopped
+        assert sum(line == "é" * 10 for line in lines) == 5
+
     def test_a_log_keeps_the_newest_lines_when_it_rotates(self, tmp_path: Path) -> None:
         sink = CappedFileSink(tmp_path / "A.DBG", maximum_bytes=60, rotate=True)
         for number in range(30):

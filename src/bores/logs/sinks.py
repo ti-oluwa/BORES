@@ -213,7 +213,7 @@ class FileSink(LineSink):
         if self.maximum_bytes is not None and self._size >= self.maximum_bytes:
             self._rotate()
         self._open().write(line + "\n")
-        self._size += len(line) + 1
+        self._size += len(line.encode(self.encoding)) + 1
 
     def flush(self) -> None:
         if self._file is not None:
