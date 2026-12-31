@@ -27,7 +27,7 @@ from bores.constants import c
 from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, SummaryReport, get_shared_value, get_workspace
-from bores.types import CellArray, IntCellArray, Integer, Number, UnitSystem
+from bores.types import Boolean, CellArray, IntCellArray, Integer, Number, UnitSystem
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
@@ -1375,6 +1375,29 @@ class BlockVector(Summary["CompiledBlackOilModel"]):
         """
         return f"{self.mnemonic}:{self.i + 1},{self.j + 1},{self.k + 1}"
 
+    fills_unknown_with_zero: typing.ClassVar[Boolean] = False
+    """Whether a `NaN` in the array `get_cells` gives reads as `0`, for a quantity the model does not track."""
+
+    def get_cells(
+        self,
+        *,
+        model: "CompiledBlackOilModel",
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        """
+        Gives the array of every cell this vector reads its value from, so that vectors of the
+        same kind are read together with one gather. A vector whose value is not a read from
+        one such array returns `None` and is read with `get_value`.
+
+        :param model: The model the cells belong to.
+        :param workspace: The run's workspace.
+        :param context: The current moment's context, which holds what the vectors recorded
+            together share. `None` shares nothing.
+        :returns: Shape `(n_cells,)` values of every cell, or `None`. Do not change it.
+        """
+        return None
+
     def get_value(
         self,
         *,
@@ -1383,14 +1406,18 @@ class BlockVector(Summary["CompiledBlackOilModel"]):
         model: "CompiledBlackOilModel",
     ) -> Number:
         """
-        Reads this vector's value for one cell. Must be overridden.
+        Reads this vector's value for one cell. A vector with no `get_cells` must override it.
 
         :param cell_index: The cell's flat index.
         :param workspace: The run's workspace.
         :param model: The model the cell belongs to.
         :returns: The cell's value.
         """
-        raise NotImplementedError
+        cells = self.get_cells(model=model, workspace=workspace, context=None)
+        if cells is None:
+            raise NotImplementedError
+        value = cells[cell_index]
+        return 0.0 if self.fills_unknown_with_zero and np.isnan(value) else value
 
     def locate_cell(self, *, model: "CompiledBlackOilModel") -> Integer:
         """
@@ -1439,14 +1466,14 @@ class BlockPressure(BlockVector):
 
     mnemonic = "BPR"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.reservoir.pressure[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.reservoir.pressure
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1455,15 +1482,16 @@ class BlockPoreVolume(BlockVector):
 
     mnemonic = "BPORV"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        pore_volumes = model.reservoir.compute_pore_volumes(workspace.reservoir.pressure)
-        return pore_volumes[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        if context is None:
+            return model.reservoir.compute_pore_volumes(workspace.reservoir.pressure)
+        return get_pore_volumes(model=model, workspace=workspace, context=context)
 
     def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
         """
@@ -1487,14 +1515,14 @@ class BlockGasSaturation(BlockVector):
 
     mnemonic = "BGSAT"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.reservoir.gas_saturation[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.reservoir.gas_saturation
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1503,14 +1531,14 @@ class BlockOilSaturation(BlockVector):
 
     mnemonic = "BOSAT"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.reservoir.oil_saturation[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.reservoir.oil_saturation
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1519,14 +1547,14 @@ class BlockWaterSaturation(BlockVector):
 
     mnemonic = "BWSAT"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.reservoir.water_saturation[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.reservoir.water_saturation
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1535,15 +1563,17 @@ class BlockGasOilRatio(BlockVector):
 
     mnemonic = "BRS"
 
-    def get_value(
+    fills_unknown_with_zero = True
+    """A cell the model does not track holds `NaN` here, which reads as `0`."""
+
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        value = workspace.physics.pvt.solution_gas_oil_ratio[cell_index]
-        return 0.0 if np.isnan(value) else value
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.physics.pvt.solution_gas_oil_ratio
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1552,15 +1582,17 @@ class BlockVaporizedOilGasRatio(BlockVector):
 
     mnemonic = "BRV"
 
-    def get_value(
+    fills_unknown_with_zero = True
+    """A cell the model does not track holds `NaN` here, which reads as `0`."""
+
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        value = workspace.physics.pvt.vaporized_oil_gas_ratio[cell_index]
-        return 0.0 if np.isnan(value) else value
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.physics.pvt.vaporized_oil_gas_ratio
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1569,14 +1601,14 @@ class BlockOilRelativePermeability(BlockVector):
 
     mnemonic = "BOKR"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.physics.satfunc.oil_relative_permeability[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.physics.satfunc.oil_relative_permeability
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1585,14 +1617,14 @@ class BlockWaterRelativePermeability(BlockVector):
 
     mnemonic = "BWKR"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.physics.satfunc.water_relative_permeability[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.physics.satfunc.water_relative_permeability
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1601,14 +1633,14 @@ class BlockGasRelativePermeability(BlockVector):
 
     mnemonic = "BGKR"
 
-    def get_value(
+    def get_cells(
         self,
         *,
-        cell_index: Integer,
-        workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
-    ) -> Number:
-        return workspace.physics.satfunc.gas_relative_permeability[cell_index]
+        workspace: "SimulationWorkspace",
+        context: ScheduleContext | None,
+    ) -> CellArray | None:
+        return workspace.physics.satfunc.gas_relative_permeability
 
 
 FPR = FieldAveragePressure

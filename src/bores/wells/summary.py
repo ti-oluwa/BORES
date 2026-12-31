@@ -467,10 +467,32 @@ class WellVector(Summary["CompiledBlackOilModel"]):
             control but has not been resolved.
         """
         well_row, wells = resolve_well(model=model, well_name=self.well_name)
+        return self.read(wells=wells, well_row=well_row, workspace=get_workspace(context=context))
+
+    def read(
+        self,
+        *,
+        wells: CompiledWellSystem,
+        well_row: Integer,
+        workspace: "SimulationWorkspace",
+    ) -> Number:
+        """
+        Reads this vector's value for a well that is already found, which is all `__call__` does
+        once it has looked the well and the workspace up. A caller that reads many vectors finds
+        the wells once and calls this.
+
+        :param wells: The model's compiled wells.
+        :param well_row: The row of `well_name` in `wells`.
+        :param workspace: The run's workspace.
+        :returns: The well's value, or `0` if the well is not of this vector's kind, or if this
+            is a rate vector and the well is not yet in effect or has no control.
+        :raises SummaryError: If this is a rate vector and the well is in effect and has a
+            control but has not been resolved.
+        """
         kind = self.kind
         if kind is not None and wells.well_kinds[well_row] != kind.value:
             return 0.0
-        value = self.get_value(well_row=well_row, workspace=get_workspace(context=context))
+        value = self.get_value(well_row=well_row, workspace=workspace)
         if self.is_rate and np.isnan(value):
             if is_expected_to_flow(wells=wells, well_row=well_row):
                 raise SummaryError(

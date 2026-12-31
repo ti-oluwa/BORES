@@ -10,6 +10,7 @@ from bores.errors import SimulationCaseError, ValidationError
 from bores.outputs.records import writer
 from bores.outputs.run import OutputFormat, OutputPlan
 from bores.outputs.summary import SummaryFile
+from bores.reservoir.summary import BlockGasSaturation, BlockPressure
 from bores.schedule.base import Schedule
 from bores.schedule.summary import build_summary_items
 from bores.simulation.case.base import SimulationCase
@@ -19,6 +20,7 @@ from bores.wells.summary import (
     FieldOilProductionRate,
     FieldOilProductionTotal,
     WellBottomHolePressure,
+    WellOilProductionRate,
 )
 from tests.simulation.factories import build_case, raise_in_the_schedule, with_action
 
@@ -29,12 +31,15 @@ REPORT_TIMES = [5.0, 10.0]
 
 
 def build_recording_case(*, days: float = 10.0) -> SimulationCase:
-    """SPE1 cut short, whose schedule records the oil rate, the oil total and the producer's pressure."""
+    """SPE1 cut short, whose schedule records field, well and block vectors."""
     case = build_case(days=days)
     quantities = [
         FieldOilProductionRate(),
         FieldOilProductionTotal(),
         WellBottomHolePressure(well_name="PROD"),
+        WellOilProductionRate(well_name="PROD"),
+        BlockPressure(i=0, j=0, k=0),
+        BlockGasSaturation(i=0, j=0, k=0),
     ]
     items = build_summary_items(quantities, report_times=REPORT_TIMES)
     return case.update(schedule=Schedule(items=(*case.schedule.items, *items)))
@@ -66,7 +71,7 @@ class TestSummaryFilesOfARun:
     def test_the_rows_at_the_times_the_case_records_hold_what_it_recorded(self, written) -> None:
         case, directory, _ = written
         file = SummaryFile(directory / "CASE.UNSMRY")
-        for key in ("FOPR", "FOPT", "WBHP:PROD"):
+        for key in ("FOPR", "FOPT", "WBHP:PROD", "WOPR:PROD", "BPR:1,1,1", "BGSAT:1,1,1"):
             file_times, file_values = file.read(key)
             recorded_times, recorded_values = case.summary.series(key)
             assert len(recorded_times) == len(REPORT_TIMES)

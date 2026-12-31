@@ -20,6 +20,7 @@ import numpy as np
 
 from bores.errors import ValidationError
 from bores.filesystem.safety import check_name
+from bores.outputs.evaluation import RowReader
 from bores.outputs.naming import CaseFiles, OutputFile
 from bores.outputs.records import write_records
 from bores.outputs.summary import (
@@ -200,6 +201,9 @@ class RunOutputs:
         self.quantities: list[Summary[CompiledBlackOilModel]] = []
         """The vectors to read at each step, in the order of the file."""
 
+        self.reader = RowReader(quantities=())
+        """What reads the vectors into a row."""
+
         self.values: FloatArray[OneDimension] = np.empty(0, dtype=np.float64)
         """The values of the vectors at the step in progress, reused for every step."""
 
@@ -265,6 +269,7 @@ class RunOutputs:
         )
         self.quantities = [quantities[key] for key in self.layout.keys[2:]]
         self.values = np.empty(len(self.quantities), dtype=np.float64)
+        self.reader = RowReader(quantities=self.quantities)
         self.open_files(step=0, time=0.0)
 
     def open_files(self, *, step: Integer, time: Number) -> None:
@@ -321,16 +326,14 @@ class RunOutputs:
 
         context = attrs.evolve(context, extra=self.extra)
         self.shared.clear()
-        values = self.values
-        for position, quantity in enumerate(self.quantities):
-            try:
-                values[position] = quantity(model, context)
-            except Exception as error:
-                values[position] = np.nan
-                # Before the first step the wells have no rates yet, so a vector that reads them
-                # cannot be read, and a file holds 0 for it as for a vector that is not defined
-                if step > 0:
-                    self.fail(target=quantity.key, error=error, step=step, time=time)
+
+        def note_unreadable(quantity: "Summary[CompiledBlackOilModel]", error: Exception) -> None:
+            # Before the first step the wells have no rates yet, so a vector that reads them
+            # cannot be read, and a file holds 0 for it as for a vector that is not defined
+            if step > 0:
+                self.fail(target=quantity.key, error=error, step=step, time=time)
+
+        self.reader.read(model=model, context=context, out=self.values, on_error=note_unreadable)
 
         if step == 0:
             self.fill_initial_well_pressures(model=model, context=context)
@@ -343,7 +346,7 @@ class RunOutputs:
             if files.writer is None:
                 continue
             try:
-                files.writer.add_step(time=time, values=values)
+                files.writer.add_step(time=time, values=self.values)
             except Exception as error:
                 self.fail(target=str(files.summary), error=error, step=step, time=time)
 
