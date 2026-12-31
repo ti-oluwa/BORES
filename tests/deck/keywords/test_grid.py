@@ -87,3 +87,32 @@ class TestAquconRecords:
         )
         assert deck.get("AQUCON")[0]["transmissibility_option"] == 0
         assert deck.get("AQUANCON")[0]["connection_multiplier"] == pytest.approx(1.0)
+
+
+class TestFaultMultipliersAcrossSections:
+    HEAD = "RUNSPEC\nDIMENS\n 2 2 2 /\nFIELD\nGRID\n"
+
+    def multipliers(self, *, grid: str, edit: str = "") -> dict[str, float]:
+        text = self.HEAD + grid + ("EDIT\n" + edit if edit else "") + "PROPS\n"
+        records = DeckFile(text).get("MULTFLT")
+        return {record["name"]: record["multiplier"] for record in records}
+
+    def test_the_last_value_in_the_grid_section_wins(self) -> None:
+        multipliers = self.multipliers(
+            grid="MULTFLT\n 'A' 0.0001 /\n/\nMULTFLT\n 'A' 0.001 /\n 'B' 0.5 /\n/\n"
+        )
+        assert multipliers == {"A": 0.001, "B": 0.5}
+
+    def test_a_value_in_the_edit_section_multiplies_the_one_of_the_grid_section(self) -> None:
+        multipliers = self.multipliers(
+            grid="MULTFLT\n 'A' 0.001 /\n 'B' 0.5 /\n/\n", edit="MULTFLT\n 'A' 10 /\n/\n"
+        )
+        assert multipliers["A"] == pytest.approx(0.01)
+        assert multipliers["B"] == 0.5
+
+    def test_a_fault_only_the_edit_section_names_takes_the_value_given_there(self) -> None:
+        multipliers = self.multipliers(
+            grid="MULTFLT\n 'A' 2 /\n/\n",
+            edit="MULTFLT\n 'C' 0.0001 /\n/\nMULTFLT\n 'C' 0.005 /\n/\n",
+        )
+        assert multipliers == {"A": 2.0, "C": 0.005}

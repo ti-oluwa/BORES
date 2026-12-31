@@ -9,7 +9,14 @@ import typing
 import numpy as np
 
 from bores.datastructures import GridDimensions
-from bores.deck.core import Deck, DeckParseError, first_segment, parse_numeric_runs, tokenize
+from bores.deck.core import (
+    Deck,
+    DeckParseError,
+    first_segment,
+    parse_numeric_runs,
+    split_segments,
+    tokenize,
+)
 from bores.deck.keywords.base import (
     ArrayKeyword,
     Field,
@@ -730,9 +737,10 @@ class MultFLTKeyword(RepeatedRecordKeyword[np.float64 | str]):
     """
     `MULTFLT 'NAME' MULTIPLIER / ... /` - per-fault transmissibility multiplier.
 
-    Deck semantics: when a fault name appears in multiple records
-    across one or more `MULTFLT` blocks, the *last* value wins.
-    `parse` enforces this automatically.
+    Deck semantics: within the `GRID` section, when a fault name appears in multiple records
+    across one or more `MULTFLT` blocks, the *last* value wins. A `MULTFLT` in the `EDIT` section
+    multiplies the value the `GRID` section gave (or 1 for a fault it did not name), and within
+    `EDIT` the last value for a name wins in the same way. `parse` enforces this automatically.
 
     Fields:
 
@@ -757,15 +765,53 @@ class MultFLTKeyword(RepeatedRecordKeyword[np.float64 | str]):
         operations: list[Operation] | None = None,
         schedule_times: dict[int, float] | None = None,
     ) -> list[dict[str, typing.Any]] | None:
-        records = super().parse(deck, dims)
-        if records is None:
+        blocks = deck.get_records_for(self.name)
+        if not blocks:
             return None
 
-        # Last value for each fault name wins.
-        by_name: dict[typing.Hashable, dict[str, typing.Any]] = {}
-        for record in records:
-            by_name[record["name"]] = record
-        return list(by_name.values())
+        # The `EDIT` section runs from its keyword to the keyword of the next section
+        edit = deck.get_first_record_for("EDIT")
+        edit_start = edit.start if edit is not None else None
+        edit_end: Integer | None = None
+        if edit is not None:
+            later = [
+                section.start
+                for name in (
+                    "GRID",
+                    "PROPS",
+                    "REGIONS",
+                    "RUNSPEC",
+                    "SCHEDULE",
+                    "SOLUTION",
+                    "SUMMARY",
+                )
+                if (section := deck.get_first_record_for(name)) is not None
+                and section.start > edit.start
+            ]
+            edit_end = min(later) if later else None
+
+        # Last value for each fault name wins, in the `GRID` section and again in `EDIT`
+        in_grid: dict[typing.Hashable, dict[str, typing.Any]] = {}
+        in_edit: dict[typing.Hashable, dict[str, typing.Any]] = {}
+        for block in blocks:
+            is_edit = (
+                edit_start is not None
+                and block.start > edit_start
+                and (edit_end is None or block.start < edit_end)
+            )
+            target = in_edit if is_edit else in_grid
+            for line in split_segments(block.body):
+                tokens = tokenize(line)
+                if tokens:
+                    row = self.parse_tokens(tokens)
+                    target[row["name"]] = row
+
+        merged = dict(in_grid)
+        for name, row in in_edit.items():
+            if name in in_grid:
+                row = {**row, "multiplier": in_grid[name]["multiplier"] * row["multiplier"]}
+            merged[name] = row
+        return list(merged.values()) or None
 
 
 FAULTS = RepeatedRecordKeyword[str | int](
