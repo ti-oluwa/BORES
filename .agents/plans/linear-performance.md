@@ -326,3 +326,7 @@ Q4. Preconditioner reuse across time steps: measure on whole runs (keep nothing,
 Q5. Docstrings saying which linear solver and preconditioner suit which kind and size of system, and which combinations work or do not, from measurements only.
 
 Q6. A robust hint system that helps a user get the best setup for a case or an ensemble run. It advises and never changes settings. Enabled or disabled only through a RunSpec option whose default comes from an environment variable. No cost on hot paths when off, and it must never fail a run.
+
+Q7. Well resolution speed (investigation first).
+
+Q8. Faster initialization and case loading: fewer allocations, more jitted kernels where a measured gain covers the compile cost (investigation first).
