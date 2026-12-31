@@ -772,6 +772,9 @@ def _run(
     attempt = new_profile() if profiling else None
     tick = clock.perf_counter_ns if profiling else read_nothing
 
+    # The reference pore volumes never change during a run
+    total_pore_volume = float(solver_workspace.static.reference_pore_volumes.sum())
+
     # Made on the first state asked for, so a run that needs none allocates nothing for them
     state_builder: ModelStateBuilder | None = None
 
@@ -1031,16 +1034,14 @@ def _run(
         accepted_totals[CONTROL] += step_started - loop_mark
         cuts = 0
         wasted_nanoseconds = 0
+        # The timer's relative balance limits can be retuned by the schedule between steps, so they
+        # are read for every step, not for every attempt at it
+        options = with_timer_balance_limits(
+            options=base_options, timer=timer, pore_volume=total_pore_volume
+        )
         while True:
             limit = step_limits.maximum_pressure_change
             saturation_limit = step_limits.maximum_saturation_change
-            # The timer's relative balance limits can be retuned by the schedule, so they are read
-            # for every step
-            options = with_timer_balance_limits(
-                options=base_options,
-                timer=timer,
-                pore_volume=float(solver_workspace.static.reference_pore_volumes.sum()),
-            )
             result = solve_timestep(
                 workspace=solver_workspace,
                 time_step_size=step_size,
@@ -1142,7 +1143,9 @@ def _run(
             maximum_allowed_pressure_change=limit,
             maximum_saturation_change=result.maximum_saturation_change,
             maximum_allowed_saturation_change=saturation_limit,
-            **get_relative_balances(result=result, workspace=solver_workspace),
+            **get_relative_balances(
+                result=result, workspace=solver_workspace, pore_volume=total_pore_volume
+            ),
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
@@ -1471,13 +1474,15 @@ def with_timer_balance_limits(
 
 
 def get_relative_balances(
-    *, result: NewtonResult, workspace: SolverWorkspace
+    *, result: NewtonResult, workspace: SolverWorkspace, pore_volume: Number
 ) -> dict[str, Number]:
     """
     The relative mass balance of the step as the timer takes it.
 
     :param result: The converged step's result.
     :param workspace: The solver workspace, for which components the system has.
+    :param pore_volume: The total pore volume of the model, which turns a relative balance into
+        its absolute form.
     :returns: `total_relative_mbe` (the norm Newton judges) and the relative balance of each
         component the system has, each with its absolute form (times the pore volume), as keyword arguments of `Timer.accept_step`. Empty without a
         report.
@@ -1486,7 +1491,6 @@ def get_relative_balances(
         return {}
 
     balance = result.report.mass_balance
-    pore_volume = workspace.static.reference_pore_volumes.sum()
     balances: dict[str, Number] = {
         "total_relative_mbe": balance.max(),
         "total_absolute_mbe": balance.max() * pore_volume,
