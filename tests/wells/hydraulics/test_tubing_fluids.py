@@ -97,6 +97,36 @@ class TestWaterVaporInTheTubing:
             self.GAS_RATE * state.sample.formation_volume_factors.gas * scale
         )
 
+    def test_a_gas_that_holds_all_the_oil_carries_the_water_it_can_hold_in_its_density(
+        self, table: TubingFluidTable
+    ) -> None:
+        # The oil is all vaporized, so the free gas is all of the gas and the water it can carry
+        # is found again from it
+        table = table._replace(vaporized_oil_gas_ratios=np.full_like(table.pressures, 1.0e-3))
+        oil_rate, water_rate = 100.0, 50.0
+        state = evaluate_tubing_state(
+            table=table,
+            pressure=self.PRESSURE,
+            surface_oil_rate=oil_rate,
+            surface_water_rate=water_rate,
+            surface_gas_rate=self.GAS_RATE,
+        )
+
+        factor = table.stb_to_volume_factor
+        carried = (water_rate - (water_rate - self.RATIO * self.GAS_RATE)) / self.GAS_RATE
+        expected = (
+            table.gas_surface_density
+            + oil_rate / self.GAS_RATE * table.oil_surface_density * factor
+            + carried * self.WATER_DENSITY * factor
+        ) / state.sample.formation_volume_factors.gas
+        assert state.rates.oil == 0.0
+        assert state.sample.densities.gas == pytest.approx(expected)
+        assert state.rates.water == pytest.approx(
+            (water_rate - self.RATIO * self.GAS_RATE)
+            * state.sample.formation_volume_factors.water
+            * factor
+        )
+
     def test_a_producing_connection_brings_the_vapor_to_the_surface_as_water(self) -> None:
         def surface_water(*, is_injector: bool) -> float:
             _, water, _ = compute_connection_surface_rates(

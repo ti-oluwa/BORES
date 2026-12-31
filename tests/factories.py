@@ -50,6 +50,8 @@ CO2STORE_GAS_WATER_DECK = DATA_DIR / "CO2STORE_GW.DATA"
 """CO2 storage in brine, gas and water with `DISGASW` and `VAPWAT` (from opm-tests)."""
 GAS_WATER_VAPWAT_DECK = DATA_DIR / "GASWATER_VAPWAT.DATA"
 """Gas and water with `VAPWAT` and `PVTGW`, dry gas injected until the cells by the injector dry out."""
+OIL_GAS_WATER_VAPWAT_DECK = DATA_DIR / "OILGASWATER_VAPWAT.DATA"
+"""Oil, gas and water with `VAPOIL`, `DISGAS`, `VAPWAT` and `PVTGW`, dry gas injected until the cells by the injector lose their water and oil."""
 """The SPE1 case 1 deck, used as the reference three-phase black-oil model."""
 
 

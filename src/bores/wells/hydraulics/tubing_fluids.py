@@ -430,12 +430,21 @@ def evaluate_tubing_state(
         if liquid_oil_rate < 0.0:
             liquid_oil_rate = 0.0
             free_gas_rate = surface_gas_rate
+            # All of the gas is free now, so the water it can carry is found again from it
+            liquid_water_rate = surface_water_rate - saturated_water_vapor_ratio * free_gas_rate
             if surface_gas_rate > 0.0:
                 vaporized_ratio = surface_oil_rate / surface_gas_rate
+                carried_water_ratio = (
+                    surface_water_rate - max(liquid_water_rate, 0.0)
+                ) / surface_gas_rate
                 gas_density_override = (
                     table.gas_surface_density
                     + vaporized_ratio * table.oil_surface_density * table.stb_to_volume_factor
+                    + carried_water_ratio
+                    * table.water_surface_density
+                    * table.stb_to_volume_factor
                 ) / sample.formation_volume_factors.gas
+
         if liquid_water_rate < 0.0:
             # The gas holds all the water, so nothing of it flows as liquid and nothing holds gas
             liquid_water_rate = 0.0
@@ -985,6 +994,15 @@ def build_tubing_fluid_table(
     oil_surface_density = oil_table.stock_tank_oil_density
     gas_surface_density = oil_table.stock_tank_gas_density
     water_surface_density = get_water_surface_density(water_table=water_table, gas_table=gas_table)
+    if gas_table.water_vapor is not None:
+        # The density of the core gas table is that of gas without water: the saturated gas
+        # carries its water
+        columns["gas_densities"] = columns["gas_densities"] + (
+            get_stb_to_volume_factor(target)
+            * water_surface_density
+            * columns["vaporized_water_gas_ratios"]
+            / columns["gas_formation_volume_factors"]
+        )
     if oil_surface_density is None or gas_surface_density is None:
         raise ValidationError(
             "The PVT tables need stock-tank oil and gas densities to build tubing fluids."

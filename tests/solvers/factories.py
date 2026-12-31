@@ -72,14 +72,20 @@ The rows of each pressure of a `PVTGW` made by `with_water_vapor`: the fraction 
 VAPOR_SATURATED_RATIO = 0.005
 """STB/Mscf of water in the saturated gas of `with_water_vapor`."""
 
+FAINT_SATURATED_RATIO = 1e-12
+"""STB/Mscf of water in a saturated gas so thin that it has no effect on a run."""
 
-def with_water_vapor(text: str, *, vaporized_oil: bool) -> str:
+
+def with_water_vapor(
+    text: str, *, vaporized_oil: Boolean, saturated_ratio: Number = VAPOR_SATURATED_RATIO
+) -> str:
     """
     A deck with `VAPWAT` and a `PVTGW` whose saturated rows are its gas table's saturated rows.
 
     :param text: A deck with oil, gas and water, in FIELD units.
     :param vaporized_oil: Whether the deck's gas is `PVTG` (`VAPOIL`). The `PVDG` of a deck without
         it is replaced, so that `PVTGW` alone is the gas.
+    :param saturated_ratio: `Rvw` of the saturated rows, in STB/Mscf.
     :returns: The deck text.
     """
     text = re.sub(r"^WATER\s*$", "WATER\nVAPWAT", text, count=1, flags=re.M)
@@ -112,7 +118,7 @@ def with_water_vapor(text: str, *, vaporized_oil: bool) -> str:
             lead = f"{pressure:g}" if index == 0 else ""
             end = " /" if index == len(VAPOR_ROW_FACTORS) - 1 else ""
             lines.append(
-                f"{lead:>8} {ratio * VAPOR_SATURATED_RATIO:.6g} {fvf * fvf_factor:.9g} "
+                f"{lead:>8} {ratio * saturated_ratio:.6g} {fvf * fvf_factor:.9g} "
                 f"{viscosity * viscosity_factor:.9g}{end}"
             )
     lines.append("/\n")
@@ -340,6 +346,9 @@ DECKS = {
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
     "vaporized_water": build_vaporized_water_text,
     "wet_gas_water_vapor": lambda: with_water_vapor(SPE3_DECK.read_text(), vaporized_oil=True),
+    "wet_gas_faint_water_vapor": lambda: with_water_vapor(
+        SPE3_DECK.read_text(), vaporized_oil=True, saturated_ratio=FAINT_SATURATED_RATIO
+    ),
     "live_oil_water_vapor": lambda: with_water_vapor(
         without_drsdt(SPE1_DECK.read_text()), vaporized_oil=False
     ),

@@ -34,7 +34,11 @@ from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.timestep.schedule import RetuneTimer
 from bores.types import Integer, Number
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-from tests.factories import CO2STORE_GAS_WATER_DECK, GAS_WATER_VAPWAT_DECK
+from tests.factories import (
+    CO2STORE_GAS_WATER_DECK,
+    GAS_WATER_VAPWAT_DECK,
+    OIL_GAS_WATER_VAPWAT_DECK,
+)
 from tests.simulation.factories import (
     build_case,
     build_failing_case,
@@ -1261,6 +1265,46 @@ class TestPVTGWDeckRun:
 
         water = last.summary.ledger.components.index("water")
         assert abs(last.summary.ledger.relative_error[water]) < 1e-6
+
+
+class TestOilGasWaterVapwatDeckRun:
+    """Oil, gas and water with `PVTGW`: dry gas takes the water and the oil of the cells by the injector."""
+
+    def test_the_gas_dries_cells_of_their_water_and_oil_and_the_ledgers_close(self) -> None:
+        case = SimulationCase.from_deck(
+            DeckFile(OIL_GAS_WATER_VAPWAT_DECK, encoding="utf-8"), temperature=180.0
+        )
+        gas = case.model.fluid.pvt.region(1).tables.gas
+        assert gas is not None and gas.water_vapor is not None
+
+        *_, last = case.run(yield_states=True)
+        state = last.state.reservoir
+        dried = state.water_saturation == 0.0
+        assert dried.any()
+        # A dried cell holds the vapor its gas has left, short of what saturated gas holds
+        saturated = gas.vaporized_water_gas_ratio(
+            pressure=state.pressure, temperature=state.temperature
+        )
+        assert np.all(state.vaporized_water_gas_ratio[dried] < saturated[dried])  # type: ignore[index]
+        assert np.any(state.oil_saturation[dried] == 0.0)
+
+        ledger = last.summary.ledger
+        water = ledger.components.index("water")
+        assert abs(ledger.relative_error[water]) < 1e-6
+        assert max(abs(error) for error in ledger.relative_error_after_residual) < 1e-6
+
+    def test_a_vapor_that_is_negligible_leaves_the_run_of_the_deck_without_it(self) -> None:
+        plain, _, _ = make_fresh_case(name="wet_gas")
+        faint, _, _ = make_fresh_case(name="wet_gas_faint_water_vapor")
+        *_, left = plain.run(yield_states=True)
+        *_, right = faint.run(yield_states=True)
+        for name in ("pressure", "oil_saturation", "water_saturation", "gas_saturation"):
+            np.testing.assert_allclose(
+                getattr(right.state.reservoir, name),
+                getattr(left.state.reservoir, name),
+                rtol=1e-4,
+                atol=1e-4,
+            )
 
 
 def well_arrays(wells: typing.Any) -> dict[str, np.ndarray]:
