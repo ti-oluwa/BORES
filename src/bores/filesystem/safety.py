@@ -14,6 +14,7 @@ __all__ = [
     "MAXIMUM_NAME_BYTES",
     "check_name",
     "join_below",
+    "open_binary_file_for_update",
     "open_new_binary_file",
     "open_new_text_file",
 ]
@@ -127,6 +128,28 @@ def open_new_text_file(path: Path, *, encoding: str, buffering: Integer = -1) ->
     descriptor = _open_new_descriptor(path)
     try:
         return os.fdopen(descriptor, "w", buffering=int(buffering), encoding=encoding)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
+        raise
+
+
+def open_binary_file_for_update(path: Path) -> typing.BinaryIO:
+    """
+    Opens a file for reading and writing bytes, without truncating it. It is made if it does not
+    exist, and a link of its name is not followed.
+
+    :param path: The file.
+    :returns: The open file, positioned at its start, which the caller closes.
+    :raises OSError: If the file cannot be opened, or is a link.
+    """
+    flags = os.O_RDWR | os.O_CREAT
+    flags |= (
+        getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    )
+    descriptor = os.open(path, flags, 0o666)
+    try:
+        return os.fdopen(descriptor, "r+b")
     except BaseException:
         with contextlib.suppress(OSError):
             os.close(descriptor)

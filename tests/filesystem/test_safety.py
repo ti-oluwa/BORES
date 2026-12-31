@@ -10,6 +10,7 @@ from bores.errors import UnsafePathError, ValidationError
 from bores.filesystem.safety import (
     check_name,
     join_below,
+    open_binary_file_for_update,
     open_new_binary_file,
     open_new_text_file,
 )
@@ -128,3 +129,26 @@ class TestOpenNewFile:
         finally:
             os.umask(previous)
         assert (tmp_path / "a.txt").stat().st_mode & 0o777 == 0o644
+
+
+class TestOpenBinaryFileForUpdate:
+    """A file is kept as it is, made if it is not there, and never reached through a link."""
+
+    def test_an_existing_file_keeps_its_content_and_can_be_cut(self, tmp_path: Path) -> None:
+        (tmp_path / "a.bin").write_bytes(b"abcdef")
+        with open_binary_file_for_update(tmp_path / "a.bin") as file:
+            assert file.read(2) == b"ab"
+            file.truncate(3)
+        assert (tmp_path / "a.bin").read_bytes() == b"abc"
+
+    def test_a_missing_file_is_made(self, tmp_path: Path) -> None:
+        open_binary_file_for_update(tmp_path / "a.bin").close()
+        assert (tmp_path / "a.bin").read_bytes() == b""
+
+    @needs_links
+    def test_a_link_is_refused_and_its_target_is_left_alone(self, tmp_path: Path) -> None:
+        (tmp_path / "target").write_bytes(b"keep")
+        (tmp_path / "a.bin").symlink_to(tmp_path / "target")
+        with pytest.raises(OSError):
+            open_binary_file_for_update(tmp_path / "a.bin")
+        assert (tmp_path / "target").read_bytes() == b"keep"

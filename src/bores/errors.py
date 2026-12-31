@@ -186,6 +186,15 @@ class UnsafePathError(StorageError):
     """
 
 
+class OutputFormatError(StorageError):
+    """
+    Raised when a result file (a record file such as a summary, restart or grid file) is damaged,
+    or is not of the format it is read as: a block that does not end where it began, a type that
+    does not exist, a count that is negative, or text where a number belongs. A file that is only
+    cut off at its end is not an error: its whole records are served.
+    """
+
+
 class FileLockError(BORESError, TimeoutError):
     """
     Raised when a `FileLock` is still held by another holder after the time it may wait. It is a

@@ -21,6 +21,7 @@ PACKAGE_MARKERS = frozenset({
     "serde",
     "correlations",
     "solvers",
+    "outputs",
     "integration",
 })
 """

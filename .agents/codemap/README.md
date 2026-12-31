@@ -77,6 +77,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [references.md](references.md) | the published sources cited in the code, by package, and the citations still to verify |
 | [serde.md](serde.md) | `serde/` |
 | [solvers.md](solvers.md) | `solvers/` (the implicit solver kernel) |
+| [outputs.md](outputs.md) | `outputs/` (result files: record layer, summary files; plan `.agents/plans/eclipse-output.md`) |
 | [tests-docs-scripts.md](tests-docs-scripts.md) | `tests/`, `docs/`, `scripts/`, `examples/`, `data/` |
 
 ## Cross-cutting conventions (observed in code — follow them)

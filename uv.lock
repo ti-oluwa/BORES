@@ -402,6 +402,7 @@ docs = [
 ]
 test = [
     { name = "pytest" },
+    { name = "resfo" },
 ]
 
 [package.metadata]
@@ -456,7 +457,10 @@ dev = [
     { name = "watchdog", specifier = ">=6.0.0" },
 ]
 docs = [{ name = "zensical", specifier = ">=0.0.31" }]
-test = [{ name = "pytest", specifier = ">=8.0.0" }]
+test = [
+    { name = "pytest", specifier = ">=8.0.0" },
+    { name = "resfo", specifier = ">=5.0.0" },
+]
 
 [[package]]
 name = "cachetools"
@@ -3981,6 +3985,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5f/a4/98b9c7c6428a668bf7e42ebb7c79d576a1c3c1e3ae2d47e674b468388871/requests-2.33.1.tar.gz", hash = "sha256:18817f8c57c6263968bc123d237e3b8b08ac046f5456bd1e307ee8f4250d3517", size = 134120, upload-time = "2026-03-30T16:09:15.531Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d7/8e/7540e8a2036f79a125c1d2ebadf69ed7901608859186c856fa0388ef4197/requests-2.33.1-py3-none-any.whl", hash = "sha256:4e6d1ef462f3626a1f0a0a9c42dd93c63bad33f9f1c1937509b8c5c8718ab56a", size = 64947, upload-time = "2026-03-30T16:09:13.83Z" },
+]
+
+[[package]]
+name = "resfo"
+version = "5.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'x86_64') or (python_full_version >= '3.11' and sys_platform == 'darwin')" },
+    { name = "numpy", version = "2.4.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9f/1f/cd858014ee0ca5f48588e9ae0dab67c0f54b220f2cf2b2aa21645f1a2fe9/resfo-5.0.4.tar.gz", hash = "sha256:0cd2fc657e9dc6e69ef55af05ca7524d51f52e2fee399e5b508c838e7422d090", size = 32848, upload-time = "2026-11-25T12:33:12.444Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/14/70/61fe5aa226f50efc4def9849e372560d53499de620975ff9f4109d912776/resfo-5.0.4-py3-none-any.whl", hash = "sha256:ecf6aecd74bfa09901e027be172814421772be929bf3f5bf9af910cd52bb2555", size = 20035, upload-time = "2026-11-25T12:33:11.456Z" },
 ]
 
 [[package]]

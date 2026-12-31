@@ -18,6 +18,7 @@ __all__ = [
     "OPEN_FILE_DELAYS",
     "atomic_write",
     "keep_mode",
+    "open_regular_file",
     "read_file_bytes",
     "read_regular_file",
     "retry_while_open",
@@ -66,6 +67,30 @@ def read_file_bytes(path: Path, *, platform: str = sys.platform) -> bytes:
     return retry_while_open(path.read_bytes, platform=platform)
 
 
+def open_regular_file(path: Path) -> tuple[int, int]:
+    """
+    Opens a file for reading that has to be a regular file. The type is that of the file that is
+    opened, so a name that is swapped for a link or a pipe between a check and the read is not
+    read: a pipe is never waited for, and a device is never read.
+
+    :param path: The file.
+    :returns: The open descriptor, which the caller closes, and the size of the file in bytes.
+    :raises UnsafeDataError: If the file is not a regular file.
+    :raises OSError: If the file cannot be opened.
+    """
+    descriptor = os.open(
+        path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode):
+            raise UnsafeDataError(f"Cannot read {str(path)!r}: it is not a regular file.")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor, status.st_size
+
+
 def read_regular_file(path: Path, *, maximum_bytes: Integer) -> bytes:
     """
     Reads a file that has to be a regular file of a limited size. The type and the size are those
@@ -79,22 +104,17 @@ def read_regular_file(path: Path, *, maximum_bytes: Integer) -> bytes:
     :raises UnsafeDataError: If the file is not a regular file, or has more than `maximum_bytes`.
     :raises OSError: If the file cannot be opened or read.
     """
-    descriptor = os.open(
-        path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    )
+    descriptor, size = open_regular_file(path)
     try:
-        status = os.fstat(descriptor)
-        if not stat.S_ISREG(status.st_mode):
-            raise UnsafeDataError(f"Cannot read {str(path)!r}: it is not a regular file.")
-        if status.st_size > maximum_bytes:
+        if size > maximum_bytes:
             raise UnsafeDataError(
-                f"Cannot read {str(path)!r}: it has {status.st_size:,} bytes, over the limit of "
+                f"Cannot read {str(path)!r}: it has {size:,} bytes, over the limit of "
                 f"{maximum_bytes:,}."
             )
         with open(descriptor, "rb", closefd=False) as file:
             # Only as many bytes as the file has, and one more to see that it did not grow past
             # the limit meanwhile, so that a large limit allocates nothing
-            data = file.read(min(maximum_bytes, status.st_size) + 1)
+            data = file.read(min(maximum_bytes, size) + 1)
     finally:
         os.close(descriptor)
 
