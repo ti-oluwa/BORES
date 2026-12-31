@@ -1062,6 +1062,7 @@ def fill_defaulted_table_entries(
     *,
     keyword: str,
     table_number: Integer,
+    scope: str = "",
 ) -> None:
     """
     Fills the defaulted (`1*`) entries of a table's required columns by linear interpolation.
@@ -1076,6 +1077,8 @@ def fill_defaulted_table_entries(
     :param rows: The tokens of each row, `len(columns)` per row. Changed in place.
     :param keyword: Name of the keyword, for error messages.
     :param table_number: One-based number of the table in the keyword, for error messages.
+    :param scope: Names the part of the table the rows belong to, such as one key of a nested
+        table, for error messages. Empty for a flat table.
     :raises DeckParseError: If a first column or first row entry is defaulted, or a column has no
         given entry.
     """
@@ -1090,7 +1093,7 @@ def fill_defaulted_table_entries(
         if column == 0 or defaulted[0] == 0:
             raise DeckParseError(
                 f"{keyword}: required field {field.name!r} cannot use the default designator "
-                f"('1*') in table {table_number}, row {defaulted[0] + 1}"
+                f"('1*') in table {table_number}{scope}, row {defaulted[0] + 1}"
                 + (
                     "."
                     if column == 0 or len(defaulted) < len(rows)
@@ -1275,34 +1278,58 @@ class TableKeyword(Keyword[list[Table[Number]]]):
         which some decks use instead of the inline form.
         """
         tables: list[Table] = []
-        current_table: Table = []
-        current_pk_value: float | None = None
+        # One table is a list of groups, each a key and the token rows under it
+        groups: list[tuple[float, list[list[str]]]] = []
         pk_column_name = self.primary_key
         assert pk_column_name is not None  # guarded by caller
         n_columns = len(self.columns)
         assert n_columns >= 2, f"{self.name}: miscible tables need >= 2 data columns."
+
+        def close_table() -> None:
+            if not groups:
+                return
+            table_number = len(tables) + 1
+            table: Table = []
+            for key, rows in groups:
+                fill_defaulted_table_entries(
+                    self.columns,
+                    rows,
+                    keyword=self.name,
+                    table_number=table_number,
+                    scope=f", {pk_column_name} {key:g}",
+                )
+                for tokens in rows:
+                    row = self._row_from_tokens(tokens)
+                    row[pk_column_name] = key
+                    table.append(row)
+            tables.append(table)
+            groups.clear()
 
         for segment in split_segments(body):
             tokens = tokenize(segment)
             n_tokens = len(tokens)
 
             if n_tokens == 0:
-                if current_table:
-                    tables.append(current_table)
-                    current_table = []
-                    current_pk_value = None
+                close_table()
                 continue
 
             idx = 0
             if n_tokens % n_columns == 1:
                 # New primary-key group: leading token introduces it.
+                if tokens[0] == "1*":
+                    raise DeckParseError(
+                        f"{self.name}: the {pk_column_name!r} value that introduces a group "
+                        f"cannot use the default designator ('1*') in table "
+                        f"{len(tables) + 1}, group {len(groups) + 1}."
+                    )
                 try:
-                    current_pk_value = float(tokens[0])
+                    key = float(tokens[0])
                 except ValueError as exc:
                     raise DeckParseError(
                         f"{self.name}: expected a numeric {pk_column_name!r} "
                         f"value, got {tokens[0]!r}."
                     ) from exc
+                groups.append((key, []))
                 idx = 1
             elif n_tokens % n_columns != 0:
                 raise DeckParseError(
@@ -1312,18 +1339,15 @@ class TableKeyword(Keyword[list[Table[Number]]]):
                 )
 
             while idx < n_tokens:
-                if current_pk_value is None:
+                if not groups:
                     raise DeckParseError(
                         f"{self.name}: data row encountered before any "
                         f"{pk_column_name!r} value was introduced."
                     )
-                row = self._row_from_tokens(tokens[idx : idx + n_columns])
-                row[pk_column_name] = current_pk_value
-                current_table.append(row)
+                groups[-1][1].append(list(tokens[idx : idx + n_columns]))
                 idx += n_columns
 
-        if current_table:
-            tables.append(current_table)
+        close_table()
         return tables
 
 

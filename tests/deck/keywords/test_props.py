@@ -186,6 +186,43 @@ class TestTableDefaults:
             DeckFile(HEAD + "PVTW\n 3600 1.0 3e-6 1* 0 /\n").get("PVTW")
 
 
+class TestNestedTableDefaults:
+    """A defaulted (`1*`) entry in a PVTO or PVTG group is read like one in a flat table."""
+
+    def test_a_pvto_group_interpolates_a_defaulted_entry_against_pressure(self) -> None:
+        rows = DeckFile(HEAD + "PVTO\n 0.5 100 1.2 1.0\n 200 1* 0.8\n 400 1.0 0.6 /\n/\n").get(
+            "PVTO"
+        )[0]  # type: ignore[index]
+        assert [row["fvf"] for row in rows] == pytest.approx([1.2, 1.2 - 0.2 / 3, 1.0])
+        assert {row["solution_gor"] for row in rows} == {0.5}
+
+    def test_a_pvto_default_in_the_first_row_of_a_group_names_table_group_and_row(self) -> None:
+        with pytest.raises(DeckParseError, match=r"PVTO.*table 1, solution_gor 0.7, row 1"):
+            DeckFile(HEAD + "PVTO\n 0.5 100 1.2 1.0 /\n 0.7 100 1* 1.0\n 300 1.0 0.6 /\n/\n").get(
+                "PVTO"
+            )
+
+    def test_a_pvto_default_for_the_key_or_the_saturated_pressure_is_refused(self) -> None:
+        with pytest.raises(DeckParseError, match=r"solution_gor.*default designator"):
+            DeckFile(HEAD + "PVTO\n 1* 100 1.2 1.0 /\n/\n").get("PVTO")
+        with pytest.raises(DeckParseError, match=r"pressure.*default designator"):
+            DeckFile(HEAD + "PVTO\n 0.5 1* 1.2 1.0 /\n/\n").get("PVTO")
+
+    def test_a_pvtg_group_takes_the_last_given_value_for_a_default_in_its_last_row(self) -> None:
+        rows = DeckFile(HEAD + "PVTG\n 500 0.0 0.9 0.02\n 0.1 0.8 0.03\n 0.2 1* 0.04 /\n/\n").get(
+            "PVTG"
+        )[0]  # type: ignore[index]
+        assert [row["fvf"] for row in rows] == pytest.approx([0.9, 0.8, 0.8])
+        assert {row["pressure"] for row in rows} == {500.0}
+
+    def test_a_pvto_table_without_defaults_is_unchanged(self) -> None:
+        rows = DeckFile(HEAD + "PVTO\n 0.5 100 1.2 1.0\n 200 1.1 0.8 /\n/\n").get("PVTO")[0]  # type: ignore[index]
+        assert rows == [
+            {"pressure": 100.0, "fvf": 1.2, "viscosity": 1.0, "solution_gor": 0.5},
+            {"pressure": 200.0, "fvf": 1.1, "viscosity": 0.8, "solution_gor": 0.5},
+        ]
+
+
 class TestRecordsThatStopEarly:
     """A record may leave out its trailing items, which then take their defaults."""
 
