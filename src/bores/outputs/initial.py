@@ -7,6 +7,13 @@ permeability, net-to-gross, the transmissibility to the next cell along each axi
 transmissibility multipliers and the region numbers. The transmissibility of every connection
 between cells that are not neighbours in the index follows, in the order the grid file lists
 them.
+
+What is not written, by decision. The table dimensions record (`TABDIMS`) and the table arrays
+(`TAB`, the saturation and PVT tables of the deck in the layout the file format fixes) are left
+out. Every array a post-processor reads cell by cell is here and matches the reference, and the
+tables only matter to a tool that rebuilds the fluid properties from the file, which nothing we
+know of needs. Writing them means laying out every saturation and PVT table of the run in that
+format. If a tool refuses a file for lacking them, this is the place to add them.
 """
 
 import typing

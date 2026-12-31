@@ -87,6 +87,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   distances, not the bounding box).
 - `initial.py`: `write_initial_file`, `build_initial_records` (the three headers, PORV over all cells in RB, then over the active cells DEPTH DX DY DZ PORO PERMX/Y/Z NTG TRANX/Y/Z MULTX/Y/Z EQLNUM FIPNUM PVTNUM SATNUM, then TRANNNC in
   the order of NNC1; the tables are not written).
+- Not written, by decision: `TABDIMS` and the `TAB` table arrays of the static file (a tool that rebuilds fluid properties from the file would need them; every per-cell array matches the reference without them), and the group arrays of the restart file unless the output review decided otherwise (see its fix plan). A whole-file compare against the reference therefore flags those records only. Add them if a tool refuses our files for lacking them.
 - `OutputPlan.grid` and `.initial` (both on) write the files in `RunOutputs.start`, once, atomically; a failure goes to `output_errors`. Checked with the OPM tools on SPE3, SPE9_CP_SHORT and NNC_AND_EDITNNC: dimensions, active cells,
   coordinates and every property array agree; only the order of the NNC list differs from a reference run (ours is by cell numbers, theirs by the deck).
 
