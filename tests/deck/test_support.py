@@ -118,9 +118,9 @@ class TestItemsOfPartialKeywords:
         assert (finding.item, finding.value, finding.line) == ("schedule_time", "5", 7)
 
     def test_only_the_tuning_items_the_timer_does_not_read_are_named(self) -> None:
-        deck = DeckFile("METRIC\nSCHEDULE\nTUNING\n 1 100 0.01 /\n /\n 20 /\n")
+        deck = DeckFile("METRIC\nSCHEDULE\nTUNING\n 1 100 0.01 0.5 /\n /\n 20 /\n")
         report = check_keyword_support(deck)
-        assert [f.item for f in report.partial] == ["maximum_newton_iterations"]
+        assert [f.item for f in report.partial] == ["minimum_time_step_after_chop"]
 
     def test_every_rule_names_an_item_its_keyword_has(self) -> None:
         deck = DeckFile("METRIC\n")
