@@ -22,6 +22,7 @@ def positioned_read(*, descriptor: int, size: Integer, offset: Integer) -> bytes
     """
     if hasattr(os, "pread"):
         return os.pread(descriptor, int(size), int(offset))
+
     os.lseek(descriptor, int(offset), os.SEEK_SET)  # pragma: no cover
     return os.read(descriptor, int(size))  # pragma: no cover
 
@@ -81,6 +82,7 @@ class PositionalFile:
             piece = positioned_read(descriptor=descriptor, size=wanted, offset=position)
             if not piece:
                 break
+
             pieces.append(piece)
             position += len(piece)
             wanted -= len(piece)
@@ -107,6 +109,7 @@ class PositionalFile:
                 )
                 got = len(piece)
                 view[done : done + got] = piece
+
             if got == 0:
                 break
             done += got

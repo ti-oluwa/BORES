@@ -142,6 +142,7 @@ class CaseFiles:
             raise ValidationError(
                 f"A report step of a separate file is from 0 to {10**STEP_DIGITS - 1}, not {step}."
             )
+        
         letter = kind.formatted_letter if formatted else kind.letter
         return self.directory / f"{self.name}.{letter}{int(step):0{STEP_DIGITS}d}"
 

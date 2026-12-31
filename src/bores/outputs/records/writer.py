@@ -32,14 +32,12 @@ from bores.outputs.records.types import (
     MAXIMUM_ELEMENTS_PER_HEADER,
     ElementType,
     Record,
+    RecordValues,
     element_bytes,
 )
-from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
+from bores.types import Boolean, Integer, Number
 
 __all__ = ["RecordWriter", "write_records"]
-
-Values = NumberArray[OneDimension] | typing.Sequence[Number] | typing.Sequence[str] | None
-"""What the elements of a record may be given as."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -65,7 +63,7 @@ class PendingRecord:
 def prepare_record(
     *,
     name: str,
-    values: Values,
+    values: RecordValues | None,
     element_type: ElementType,
     element_size: Integer | None,
 ) -> PendingRecord:
@@ -105,6 +103,7 @@ def prepare_record(
         size = element_bytes(element_type=element_type, element_size=0)
         prepared = prepare_numeric(values=values, element_type=element_type, name=name)
         count = int(prepared.shape[0])
+
     if count > MAXIMUM_ELEMENTS_PER_HEADER:
         raise ValidationError(f"The record {name!r} has {count:,} elements, which is too many.")
     return PendingRecord(
@@ -162,6 +161,7 @@ def write_record(
         buffer = buffers.get(record.element_type)
         if buffer is None:
             buffer = buffers[record.element_type] = new_buffer(record.element_type)
+
     for piece in iter_encoded_blocks(
         values=record.values,
         element_type=record.element_type,
@@ -248,6 +248,7 @@ class RecordWriter:
                 with contextlib.suppress(FileNotFoundError):
                     self.path.unlink()
             self.file = open_new_binary_file(self.path)
+
         self.file = typing.cast("typing.BinaryIO", self.file)
 
     def open_for_append(self, *, keep_until: Integer | None, group_end: str | None) -> None:
@@ -267,14 +268,17 @@ class RecordWriter:
                         f"Cannot append to {str(self.path)!r}: it is "
                         f"{'text' if existing.formatted else 'binary'}."
                     )
+
                 if existing.byte_order != BIG_ENDIAN:
                     raise OutputFormatError(
                         f"Cannot append to {str(self.path)!r}: it is not big-endian."
                     )
+
                 cut = int(existing.valid_end)
                 if group_end is not None:
                     ends = existing.entries.positions(group_end)
                     cut = int(existing.entries.ends[ends[-1]]) if ends.shape[0] else 0
+
                 if keep_until is not None:
                     boundaries = {0, *existing.entries.ends.tolist()}
                     if int(keep_until) not in boundaries:
@@ -282,6 +286,7 @@ class RecordWriter:
                             f"Cannot keep {self.path} until byte {keep_until}: no record ends there."
                         )
                     cut = min(cut, int(keep_until))
+
         file = open_binary_file_for_update(self.path)
         try:
             file.truncate(cut)
@@ -289,6 +294,7 @@ class RecordWriter:
         except BaseException:
             file.close()
             raise
+
         self.file = file
         self.committed_end = cut
 
@@ -296,7 +302,7 @@ class RecordWriter:
         self,
         *,
         name: str,
-        values: Values = None,
+        values: RecordValues | None = None,
         element_type: ElementType,
         element_size: Integer | None = None,
     ) -> None:
@@ -313,7 +319,10 @@ class RecordWriter:
         """
         self.pending.append(
             prepare_record(
-                name=name, values=values, element_type=element_type, element_size=element_size
+                name=name,
+                values=values,
+                element_type=element_type,
+                element_size=element_size,
             )
         )
 
@@ -331,14 +340,18 @@ class RecordWriter:
         try:
             for record in records:
                 write_record(
-                    file=file, record=record, formatted=self.formatted, buffers=self.buffers
+                    file=file,
+                    record=record,
+                    formatted=self.formatted,
+                    buffers=self.buffers,
                 )
             file.flush()
         except BaseException:
             with contextlib.suppress(OSError):
-                file.seek(self.committed_end)
-                file.truncate(self.committed_end)
+                file.seek(int(self.committed_end))
+                file.truncate(int(self.committed_end))
             raise
+
         self.committed_end = file.tell()
         if clock.monotonic() - self.last_sync >= self.sync_interval:
             self.sync()
@@ -365,6 +378,7 @@ class RecordWriter:
         """Forces the file to disk and closes it. A group that was not committed is dropped."""
         if self.file is None:
             return
+
         file, self.file = self.file, None
         self.pending = []
         try:

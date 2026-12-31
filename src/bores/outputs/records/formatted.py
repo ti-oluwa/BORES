@@ -18,11 +18,12 @@ from bores.outputs.records.types import (
     MAXIMUM_ELEMENTS_PER_HEADER,
     NAME_WIDTH,
     ElementType,
+    RecordElements,
     block_elements,
     format_tag,
     native_dtype,
 )
-from bores.types import Integer, Number, NumberArray, OneDimension
+from bores.types import BooleanArray, Integer, Number, NumberArray, OneDimension
 
 __all__ = [
     "HEADER_LINE_CHARACTERS",
@@ -91,7 +92,7 @@ def formatted_data_bytes(
     """
     per_line, width = field_layout(element_type=element_type, element_size=element_size)
     limit = block_elements(element_type)
-    full, remainder = divmod(int(count), limit)
+    full, remainder = divmod(int(count), int(limit))
     lines_per_block = -(-limit // per_line)
     lines = full * lines_per_block + (-(-remainder // per_line) if remainder else 0)
     return int(count) * width + lines * int(line_ending)
@@ -117,6 +118,7 @@ def encode_header_line(
         )
     if not 0 <= count <= MAXIMUM_ELEMENTS_PER_HEADER:
         raise ValidationError(f"The record {name!r} has {count:,} elements, which is too many.")
+
     tag = format_tag(element_type=element_type, element_size=element_size)
     return f" '{name.ljust(NAME_WIDTH)}' {int(count):11d} '{tag}'\n".encode("ascii")
 
@@ -138,6 +140,7 @@ def decode_header_line(line: bytes | memoryview) -> tuple[str, int, str]:
         or data[29:30] != b"'"
     ):
         raise OutputFormatError("A line that should hold a record header does not.")
+
     try:
         name = data[2:10].decode("ascii").rstrip(" ")
         tag = data[25:29].decode("ascii")
@@ -163,9 +166,11 @@ def format_number(*, value: Number, digits: Integer, letter: str) -> str:
         return "NaN"
     if math.isinf(value):
         return "Infinity" if value > 0 else "-Infinity"
+
     sign = "-" if math.copysign(1.0, value) < 0 else ""
     if value == 0.0:
         return f"{sign}0.{'0' * int(digits)}{letter}+00"
+
     body = f"{abs(value):.{int(digits) - 1}E}"
     mantissa, exponent = body.split("E")
     shifted = int(exponent) + 1
@@ -195,6 +200,7 @@ def encode_values(
     """
     if element_type is ElementType.MESSAGE:
         return
+
     per_line, width = field_layout(element_type=element_type, element_size=element_size)
     limit = block_elements(element_type)
 
@@ -213,6 +219,7 @@ def encode_values(
         array = np.asarray(values).reshape(-1)
         if array.dtype.kind not in "biuf":
             raise ValidationError(f"The record {name!r} needs numbers.")
+
         if element_type is ElementType.INTEGER:
             if array.dtype.kind == "f":
                 raise ValidationError(f"The record {name!r} is an INTE record, but got floats.")
@@ -220,6 +227,7 @@ def encode_values(
                 int(array.min()) < INTEGER_RANGE.min or int(array.max()) > INTEGER_RANGE.max
             ):
                 raise ValidationError(f"The record {name!r} holds an integer over 32 bits.")
+
             fields = [f"{int(value):12d}" for value in array.tolist()]
         elif element_type is ElementType.LOGICAL:
             fields = ["  T" if value else "  F" for value in (array != 0).tolist()]
@@ -243,7 +251,7 @@ def decode_values(
     element_size: Integer,
     count: Integer,
     name: str,
-) -> NumberArray[OneDimension] | list[str]:
+) -> RecordElements:
     """
     Reads the elements of a record out of its lines.
 
@@ -259,6 +267,7 @@ def decode_values(
     """
     if element_type is ElementType.MESSAGE:
         return np.empty(0, dtype=np.int32)
+
     _, width = field_layout(element_type=element_type, element_size=element_size)
     clean = text.replace(b"\r", b"").replace(b"\n", b"")
     if len(clean) != int(count) * width:
@@ -276,6 +285,7 @@ def decode_values(
             or (grid[:, -1] != ord("'")).any()
         ):
             raise OutputFormatError(f"A string of the record {name!r} is not between quotes.")
+
         try:
             return [bytes(row[2 : 2 + size]).decode("ascii").rstrip(" ") for row in grid]
         except UnicodeDecodeError as error:
@@ -288,7 +298,7 @@ def decode_values(
         letters = grid[:, -1]
         if count and not np.isin(letters, (ord("T"), ord("F"))).all():
             raise OutputFormatError(f"The record {name!r} has a logical that is not T or F.")
-        return typing.cast("NumberArray[OneDimension]", letters == ord("T"))
+        return typing.cast("BooleanArray[OneDimension]", letters == ord("T"))
 
     if clean.translate(None, NUMBER_CHARACTERS):
         raise OutputFormatError(f"The record {name!r} has characters that are not in a number.")
@@ -296,9 +306,11 @@ def decode_values(
         clean = clean.replace(b"D", b"E").replace(b"d", b"E")
     if element_type in (ElementType.REAL, ElementType.DOUBLE):
         clean = DROPPED_EXPONENT.sub(rb"E\1", clean)
+
     tokens = clean.split()
     if len(tokens) != int(count):
         raise OutputFormatError(f"The record {name!r} has {len(tokens)} numbers, not {count}.")
+
     fields = np.array(tokens, dtype="S") if tokens else np.empty(0, dtype="S1")
     try:
         if element_type is ElementType.INTEGER:

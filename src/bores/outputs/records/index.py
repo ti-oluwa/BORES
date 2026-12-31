@@ -143,13 +143,13 @@ class RecordIndex:
         if not len(other):
             return
         self.names = np.concatenate((self.names, other.names))
-        self.codes = np.concatenate((self.codes, other.codes))
-        self.sizes = np.concatenate((self.sizes, other.sizes))
-        self.counts = np.concatenate((self.counts, other.counts))
-        self.offsets = np.concatenate((self.offsets, other.offsets))
-        self.data_offsets = np.concatenate((self.data_offsets, other.data_offsets))
-        self.ends = np.concatenate((self.ends, other.ends))
-        self.regular = np.concatenate((self.regular, other.regular))
+        self.codes = np.concatenate((self.codes, other.codes))  # type: ignore[arg-type]
+        self.sizes = np.concatenate((self.sizes, other.sizes))  # type: ignore[arg-type]
+        self.counts = np.concatenate((self.counts, other.counts))  # type: ignore[arg-type]
+        self.offsets = np.concatenate((self.offsets, other.offsets))  # type: ignore[arg-type]
+        self.data_offsets = np.concatenate((self.data_offsets, other.data_offsets))  # type: ignore[arg-type]
+        self.ends = np.concatenate((self.ends, other.ends))  # type: ignore[arg-type]
+        self.regular = np.concatenate((self.regular, other.regular))  # type: ignore[arg-type]
 
     def truncate(self, *, records: Integer) -> None:
         """
@@ -159,13 +159,13 @@ class RecordIndex:
         """
         keep = int(records)
         self.names = self.names[:keep]
-        self.codes = self.codes[:keep]
-        self.sizes = self.sizes[:keep]
-        self.counts = self.counts[:keep]
-        self.offsets = self.offsets[:keep]
-        self.data_offsets = self.data_offsets[:keep]
-        self.ends = self.ends[:keep]
-        self.regular = self.regular[:keep]
+        self.codes = self.codes[:keep]  # type: ignore[arg-type]
+        self.sizes = self.sizes[:keep]  # type: ignore[arg-type]
+        self.counts = self.counts[:keep]  # type: ignore[arg-type]
+        self.offsets = self.offsets[:keep]  # type: ignore[arg-type]
+        self.data_offsets = self.data_offsets[:keep]  # type: ignore[arg-type]
+        self.ends = self.ends[:keep]  # type: ignore[arg-type]
+        self.regular = self.regular[:keep]  # type: ignore[arg-type]
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -214,6 +214,7 @@ class ReadWindow:
         first = int(offset) - self.start
         if 0 <= first and first + length <= len(self.data):
             return self.data[first : first + length]
+
         self.data = self.source.read_bytes(offset=offset, size=max(int(length), WINDOW_BYTES))
         self.start = int(offset)
         return self.data[:length]
@@ -264,6 +265,7 @@ def scan_records(
             if len(head) < HEADER_LINE_CHARACTERS + 1:
                 complete = False
                 break
+
             name, count, tag = decode_header_line(head[:HEADER_LINE_CHARACTERS])
             if head[HEADER_LINE_CHARACTERS : HEADER_LINE_CHARACTERS + 2] == b"\r\n":
                 line_ending = 2
@@ -275,6 +277,7 @@ def scan_records(
             if len(head) < HEADER_BYTES:
                 complete = False
                 break
+
             name, count, tag = decode_header(header=head, byte_order=byte_order)
             data_offset = position + HEADER_BYTES
             if tag == EXTENDED_COUNT_TAG:
@@ -282,9 +285,11 @@ def scan_records(
                 if len(second) < HEADER_BYTES:
                     complete = False
                     break
+
                 again, low, tag = decode_header(header=second, byte_order=byte_order)
                 if count >= 0 or again != name or low < 0:
                     raise OutputFormatError(f"The record {name!r} has a bad extended count.")
+
                 count = -count * 2**31 + low
                 data_offset += HEADER_BYTES
 
@@ -310,6 +315,7 @@ def scan_records(
             if end > size:
                 complete = False
                 break
+
             if count and not markers_fit(
                 window=window,
                 data_offset=data_offset,
@@ -347,13 +353,13 @@ def scan_records(
 
     index = RecordIndex(
         names=np.frombuffer(bytes(names), dtype="S8"),
-        codes=np.frombuffer(codes, dtype=np.uint8),
-        sizes=np.frombuffer(sizes, dtype=np.int16),
-        counts=np.frombuffer(counts, dtype=np.int64),
-        offsets=np.frombuffer(offsets, dtype=np.int64),
-        data_offsets=np.frombuffer(data_offsets, dtype=np.int64),
-        ends=np.frombuffer(ends, dtype=np.int64),
-        regular=np.frombuffer(regular, dtype=np.bool_),
+        codes=np.frombuffer(codes, dtype=np.uint8),  # type: ignore[arg-type]
+        sizes=np.frombuffer(sizes, dtype=np.int16),  # type: ignore[arg-type]
+        counts=np.frombuffer(counts, dtype=np.int64),  # type: ignore[arg-type]
+        offsets=np.frombuffer(offsets, dtype=np.int64),  # type: ignore[arg-type]
+        data_offsets=np.frombuffer(data_offsets, dtype=np.int64),  # type: ignore[arg-type]
+        ends=np.frombuffer(ends, dtype=np.int64),  # type: ignore[arg-type]
+        regular=np.frombuffer(regular, dtype=np.bool_),  # type: ignore[arg-type]
     )
     return ScanResult(
         index=index,
@@ -393,12 +399,14 @@ def markers_fit(
     format_code = f"{byte_order}i"
     opening = window.get(offset=data_offset, length=MARKER_BYTES)
     closing = window.get(offset=end - MARKER_BYTES, length=MARKER_BYTES)
+
     if len(opening) < MARKER_BYTES or len(closing) < MARKER_BYTES:
         return False
     if struct.unpack(format_code, opening)[0] != first:
         return False
     if struct.unpack(format_code, closing)[0] != last:
         return False
+
     # The leading marker of the last block, which stands one block's length before its trailing one
     begin = window.get(offset=end - 2 * MARKER_BYTES - last, length=MARKER_BYTES)
     return len(begin) == MARKER_BYTES and struct.unpack(format_code, begin)[0] == last
@@ -434,18 +442,22 @@ def follow_blocks(
     position = int(data_offset)
     if element_size <= 0:
         raise OutputFormatError(f"The record {name!r} has blocks that cannot be followed.")
+
     while remaining > 0:
         opening = window.get(offset=position, length=MARKER_BYTES)
         if len(opening) < MARKER_BYTES:
             return None
+
         length = struct.unpack(format_code, opening)[0]
         if length <= 0 or length % element_size or length // element_size > remaining:
             raise OutputFormatError(
                 f"The record {name!r} has a block of {length} bytes that does not fit its elements."
             )
+
         position += 2 * MARKER_BYTES + length
         if position > size:
             return None
+
         closing = window.get(offset=position - MARKER_BYTES, length=MARKER_BYTES)
         if struct.unpack(format_code, closing)[0] != length:
             raise OutputFormatError(

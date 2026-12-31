@@ -1,6 +1,5 @@
 """
-Encoding and decoding of the blocks of a binary record file, with NumPy and no Python loop over
-the elements.
+Encoding and decoding of the blocks of a binary record file, with NumPy.
 
 A numeric record is written as whole blocks that fill a reused buffer of about a megabyte, so the
 conversion from `float64` to the `float32` of the file happens in the assignment into the buffer
@@ -105,6 +104,7 @@ def encode_header(
             f"The record {name!r} has {count:,} elements, but a record has at most "
             f"{MAXIMUM_ELEMENTS_PER_HEADER:,}."
         )
+
     tag = format_tag(element_type=element_type, element_size=element_size)
     return struct.pack(
         ">i8si4si",
@@ -159,6 +159,7 @@ def prepare_numeric(
     array = np.asarray(values)
     if array.ndim != 1:
         array = array.reshape(-1)
+
     kind = array.dtype.kind
     if kind not in "biuf":
         raise ValidationError(
@@ -243,7 +244,7 @@ def iter_encoded_blocks(
     count = int(array.shape[0])
     limit = block_elements(element_type)
     size = element_bytes(element_type=element_type, element_size=element_size)
-    full, remainder = divmod(count, limit)
+    full, remainder = divmod(count, int(limit))
 
     if full:
         dtype = block_dtype(element_type=element_type, elements=limit, byte_order=BIG_ENDIAN)
@@ -304,6 +305,7 @@ def fill_blocks(
         data[...] = source != 0
         np.negative(data, out=data)
         return
+
     with np.errstate(over="ignore", invalid="ignore"):
         data[...] = source
     if element_type is ElementType.REAL and np.isinf(data).any():
@@ -360,13 +362,14 @@ def decode_numeric(
     """
     limit = block_elements(element_type)
     size = element_bytes(element_type=element_type, element_size=0)
-    full, remainder = divmod(int(elements), limit)
+    full, remainder = divmod(int(elements), int(limit))
     stride = limit * size + 2 * MARKER_BYTES
     needed = full * stride + (remainder * size + 2 * MARKER_BYTES if remainder else 0)
     if raw.shape[0] != needed:
         raise OutputFormatError(
             f"The record {name!r} has {raw.shape[0]} bytes of blocks where {needed} are needed."
         )
+
     if full:
         dtype = block_dtype(element_type=element_type, elements=limit, byte_order=byte_order)
         blocks = raw[: full * stride].view(dtype)
@@ -376,6 +379,7 @@ def decode_numeric(
             out=out[: full * limit].reshape(full, limit),
             element_type=element_type,
         )
+
     if remainder:
         dtype = block_dtype(element_type=element_type, elements=remainder, byte_order=byte_order)
         last = raw[full * stride :].view(dtype)
@@ -423,19 +427,23 @@ def join_blocks(
     while remaining > 0:
         if element_size <= 0 or position + MARKER_BYTES > len(raw):
             raise OutputFormatError(f"The record {name!r} ends before its elements do.")
+
         length = struct.unpack_from(code, raw, position)[0]
         if length <= 0 or length % element_size or length // element_size > remaining:
             raise OutputFormatError(
                 f"The record {name!r} has a block of {length} bytes that does not fit its elements."
             )
+
         stop = position + MARKER_BYTES + length
         if stop + MARKER_BYTES > len(raw) or struct.unpack_from(code, raw, stop)[0] != length:
             raise OutputFormatError(
                 f"A block of the record {name!r} does not end with the length it began with."
             )
+
         pieces.append(raw[position + MARKER_BYTES : stop])
         position = stop + MARKER_BYTES
         remaining -= length // element_size
+
     if position != len(raw):
         raise OutputFormatError(f"The record {name!r} has bytes after its last block.")
     return b"".join(pieces)

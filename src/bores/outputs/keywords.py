@@ -201,6 +201,7 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
     mnemonic, separator, qualifier = key.partition(":")
     if not mnemonic or len(mnemonic) > 8 or not mnemonic.isascii():
         raise ValidationError(f"{key!r} does not start with a keyword of up to 8 characters.")
+
     try:
         scope = VectorScope(mnemonic[0])
     except ValueError:
@@ -210,8 +211,10 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
         if separator:
             raise ValidationError(f"{key!r} is a vector of the field and takes no qualifier.")
         return VectorName(mnemonic=mnemonic, scope=scope)
+
     if not qualifier:
         raise ValidationError(f"{key!r} needs a qualifier after its colon.")
+
     if scope in (VectorScope.WELL, VectorScope.GROUP):
         return VectorName(mnemonic=mnemonic, scope=scope, name=qualifier)
     if scope in (VectorScope.REGION, VectorScope.AQUIFER):
@@ -222,6 +225,7 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
     cell = CELL_QUALIFIER.match(qualifier)
     if cell is None:
         raise ValidationError(f"{key!r} needs `i,j,k` as its qualifier.")
+
     i, j, k = (int(part) for part in cell.groups())
     nx, ny, nz = (int(size) for size in dimensions)
     if not (1 <= i <= nx and 1 <= j <= ny and 1 <= k <= nz):
@@ -242,6 +246,7 @@ def build_key(*, vector: VectorName, dimensions: tuple[Integer, Integer, Integer
         return vector.mnemonic
     if scope in (VectorScope.WELL, VectorScope.GROUP):
         return f"{vector.mnemonic}:{vector.name}"
+
     if scope is VectorScope.BLOCK:
         nx, ny, _ = (int(size) for size in dimensions)
         k, rest = divmod(int(vector.number) - 1, nx * ny)

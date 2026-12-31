@@ -15,7 +15,7 @@ import attrs
 import numpy as np
 
 from bores.errors import OutputFormatError
-from bores.types import Boolean, Integer, NumberArray, OneDimension
+from bores.types import Boolean, BooleanArray, Integer, Number, NumberArray, OneDimension
 
 __all__ = [
     "HEADER_BYTES",
@@ -135,6 +135,7 @@ def parse_tag(tag: str) -> tuple[ElementType, Integer]:
     element_type = TAGS.get(tag)
     if element_type is not None:
         return element_type, FIXED_ELEMENT_BYTES[element_type]
+
     if len(tag) == TAG_WIDTH and tag.startswith("C0") and tag[2:].isdigit() and tag.isascii():
         width = int(tag[2:])
         if 1 <= width <= MAXIMUM_STRING_WIDTH:
@@ -198,6 +199,7 @@ def data_bytes(*, count: Integer, element_type: ElementType, element_size: Integ
     """
     if count == 0:
         return 0
+
     limit = block_elements(element_type)
     blocks = -(-int(count) // limit)
     return (
@@ -253,6 +255,14 @@ class RecordEntry:
     """
 
 
+RecordValues = NumberArray[OneDimension] | typing.Sequence[Number] | typing.Sequence[str]
+"""What the elements of a record may be given as: an array or a sequence of numbers, or strings."""
+
+
+RecordElements = NumberArray[OneDimension] | BooleanArray[OneDimension] | list[str]
+"""What the elements of a record are read as: numbers, logicals (booleans) or strings."""
+
+
 @attrs.frozen(kw_only=True, slots=True)
 class Record:
     """One record to be written."""
@@ -263,7 +273,7 @@ class Record:
     element_type: ElementType
     """The type its elements are written as."""
 
-    values: NumberArray[OneDimension] | typing.Sequence[str] | None = None
+    values: RecordValues | None = None
     """The elements. Numbers for a numeric type, strings for a string type, `None` for a message."""
 
     element_size: Integer = 0

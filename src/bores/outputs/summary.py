@@ -238,7 +238,7 @@ def layout_records(layout: SummaryLayout) -> list[Record]:
         Record(
             name="NUMS",
             element_type=ElementType.INTEGER,
-            values=np.array([vector.number for vector in layout.vectors], dtype=np.int32),
+            values=[vector.number for vector in layout.vectors],
         ),
         Record(name="UNITS", element_type=ElementType.CHARACTER, values=list(layout.units)),
         Record(
@@ -403,7 +403,7 @@ def collect_columns(*, report: SummaryReport, keys: typing.Sequence[str]) -> Rep
     for column, key in enumerate(keys):
         recorded, moments = report.column_arrays(report.key_ids[key])
         values[inverse[moments], column] = recorded
-    return ReportColumns(times=unique, values=values)
+    return ReportColumns(times=unique, values=values)  # type: ignore[arg-type]
 
 
 def write_summary_files(
@@ -721,14 +721,15 @@ class SummaryFile:
         columns = np.array([self.layout.columns[int(i)] for i in positions], dtype=np.int64)
         if self.column_file is not None:
             wanted = [self.column_file.find(f"V{int(column)}").read() for column in columns]
-            return np.column_stack(wanted).astype(np.float64)
+            return np.column_stack(wanted).astype(np.float64)  # type: ignore[return-value]
+
         parts = [
-            read_params(handle=handle, positions=found, columns=columns)
+            read_params(handle=handle, positions=found, columns=columns)  # type: ignore[arg-type]
             for handle, found in self.params
         ]
         if not parts:
             return np.empty((0, columns.shape[0]), dtype=np.float64)
-        return np.concatenate(parts, axis=0)
+        return np.concatenate(parts, axis=0)  # type: ignore[return-value]
 
     def read(self, key: str) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
         """
@@ -740,8 +741,8 @@ class SummaryFile:
         """
         if key not in self.layout.keys[2:]:
             raise KeyError(f"The summary has no vector {key!r}.")
-        matrix = self.read_matrix(np.array([0, self.layout.keys.index(key)], dtype=np.int64))
-        return matrix[:, 0], matrix[:, 1]
+        matrix = self.read_matrix(np.array([0, self.layout.keys.index(key)], dtype=np.int64))  # type: ignore[arg-type]
+        return matrix[:, 0], matrix[:, 1]  # type: ignore[return-value]
 
     def to_report(self, *, unit_system: UnitSystem | None = None) -> SummaryReport:
         """
@@ -787,7 +788,7 @@ class SummaryFile:
                 target.name,
             )
 
-        matrix = self.read_matrix(np.array(positions, dtype=np.int64))
+        matrix = self.read_matrix(np.array(positions, dtype=np.int64))  # type: ignore[arg-type]
         times = matrix[:, 0] * from_file_factor(
             quantity=FileQuantity.TIME, file_system=file_system, unit_system=target
         )
@@ -810,11 +811,14 @@ class SummaryFile:
             )
         seconds = get_units(FileQuantity.TIME).file_si[file_system]
         dates = [
-            self.layout.start_date + datetime.timedelta(seconds=float(value) * seconds)
+            self.layout.start_date + datetime.timedelta(seconds=float(value) * float(seconds))
             for value in matrix[kept, 0]
         ]
         return SummaryReport.from_columns(
-            keys=keys, times=times[kept], values=values[kept], dates=dates
+            keys=keys,
+            times=times[kept],  # type: ignore[arg-type]
+            values=values[kept],  # type: ignore[arg-type]
+            dates=dates,
         )
 
     def close(self) -> None:

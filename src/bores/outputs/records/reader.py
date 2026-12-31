@@ -27,13 +27,14 @@ from bores.outputs.records.source import PositionalFile
 from bores.outputs.records.types import (
     MARKER_BYTES,
     ElementType,
+    RecordElements,
     RecordEntry,
     block_elements,
     element_bytes,
     native_dtype,
 )
 from bores.serde.limits import get_array_limit
-from bores.types import Boolean, Integer, NumberArray, OneDimension
+from bores.types import Boolean, BooleanArray, Integer, NumberArray, OneDimension
 
 __all__ = ["RecordFile", "RecordView"]
 
@@ -104,6 +105,7 @@ class RecordFile:
         except BaseException:
             self.source.close()
             raise
+
         if not self.is_complete:
             logger.warning(
                 "The file %s is cut off after %s bytes: %s bytes after its last whole record "
@@ -125,6 +127,7 @@ class RecordFile:
         if not head:
             self.formatted = bool(formatted)
             return
+
         if head[:2] == FORMATTED_START:
             found = True
         elif head in BINARY_START:
@@ -136,6 +139,7 @@ class RecordFile:
             found = bool(formatted)
         else:
             raise OutputFormatError(f"The file {str(self.path)!r} is not a record file.")
+
         if formatted is not None and bool(formatted) != found:
             raise OutputFormatError(
                 f"The file {str(self.path)!r} is {'text' if found else 'binary'}, not "
@@ -201,7 +205,7 @@ class RecordFile:
         start: Integer = 0,
         stop: Integer | None = None,
         out: NumberArray[OneDimension] | None = None,
-    ) -> NumberArray[OneDimension] | list[str]:
+    ) -> RecordElements:
         """
         Reads the elements of a record, or a part of them.
 
@@ -226,6 +230,7 @@ class RecordFile:
                 f"Cannot read elements {first} to {end} of the record {entry.name!r}, which has "
                 f"{entry.count}."
             )
+
         wanted = end - first
         if entry.element_type is ElementType.MESSAGE:
             return np.empty(0, dtype=np.int32)
@@ -239,6 +244,7 @@ class RecordFile:
                 f"The record {entry.name!r} would take {wanted * dtype.itemsize:,} bytes to read, "
                 f"over the limit of {get_array_limit():,}."
             )
+
         if out is None:
             out = np.empty(wanted, dtype=dtype)
         elif out.shape != (wanted,) or out.dtype != dtype:
@@ -248,12 +254,12 @@ class RecordFile:
             )
 
         if self.formatted or not entry.regular:
-            out[...] = typing.cast("NumberArray[OneDimension]", self.read_whole(entry))[first:end]
+            out[...] = typing.cast("NumberArray[OneDimension]", self.read_whole(entry))[first:end]  # type: ignore[assignment]
         elif wanted:
-            self.read_blocks(entry, first=first, end=end, out=out)
-        return out
+            self.read_blocks(entry, first=first, end=end, out=out)  # type: ignore[arg-type]
+        return out  # type: ignore[return-value]
 
-    def read_whole(self, entry: RecordEntry) -> NumberArray[OneDimension] | list[str]:
+    def read_whole(self, entry: RecordEntry) -> RecordElements:
         """
         Reads every element of a record that is text, a string, or cut into odd blocks.
 
@@ -289,7 +295,7 @@ class RecordFile:
         code = f"{self.byte_order}{STRUCT_CODES[entry.element_type]}"
         values = np.frombuffer(data, dtype=code)
         if entry.element_type is ElementType.LOGICAL:
-            return typing.cast("NumberArray[OneDimension]", values != 0)
+            return typing.cast("BooleanArray[OneDimension]", values != 0)
         return typing.cast(
             "NumberArray[OneDimension]", values.astype(native_dtype(entry.element_type))
         )
@@ -342,7 +348,7 @@ class RecordFile:
                     element_type=entry.element_type,
                     byte_order=self.byte_order,
                     elements=high - low,
-                    out=target,
+                    out=target,  # type: ignore[arg-type]
                     name=entry.name,
                 )
             else:
@@ -353,11 +359,11 @@ class RecordFile:
                     element_type=entry.element_type,
                     byte_order=self.byte_order,
                     elements=high - low,
-                    out=scratch[: high - low],
+                    out=scratch[: high - low],  # type: ignore[arg-type]
                     name=entry.name,
                 )
                 lo, hi = max(low, first), min(high, end)
-                out[lo - first : hi - first] = scratch[lo - low : hi - low]
+                out[lo - first : hi - first] = scratch[lo - low : hi - low]  # type: ignore[index]
 
     def close(self) -> None:
         """Closes the file. Closing it again does nothing."""
@@ -389,9 +395,7 @@ class RecordView:
     def __len__(self) -> int:
         return int(self.entry.count)
 
-    def read(
-        self, *, out: NumberArray[OneDimension] | None = None
-    ) -> NumberArray[OneDimension] | list[str]:
+    def read(self, *, out: NumberArray[OneDimension] | None = None) -> RecordElements:
         """
         Reads every element.
 
@@ -414,6 +418,7 @@ class RecordView:
             if step != 1:
                 raise ValidationError("A slice of a record must have a step of 1.")
             return self.file.read(self.entry, start=first, stop=max(first, stop))
+
         position = int(selection) + len(self) if selection < 0 else int(selection)
         if not 0 <= position < len(self):
             raise IndexError("An element of a record is out of range.")
