@@ -52,7 +52,7 @@ from bores.profiling import (
     RunProfile,
     new_profile,
 )
-from bores.reservoir.schedule import SetRegionMultipliers
+from bores.reservoir.schedule import SetCellSources, SetRegionMultipliers
 from bores.schedule.base import Firings, ScheduleContext
 from bores.schedule.changes import is_logging_changes, log_change
 from bores.schedule.events import TimeEvent
@@ -356,7 +356,7 @@ def run_case(
     MetricRecorder(metrics)
     handle = handle if handle is not None else RunHandle()
     all_observers = list(observers)
-    
+
     display_observer = build_display_observer(display, every=every)
     if display_observer is not None:
         all_observers.insert(0, display_observer)
@@ -432,6 +432,7 @@ def run_case(
             finally:
                 logs.leave_warn_once_scope(warned_token)
                 logs.reset_log_fields(fields_token)
+
             # The consumer gets the only reference, so a state it lets go of is freed while the
             # next step is solved and not after it
             handed = [item]
@@ -500,6 +501,7 @@ def run_case(
                 run_id=handle.id,
                 **summary.profile_totals(),
             )
+
         notify(all_observers, "on_run_end", summary, failure if failed else None)
         if run_outputs is not None:
             # Held until the reports have written the end of the run
@@ -553,6 +555,7 @@ def _run(
     base_options = newton_options or runspec.newton_options
     options = base_options
     step_limits = runspec.step_limit_options
+
     # What a scheduled `RetuneSolver` queues; empty (and so free to check) unless a deck's later
     # `TUNING` or a user's schedule changes the solver settings
     solver_changes: dict[str, dict[str, typing.Any]] = {}
@@ -651,6 +654,26 @@ def _run(
                     extra={"solver_workspace": workspace},
                 ),
             )
+
+        # The sources in force at the checkpoint are those of the last action dated up to it, which
+        # holds all of them
+        sources_in_force = [
+            item
+            for item in case.schedule.items
+            if isinstance(item.action, SetCellSources)
+            and isinstance(item.event, TimeEvent)
+            and item.event.at <= restart.time
+        ]
+        if sources_in_force:
+            max(sources_in_force, key=lambda item: item.event.at).action(  # type: ignore[attr-defined,call-arg]
+                case.model,
+                ScheduleContext(
+                    time=restart.time,
+                    unit_system=case.model.unit_system,
+                    extra={"solver_workspace": workspace},
+                ),
+            )
+
         # The solver settings in force at the checkpoint are those of the changes dated up to it,
         # applied in order
         for item in sorted(
@@ -807,6 +830,7 @@ def _run(
             stop = True
             # Items that fired at the same moment before the stop did edit the model
             model = case.model
+
         if model is not case.model:
             raise ValidationError(
                 f"An action of the schedule returned a {type(model).__name__} that is not the "
@@ -957,6 +981,7 @@ def _run(
         first_item = RunUpdate(state=build_state(0.0), summary=summary)
     elif yield_steps:
         first_item = summary
+
     if first_item is not None:
         gave = clock.perf_counter()
         yield first_item
@@ -989,6 +1014,7 @@ def _run(
             base_options, step_limits = apply_solver_changes(
                 pending=solver_changes, options=base_options, step_limits=step_limits
             )
+
         # One check a step, and no reading of the wells unless the debug log wants them
         watching_wells = is_logging_changes() and workspace.wells is not None
         statuses_before = read_open_statuses(workspace=workspace) if watching_wells else None
@@ -1265,7 +1291,10 @@ def _run(
         ending = tick()
         is_report, report_steps = locate_report(timer.elapsed_time)
         write_restart_group(
-            timer.elapsed_time, final=True, is_report=is_report, report_steps=report_steps
+            timer.elapsed_time,
+            final=True,
+            is_report=is_report,
+            report_steps=report_steps,
         )
         accepted_totals[OUTPUT] += tick() - ending
 

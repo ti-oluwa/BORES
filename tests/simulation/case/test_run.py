@@ -1619,6 +1619,7 @@ class TestWellChangesLog:
             well_offsets=np.array([0, 2, 6]),
             cell_indices=np.arange(6),
             completion_statuses=np.ones(6, dtype=np.int64),
+            connection_limit_actions=np.full(6, -1, dtype=np.int64),
         )
         compiled = types.SimpleNamespace(
             names=["PROD", "INJ"],

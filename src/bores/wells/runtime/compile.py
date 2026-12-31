@@ -36,6 +36,7 @@ from bores.wells.base import (
 )
 from bores.wells.controls import (
     BHPLimit,
+    DrawdownLimit,
     EconomicLimit,
     EconomicQuantity,
     InjectorControl,
@@ -192,6 +193,24 @@ class EconomicQuantityTag(enum.IntEnum):
     WATER_GAS_RATIO = 2
     OIL_RATE = 3
     GAS_RATE = 4
+    LIQUID_INJECTION_RATE = 5
+    GAS_INJECTION_RATE = 6
+
+
+class InjectivityModeTag(enum.IntEnum):
+    """Tag value for `CompiledPerforations.injectivity_modes`."""
+
+    NONE = 0
+    """The connection's factor does not change with the pressure."""
+
+    IRREVERSIBLE = 1
+    """The multiplier keeps the largest value the connection's pressure gave it (`CIRR`)."""
+
+    CONNECTION = 2
+    """The multiplier follows the connection's own pressure up and down (`CREV`)."""
+
+    WELL = 3
+    """The multiplier follows the pressure of the well's bottom hole up and down (`WREV`)."""
 
 
 class WorkoverActionTag(enum.IntEnum):
@@ -287,6 +306,8 @@ ECONOMIC_QUANTITY_TAG = {
     EconomicQuantity.WATER_GAS_RATIO: EconomicQuantityTag.WATER_GAS_RATIO,
     EconomicQuantity.OIL_RATE: EconomicQuantityTag.OIL_RATE,
     EconomicQuantity.GAS_RATE: EconomicQuantityTag.GAS_RATE,
+    EconomicQuantity.LIQUID_INJECTION_RATE: EconomicQuantityTag.LIQUID_INJECTION_RATE,
+    EconomicQuantity.GAS_INJECTION_RATE: EconomicQuantityTag.GAS_INJECTION_RATE,
 }
 WORKOVER_ACTION_TAG = {
     WorkoverAction.WELL: WorkoverActionTag.WELL,
@@ -397,6 +418,51 @@ class CompiledPerforations(typing.NamedTuple):
     factor as it was compiled, before any multiplier a schedule applied: the radial term of the
     Peaceman equation plus the skin. `NaN` on an overridden connection, which has no such split.
     A change of skin reads it, and keeps it up to date.
+    """
+
+    injectivity_pressures: NumberArray[OneDimension]
+    """
+    Shape `(n_rows,)`. The pressure above which the connection's factor grows with the pressure of
+    its injector (`WINJMULT`), `NaN` on a connection that has no such rule.
+    """
+
+    injectivity_gradients: NumberArray[OneDimension]
+    """
+    Shape `(n_rows,)`. How much the multiplier of the connection's factor grows for a unit of
+    pressure above `injectivity_pressures`, `NaN` where there is no such rule.
+    """
+
+    injectivity_modes: IntArray[OneDimension]
+    """
+    Shape `(n_rows,)`. How the multiplier follows the pressure, an `InjectivityModeTag`:
+    `NONE` for a connection with no rule.
+    """
+
+    injectivity_peaks: NumberArray[OneDimension]
+    """
+    Shape `(n_rows,)`. The largest multiplier the connection has had, which an irreversible
+    connection (`InjectivityModeTag.IRREVERSIBLE`) keeps. One until the injector first passes its
+    fracture pressure.
+    """
+
+    d_coefficients: NumberArray[OneDimension]
+    """
+    Shape `(n_rows,)`. What the non-Darcy skin of a gas connection is, per unit of the rate of its
+    gas in reservoir conditions and of the density of that gas over its viscosity (`WDFACCOR`):
+    `beta * K / (2 * pi * h * r_w)`, in the units of the model. `NaN` where the connection has no
+    such correlation.
+    """
+
+    connection_limit_values: NumberArray[OneDimension]
+    """
+    Shape `(n_rows, 3)`. The highest water cut, the highest gas-oil ratio and the highest
+    water-gas ratio of the connection (`CECON`), `NaN` where it has no such limit.
+    """
+
+    connection_limit_actions: IntArray[OneDimension]
+    """
+    Shape `(n_rows,)`. What is done when the connection breaks one of its limits, a
+    `WorkoverActionTag`, `UNSET_INT` for a connection with no limits.
     """
 
     def connection_rows(self, *, well_row: Integer) -> range:
@@ -657,6 +723,14 @@ class CompiledPerforations(typing.NamedTuple):
             completion_statuses=self.completion_statuses.copy(),
             schedule_statuses=self.schedule_statuses.copy(),
             row_statuses=self.row_statuses.copy(),
+            resistances=self.resistances.copy(),
+            injectivity_pressures=self.injectivity_pressures.copy(),
+            injectivity_gradients=self.injectivity_gradients.copy(),
+            injectivity_modes=self.injectivity_modes.copy(),
+            injectivity_peaks=self.injectivity_peaks.copy(),
+            d_coefficients=self.d_coefficients.copy(),
+            connection_limit_values=self.connection_limit_values.copy(),
+            connection_limit_actions=self.connection_limit_actions.copy(),
         )
 
 
@@ -719,7 +793,7 @@ class CompiledLimits(typing.NamedTuple):
         :returns: The row, or `None` if this well has no economic limit for `quantity`.
         """
         quantity_tag = None
-        if kind == LimitKind.RATE:
+        if kind == LimitKind.RATE or kind == LimitKind.DRAWDOWN:
             if not isinstance(quantity, RateQuantity):
                 return None
             quantity_tag = RATE_QUANTITY_TAG[quantity]
@@ -772,7 +846,7 @@ class CompiledLimits(typing.NamedTuple):
         tag = self.quantities[row]
         if tag == UNSET_INT:
             return None
-        if kind == LimitKind.RATE:
+        if kind == LimitKind.RATE or kind == LimitKind.DRAWDOWN:
             return RATE_QUANTITY_FROM_TAG[tag]
         if kind == LimitKind.ECONOMIC:
             return ECONOMIC_QUANTITY_FROM_TAG[tag]
@@ -2114,6 +2188,13 @@ class LimitColumns:
                 max_values.append(limit.max_value)
                 workover_actions.append(UNSET_INT)
                 end_run_flags.append(0)
+            elif isinstance(limit, DrawdownLimit):
+                kinds.append(LimitKind.DRAWDOWN)
+                quantities.append(RATE_QUANTITY_TAG[limit.quantity])
+                min_values.append(np.nan)
+                max_values.append(limit.max_value)
+                workover_actions.append(UNSET_INT)
+                end_run_flags.append(0)
             elif isinstance(limit, EconomicLimit):
                 kinds.append(LimitKind.ECONOMIC)
                 quantities.append(ECONOMIC_QUANTITY_TAG[limit.quantity])
@@ -2295,6 +2376,13 @@ def compile_perforations(
             else np.nan
             for connection in connections
         ),
+        injectivity_pressures=np.full(count, np.nan, dtype=dtype),
+        injectivity_gradients=np.full(count, np.nan, dtype=dtype),
+        injectivity_modes=np.zeros(count, dtype=np.int32),
+        injectivity_peaks=np.ones(count, dtype=dtype),
+        d_coefficients=np.full(count, np.nan, dtype=dtype),
+        connection_limit_values=np.full((count, 3), np.nan, dtype=dtype),  # type: ignore[arg-type]
+        connection_limit_actions=np.full(count, UNSET_INT, dtype=np.int32),
     )
 
 

@@ -126,7 +126,10 @@ LIMIT_BHP = int(LimitKind.BHP)
 LIMIT_RATE = int(LimitKind.RATE)
 LIMIT_THP = int(LimitKind.THP)
 LIMIT_ECONOMIC = int(LimitKind.ECONOMIC)
+LIMIT_DRAWDOWN = int(LimitKind.DRAWDOWN)
 RESERVOIR_QUANTITY = 4
+GAS_QUANTITY = 2
+"""The `RateQuantityTag` of a gas rate."""
 
 QUANTITY_NONE = 0
 """A well that is shut, shut in or held to nothing."""
@@ -335,7 +338,7 @@ def get_control_quantity(
         return QUANTITY_BHP, 1.0, 1.0, 1.0
     if kind == LIMIT_THP:
         return QUANTITY_THP, 1.0, 1.0, 1.0
-    if kind == LIMIT_RATE:
+    if kind == LIMIT_RATE or kind == LIMIT_DRAWDOWN:
         quantity = limit_quantities[limit_row]
         oil, water, gas = get_quantity_phases(quantity=quantity)  # type: ignore[arg-type]
         code = QUANTITY_RESERVOIR_RATE if quantity == RESERVOIR_QUANTITY else QUANTITY_SURFACE_RATE
@@ -379,7 +382,7 @@ def check_economic_violation(
     that's currently violated.
 
     `WATER_CUT`, `GOR`, and `WATER_GAS_RATIO` are violated once their
-    ratio rises above `max_values[row]`. `OIL_RATE` and `GAS_RATE` are
+    ratio rises above `max_values[row]`. `OIL_RATE`, `GAS_RATE` and the injection rates are
     violated once that rate falls below `min_values[row]`, since they
     represent a minimum economic rate rather than a ceiling.
 
@@ -409,6 +412,15 @@ def check_economic_violation(
 
         if quantity == EconomicQuantityTag.GAS_RATE:
             if gas_rate < limits.min_values[row]:
+                return row
+            continue
+
+        if (
+            quantity == EconomicQuantityTag.LIQUID_INJECTION_RATE
+            or quantity == EconomicQuantityTag.GAS_INJECTION_RATE
+        ):
+            # An injector's surface rates are those of the phase it injects and no other
+            if oil_rate + water_rate + gas_rate < limits.min_values[row]:
                 return row
             continue
 

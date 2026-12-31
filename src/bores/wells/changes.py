@@ -100,7 +100,7 @@ def read_controls(
     controls: CompiledWellControls,
     well_rows: IntArray[OneDimension],
     labels: typing.Iterable[str],
-) -> dict[str, list[object]]:
+) -> dict[str, list[typing.Any]]:
     """
     Reads fields of the controls of wells, for the log.
 
@@ -109,7 +109,7 @@ def read_controls(
     :param labels: The fields to read, from `CONTROL_LABELS`.
     :returns: Each field's value for each well, a field that is unset as `None`.
     """
-    values: dict[str, list[object]] = {}
+    values: dict[str, list[typing.Any]] = {}
     for label in labels:
         if label == "control":
             values[label] = list(controls.get_control_mode(well_row=well_rows))
@@ -338,6 +338,7 @@ def log_connection_changes(
             moved = ", ".join(f"{count} {a} -> {b}" for (a, b), count in transitions.items())
             description = f"{label} {moved} (cells {describe_cells(cells=cells, grid=grid)})"
         changed.append((name, [description]))
+
     log_changed_targets(
         kind="Well",
         changed=changed,
@@ -355,11 +356,22 @@ def limit_unit(
     :param unit_system: The model's unit system.
     :returns: The unit of the limit's values, empty where they are ratios or have none.
     """
-    if kind in (LimitKind.BHP, LimitKind.THP):
+    if kind in (LimitKind.BHP, LimitKind.THP, LimitKind.DRAWDOWN):
         return unit_label(quantity=QuantityKind.PRESSURE, unit_system=unit_system)
-    if quantity in (RateQuantity.OIL, RateQuantity.WATER, EconomicQuantity.OIL_RATE):
+
+    if quantity in (
+        RateQuantity.OIL,
+        RateQuantity.WATER,
+        EconomicQuantity.OIL_RATE,
+        EconomicQuantity.LIQUID_INJECTION_RATE,
+    ):
         return unit_label(quantity=QuantityKind.LIQUID_RATE, unit_system=unit_system)
-    if quantity in (RateQuantity.GAS, EconomicQuantity.GAS_RATE):
+
+    if quantity in (
+        RateQuantity.GAS,
+        EconomicQuantity.GAS_RATE,
+        EconomicQuantity.GAS_INJECTION_RATE,
+    ):
         return unit_label(quantity=QuantityKind.GAS_RATE, unit_system=unit_system)
     return ""
 
@@ -422,6 +434,7 @@ def log_limit_changes(
             if parts:
                 limit_name = kind.name if quantity is None else f"{kind.name} {quantity.name}"
                 changed.append((f"{name} {limit_name} limit", parts))
+
     log_changed_targets(
         kind="Well",
         changed=changed,
@@ -438,8 +451,8 @@ def read_group_limit(*, limits: CompiledGroupLimits, row: Integer) -> tuple[obje
     :param row: The limit's row.
     :returns: Its floor, ceiling, workover action tag and end-run flag, `None` where unset.
     """
-    minimum = float(limits.min_values[row])
-    maximum = float(limits.max_values[row])
+    minimum = limits.min_values[row]
+    maximum = limits.max_values[row]
     return (
         None if minimum != minimum else minimum,
         None if maximum != maximum else maximum,
@@ -499,7 +512,7 @@ def read_group_controls(*, controls: CompiledGroupControls, row: Integer) -> tup
         if controls.group_kinds[row] == GroupKind.INJECTOR
         else GroupProducerControlModeTag
     )
-    rate = float(controls.target_rates[row])
+    rate = controls.target_rates[row]
     phase = int(controls.injected_phases[row])
     return (
         tags(int(controls.control_modes[row])).name,

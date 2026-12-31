@@ -39,11 +39,12 @@ __all__ = [
     "WellsWorkspace",
     "accumulate_rates",
     "accumulate_well_volumes",
-    "apply_non_darcy_correction_to_well_indices",
+    "apply_connection_factor_corrections",
     "build_derivative_scratch",
     "build_thread_derivative_scratch",
     "build_wells_workspace",
     "compute_perforation_drawdown",
+    "get_injectivity_multiplier",
     "get_mixture_fractions",
     "sum_connection_rates",
 ]
@@ -91,6 +92,37 @@ class PerforationWorkspace(typing.NamedTuple):
 
     d_factor: Number
     """This well's non-Darcy flow coefficient. `NaN` disables the correction."""
+
+    d_coefficients: NumberArray[OneDimension]
+    """
+    This well's active connections' non-Darcy skin per unit of reservoir gas rate and of gas
+    density over gas viscosity, from a correlation (`WDFACCOR`). `NaN` at a connection with no
+    correlation. It adds to the skin the well's `d_factor` gives.
+    """
+
+    injectivity_pressures: NumberArray[OneDimension]
+    """
+    This well's active connections' pressure above which their factors grow (`WINJMULT`), `NaN`
+    where there is no such rule.
+    """
+
+    injectivity_gradients: NumberArray[OneDimension]
+    """
+    This well's active connections' growth of the multiplier of their factors per unit of
+    pressure above `injectivity_pressures`.
+    """
+
+    injectivity_modes: IntArray[OneDimension]
+    """
+    This well's active connections' `InjectivityModeTag`, which says whose pressure the
+    multiplier follows and whether it falls back.
+    """
+
+    injectivity_peaks: NumberArray[OneDimension]
+    """
+    This well's active connections' largest multiplier so far, which an irreversible connection
+    keeps.
+    """
 
     allows_crossflow: Boolean
     """
@@ -779,48 +811,127 @@ def compute_perforation_drawdown(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def apply_non_darcy_correction_to_well_indices(
+def get_injectivity_multiplier(
+    pressure: Number,
+    fracture_pressure: Number,
+    gradient: Number,
+    peak: Number,
+    is_irreversible: Boolean,
+) -> Number:
+    """
+    Gives the multiplier of a connection's factor for the pressure of the injector it belongs to.
+
+    :param pressure: The pressure the multiplier follows.
+    :param fracture_pressure: The pressure above which the multiplier grows.
+    :param gradient: How much the multiplier grows for a unit of pressure above the fracture
+        pressure.
+    :param peak: The largest multiplier the connection has had.
+    :param is_irreversible: Whether the multiplier keeps the largest value it has had.
+    :returns: `1 + gradient * (pressure - fracture_pressure)` above the fracture pressure and one
+        below it, and at least `peak` for an irreversible connection.
+    """
+    multiplier = 1.0
+    if pressure > fracture_pressure:
+        multiplier = 1.0 + gradient * (pressure - fracture_pressure)
+    if is_irreversible and multiplier < peak:
+        return peak
+    return multiplier
+
+
+@numba.njit(cache=True, error_model="numpy")
+def apply_connection_factor_corrections(
     static_well_indices: NumberArray[OneDimension],
     connection_conductivities: NumberArray[OneDimension],
     connection_gas_rates: NumberArray[OneDimension],
+    connection_pressures: NumberArray[OneDimension],
+    gas_densities: NumberArray[OneDimension],
+    gas_viscosities: NumberArray[OneDimension],
     d_factor: Number,
+    d_coefficients: NumberArray[OneDimension],
+    injectivity_pressures: NumberArray[OneDimension],
+    injectivity_gradients: NumberArray[OneDimension],
+    injectivity_modes: IntArray[OneDimension],
+    injectivity_peaks: NumberArray[OneDimension],
     out_well_indices: NumberArray[OneDimension],
 ) -> None:
     """
-    Corrects each connection's well index in place for non-Darcy (rate-dependent) skin.
+    Corrects each connection's well index in place for what depends on the flow and the pressure:
+    the non-Darcy (rate-dependent) skin, and the multiplier of an injector's connection factor
+    above its fracture pressure.
 
-    Recomputes from `static_well_indices` every call rather than
-    compounding a previous correction, using `connection_gas_rates` from
-    the previous fixed-point iteration (lagged, avoiding an implicit
-    solve). A connection with no conductivity decomposition (`NaN`) is
-    left at its static well index, as is every connection when `d_factor`
-    itself is `NaN`.
+    Recomputes from `static_well_indices` every call rather than compounding a previous
+    correction, using `connection_gas_rates` and `connection_pressures` from the previous
+    fixed-point iteration (lagged, avoiding an implicit solve). A connection with no conductivity
+    decomposition (`NaN`) is left at its static well index by the non-Darcy corrections, as is
+    every connection when `d_factor` itself is `NaN` and it has no `d_coefficients`.
+
+    The skin of the well's `d_factor` is `d_factor * |q|` and that of a correlation is
+    `d_coefficient * density / viscosity * |q|`, with `q` the connection's reservoir gas rate and
+    the density and viscosity those of the gas phase in its cell. Both add to the resistance of the
+    Peaceman equation, `1 / well_index`, as `skin / conductivity`.
 
     :param static_well_indices: Each connection's well index at zero rate.
     :param connection_conductivities: Each connection's Peaceman
         numerator, `NaN` at an overridden connection.
     :param connection_gas_rates: Each connection's own reservoir-condition
         gas rate from the previous iteration.
+    :param connection_pressures: Each connection's flowing pressure from the previous iteration.
+    :param gas_densities: The density of the gas in each connection's cell.
+    :param gas_viscosities: The viscosity of the gas in each connection's cell.
     :param d_factor: This well's non-Darcy flow coefficient.
+    :param d_coefficients: Each connection's correlation of non-Darcy skin, `NaN` for none.
+    :param injectivity_pressures: Each connection's fracture pressure, `NaN` for none.
+    :param injectivity_gradients: Each connection's growth of the multiplier per unit of pressure.
+    :param injectivity_modes: Each connection's `InjectivityModeTag`.
+    :param injectivity_peaks: Each connection's largest multiplier so far.
     :param out_well_indices: Buffer to write the corrected well index
         into, same shape as `static_well_indices`. May be
         `static_well_indices` itself only when the caller no longer needs
         the uncorrected value.
     """
-    if math.isnan(d_factor):
-        out_well_indices[:] = static_well_indices
-        return
-
-    for idx in range(static_well_indices.shape[0]):
+    count = static_well_indices.shape[0]
+    has_d_factor = not math.isnan(d_factor)
+    well_pressure = math.nan
+    for idx in range(count):
+        well_index = static_well_indices[idx]
         conductivity = connection_conductivities[idx]
-        if math.isnan(conductivity):
-            out_well_indices[idx] = static_well_indices[idx]
-            continue
+        if not math.isnan(conductivity):
+            if has_d_factor:
+                well_index = 1.0 / (
+                    1.0 / well_index + d_factor * abs(connection_gas_rates[idx]) / conductivity
+                )
+            coefficient = d_coefficients[idx]
+            if not math.isnan(coefficient):
+                well_index = 1.0 / (
+                    1.0 / well_index
+                    + coefficient
+                    * gas_densities[idx]
+                    / gas_viscosities[idx]
+                    * abs(connection_gas_rates[idx])
+                    / conductivity
+                )
 
-        out_well_indices[idx] = 1.0 / (
-            1.0 / static_well_indices[idx]
-            + d_factor * abs(connection_gas_rates[idx]) / conductivity
-        )
+        mode = injectivity_modes[idx]
+        if mode != 0:
+            pressure = connection_pressures[idx]
+            if mode == 3:
+                # One multiplier for the well, from the mean of its connections' pressures, which
+                # is its bottom hole pressure to within the head between them
+                if math.isnan(well_pressure):
+                    well_pressure = 0.0
+                    for other in range(count):
+                        well_pressure += connection_pressures[other]
+                    well_pressure /= count
+                pressure = well_pressure
+
+            well_index *= get_injectivity_multiplier(
+                pressure=pressure,
+                fracture_pressure=injectivity_pressures[idx],
+                gradient=injectivity_gradients[idx],
+                peak=injectivity_peaks[idx],
+                is_irreversible=mode == 1,
+            )
+        out_well_indices[idx] = well_index
 
 
 @numba.njit(cache=True, error_model="numpy")

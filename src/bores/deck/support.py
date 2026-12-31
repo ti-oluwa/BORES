@@ -240,7 +240,7 @@ ALTERNATIVES: Mapping[str, str] = {
 
 SUPPORTED_KEYWORDS: str = (
     "AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFET AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
-    "BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CO2STOR CO2STORE "
+    "BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CECON CO2STOR CO2STORE "
     "COMPDAT COORD COPY COPYREG CSKIN DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV DZ DZV EDIT EHYSTR "
     "ENDBOX EQLNUM EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FBHPDEF FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP "
     "FOIPG FOIPL FOIR FOIT FOPR FOPT FPORV FPR FPRH FPRP FWCT FWIP FWIPG FWIPL FWIR FWIT FWPR "
@@ -291,9 +291,14 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "STONE2": "The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.",
     "TUNING": "The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.",
     "WCONHIST": "The wet gas and natural gas liquid rates are not used.",
+    "SOURCE": "The enthalpy and temperature of the source are not used. The rate is the mass rate of the surface component, and a rate stays until it is stated again.",
+    "WDFACCOR": "The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell, and it is added to the well's own `WDFAC` coefficient.",
     "WECON": "The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.",
+    "WECONINJ": "The limit is the minimum rate of injection, and only that: the potential (`POTN`) is not used, and the well is shut when the rate falls below it.",
+    "WELDRAW": "The limit is applied to a producer's rate, as the drawdown averaged over its connections, and the response of a group to a producer held by it is not counted; a limit used with the well's own rate (`USE_LIMIT` YES) and one taken as the largest of the connections (`GRID_BLOCKS` MAX) are not supported.",
     "WELSEGS": "The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.",
     "WELSPECS": "The auto-shut behaviour, density calculation and well model are not used.",
+    "WINJMULT": "The pressure of a whole well (`WREV`) is taken as the mean of its connections' pressures.",
     "WGRUPCON": "The group control availability, guide rate phase and scaling factor are not used.",
 }
 """The keywords that are used in part, and what is not used."""
@@ -408,12 +413,10 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
     ("Closed wells are never tested for reopening.", "WTEST"),
     (
         "A limit or multiplier on a well's connections or injection is not applied.",
-        "WELDRAW WINJCLN WINJDAM WINJFCNC WINJMULT WVFPDP WVFPEXP",
+        "WINJCLN WINJDAM WINJFCNC WVFPDP WVFPEXP",
     ),
     ("The injected gas stream is not applied.", "WELLSTRE WINJGAS"),
-    ("Economic limits on injectors and on connections are not applied.", "CECON WECONINJ"),
     ("Well cycling is not applied.", "WCYCLE"),
-    ("The non-Darcy flow correlation is not applied.", "WDFACCOR"),
     (
         "Guide rates, efficiency factors and gas sales are not applied.",
         "GCONSALE GCONSUMP GEFAC GUIDERAT WEFAC",
@@ -441,7 +444,6 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
         "RESTART SKIPREST",
     ),
     ("Hysteresis of water alternating gas injection is not supported.", "WAGHYSTR"),
-    ("Its sources and sinks are not applied.", "SOURCE"),
 )
 """The keywords that no loader acts on and that change the results, with what is lost."""
 
@@ -516,6 +518,27 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
             note="It only matters with threshold pressures, which are not applied."
         ),
         "MOBILE": ItemRule(note="The mobile fluid end point correction is not made."),
+    },
+    "SOURCE": make_rules(
+        "The heat of the source is outside the model and is not used.",
+        "enthalpy temperature",
+        KeywordSupport.HARMLESS,
+    ),
+    "WECONINJ": {
+        "limited_quantity": ItemRule(
+            note="The limit is always on the rate of injection, so the potential is not used.",
+            values=frozenset({"POTN"}),
+        )
+    },
+    "WELDRAW": {
+        "use_limit": ItemRule(
+            note="The limit is always a ceiling on the well's rate, so a limit used with the "
+            "rate the well has is not applied."
+        ),
+        "grid_blocks": ItemRule(
+            note="The drawdown is averaged over the connections, so the largest is not used.",
+            values=frozenset({"MAX"}),
+        ),
     },
     "GCONINJE": make_rules(
         "Reinjection and voidage replacement targets and the response to the parent group are not applied.",
@@ -792,6 +815,7 @@ def check_keyword_support(
         status = SECTION_OVERRIDES.get((name, section)) or KEYWORD_SUPPORT.get(name)
         if name == "OLDTRAN" and not corner_point:
             status = OLDTRAN_ON_BLOCKS
+
         if status is None:
             if section == "SUMMARY":
                 status = KeywordStatus(support=KeywordSupport.HARMLESS, note=SUMMARY_VECTOR_NOTE)

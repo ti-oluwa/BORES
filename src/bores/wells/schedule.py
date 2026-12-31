@@ -12,7 +12,7 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.schedule.actions import RunSequence
 from bores.schedule.base import Action, ScheduleContext
-from bores.schedule.changes import is_logging_changes
+from bores.schedule.changes import is_logging_changes, log_change, time_label
 from bores.schedule.events import ThresholdEvent
 from bores.types import (
     Boolean,
@@ -78,7 +78,9 @@ from bores.wells.runtime.compile import (
     CompiledWellControls,
     CompiledWellSystem,
     GroupKind,
+    InjectivityModeTag,
     LimitKind,
+    WorkoverActionTag,
     get_well_status_tag,
 )
 from bores.wells.runtime.workspace import WellsWorkspace
@@ -90,6 +92,7 @@ if typing.TYPE_CHECKING:
 
 
 __all__ = [
+    "FRACTURE_MODES",
     "RATE_ARRAYS",
     "TARGET_SETTERS",
     "ActivateCompletions",
@@ -101,10 +104,13 @@ __all__ = [
     "MultiplyWellTargets",
     "OpenWells",
     "RateThreshold",
+    "SetConnectionLimits",
     "SetConnectionSkins",
+    "SetDFactorCorrelations",
     "SetGroupControl",
     "SetGroupLimit",
     "SetGuideRates",
+    "SetInjectivityMultipliers",
     "SetLimits",
     "SetProductivityIndex",
     "SetWellControls",
@@ -1082,6 +1088,311 @@ class SetConnectionSkins(WellAction):
                 context=context,
             )
         return model
+
+
+FRACTURE_MODES: dict[str, InjectivityModeTag] = {
+    "CIRR": InjectivityModeTag.IRREVERSIBLE,
+    "CREV": InjectivityModeTag.CONNECTION,
+    "WREV": InjectivityModeTag.WELL,
+}
+"""The mode of a deck `WINJMULT` record for each of the names it gives."""
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetInjectivityMultipliers(WellAction):
+    """
+    Makes the connection factors of an injector grow with the pressure above the pressure at
+    which the formation fractures. A deck `WINJMULT` record loads as one of these.
+
+    A connection whose pressure is above `fracture_pressure` has its connection factor multiplied
+    by `1 + gradient * (pressure - fracture_pressure)`, and one at or below it is left as it is.
+    In the mode `CONNECTION` the multiplier follows the connection's pressure up and down. In the
+    mode `IRREVERSIBLE` it keeps the largest value the pressure has given it. In the mode `WELL` it
+    follows the pressure of the well as a whole, which is taken as the mean of its connections'.
+    A later record for the same connections replaces the rule and starts the multiplier again.
+    """
+
+    well_name: str
+    """The well to act on."""
+
+    fracture_pressure: Number
+    """The pressure above which the connection factor grows, in the model's unit system."""
+
+    gradient: Number
+    """How much the multiplier grows for a unit of pressure above `fracture_pressure`."""
+
+    mode: InjectivityModeTag = InjectivityModeTag.WELL
+    """Whether the multiplier follows the pressure of the connection or the well, and whether it
+    can fall."""
+
+    i: Integer = 0
+    """The connection's grid I index (1-based), or `0` to target every connection on the well."""
+
+    j: Integer = 0
+    """The connection's grid J index (1-based), or `0`. Only meaningful together with `i`."""
+
+    k: Integer = 0
+    """The connection's grid K index (1-based), or `0` for every layer."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Gives the targeted connections the rule, and clears the multiplier they had reached.
+
+        :param model: The model to change.
+        :param context: The current moment's context, for the log.
+        :returns: `model`, with the targeted connections changed.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=(self.well_name,))
+        perforations = wells.perforations
+        rows, _ = get_many_matching_connection_rows(
+            perforations=perforations,
+            well_rows=well_rows,
+            i=self.i,
+            j=self.j,
+            k1=self.k,
+            k2=self.k,
+            grid=model.reservoir.grid if (self.i or self.j or self.k) else None,
+            well_names=(self.well_name,),
+            active_only=True,
+        )
+        perforations.injectivity_modes[rows] = int(self.mode)
+        perforations.injectivity_pressures[rows] = self.fracture_pressure
+        perforations.injectivity_gradients[rows] = self.gradient
+        perforations.injectivity_peaks[rows] = 1.0
+        if is_logging_changes():
+            where = "every connection" if rows.shape[0] > 1 else "one connection"
+            log_change(
+                subject=f"Well {self.well_name}",
+                change=(
+                    f"injectivity of {where} now grows by {self.gradient:g} per unit of pressure "
+                    f"above {self.fracture_pressure:g} ({self.mode.name.lower()})"
+                ),
+                time=context.time,
+                time_unit=time_label(context.unit_system),
+            )
+        return model
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetDFactorCorrelations(WellAction):
+    """
+    Gives the connections of a well a non-Darcy flow coefficient from the permeability and
+    porosity of their cells. A deck `WDFACCOR` record loads as one of these.
+
+    The inertial resistance of a connection is `beta = a * K ** b * porosity ** c`, with the
+    permeability `K` in square metres and `beta` in reciprocal metres. The connection's skin from
+    it is `beta * density * rate * K / (2 * pi * h * wellbore radius * viscosity)`, with `h` the
+    thickness of the cell, and the density, the rate and the viscosity those of the gas phase at the
+    connection, so that it follows them and is added to the skin of the well's own `D` factor.
+
+    A connection whose factor the deck gave has no permeability thickness stored, so it takes the
+    one of its cell for the conversion of the skin to a change of factor.
+    """
+
+    well_name: str
+    """The well to act on."""
+
+    a: Number
+    """The factor of the correlation."""
+
+    b: Number
+    """The exponent of the permeability."""
+
+    c: Number = 0.0
+    """The exponent of the porosity."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Finds the coefficient of each connection that is in effect and writes it.
+
+        :param model: The model to change.
+        :param context: The current moment's context, for the log.
+        :returns: `model`, with the connections' coefficients set.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=(self.well_name,))
+        perforations = wells.perforations
+        rows, _ = get_many_matching_connection_rows(
+            perforations=perforations,
+            well_rows=well_rows,
+            i=0,
+            j=0,
+            k1=0,
+            k2=0,
+            grid=None,
+            well_names=(self.well_name,),
+            active_only=True,
+        )
+        reservoir = model.reservoir
+        cells = perforations.cell_indices[rows]
+        rock = reservoir.rock
+        permeability_x = np.ravel(rock.absolute_permeability.x)[cells]
+        permeability_y = np.ravel(rock.absolute_permeability.y)[cells]
+        porosity = np.ravel(rock.porosity)[cells]
+        thickness = np.ravel(reservoir.grid.cell_thickness)[cells]
+        units = DFACTOR_UNITS[model.unit_system]
+        # Permeability in millidarcies in either unit system, and the correlation is in metric
+        effective_permeability = np.sqrt(permeability_x * permeability_y)
+        permeability = effective_permeability * MILLIDARCY_TO_SQUARE_METRE
+        beta = self.a * permeability**self.b * porosity**self.c
+        radius = perforations.wellbore_radii[rows] * units["length"]
+        coefficient = beta * permeability / (2.0 * np.pi * thickness * units["length"] * radius)
+        # The skin has the density, the rate and the viscosity of the model's units, so the
+        # coefficient takes their factors to the SI units of the correlation
+        perforations.d_coefficients[rows] = (
+            coefficient * units["density"] * units["rate"] / units["viscosity"]
+        )
+        unknown = rows[np.isnan(perforations.connection_conductivities[rows])]
+        if unknown.shape[0]:
+            keep = np.isin(rows, unknown)
+            net_to_gross = np.ravel(rock.net_to_gross)[cells]
+            perforations.connection_conductivities[unknown] = (
+                effective_permeability[keep] * thickness[keep] * net_to_gross[keep]
+            )
+
+        if is_logging_changes():
+            log_change(
+                subject=f"Well {self.well_name}",
+                change=(
+                    f"non-Darcy coefficient from a correlation "
+                    f"({self.a:g} * K^{self.b:g} * porosity^{self.c:g}) on {rows.shape[0]} "
+                    "connection(s)"
+                ),
+                time=context.time,
+                time_unit=time_label(context.unit_system),
+            )
+        return model
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetConnectionLimits(WellAction):
+    """
+    Gives connections of a well economic limits of their own, and what to do when one is broken. A
+    deck `CECON` record loads as one of these.
+
+    A record states the limits of the connections it names again, so a limit it leaves out is
+    withdrawn from them. The limits are judged on the connection's surface rates after a converged
+    step, and only while its well is open.
+    """
+
+    well_name: str
+    """The well to act on."""
+
+    maximum_water_cut: Number | None = None
+    """The largest water cut of a connection. `None` for none."""
+
+    maximum_gas_oil_ratio: Number | None = None
+    """The largest ratio of surface gas to surface oil of a connection, in the model's unit
+    system. `None` for none."""
+
+    maximum_water_gas_ratio: Number | None = None
+    """The largest ratio of surface water to surface gas of a connection, in the model's unit
+    system. `None` for none."""
+
+    workover_action: WorkoverAction = WorkoverAction.NONE
+    """What is done when a limit is broken: nothing but note it (`NONE`), close the connection
+    (`CON`), close it and every connection below it (`PLUS_CON`) or shut the well (`WELL`)."""
+
+    i: Integer = 0
+    """The connection's grid I index (1-based), or `0` to target every connection on the well."""
+
+    j: Integer = 0
+    """The connection's grid J index (1-based), or `0`. Only meaningful together with `i`."""
+
+    k1: Integer = 0
+    """The starting grid K index (1-based) of the targeted layer range, or `0`."""
+
+    k2: Integer = 0
+    """The ending grid K index (1-based) of the targeted layer range, or `0`."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Writes the limits and the action into the targeted connections.
+
+        :param model: The model to change.
+        :param context: The current moment's context, for the log.
+        :returns: `model`, with the targeted connections' limits set.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=(self.well_name,))
+        perforations = wells.perforations
+        rows, _ = get_many_matching_connection_rows(
+            perforations=perforations,
+            well_rows=well_rows,
+            i=self.i,
+            j=self.j,
+            k1=self.k1,
+            k2=self.k2,
+            grid=model.reservoir.grid if (self.i or self.j or self.k1 or self.k2) else None,
+            well_names=(self.well_name,),
+            active_only=True,
+        )
+        values = (self.maximum_water_cut, self.maximum_gas_oil_ratio, self.maximum_water_gas_ratio)
+        perforations.connection_limit_values[rows] = np.array([
+            np.nan if value is None else value for value in values
+        ])
+        perforations.connection_limit_actions[rows] = int(
+            WORKOVER_TAGS[self.workover_action]
+            if any(value is not None for value in values)
+            else UNSET_INT
+        )
+        if is_logging_changes():
+            stated = [
+                f"{label} {value:g}"
+                for label, value in zip(
+                    ("maximum water cut", "maximum gas-oil ratio", "maximum water-gas ratio"),
+                    values,
+                    strict=True,
+                )
+                if value is not None
+            ]
+            log_change(
+                subject=f"Well {self.well_name}",
+                change=(
+                    f"limits of {rows.shape[0]} connection(s): "
+                    f"{', '.join(stated) if stated else 'none'}"
+                    f", on a breach {self.workover_action.value}"
+                ),
+                time=context.time,
+                time_unit=time_label(context.unit_system),
+            )
+        return model
+
+
+WORKOVER_TAGS: dict[WorkoverAction, WorkoverActionTag] = {
+    WorkoverAction.NONE: WorkoverActionTag.NONE,
+    WorkoverAction.CON: WorkoverActionTag.CON,
+    WorkoverAction.PLUS_CON: WorkoverActionTag.PLUS_CON,
+    WorkoverAction.WELL: WorkoverActionTag.WELL,
+}
+"""The tag of each action a `CECON` record can ask for."""
+
+# TODO: Can this be moved to the `constants` API and acces from there
+MILLIDARCY_TO_SQUARE_METRE = 9.869233e-16
+"""The size of a millidarcy in square metres."""
+
+# TODO: This should be built form the `constants`/`units` API at runtime so the
+# user unit conversion constants are respected, or its not needed (overkill)
+DFACTOR_UNITS: dict[UnitSystem, dict[str, Number]] = {
+    UnitSystem.METRIC: {
+        "length": 1.0,
+        "density": 1.0,
+        "viscosity": 1.0e-3,
+        "rate": 1.0 / 86400.0,
+    },
+    UnitSystem.FIELD: {
+        "length": 0.3048,
+        "density": 16.01846337,
+        "viscosity": 1.0e-3,
+        "rate": 0.028316846592 / 86400.0,
+    },
+}
+"""The size of a unit of length, density, viscosity (centipoise) and reservoir rate of each unit
+system in the SI units the correlation is written in."""
 
 
 @attrs.frozen(kw_only=True, slots=True)

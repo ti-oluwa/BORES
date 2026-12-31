@@ -30,6 +30,7 @@ from bores.wells import summary as ws
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
 from bores.wells.controls import (
     BHPLimit,
+    DrawdownLimit,
     EconomicLimit,
     EconomicQuantity,
     InjectorControl,
@@ -72,6 +73,7 @@ from bores.wells.mappings import (
 )
 from bores.wells.runtime.compile import LimitKind
 from bores.wells.schedule import (
+    FRACTURE_MODES,
     ActivateCompletions,
     ActivateWells,
     ClearLimits,
@@ -79,10 +81,13 @@ from bores.wells.schedule import (
     MultiplyConnectionFactors,
     MultiplyWellTargets,
     RateThreshold,
+    SetConnectionLimits,
     SetConnectionSkins,
+    SetDFactorCorrelations,
     SetGroupControl,
     SetGroupLimit,
     SetGuideRates,
+    SetInjectivityMultipliers,
     SetLimits,
     SetProductivityIndex,
     SetWellControls,
@@ -1883,6 +1888,165 @@ def apply_guide_rates(
         controls.set(well_name, attrs.evolve(current_control, guide_rate=guide_rate))
 
 
+DRAWDOWN_PHASE_QUANTITY: typing.Final[dict[str, RateQuantity]] = {
+    "OIL": RateQuantity.LIQUID,
+    "WATER": RateQuantity.LIQUID,
+    "LIQ": RateQuantity.LIQUID,
+    "GAS": RateQuantity.GAS,
+}
+"""The rate a drawdown limit holds to, by the phase a `WELDRAW` record, or the well's preferred phase,
+names. A drawdown of an oil producer is that of the liquid it makes."""
+
+
+def load_drawdown_limit_from_record(
+    record: typing.Mapping[str, typing.Any],
+    *,
+    preferred_phase: str,
+    unit_system: UnitSystem,
+) -> DrawdownLimit | None:
+    """
+    Loads a producer's drawdown limit from one `WELDRAW` record.
+
+    :param record: One parsed `WELDRAW` record.
+    :param preferred_phase: The phase `WELSPECS` gives the well, which the limit is of when the
+        record names none.
+    :param unit_system: The deck's unit system.
+    :returns: The limit, or `None` if the record gives no drawdown, which withdraws it.
+    :raises NotSupportedError: If the record asks that the limit be used with the well's own
+        pressure at its first connection or the largest drawdown among its connections, which
+        are not supported.
+    """
+    if record.get("use_limit"):
+        raise NotSupportedError(
+            f"`WELDRAW` for well {record['well']!r} sets `USE_LIMIT` to YES, which is not "
+            "supported: the limit is a ceiling on the well's rate, as with NO."
+        )
+    if str(record.get("grid_blocks") or "AVG").upper() != "AVG":
+        raise NotSupportedError(
+            f"`WELDRAW` for well {record['well']!r} sets `GRID_BLOCKS` to "
+            f"{record['grid_blocks']!r}, which is not supported: the drawdown is averaged over "
+            "the connections."
+        )
+    drawdown = record.get("max_drawdown")
+    if not drawdown:
+        return None
+
+    phase = str(record.get("phase") or preferred_phase).upper()
+    return DrawdownLimit(
+        quantity=DRAWDOWN_PHASE_QUANTITY[phase], max_value=drawdown, unit_system=unit_system
+    )
+
+
+def load_injection_economic_limit_from_record(
+    record: typing.Mapping[str, typing.Any],
+    *,
+    phase: FluidPhase | None,
+    unit_system: UnitSystem,
+) -> EconomicLimit | None:
+    """
+    Loads an injector's economic limit from one `WECONINJ` record: the well is shut once its
+    injection rate falls below the minimum.
+
+    :param record: One parsed `WECONINJ` record.
+    :param phase: The phase the well injects, `None` if it is not known to inject.
+    :param unit_system: The deck's unit system.
+    :returns: The limit, or `None` if the record gives no minimum rate, which withdraws it, or the
+        well injects nothing.
+    """
+    value = record.get("min_rate")
+    if not value or phase is None:
+        return None
+
+    if phase is FluidPhase.GAS:
+        return EconomicLimit(
+            quantity=EconomicQuantity.GAS_INJECTION_RATE,
+            min_value=from_deck_gas_rate(value, unit_system),
+            workover_action=WorkoverAction.WELL,
+            unit_system=unit_system,
+        )
+    return EconomicLimit(
+        quantity=EconomicQuantity.LIQUID_INJECTION_RATE,
+        min_value=value,
+        workover_action=WorkoverAction.WELL,
+        unit_system=unit_system,
+    )
+
+
+def apply_drawdown_limits(
+    controls: WellControls,
+    weldraw_records: typing.Sequence[typing.Mapping[str, typing.Any]],
+    welspecs_records: typing.Sequence[typing.Mapping[str, typing.Any]],
+    unit_system: UnitSystem,
+    current_time: Number = 0.0,
+) -> None:
+    """
+    Adds each producer's drawdown limit onto its existing control in `controls`, in place, from
+    the `WELDRAW` record in effect for it at a point in the schedule. A record replaces the
+    well's earlier drawdown limit, and one with no drawdown withdraws it.
+
+    :param controls: Well controls to update.
+    :param weldraw_records: Every `WELDRAW` record in the deck.
+    :param welspecs_records: Every `WELSPECS` record in the deck, for the preferred phases.
+    :param unit_system: The deck's unit system.
+    :param current_time: The point on the schedule clock to resolve limits for, in the deck's time
+        unit.
+    """
+    phases = {record["well"]: str(record["phase"]) for record in welspecs_records}
+    current = select_current_records(weldraw_records, key="well", current_time=current_time)
+    for well_name, record in current.items():
+        if well_name not in controls.controls:
+            continue
+        control = controls[well_name]
+        if not isinstance(control, ProducerControl):
+            continue
+
+        limit = load_drawdown_limit_from_record(
+            record, preferred_phase=phases.get(well_name, "OIL"), unit_system=unit_system
+        )
+        kept = tuple(item for item in control.limits if not isinstance(item, DrawdownLimit))
+        controls.set(
+            well_name, attrs.evolve(control, limits=kept if limit is None else (*kept, limit))
+        )
+
+
+def apply_injection_economic_limits(
+    controls: WellControls,
+    weconinj_records: typing.Sequence[typing.Mapping[str, typing.Any]],
+    wconinje_records: typing.Sequence[typing.Mapping[str, typing.Any]],
+    unit_system: UnitSystem,
+    current_time: Number = 0.0,
+) -> None:
+    """
+    Adds each injector's economic limit onto its existing control in `controls`, in place, from
+    the `WECONINJ` record in effect for it at a point in the schedule. A record replaces the
+    well's earlier economic limits, and one with no minimum rate withdraws them.
+
+    :param controls: Well controls to update.
+    :param weconinj_records: Every `WECONINJ` record in the deck.
+    :param wconinje_records: Every `WCONINJE` record, for the phase each well injects.
+    :param unit_system: The deck's unit system.
+    :param current_time: The point on the schedule clock to resolve limits for, in the deck's time
+        unit.
+    """
+    current = select_current_records(weconinj_records, key="well", current_time=current_time)
+    for well_name, record in current.items():
+        if well_name not in controls.controls:
+            continue
+        control = controls[well_name]
+        if not isinstance(control, InjectorControl):
+            continue
+
+        limit = load_injection_economic_limit_from_record(
+            record,
+            phase=get_injected_phase_at(wconinje_records, well=well_name, time=current_time),
+            unit_system=unit_system,
+        )
+        kept = tuple(item for item in control.limits if not isinstance(item, EconomicLimit))
+        controls.set(
+            well_name, attrs.evolve(control, limits=kept if limit is None else (*kept, limit))
+        )
+
+
 def apply_d_factors(
     wells: Wells,
     wdfac_records: typing.Sequence[typing.Mapping[str, typing.Any]],
@@ -1912,6 +2076,11 @@ WELL_DEFINING_KEYWORDS = ("WELSPECS", "COMPDAT")
 """The deck keywords that define wells. A deck has wells when it has both, and none when it has neither."""
 
 WELL_DEPENDENT_KEYWORDS = (
+    "WECONINJ",
+    "WELDRAW",
+    "WINJMULT",
+    "WDFACCOR",
+    "CECON",
     "WCONPROD",
     "WCONHIST",
     "WCONINJE",
@@ -2050,9 +2219,37 @@ def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[ReservedLimit, 
                     found.setdefault(record["well"], set()).add(LimitKind.THP)
                 elif isinstance(limit, RateLimit):
                     found.setdefault(record["well"], set()).add((LimitKind.RATE, limit.quantity))
+
     for record in deck_file.get_shared("WECON") or []:
         for limit in load_economic_limits_from_record(record, unit_system=unit_system):
             found.setdefault(record["well"], set()).add((LimitKind.ECONOMIC, limit.quantity))
+
+    injector_records = get_injector_records(deck_file)
+    for record in deck_file.get_shared("WECONINJ") or []:
+        # The limit is of the phase the well injects, which a later `WCONINJE` may change
+        for phase in {
+            FluidPhase(str(injector["injector_type"]).lower())
+            for injector in injector_records
+            if injector["well"] == record["well"]
+        }:
+            limit = load_injection_economic_limit_from_record(
+                record, phase=phase, unit_system=unit_system
+            )
+            if limit is not None:
+                found.setdefault(record["well"], set()).add((LimitKind.ECONOMIC, limit.quantity))
+
+    welspecs_phases = {
+        record["well"]: str(record["phase"]) for record in deck_file.get_shared("WELSPECS") or []
+    }
+    for record in deck_file.get_shared("WELDRAW") or []:
+        limit = load_drawdown_limit_from_record(
+            record,
+            preferred_phase=welspecs_phases.get(record["well"], "OIL"),
+            unit_system=unit_system,
+        )
+        if limit is not None:
+            found.setdefault(record["well"], set()).add((LimitKind.DRAWDOWN, limit.quantity))
+
     for record in deck_file.get_shared("WELTARG") or []:
         # A `WELTARG` naming a quantity other than the well's own sets the limit on it
         weltarg_limit = get_weltarg_limit(deck_mode=record["control_mode"], is_injector=False)
@@ -2096,6 +2293,26 @@ def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellC
         apply_economic_limits(
             controls=controls,
             wecon_records=wecon,
+            unit_system=deck_file.unit_system,
+            current_time=current_time,
+        )
+
+    weconinj = deck_file.get_shared("WECONINJ") or []
+    if weconinj:
+        apply_injection_economic_limits(
+            controls=controls,
+            weconinj_records=weconinj,
+            wconinje_records=get_injector_records(deck_file),
+            unit_system=deck_file.unit_system,
+            current_time=current_time,
+        )
+
+    weldraw = deck_file.get_shared("WELDRAW") or []
+    if weldraw:
+        apply_drawdown_limits(
+            controls=controls,
+            weldraw_records=weldraw,
+            welspecs_records=deck_file.get_shared("WELSPECS") or [],
             unit_system=deck_file.unit_system,
             current_time=current_time,
         )
@@ -2960,6 +3177,164 @@ def load_well_schedule(
                     k2=cskin_layers[1],
                 ),
                 name=f"cskin:{record['well']}@{schedule_time}",
+            )
+        )
+
+    for record in deck_file.get_shared("WECONINJ") or empty:
+        if not is_due(record):
+            continue
+        schedule_time = record["schedule_time"]
+        # A `WECONINJ` states the injector's economic limit again, and one with none withdraws it
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=ClearLimits(well_names=(record["well"],), kinds=(LimitKind.ECONOMIC,)),
+                name=f"weconinj-clear:{record['well']}@{schedule_time}",
+            )
+        )
+        injection_limit = load_injection_economic_limit_from_record(
+            record,
+            phase=get_injected_phase_at(
+                get_injector_records(deck_file) or empty,
+                well=record["well"],
+                time=schedule_time,
+            ),
+            unit_system=deck_unit_system,
+        )
+        if injection_limit is None:
+            continue
+
+        injection_limit = injection_limit.convert(target_unit_system)
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetLimits(
+                    well_names=(record["well"],),
+                    kinds=(LimitKind.ECONOMIC,),
+                    quantities=injection_limit.quantity,
+                    min_values=injection_limit.min_value,
+                    max_values=injection_limit.max_value,
+                    workover_actions=injection_limit.workover_action,
+                    end_runs=injection_limit.end_run,
+                ),
+                name=f"weconinj:{record['well']}@{schedule_time}",
+            )
+        )
+
+    drawdown_phases = {
+        record["well"]: str(record["phase"])
+        for record in deck_file.get_shared("WELSPECS") or empty
+    }
+    for record in deck_file.get_shared("WELDRAW") or empty:
+        if not is_due(record):
+            continue
+        schedule_time = record["schedule_time"]
+        # A `WELDRAW` states the producer's drawdown limit again, and one with none withdraws it
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=ClearLimits(well_names=(record["well"],), kinds=(LimitKind.DRAWDOWN,)),
+                name=f"weldraw-clear:{record['well']}@{schedule_time}",
+            )
+        )
+        drawdown_limit = load_drawdown_limit_from_record(
+            record,
+            preferred_phase=drawdown_phases.get(record["well"], "OIL"),
+            unit_system=deck_unit_system,
+        )
+        if drawdown_limit is None:
+            continue
+
+        drawdown_limit = drawdown_limit.convert(target_unit_system)
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetLimits(
+                    well_names=(record["well"],),
+                    kinds=(LimitKind.DRAWDOWN,),
+                    quantities=drawdown_limit.quantity,
+                    max_values=drawdown_limit.max_value,
+                ),
+                name=f"weldraw:{record['well']}@{schedule_time}",
+            )
+        )
+
+    def is_applied_by_schedule(record: typing.Mapping[str, typing.Any]) -> bool:
+        """
+        Whether a record of a keyword that is not built into the model is applied by an item. One at
+        the start of the run is, when the schedule first advances.
+        """
+        schedule_time = record.get("schedule_time", 0.0)
+        return not (
+            schedule_time < compiled_at or (schedule_time == compiled_at and compiled_at > 0.0)
+        )
+
+    for record in deck_file.get_shared("WINJMULT") or empty:
+        if not is_applied_by_schedule(record):
+            continue
+        schedule_time = record["schedule_time"]
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetInjectivityMultipliers(
+                    well_name=record["well"],
+                    fracture_pressure=record["fracture_pressure"] * factors["pressure"],
+                    gradient=record["multiplier_gradient"] / factors["pressure"],
+                    mode=FRACTURE_MODES[str(record.get("mode") or "WREV").upper()],
+                    i=record.get("i", 0),
+                    j=record.get("j", 0),
+                    k=record.get("k", 0),
+                ),
+                name=f"winjmult:{record['well']}@{schedule_time}",
+            )
+        )
+
+    for record in deck_file.get_shared("WDFACCOR") or empty:
+        if not is_applied_by_schedule(record):
+            continue
+        schedule_time = record["schedule_time"]
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetDFactorCorrelations(
+                    well_name=record["well"], a=record["a"], b=record["b"], c=record.get("c", 0.0)
+                ),
+                name=f"wdfaccor:{record['well']}@{schedule_time}",
+            )
+        )
+
+    for record in deck_file.get_shared("CECON") or empty:
+        if not is_applied_by_schedule(record):
+            continue
+        schedule_time = record["schedule_time"]
+        cecon_layers = connection_layers(record, keyword="CECON")
+        gas_oil_ratio = from_deck_gas_rate(record.get("max_gor"), deck_unit_system)
+        water_gas_ratio = record.get("max_wgr")
+        if water_gas_ratio is not None and deck_unit_system is UnitSystem.FIELD:
+            water_gas_ratio /= c.MSCF_TO_SCF
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetConnectionLimits(
+                    well_name=record["well"],
+                    maximum_water_cut=record.get("max_water_cut"),
+                    maximum_gas_oil_ratio=(
+                        None if gas_oil_ratio is None else gas_oil_ratio * factors["gas_oil_ratio"]
+                    ),
+                    maximum_water_gas_ratio=(
+                        None
+                        if water_gas_ratio is None
+                        else water_gas_ratio * factors["oil_gas_ratio"]
+                    ),
+                    workover_action=WorkoverAction(
+                        str(record.get("workover_action") or "NONE").lower()
+                    ),
+                    i=record.get("i", 0),
+                    j=record.get("j", 0),
+                    k1=cecon_layers[0],
+                    k2=cecon_layers[1],
+                ),
+                name=f"cecon:{record['well']}@{schedule_time}",
             )
         )
 

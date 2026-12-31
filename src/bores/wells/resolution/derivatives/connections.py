@@ -28,6 +28,7 @@ import numpy as np
 from bores.types import (
     AnyDimension,
     Boolean,
+    IntArray,
     Integer,
     Number,
     NumberArray,
@@ -41,6 +42,7 @@ from bores.wells.hydraulics.base import (
 from bores.wells.runtime.workspace import (
     STREAM_COMPONENTS,
     PerforationWorkspace,
+    get_injectivity_multiplier,
     get_mixture_fractions,
 )
 
@@ -190,6 +192,43 @@ def compute_stream_partials(
 
 
 @numba.njit(cache=True, error_model="numpy")
+def get_applied_multiplier(
+    index: Integer,
+    count: Integer,
+    connection_pressures: NumberArray[OneDimension],
+    injectivity_pressures: NumberArray[OneDimension],
+    injectivity_gradients: NumberArray[OneDimension],
+    injectivity_modes: IntArray[OneDimension],
+    injectivity_peaks: NumberArray[OneDimension],
+) -> Number:
+    """
+    Gives the multiplier `apply_connection_factor_corrections` applied to a connection's factor.
+
+    :param index: The connection.
+    :param count: Number of flowing connections.
+    :param connection_pressures: The flowing connections' pressures.
+    :param injectivity_pressures: The pressure above which each connection's multiplier grows.
+    :param injectivity_gradients: How much it grows for a unit of pressure.
+    :param injectivity_modes: The `InjectivityModeTag` of each connection.
+    :param injectivity_peaks: The largest multiplier each connection has had.
+    :returns: The multiplier, one for a connection with no rule.
+    """
+    pressure = connection_pressures[index]
+    if injectivity_modes[index] == 3:
+        pressure = 0.0
+        for other in range(count):
+            pressure += connection_pressures[other]
+        pressure /= count
+    return get_injectivity_multiplier(
+        pressure=pressure,
+        fracture_pressure=injectivity_pressures[index],
+        gradient=injectivity_gradients[index],
+        peak=injectivity_peaks[index],
+        is_irreversible=injectivity_modes[index] == 1,
+    )
+
+
+@numba.njit(cache=True, error_model="numpy")
 def compute_connection_partials(
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -268,6 +307,13 @@ def compute_connection_partials(
     volume_factor = workspace.stb_to_volume_factor
     conductivities = workspace.connection_conductivities
     d_factor = workspace.d_factor
+    d_coefficients = workspace.d_coefficients
+    injectivity_pressures = workspace.injectivity_pressures
+    injectivity_gradients = workspace.injectivity_gradients
+    injectivity_modes = workspace.injectivity_modes
+    injectivity_peaks = workspace.injectivity_peaks
+    gas_densities = fluids.gas_densities
+    gas_viscosities = fluids.gas_viscosities
     allows_crossflow = workspace.allows_crossflow
     dʎ_dx = derivatives.dʎ_dx
     db_dx = derivatives.db_dx
@@ -354,13 +400,61 @@ def compute_connection_partials(
             dʎ_dx[index, 2, 2],
         )
         factor = radial_flow_constant * well_indices[index]
+        multiplier = 1.0
+        if injectivity_modes[index] != 0:
+            multiplier = get_applied_multiplier(
+                index=index,
+                count=count,
+                connection_pressures=connection_pressures,
+                injectivity_pressures=injectivity_pressures,
+                injectivity_gradients=injectivity_gradients,
+                injectivity_modes=injectivity_modes,
+                injectivity_peaks=injectivity_peaks,
+            )
+
         dwi_dqg = 0.0
         conductivity = conductivities[index]
-        if has_non_darcy and not math.isnan(conductivity):
+        # The skin of the well's own factor and that of the connection's correlation add, as the
+        # connection factor corrections have them. The correlation's density and viscosity are
+        # held at the iterate.
+        has_correlation = not math.isnan(d_coefficients[index])
+        if (has_non_darcy or has_correlation) and not math.isnan(conductivity):
             gas_direction = (
                 1.0 if gas_rates[index] > 0.0 else (-1.0 if gas_rates[index] < 0.0 else 0.0)
             )
-            dwi_dqg = -(well_indices[index] ** 2) * d_factor * gas_direction / conductivity
+            skin_per_rate = d_factor if has_non_darcy else 0.0
+            if has_correlation:
+                skin_per_rate += (
+                    d_coefficients[index] * gas_densities[index] / gas_viscosities[index]
+                )
+            dwi_dqg = (
+                -(well_indices[index] ** 2) * skin_per_rate * gas_direction / conductivity
+            ) / multiplier
+
+        # The factor follows the pressure of the connection above the fracture pressure, unless an
+        # irreversible connection is held at the peak it has had
+        pressure_slope = 0.0
+        mode = injectivity_modes[index]
+        if mode != 0:
+            raw_multiplier = 1.0
+            if mode == 3:
+                mean_pressure = 0.0
+                for other in range(count):
+                    mean_pressure += connection_pressures[other]
+                mean_pressure /= count
+                if mean_pressure > injectivity_pressures[index]:
+                    raw_multiplier = 1.0 + injectivity_gradients[index] * (
+                        mean_pressure - injectivity_pressures[index]
+                    )
+                    pressure_slope = injectivity_gradients[index]
+            elif connection_pressures[index] > injectivity_pressures[index]:
+                raw_multiplier = 1.0 + injectivity_gradients[index] * (
+                    connection_pressures[index] - injectivity_pressures[index]
+                )
+                pressure_slope = injectivity_gradients[index]
+            if mode == 1 and raw_multiplier < injectivity_peaks[index]:
+                pressure_slope = 0.0
+            pressure_slope /= multiplier
 
         if signed > 0.0:
             for phase in range(3):
@@ -376,7 +470,9 @@ def compute_connection_partials(
                     dʎ_pressure = dʎ[3 * phase + 0]
                     dʎ_water = dʎ[3 * phase + 1]
                     dʎ_gas = dʎ[3 * phase + 2]
-                dq_dpc[index, phase] = -factor * mobility * sign
+                dq_dpc[index, phase] = (
+                    -factor * mobility * sign + factor * mobility * signed * pressure_slope
+                )
                 dq_dx_direct[index, phase, 0] = factor * (dʎ_pressure * signed + mobility * sign)
                 dq_dx_direct[index, phase, 1] = factor * dʎ_water * signed
                 dq_dx_direct[index, phase, 2] = factor * dʎ_gas * signed
@@ -397,7 +493,9 @@ def compute_connection_partials(
                         dʎ_pressure = dʎ[3 * phase + 0]
                         dʎ_water = dʎ[3 * phase + 1]
                         dʎ_gas = dʎ[3 * phase + 2]
-                    dq_dpc[index, phase] = factor * mobility
+                    dq_dpc[index, phase] = (
+                        factor * mobility + factor * mobility * signed * pressure_slope
+                    )
                     dq_dx_direct[index, phase, 0] = -factor * (
                         dʎ_pressure * reverse_drawdown + mobility
                     )
@@ -432,7 +530,10 @@ def compute_connection_partials(
                 )
                 for phase in range(3):
                     fraction = fractions[phase]
-                    dq_dpc[index, phase] = -factor * total_mobility * fraction
+                    dq_dpc[index, phase] = (
+                        -factor * total_mobility * fraction
+                        + factor * total_mobility * signed * fraction * pressure_slope
+                    )
                     dq_dx_direct[index, phase, 0] = (
                         -factor
                         * (total_pressure_derivative * reverse_drawdown - total_mobility)

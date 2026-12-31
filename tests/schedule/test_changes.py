@@ -27,15 +27,20 @@ from bores.wells.controls import (
     InjectorControlMode,
     LimitKind,
     WellTargetMode,
+    WorkoverAction,
 )
 from bores.wells.groups import GroupControl, GroupProducerControlMode
+from bores.wells.runtime.compile import InjectivityModeTag
 from bores.wells.schedule import (
     ClearLimits,
     MultiplyConnectionFactors,
     OpenWells,
+    SetConnectionLimits,
+    SetDFactorCorrelations,
     SetGroupControl,
     SetGroupLimit,
     SetGuideRates,
+    SetInjectivityMultipliers,
     SetLimits,
     SetWellControls,
     SetWellLift,
@@ -145,6 +150,28 @@ ACTIONS: dict[str, tuple[Callable[[], Action], str]] = {
     "change the region multipliers": (
         lambda: SetRegionMultipliers(tables=(multiplier_of_regions_one_and_two(value=0.1),)),
         r"Region multipliers: MULTNUM regions 1-2 transmissibility x1 -> x0\.1 at t=12 d\.",
+    ),
+    "set an injectivity multiplier": (
+        lambda: SetInjectivityMultipliers(
+            well_name="INJ",
+            fracture_pressure=5000.0,
+            gradient=1e-4,
+            mode=InjectivityModeTag.IRREVERSIBLE,
+        ),
+        r"Well INJ injectivity of one connection now grows by 0\.0001 per unit of pressure above "
+        r"5000 \(irreversible\) at t=12 d\.",
+    ),
+    "set a non-Darcy correlation": (
+        lambda: SetDFactorCorrelations(well_name="PROD", a=4.9e-6, b=-1.15),
+        r"Well PROD non-Darcy coefficient from a correlation \(4\.9e-06 \* K\^-1\.15 \* "
+        r"porosity\^0\) on 1 connection\(s\) at t=12 d\.",
+    ),
+    "set connection limits": (
+        lambda: SetConnectionLimits(
+            well_name="PROD", maximum_gas_oil_ratio=500.0, workover_action=WorkoverAction.CON
+        ),
+        r"Well PROD limits of 1 connection\(s\): maximum gas-oil ratio 500, on a breach con "
+        r"at t=12 d\.",
     ),
     "run a sequence": (
         lambda: RunSequence(

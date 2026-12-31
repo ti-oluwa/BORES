@@ -44,7 +44,7 @@ from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock.model import ROCK_POROSITY_KEYWORDS, ROCK_REQUIRED_KEYWORDS, Rock
 from bores.reservoir.salinity import load_salinity, resolve_salinity
-from bores.reservoir.schedule import load_region_multiplier_schedule
+from bores.reservoir.schedule import load_region_multiplier_schedule, load_source_schedule
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import TEMPERATURE_KEYWORDS, Temperature
 from bores.schedule.base import Schedule
@@ -846,15 +846,19 @@ def load_case(
                         [*summary_schedule.items, *schedule.items], key=get_item_start_time
                     )
                 )
+
             multiplier_items = load_region_multiplier_schedule(
                 deck_file, regions=regions, unit_system=unit_system
             )
+            source_items = load_source_schedule(
+                deck_file, grid=reservoir.grid, unit_system=unit_system
+            )
             # A `TUNING` after the start retunes the timer and the solver from its date
             tuning_items = (*load_timer_schedule(deck_file), *load_solver_schedule(deck_file))
-            if multiplier_items or tuning_items:
+            if multiplier_items or tuning_items or source_items:
                 schedule = Schedule(
                     items=sorted(
-                        [*schedule.items, *multiplier_items, *tuning_items],
+                        [*schedule.items, *multiplier_items, *source_items, *tuning_items],
                         key=get_item_start_time,
                     )
                 )

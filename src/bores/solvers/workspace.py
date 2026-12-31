@@ -33,7 +33,7 @@ from bores.logs import log_event
 from bores.reservoir.boundary.compile import get_unconstrained_face_mask, restrict_to_faces
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
-from bores.reservoir.schedule import SetRegionMultipliers
+from bores.reservoir.schedule import SetCellSources, SetRegionMultipliers
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.workspace import SimulationWorkspace
@@ -591,6 +591,14 @@ class SolverWorkspace(typing.NamedTuple):
     Shape `(n_rows, n_components)`. The residual of the initial state's own flow, subtracted from
     every assembly so that the state starts at rest (`EQLOPTS QUIESC`). `None` unless asked for,
     zero until `compute_quiescent_source` fills it.
+    """
+
+    source_terms: NumberArray[TwoDimensions] | None = None
+    """
+    Shape `(n_rows, n_components)`. The sources and sinks of the cells (`SOURCE`), as the rate of
+    mass each puts into the equation of its component, scaled as the equation is. Subtracted from
+    the residual at every assembly. `None` unless the deck's schedule has one, zero until
+    `SetCellSources` fills it.
     """
 
     packed_rows: PackedRows | None = None
@@ -1178,6 +1186,11 @@ def build_solver_workspace(
         quiescent_source=(
             np.zeros((n_rows, phase_system.n_components), dtype=np.float64)  # type: ignore[arg-type]
             if case.runspec.equilibration_options.quiescent_start
+            else None
+        ),
+        source_terms=(
+            np.zeros((n_rows, phase_system.n_components), dtype=np.float64)  # type: ignore[arg-type]
+            if any(isinstance(item.action, SetCellSources) for item in case.schedule.items)
             else None
         ),
         upwind=UpwindState(

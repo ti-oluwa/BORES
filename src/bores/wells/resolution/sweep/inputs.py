@@ -354,6 +354,21 @@ class CompiledWellInputs(typing.NamedTuple):
     connection_conductivities: NumberArray[OneDimension]
     """Per flowing connection, the part of its well index that skin and non-Darcy flow do not change."""
 
+    d_coefficients: NumberArray[OneDimension]
+    """Per flowing connection, its correlation of non-Darcy skin, `NaN` for none."""
+
+    injectivity_pressures: NumberArray[OneDimension]
+    """Per flowing connection, the pressure above which its factor grows, `NaN` for none."""
+
+    injectivity_gradients: NumberArray[OneDimension]
+    """Per flowing connection, how fast its multiplier grows above that pressure."""
+
+    injectivity_modes: IntArray[OneDimension]
+    """Per flowing connection, its `InjectivityModeTag`."""
+
+    injectivity_peaks: NumberArray[OneDimension]
+    """Per flowing connection, the largest multiplier it has had."""
+
     branch_indices: IntArray[OneDimension]
     """Per flowing connection, the branch it is on, `1` for the main bore."""
 

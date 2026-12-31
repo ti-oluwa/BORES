@@ -8,6 +8,7 @@ from bores.utils import none_if_nan
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
 from bores.wells.controls import (
     BHPLimit,
+    DrawdownLimit,
     EconomicLimit,
     EconomicQuantity,
     InjectorControl,
@@ -420,6 +421,14 @@ def decompile_limit(
             max_value=max_value,
             unit_system=unit_system,
         )
+    if kind == LimitKind.DRAWDOWN:
+        max_value = none_if_nan(limits.max_values[row])
+        assert max_value is not None, "`LimitKind.DRAWDOWN` `max_value` row cannot be None"
+        return DrawdownLimit(
+            quantity=RATE_QUANTITY_FROM_TAG[limits.quantities[row]],
+            max_value=max_value,
+            unit_system=unit_system,
+        )
     if kind == LimitKind.ECONOMIC:
         return EconomicLimit(
             quantity=ECONOMIC_QUANTITY_FROM_TAG[limits.quantities[row]],
@@ -515,7 +524,7 @@ def decompile_well_control(
         decompile_limit(controls, row, unit_system)
         for row in range(limits_start, limits_end)
         if not (
-            controls.limits.kinds[row] in (LimitKind.BHP, LimitKind.THP)
+            controls.limits.kinds[row] in (LimitKind.BHP, LimitKind.THP, LimitKind.DRAWDOWN)
             and np.isnan(controls.limits.min_values[row])
             and np.isnan(controls.limits.max_values[row])
         )

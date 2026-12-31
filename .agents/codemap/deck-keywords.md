@@ -2,7 +2,7 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 282, partial 25, harmless 88, critical 257
+Counts: supported 283, partial 30, harmless 88, critical 251
 
 ## CRITICAL (effort to support in brackets)
 
@@ -29,11 +29,9 @@ Counts: supported 282, partial 25, harmless 88, critical 257
 - [medium] Directional saturation regions are not supported. `IMBNUMX IMBNUMY IMBNUMZ KRNUMX KRNUMY KRNUMZ`
 - [medium] Its limits on dissolution and vaporization are not applied. `DRSDTCON DRSDTR VAPPARS`
 - [medium] Closed wells are never tested for reopening. `WTEST`
-- [small] A limit or multiplier on a well's connections or injection is not applied. `WELDRAW WINJCLN WINJDAM WINJFCNC WINJMULT WVFPDP WVFPEXP`
+- [small] A limit or multiplier on a well's connections or injection is not applied. `WINJCLN WINJDAM WINJFCNC WVFPDP WVFPEXP`
 - [medium] The injected gas stream is not applied. `WELLSTRE WINJGAS`
-- [small] Economic limits on injectors and on connections are not applied. `CECON WECONINJ`
 - [medium] Well cycling is not applied. `WCYCLE`
-- [small] The non-Darcy flow correlation is not applied. `WDFACCOR`
 - [large] Guide rates, efficiency factors and gas sales are not applied. `GCONSALE GCONSUMP GEFAC GUIDERAT WEFAC`
 - [large] Group pressure maintenance is not applied. `GPMAINT`
 - [large] Production networks are not supported. `BRANPROP GNETINJE GRUPNET NETBALAN NETWORK NODEPROP`
@@ -46,7 +44,6 @@ Counts: supported 282, partial 25, harmless 88, critical 257
 - [large] Satellite production and injection are not applied. `GSATINJE GSATPROD GSATPTAB`
 - [large] The state is not read from a restart file, so a deck that restarts is refused when its initial state is made, unless the case gives its own. `RESTART SKIPREST`
 - [medium] Hysteresis of water alternating gas injection is not supported. `WAGHYSTR`
-- [small] Its sources and sinks are not applied. `SOURCE`
 
 ## PARTIAL
 
@@ -66,15 +63,20 @@ Counts: supported 282, partial 25, harmless 88, critical 257
 - `ROCKCOMP`: Tabulated rock compaction is read as reversible. The other compaction options are not used.
 - `ROCKOPTS`: The region array that selects the rock tables is used. The stress, storage and equilibration options are not.
 - `SATOPTS`: `HYSTER` is used. `DIRECT`, `IRREVERS` and `SURFTENS` are read but change nothing.
+- `SOURCE`: The enthalpy and temperature of the source are not used. The rate is the mass rate of the surface component, and a rate stays until it is stated again.
 - `SPECGRID`: The number of cells is used. The number of reservoirs and the radial grid flag are not.
 - `STONE1`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
 - `STONE2`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
 - `TUNING`: The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.
 - `WCONHIST`: The wet gas and natural gas liquid rates are not used.
+- `WDFACCOR`: The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell, and it is added to the well's own `WDFAC` coefficient. The density and viscosity of the gas are held at the iterate in the derivative of the rate.
 - `WECON`: The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.
+- `WECONINJ`: The limit is the minimum rate of injection, and only that: the potential (`POTN`) is not used, and the well is shut when the rate falls below it.
+- `WELDRAW`: The limit is applied to a producer's rate, as the drawdown averaged over its connections, and the response of a group to a producer held by it is not counted; a limit used with the well's own rate (`USE_LIMIT` YES) and one taken as the largest of the connections (`GRID_BLOCKS` MAX) are not supported.
 - `WELSEGS`: The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.
 - `WELSPECS`: The auto-shut behaviour, density calculation and well model are not used.
 - `WGRUPCON`: The group control availability, guide rate phase and scaling factor are not used.
+- `WINJMULT`: The pressure of a whole well (`WREV`) is taken as the mean of its connections' pressures.
 
 ## HARMLESS
 
@@ -105,10 +107,13 @@ Counts: supported 282, partial 25, harmless 88, critical 257
 - `PINCH`: gap_mode (partial), max_empty_gap (partial), pinchout_option (partial), multz_option (partial)
 - `ROCKOPTS`: stress_option (partial), store_option (partial), equilibration_option (partial)
 - `SATOPTS`: DIRECT (critical), SURFTENS (critical), IRREVERS (partial)
+- `SOURCE`: enthalpy (harmless), temperature (harmless)
 - `SPECGRID`: numres (partial), gflag (partial)
 - `TUNING`: every item except convergence_failure_cut_factor, initial_time_step, maximum_linear_iterations, maximum_material_balance_error, maximum_newton_iterations, maximum_nonlinear_convergence_error, maximum_pressure_change_per_time_step, maximum_saturation_change_per_time_step, maximum_time_step, maximum_time_step_increase_factor, minimum_newton_iterations, minimum_time_step, target_material_balance_error, target_nonlinear_convergence_error (partial).
 - `WCONHIST`: wet_gas_rate (partial), natural_gas_liquid_rate (partial)
 - `WECON`: follow_on_well (partial), limited_quantity (partial), second_max_water_cut (partial), second_water_cut_workover_action (partial), max_gas_liquid_ratio (partial), min_liquid_production_rate (partial), max_temperature (partial), min_reservoir_fluid_rate (partial)
+- `WECONINJ`: limited_quantity (partial)
+- `WELDRAW`: use_limit (partial), grid_blocks (partial)
 - `WELSPECS`: auto_shut (partial), density_calculation_method (partial), well_model (partial), frontsim_item_1 (harmless), frontsim_item_2 (harmless), polymer_table_number (harmless)
 - `WGRUPCON`: available_for_group_control (partial), guide_rate_phase (partial), scaling_factor (partial)
 

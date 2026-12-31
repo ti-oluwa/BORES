@@ -594,6 +594,23 @@ def build_well_inputs(
             "NumberArray[OneDimension]",
             np.asarray(perforations.connection_conductivities[flowing_rows], dtype=dtype),
         ),
+        d_coefficients=typing.cast(
+            "NumberArray[OneDimension]",
+            np.asarray(perforations.d_coefficients[flowing_rows], dtype=dtype),
+        ),
+        injectivity_pressures=typing.cast(
+            "NumberArray[OneDimension]",
+            np.asarray(perforations.injectivity_pressures[flowing_rows], dtype=dtype),
+        ),
+        injectivity_gradients=typing.cast(
+            "NumberArray[OneDimension]",
+            np.asarray(perforations.injectivity_gradients[flowing_rows], dtype=dtype),
+        ),
+        injectivity_modes=perforations.injectivity_modes[flowing_rows],  # type: ignore[arg-type]
+        injectivity_peaks=typing.cast(
+            "NumberArray[OneDimension]",
+            np.asarray(perforations.injectivity_peaks[flowing_rows], dtype=dtype),
+        ),
         branch_indices=branch_indices[flowing_rows] if len(branch_indices) else branch_indices,  # type: ignore[arg-type]
         branch_offsets=compiled_system.branch_offsets,
         branch_numbers=compiled_system.branch_numbers,

@@ -1123,7 +1123,7 @@ class TestConnectionOverrides:
                     pressure_equivalent_radius=15.0,
                 )
             )
-            assert index == 7.0 and conductivity is None
+            assert index == 7.0 and conductivity == pytest.approx(2000.0)
 
         def test_the_wpimult_multiplier_still_scales_an_overridden_index(self) -> None:
             plain, _ = terms(vertical(permeability_thickness=2000.0))

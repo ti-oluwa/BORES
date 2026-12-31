@@ -39,6 +39,8 @@ QUANTITY_LABELS = {
     EconomicQuantity.WATER_GAS_RATIO: "WGR",
     EconomicQuantity.OIL_RATE: "oil rate",
     EconomicQuantity.GAS_RATE: "gas rate",
+    EconomicQuantity.LIQUID_INJECTION_RATE: "injection rate",
+    EconomicQuantity.GAS_INJECTION_RATE: "injection rate",
 }
 """How the economic limits are named in the log."""
 
@@ -85,10 +87,20 @@ def describe_limit_violation(*, workspace: SolverWorkspace, row: Integer) -> str
     water = abs(float(terms.workspace.surface_water_rates[row]))
     gas = abs(float(terms.workspace.surface_gas_rates[row]))
     inf = float("inf")
+    if quantity in (
+        EconomicQuantity.LIQUID_INJECTION_RATE,
+        EconomicQuantity.GAS_INJECTION_RATE,
+    ):
+        injected = oil + water + gas
+        return (
+            f"{QUANTITY_LABELS[quantity]} {injected:g} < {float(limits.min_values[limit_row]):g}"
+        )
+
     if quantity is EconomicQuantity.OIL_RATE:
         return f"{QUANTITY_LABELS[quantity]} {oil:g} < {float(limits.min_values[limit_row]):g}"
     if quantity is EconomicQuantity.GAS_RATE:
         return f"{QUANTITY_LABELS[quantity]} {gas:g} < {float(limits.min_values[limit_row]):g}"
+
     if quantity is EconomicQuantity.WATER_CUT:
         value = water / (oil + water) if oil + water > 0 else 0.0
     elif quantity is EconomicQuantity.GOR:
@@ -168,8 +180,14 @@ def log_connection_changes(
     rows_of_wells = np.searchsorted(perforations.well_offsets, changed, side="right") - 1
     for well_row in np.unique(rows_of_wells).tolist():
         violation = describe_limit_violation(workspace=workspace, row=well_row)
-        cause = "a workover" if violation is None else f"a workover ({violation})"
         well_changed = changed[rows_of_wells == well_row]
+        cause = "a workover" if violation is None else f"a workover ({violation})"
+        if (
+            violation is None
+            and (perforations.connection_limit_actions[well_changed] != UNSET_INT).any()
+        ):
+            cause = "an economic limit of the connection"
+
         for opened, verb in ((True, "reopened"), (False, "closed")):
             moved = well_changed[(after[well_changed] == 1) == opened]
             if moved.shape[0] == 0:

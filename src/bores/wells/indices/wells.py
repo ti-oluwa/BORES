@@ -441,7 +441,8 @@ def resolve_connection_terms(
 
     The conductivity is the part of the connection factor that does not depend on skin,
     so that the factor equals `conductivity / (resistance + skin)`. It is `None` for a
-    connection with `connection_factor_override`, which has no such split.
+    connection with `connection_factor_override` that gives no permeability thickness, which has
+    no such split.
 
     :param perforation: Source perforation (for skin, override).
     :param grid: Grid providing geometry.
@@ -462,9 +463,13 @@ def resolve_connection_terms(
     """
     multiplier = perforation.connection_factor_multiplier
     if perforation.connection_factor_override is not None:
+        # The permeability thickness is the conductivity when it is given with the factor
+        conductivity = perforation.permeability_thickness
         if multiplier is not None:
-            return perforation.connection_factor_override * multiplier, None
-        return perforation.connection_factor_override, None
+            if conductivity is not None:
+                conductivity *= multiplier
+            return perforation.connection_factor_override * multiplier, conductivity
+        return perforation.connection_factor_override, conductivity
 
     assert grid.cell_volumes is not None
     regime_constant = typing.cast(

@@ -419,6 +419,9 @@ def assemble_system(
     if workspace.quiescent_source is not None:
         workspace.system.residual[:] -= workspace.quiescent_source
 
+    if workspace.source_terms is not None:
+        workspace.system.residual[:] -= workspace.source_terms
+
     assemble_boundary(workspace=workspace, time=time)
     couple_wells(workspace=workspace, relax_wells=relax_wells)
 

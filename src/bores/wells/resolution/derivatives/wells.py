@@ -34,7 +34,10 @@ from bores.wells.hydraulics.base import (
     ConnectionFluids,
 )
 from bores.wells.resolution.controls import (
+    GAS_QUANTITY,
     INJECTOR_KIND,
+    LIMIT_BHP,
+    LIMIT_DRAWDOWN,
     QUANTITY_RESERVOIR_RATE,
     QUANTITY_SURFACE_RATE,
     QUANTITY_THP,
@@ -79,12 +82,12 @@ from bores.wells.resolution.sweep.plan import (
 from bores.wells.resolution.tubing.heads import (
     compute_well_zero_flow_density,
 )
-from bores.wells.runtime.compile import CompiledWellSystem
+from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.runtime.workspace import (
     DerivativeScratch,
     PerforationWorkspace,
     WellsWorkspace,
-    apply_non_darcy_correction_to_well_indices,
+    apply_connection_factor_corrections,
     build_thread_derivative_scratch,
 )
 
@@ -104,6 +107,7 @@ def compute_response_of_well(
     weight_gas: Number,
     inputs: CompiledWellInputs,
     derivative_outputs: CompiledDerivativeOutputs,
+    ceiling_dx: NumberArray[TwoDimensions],
 ) -> None:
     """
     Fills the response of one well's bottom-hole pressure to its cells: `-dr/dx / dr/dbhp` for the control `r` the well is held to, a rate or its tubing head
@@ -116,9 +120,13 @@ def compute_response_of_well(
     :param weight_gas: Weight of the gas rate in a rate control.
     :param inputs: What is read about every well.
     :param derivative_outputs: Where the derivatives are, and where the response is written.
+    :param ceiling_dx: Shape `(connections, 3)`, how the rate a drawdown limit holds the well to
+        changes with the cell of each connection, or no rows when the well is not held to one. The
+        target then moves with the cells as the rate does.
     """
     start = inputs.perforation_offsets[row]
     stop = inputs.perforation_offsets[row + 1]
+    has_ceiling = ceiling_dx.shape[0] > 0
     response = derivative_outputs.bhp_response
     for index in range(start, stop):
         for slot in range(3):
@@ -161,8 +169,96 @@ def compute_response_of_well(
                     + weight_water * derivative_outputs.dqs_dx_well[index, 1, slot]
                     + weight_gas * derivative_outputs.dqs_dx_well[index, 2, slot]
                 )
+            if has_ceiling:
+                dr_dx -= ceiling_dx[index - start, slot]
             value = -dr_dx / dr_dbhp
             response[index, slot] = value if math.isfinite(value) else 0.0
+
+
+@numba.njit(cache=True, error_model="numpy")
+def differentiate_drawdown_ceiling(
+    row: Integer,
+    count: Integer,
+    cell: ConnectionFluids,
+    derivatives: ConnectionDerivatives,
+    flowing_rows: IntArray[OneDimension],
+    static_well_indices: NumberArray[OneDimension],
+    inputs: CompiledWellInputs,
+    limit_row: Integer,
+    radial_flow_constant: Number,
+    stb_to_volume_factor: Number,
+) -> NumberArray[TwoDimensions]:
+    """
+    Differentiates the rate a drawdown limit holds a producer to, the limit times the surface
+    productivity `get_surface_productivity`, against the cell of each connection.
+
+    :param row: The well's row.
+    :param count: Number of flowing connections.
+    :param cell: The fluids of the flowing connections.
+    :param derivatives: How those fluids change with their cells.
+    :param flowing_rows: The flowing connections' rows in the compiled system.
+    :param static_well_indices: The flowing connections' well indices at zero rate.
+    :param inputs: What is read about every well.
+    :param limit_row: The drawdown limit that holds the well.
+    :param radial_flow_constant: The constant in the radial flow equation.
+    :param stb_to_volume_factor: What turns a stock-tank barrel into the volume unit.
+    :returns: Shape `(connections, 3)` with a row for each of the well's compiled connections.
+    """
+    start = inputs.perforation_offsets[row]
+    stop = inputs.perforation_offsets[row + 1]
+    ceiling_dx = np.zeros((stop - start, 3))
+    is_gas = inputs.limit_quantities[limit_row] == GAS_QUANTITY
+    limit = inputs.limit_max_values[limit_row]
+    for index in range(count):
+        factor = radial_flow_constant * static_well_indices[index] * limit
+        oil_scale = 1.0 / (cell.oil_formation_volume_factors[index] * stb_to_volume_factor)
+        water_scale = 1.0 / (cell.water_formation_volume_factors[index] * stb_to_volume_factor)
+        gas_scale = 1.0 / cell.gas_formation_volume_factors[index]
+        oil = cell.oil_mobilities[index] * oil_scale
+        water = cell.water_mobilities[index] * water_scale
+        gas = cell.gas_mobilities[index] * gas_scale
+        local = flowing_rows[index] - start
+        for unknown in range(3):
+            d_oil = (
+                derivatives.dʎ_dx[index, 0, unknown]
+                - cell.oil_mobilities[index]
+                * derivatives.db_dx[index, 0, unknown]
+                / cell.oil_formation_volume_factors[index]
+            ) * oil_scale
+            d_water = (
+                derivatives.dʎ_dx[index, 1, unknown]
+                - cell.water_mobilities[index]
+                * derivatives.db_dx[index, 1, unknown]
+                / cell.water_formation_volume_factors[index]
+            ) * water_scale
+            d_gas = (
+                derivatives.dʎ_dx[index, 2, unknown]
+                - cell.gas_mobilities[index]
+                * derivatives.db_dx[index, 2, unknown]
+                / cell.gas_formation_volume_factors[index]
+            ) * gas_scale
+            if is_gas:
+                d_mobility = (
+                    d_gas
+                    + d_oil * cell.solution_gas_oil_ratios[index]
+                    + oil * derivatives.dr_dx[index, 0, unknown]
+                    + d_water * cell.solution_gas_water_ratios[index]
+                    + water * derivatives.dr_dx[index, 2, unknown]
+                )
+            else:
+                d_mobility = (
+                    d_oil
+                    + d_water
+                    + d_gas
+                    * (
+                        cell.vaporized_oil_gas_ratios[index]
+                        + cell.vaporized_water_gas_ratios[index]
+                    )
+                    + gas
+                    * (derivatives.dr_dx[index, 1, unknown] + derivatives.dr_dx[index, 3, unknown])
+                )
+            ceiling_dx[local, unknown] = factor * d_mobility
+    return ceiling_dx
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -342,6 +438,19 @@ def differentiate_well(
     else:
         relevant_oil, relevant_water, relevant_gas = 1.0, 1.0, 1.0
 
+    # An injector that allows crossflow and that is above the pressure its limit holds it to is
+    # floating to the pressure at which its connections' flows cancel: its net rate is held to zero
+    limit_row = outputs.active_limit_rows[row]
+    if (
+        is_injector
+        and inputs.crossflow_flags[row] == 1
+        and limit_row != UNSET_INT
+        and inputs.limit_kinds[limit_row] == LIMIT_BHP
+        and bhp > inputs.limit_max_values[limit_row] * (1.0 + 1e-9)
+    ):
+        code = QUANTITY_RESERVOIR_RATE
+        weight_oil, weight_water, weight_gas = relevant_oil, relevant_water, relevant_gas
+
     fluid_start = inputs.fluid_starts[row]
     cell = slice_connection_fluids(fluids=fluids, start=fluid_start, stop=fluid_start + count)
     fluid_stop = fluid_start + count
@@ -379,6 +488,11 @@ def differentiate_well(
         static_well_indices=inputs.well_indices[flowing_start:flowing_stop],  # type: ignore[arg-type]
         connection_conductivities=inputs.connection_conductivities[flowing_start:flowing_stop],  # type: ignore[arg-type]
         d_factor=inputs.d_factors[row],
+        d_coefficients=inputs.d_coefficients[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        injectivity_pressures=inputs.injectivity_pressures[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        injectivity_gradients=inputs.injectivity_gradients[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        injectivity_modes=inputs.injectivity_modes[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        injectivity_peaks=inputs.injectivity_peaks[flowing_start:flowing_stop],  # type: ignore[arg-type]
         allows_crossflow=inputs.crossflow_flags[row] == 1,
         connection_fluids=working,
         representative_depths=inputs.representative_depths[flowing_start:flowing_stop],  # type: ignore[arg-type]
@@ -403,11 +517,19 @@ def differentiate_well(
         vaporized_water_ratios=cell.vaporized_water_gas_ratios,
         stb_to_volume_factor=settings.stb_to_volume_factor,
     )
-    apply_non_darcy_correction_to_well_indices(
+    apply_connection_factor_corrections(
         static_well_indices=workspace.static_well_indices,
         connection_conductivities=workspace.connection_conductivities,
         connection_gas_rates=scratch.gas_rates[:count],  # type: ignore[arg-type]
+        connection_pressures=scratch.connection_pressures[:count],  # type: ignore[arg-type]
+        gas_densities=workspace.connection_fluids.gas_densities,
+        gas_viscosities=workspace.connection_fluids.gas_viscosities,
         d_factor=workspace.d_factor,
+        d_coefficients=workspace.d_coefficients,
+        injectivity_pressures=workspace.injectivity_pressures,
+        injectivity_gradients=workspace.injectivity_gradients,
+        injectivity_modes=workspace.injectivity_modes,
+        injectivity_peaks=workspace.injectivity_peaks,
         out_well_indices=scratch.well_indices[:count],  # type: ignore[arg-type]
     )
 
@@ -548,6 +670,26 @@ def differentiate_well(
             derivative_outputs=derivative_outputs,
         )
 
+    limit_row = outputs.active_limit_rows[row]
+    if (
+        limit_row != UNSET_INT
+        and inputs.limit_kinds[limit_row] == LIMIT_DRAWDOWN
+        and not is_injector
+    ):
+        ceiling_dx = differentiate_drawdown_ceiling(
+            row=row,
+            count=count,
+            cell=cell,
+            derivatives=derivatives,
+            flowing_rows=flowing_rows,  # type: ignore[arg-type]
+            static_well_indices=workspace.static_well_indices,
+            inputs=inputs,
+            limit_row=limit_row,
+            radial_flow_constant=settings.radial_flow_constant,
+            stb_to_volume_factor=settings.stb_to_volume_factor,
+        )
+    else:
+        ceiling_dx = np.zeros((0, 3))
     compute_response_of_well(
         row=row,
         code=code,
@@ -556,6 +698,7 @@ def differentiate_well(
         weight_gas=weight_gas,
         inputs=inputs,
         derivative_outputs=derivative_outputs,
+        ceiling_dx=ceiling_dx,
     )
     return RESOLVED
 

@@ -65,7 +65,7 @@ from bores.wells.hydraulics.base import (
 from bores.wells.hydraulics.hydrostatic import (
     get_pressure_per_density_and_depth,
 )
-from bores.wells.hydraulics.tubing_fluids import TubingFluidTable
+from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, get_stb_to_volume_factor
 from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
 from bores.wells.resolution.sweep.inputs import (
@@ -84,8 +84,11 @@ from bores.wells.runtime.compile import (
     INJECTOR_KIND,
     UNSET_INT,
     CompiledWellSystem,
+    InjectivityModeTag,
     ProducerControlModeTag,
     WellKind,
+    WorkoverActionTag,
+    get_well_open_status_tag,
 )
 from bores.wells.runtime.coupling import (
     WellCouplingBuffers,
@@ -105,6 +108,7 @@ __all__ = [
     "DEFAULT_GAS_LIQUID_SURFACE_TENSION",
     "WellTerms",
     "build_well_terms",
+    "commit_injectivity_peaks",
     "compute_bhp_response",
     "compute_connection_heads",
     "compute_gas_liquid_surface_tension",
@@ -114,6 +118,7 @@ __all__ = [
     "find_invalid_well",
     "gather_slot_conditions",
     "get_cross_entries",
+    "judge_connection_limits",
     "judge_economic_limits",
     "record_wells_step_start",
     "refresh_well_layout",
@@ -465,6 +470,165 @@ def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
     for name, values in flowed.items():
         getattr(terms.workspace, name)[:] = values
     return shut
+
+
+def commit_injectivity_peaks(*, terms: WellTerms | None) -> Integer:
+    """
+    Raises the largest multiplier of each irreversible injector connection (`CIRR`) to the one the
+    pressure of the converged step gives it.
+
+    :param terms: The well terms, at a converged step.
+    :returns: How many connections have such a rule.
+    """
+    if terms is None:
+        return 0
+
+    perforations = terms.compiled.perforations
+    rows = np.flatnonzero(perforations.injectivity_modes == InjectivityModeTag.IRREVERSIBLE)
+    if rows.shape[0] == 0:
+        return 0
+
+    excess = np.maximum(
+        terms.workspace.connection_pressures[rows] - perforations.injectivity_pressures[rows], 0.0
+    )
+    # `fmax` keeps the old peak where the connection has no pressure, as a shut well's has none
+    perforations.injectivity_peaks[rows] = np.fmax(
+        perforations.injectivity_peaks[rows],
+        1.0 + perforations.injectivity_gradients[rows] * excess,
+    )
+    return int(rows.shape[0])
+
+
+def judge_connection_limits(*, terms: WellTerms | None) -> Integer:
+    """
+    Finds the connections of the producers that broke a limit of their own (`CECON`) in the
+    converged step, and does what the limit says: closes the connection, closes it and every
+    connection below it in the well, or shuts the well.
+
+    The surface rates of a connection are made from its reservoir rates and the conditions of its
+    cell, as those of a well are. A well that is not open is not judged. What is closed takes
+    effect from the next solve, with the flowing connections laid out again.
+
+    :param terms: The well terms, with the wells solved at the converged step.
+    :returns: How many connections were closed, and wells shut by a connection's limit.
+    """
+    if terms is None:
+        return 0
+
+    compiled = terms.compiled
+    perforations = compiled.perforations
+    if not (perforations.connection_limit_actions != UNSET_INT).any():
+        return 0
+
+    coupling = terms.coupling
+    n_slots = int(coupling.flowing_offsets[-1])
+    slot_rows = coupling.flowing_perforations[:n_slots]
+    slots = np.flatnonzero(perforations.connection_limit_actions[slot_rows] != UNSET_INT)
+    if slots.shape[0] == 0:
+        return 0
+
+    rows = slot_rows[slots]
+    well_rows = np.searchsorted(perforations.well_offsets, rows, side="right") - 1
+    open_tag = get_well_open_status_tag(status=CompletionStatus.OPEN)
+    judged = (compiled.well_kinds[well_rows] != INJECTOR_KIND) & (
+        compiled.open_statuses[well_rows] == open_tag
+    )
+    slots, rows, well_rows = slots[judged], rows[judged], well_rows[judged]
+    if slots.shape[0] == 0:
+        return 0
+
+    fluids = coupling.fluids
+    volume_factor = get_stb_to_volume_factor(compiled.unit_system)
+    flowed = terms.workspace
+    oil = flowed.connection_oil_rates[rows] / (
+        fluids.oil_formation_volume_factors[slots] * volume_factor
+    )
+    water = flowed.connection_water_rates[rows] / (
+        fluids.water_formation_volume_factors[slots] * volume_factor
+    )
+    free_gas = flowed.connection_gas_rates[rows] / fluids.gas_formation_volume_factors[slots]
+    surface_oil = oil + free_gas * fluids.vaporized_oil_gas_ratios[slots]
+    surface_water = water + free_gas * fluids.vaporized_water_gas_ratios[slots]
+    surface_gas = (
+        free_gas
+        + oil * fluids.solution_gas_oil_ratios[slots]
+        + water * fluids.solution_gas_water_ratios[slots]
+    )
+    liquid = surface_oil + surface_water
+    water_cut = np.divide(surface_water, liquid, out=np.zeros_like(liquid), where=liquid > 0.0)
+    # A ratio is large without bound where its denominator is nothing and its numerator is not
+    gas_oil_ratio = np.divide(
+        surface_gas, surface_oil, out=np.zeros_like(liquid), where=surface_oil > 0.0
+    )
+    gas_oil_ratio[(surface_oil <= 0.0) & (surface_gas > 0.0)] = np.inf
+    water_gas_ratio = np.divide(
+        surface_water, surface_gas, out=np.zeros_like(liquid), where=surface_gas > 0.0
+    )
+    water_gas_ratio[(surface_gas <= 0.0) & (surface_water > 0.0)] = np.inf
+    values = perforations.connection_limit_values[rows]
+    actions = perforations.connection_limit_actions[rows]
+    violated = (
+        (water_cut > values[:, 0])
+        | (gas_oil_ratio > values[:, 1])
+        | (water_gas_ratio > values[:, 2])
+    ) & (actions != WorkoverActionTag.NONE)
+    if not violated.any():
+        return 0
+
+    closed = 0
+    shut_wells: set[int] = set()
+    for row, well_row, action in zip(
+        rows[violated].tolist(),
+        well_rows[violated].tolist(),
+        actions[violated].tolist(),
+        strict=True,
+    ):
+        if action == WorkoverActionTag.WELL:
+            shut_wells.add(well_row)
+            continue
+
+        if action == WorkoverActionTag.PLUS_CON:
+            start, stop = perforations.well_offsets[well_row : well_row + 2]
+            below = np.arange(start, stop)[
+                perforations.representative_depths[start:stop]
+                >= perforations.representative_depths[row]
+            ]
+        else:
+            below = np.array([row])
+        closed += int(np.count_nonzero(perforations.completion_statuses[below] == 1))
+        perforations.completion_statuses[below] = 0
+
+    if shut_wells:
+        compiled.set_open_status(
+            well_row=np.array(sorted(shut_wells)),  # type: ignore[arg-type]
+            status=CompletionStatus.SHUT,
+        )
+        for well_row in sorted(shut_wells):
+            log_event(
+                logger,
+                logging.WARNING,
+                "well_shut",
+                "Well %s shut in by the economic limit of a connection.",
+                compiled.names[well_row],
+                well=compiled.names[well_row],
+                cause="connection_limit",
+            )
+
+    if closed:
+        log_event(
+            logger,
+            logging.INFO,
+            "connections_closed",
+            "%d connection(s) closed by their economic limits.",
+            closed,
+            connections=closed,
+            cause="connection_limit",
+        )
+    assert terms.cell_center_depths is not None
+    refresh_flowing_layout(
+        terms.coupling, compiled_system=compiled, cell_center_depths=terms.cell_center_depths
+    )
+    return closed + len(shut_wells)
 
 
 def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
@@ -1052,6 +1216,7 @@ def couple_wells(
         wells.connection_pressures[coupling.flowing_perforations[:n_slots]] += (
             terms.connection_heads[:n_slots]
         )
+
     perforations = terms.compiled.perforations
     compute_bhp_response(terms=terms, rows=np.flatnonzero(~response_done))  # type: ignore[arg-type]
     compute_group_response(terms=terms)

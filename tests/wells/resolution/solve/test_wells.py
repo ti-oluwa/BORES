@@ -1,5 +1,6 @@
 """Tests for `bores.wells.resolution.solve.wells`."""
 
+import itertools
 import typing
 from collections.abc import Callable, Iterator
 
@@ -217,6 +218,41 @@ class TestCompiledResolution:
             "connection_gas_rates",
         ):
             np.testing.assert_array_equal(getattr(resolved, name), 0.0, err_msg=name)
+
+    def test_an_injector_whose_bhp_limit_would_draw_fluid_in_floats_to_a_net_rate_of_zero(
+        self,
+    ) -> None:
+        # Cell pressures of 1500, 2500 and 3500: held at 1000 every connection would draw, held at
+        # 3000 only the two shallow ones do, and at 4000 none does
+        def resolve_at(limit: Number) -> WellsWorkspace:
+            well = make_well(
+                kind="injector",
+                correlation=None,
+                injected=FluidPhase.WATER,
+                limits=[BHPLimit(max_value=limit)],
+            )
+            set_control(well, InjectorControlModeTag.RESERVOIR_VOLUME_RATE, target_rate=1e9)
+            return resolve_well_workspace(well, fluids=make_crossflow_fluids())
+
+        limits = [4000.0, 3600.0, 3400.0, 3200.0, 3000.0, 2500.0, 2000.0, 1000.0]
+        resolved = [resolve_at(limit) for limit in limits]
+        net = [float(workspace.water_rates[0]) for workspace in resolved]
+        assert net[0] > 0.0
+        assert all(later <= earlier + 1e-9 for earlier, later in itertools.pairwise(net))
+        # No jump: the rate runs to zero by steps that shrink with the limit, not by one
+        drops = [earlier - later for earlier, later in itertools.pairwise(net)]
+        assert max(drops) < 0.5 * net[0]
+        for limit, workspace in zip(limits, resolved, strict=True):
+            if float(workspace.water_rates[0]) > 0.0:
+                continue
+            connection_rates = np.asarray(workspace.connection_water_rates)
+            assert float(workspace.water_rates[0]) == 0.0
+            assert connection_rates.sum() == pytest.approx(
+                0.0, abs=1e-6 * np.abs(connection_rates).max()
+            )
+            assert float(workspace.bhps[0]) >= limit
+        crossflowing = np.asarray(resolved[-1].connection_water_rates)
+        assert (crossflowing < 0.0).any() and (crossflowing > 0.0).any()
 
     @pytest.mark.parametrize("mode", [mode for mode, _ in PRODUCER_MODES])
     def test_a_producer_held_to_a_zero_rate_is_stopped_as_the_reference_stops_it(

@@ -18,6 +18,7 @@ from bores.utils import scale
 
 __all__ = [
     "BHPLimit",
+    "DrawdownLimit",
     "EconomicLimit",
     "EconomicQuantity",
     "InjectorControl",
@@ -41,10 +42,19 @@ class RateQuantity(enum.Enum):
     """What a `RateLimit`, or a rate-mode control target, is measured in."""
 
     OIL = "oil"
+    """Surface oil production or injection rate."""
+
     WATER = "water"
+    """Surface water production or injection rate."""
+
     GAS = "gas"
+    """Surface gas production or injection rate."""
+
     LIQUID = "liquid"
+    """Combined surface oil and water rate."""
+
     RESERVOIR = "reservoir"
+    """Reservoir-volume production or injection rate."""
 
     def __str__(self) -> str:
         return self.value
@@ -62,10 +72,25 @@ class EconomicQuantity(enum.Enum):
     """What an `EconomicLimit` measures."""
 
     WATER_CUT = "water_cut"
+    """The fraction of produced liquid that is water."""
+
     GOR = "gor"
+    """The ratio of produced gas to produced oil."""
+
     WATER_GAS_RATIO = "wgr"
+    """The ratio of produced water to produced gas."""
+
     OIL_RATE = "oil_rate"
+    """The surface oil production rate, bounded from above."""
+
     GAS_RATE = "gas_rate"
+    """The surface gas production rate, bounded from above."""
+
+    LIQUID_INJECTION_RATE = "liquid_injection_rate"
+    """The surface rate of an injector of oil or water, bounded from below (deck `WECONINJ`)."""
+
+    GAS_INJECTION_RATE = "gas_injection_rate"
+    """The surface rate of an injector of gas, bounded from below (deck `WECONINJ`)."""
 
     def __str__(self) -> str:
         return self.value
@@ -129,15 +154,34 @@ class ProducerControlMode(enum.Enum):
     """
 
     OIL_RATE = "oil_rate"
+    """Control the producer by surface oil rate."""
+
     WATER_RATE = "water_rate"
+    """Control the producer by surface water rate."""
+
     GAS_RATE = "gas_rate"
+    """Control the producer by surface gas rate."""
+
     LIQUID_RATE = "liquid_rate"
+    """Control the producer by surface total-liquid rate."""
+
     RESERVOIR_VOLUME_RATE = "reservoir_volume_rate"
+    """Control the producer by reservoir-volume rate."""
+
     BHP = "bhp"
+    """Control the producer by bottom-hole pressure."""
+
     THP = "thp"
+    """Control the producer by tubing-head pressure."""
+
     GROUP = "group"
+    """Control the producer according to a group target."""
+
     UNSET = "none"
+    """Leave the producer control mode unset."""
+
     HISTORY_RESERVOIR_VOLUME_RATE = "history_reservoir_volume_rate"
+    """Use the historical reservoir-volume rate as the producer target."""
 
     def __str__(self) -> str:
         return self.value
@@ -397,6 +441,65 @@ class THPLimit(Limit):
         )
 
 
+MINIMUM_RATE_QUANTITIES = (
+    EconomicQuantity.OIL_RATE,
+    EconomicQuantity.GAS_RATE,
+    EconomicQuantity.LIQUID_INJECTION_RATE,
+    EconomicQuantity.GAS_INJECTION_RATE,
+)
+"""The quantities an `EconomicLimit` bounds from below: a minimum rate, not a ceiling on a ratio."""
+
+
+@limit_type
+@attrs.frozen(kw_only=True, slots=True)
+class DrawdownLimit(Limit):
+    """
+    The largest drawdown a producer is held to (deck `WELDRAW`).
+
+    The well's rate of `quantity` at the surface may not exceed the drawdown times the sum, over
+    its connections, of the connection factor and the surface mobility of that quantity, so that
+    the pressure of its cells, weighed by connection factor and mobility, is never more than
+    `max_value` above its bottom hole pressure.
+    """
+
+    __type__ = "drawdown"
+
+    quantity: RateQuantity
+    """What the connections' mobility is taken of: `LIQUID` or `GAS`."""
+
+    max_value: Number
+    """The largest drawdown, a pressure."""
+
+    unit_system: UnitSystem = UnitSystem.FIELD
+
+    def __attrs_post_init__(self) -> None:
+        if self.quantity not in (RateQuantity.LIQUID, RateQuantity.GAS):
+            raise ValidationError(
+                f"A drawdown limit is of the liquid or gas rate, not the {self.quantity} rate."
+            )
+        if self.max_value <= 0:
+            raise ValidationError(f"`max_value` must be positive; got {self.max_value}.")
+
+    def convert(
+        self,
+        target: UnitSystem,
+        /,
+        *,
+        table: UnitConversionTable | None = None,
+    ) -> Self:
+        """
+        Converts the limit to the *target* unit system.
+
+        :param target: Target unit system.
+        :param table: Optional custom conversion table.
+        :returns: New `DrawdownLimit` with `max_value` converted to target.
+        """
+        if target == self.unit_system:
+            return self
+        factor = get_conversion_factors(self.unit_system, target, table=table)["pressure"]
+        return attrs.evolve(self, max_value=scale(self.max_value, factor), unit_system=target)
+
+
 @limit_type
 @attrs.frozen(kw_only=True, slots=True)
 class EconomicLimit(Limit):
@@ -413,14 +516,25 @@ class EconomicLimit(Limit):
     __type__ = "economic"
 
     quantity: EconomicQuantity
+    """The performance quantity monitored by this limit."""
+
     min_value: Number | None = None
+    """Minimum threshold for rate quantities, or `None` for ratio quantities."""
+
     max_value: Number | None = None
+    """Maximum threshold for ratio quantities, or `None` for rate quantities."""
+
     workover_action: WorkoverAction = WorkoverAction.WELL
+    """Action taken when the economic limit is breached."""
+
     end_run: bool = False
+    """Whether to end the run when the economic limit is breached."""
+
     unit_system: UnitSystem = UnitSystem.FIELD
+    """The unit system of the threshold values."""
 
     def __attrs_post_init__(self) -> None:
-        if self.quantity in (EconomicQuantity.OIL_RATE, EconomicQuantity.GAS_RATE):
+        if self.quantity in MINIMUM_RATE_QUANTITIES:
             if self.min_value is None:
                 raise ValidationError(f"`{self.quantity}` requires `min_value`.")
             if self.max_value is not None:
@@ -460,7 +574,7 @@ class EconomicLimit(Limit):
             factor = factors["gas_oil_ratio"]
         elif self.quantity is EconomicQuantity.WATER_GAS_RATIO:
             factor = factors["oil_gas_ratio"]  # water is dimensionally identical to oil here
-        elif self.quantity is EconomicQuantity.OIL_RATE:
+        elif self.quantity in (EconomicQuantity.OIL_RATE, EconomicQuantity.LIQUID_INJECTION_RATE):
             factor = factors["liquid_surface_rate"]
         else:
             factor = factors["gas_surface_rate"]
@@ -811,6 +925,7 @@ class LimitKind(enum.IntEnum):
     RATE = 1
     THP = 2
     ECONOMIC = 3
+    DRAWDOWN = 4
 
 
 ReservedLimit: typing.TypeAlias = (

@@ -10,7 +10,7 @@ import numba
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
 from bores.wells.runtime.workspace import (
     PerforationWorkspace,
-    apply_non_darcy_correction_to_well_indices,
+    apply_connection_factor_corrections,
 )
 from bores.wells.runtime.workspace import accumulate_rates as accumulate_phase_rates
 
@@ -74,11 +74,19 @@ def accumulate_rates(
     count_oil = relevant_oil or not is_injector
     count_water = relevant_water or not is_injector
     count_gas = relevant_gas or not is_injector
-    apply_non_darcy_correction_to_well_indices(
+    apply_connection_factor_corrections(
         static_well_indices=workspace.static_well_indices,
         connection_conductivities=workspace.connection_conductivities,
         connection_gas_rates=workspace.connection_gas_rates,
+        connection_pressures=workspace.connection_pressures,
+        gas_densities=workspace.connection_fluids.gas_densities,
+        gas_viscosities=workspace.connection_fluids.gas_viscosities,
         d_factor=workspace.d_factor,
+        d_coefficients=workspace.d_coefficients,
+        injectivity_pressures=workspace.injectivity_pressures,
+        injectivity_gradients=workspace.injectivity_gradients,
+        injectivity_modes=workspace.injectivity_modes,
+        injectivity_peaks=workspace.injectivity_peaks,
         out_well_indices=workspace.well_indices,
     )
     (

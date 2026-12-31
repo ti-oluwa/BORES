@@ -17,7 +17,9 @@ from bores.reservoir.boundary.cache import commit_boundary_conditions
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.assembly import begin_step
 from bores.solvers.assembly.wells import (
+    commit_injectivity_peaks,
     has_economic_limits,
+    judge_connection_limits,
     judge_economic_limits,
     restore_wells_step_start,
 )
@@ -206,6 +208,8 @@ def _finish_step(
         # a schedule opens it again.
         # The last iteration solved the wells at this state, so they are solved again only to
         # judge the limits, and only if a well has one
+        commit_injectivity_peaks(terms=workspace.wells)
+        judge_connection_limits(terms=workspace.wells)
         if has_economic_limits(terms=workspace.wells):
             judge_economic_limits(workspace=workspace)
 

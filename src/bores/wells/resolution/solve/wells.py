@@ -26,12 +26,14 @@ from bores.wells.hydraulics.base import (
 )
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution.controls import (
+    GAS_QUANTITY,
     INJECTOR_BHP,
     INJECTOR_KIND,
     INJECTOR_RATE,
     INJECTOR_RESERVOIR_RATE,
     INJECTOR_THP,
     LIMIT_BHP,
+    LIMIT_DRAWDOWN,
     LIMIT_ECONOMIC,
     LIMIT_RATE,
     LIMIT_THP,
@@ -279,6 +281,127 @@ def get_achieved_rate(
 
 
 @numba.njit(cache=True, error_model="numpy")
+def get_surface_productivity(
+    workspace: PerforationWorkspace, quantity: Integer, radial_flow_constant: Number
+) -> Number:
+    """
+    Sums, over the connections of a well, how much surface rate of a quantity each gives for a unit
+    of drawdown: the connection factor times the surface mobility of the quantity.
+
+    The surface mobility of the liquid is that of the oil in stock-tank barrels plus that of the
+    water, and the oil the gas carries as vapor. That of the gas is the free gas plus the gas the
+    oil and water carry in solution.
+
+    :param workspace: The well's workspace, whose connection factors are the ones at zero rate.
+    :param quantity: The `RateQuantityTag` of the limit, `LIQUID` or `GAS`.
+    :param radial_flow_constant: The constant in the radial flow equation, in the well's unit
+        system.
+    :returns: The well's productivity for that quantity, in surface rate per unit of pressure.
+    """
+    fluids = workspace.connection_fluids
+    volume_factor = workspace.stb_to_volume_factor
+    is_gas = quantity == GAS_QUANTITY
+    productivity = 0.0
+    for index in range(workspace.static_well_indices.shape[0]):
+        oil = fluids.oil_mobilities[index] / (
+            fluids.oil_formation_volume_factors[index] * volume_factor
+        )
+        water = fluids.water_mobilities[index] / (
+            fluids.water_formation_volume_factors[index] * volume_factor
+        )
+        gas = fluids.gas_mobilities[index] / fluids.gas_formation_volume_factors[index]
+        if is_gas:
+            mobility = (
+                gas
+                + oil * workspace.dissolved_gas_ratios[index]
+                + water * workspace.dissolved_gas_water_ratios[index]
+            )
+        else:
+            mobility = (
+                oil
+                + water
+                + gas
+                * (workspace.vaporized_oil_ratios[index] + workspace.vaporized_water_ratios[index])
+            )
+        productivity += radial_flow_constant * workspace.static_well_indices[index] * mobility
+    return productivity
+
+
+@numba.njit(cache=True, error_model="numpy")
+def get_net_connection_rate(workspace: PerforationWorkspace) -> Number:
+    """
+    Sums the reservoir rates of every phase over the connections of a well, a reversed connection
+    counting what it draws.
+
+    :param workspace: The well's workspace, with the rates of its last solve.
+    :returns: The net rate of the well.
+    """
+    return (
+        workspace.connection_oil_rates.sum()
+        + workspace.connection_water_rates.sum()
+        + workspace.connection_gas_rates.sum()
+    )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def find_zero_net_pressure(
+    settings: CompiledSettings,
+    workspace: PerforationWorkspace,
+    low: Number,
+    high: Number,
+    relevant_oil: Boolean,
+    relevant_water: Boolean,
+    relevant_gas: Boolean,
+) -> Number:
+    """
+    Finds the pressure of an injector at which the flows of its connections cancel, by bisection:
+    the net rate grows with the pressure.
+
+    :param settings: Numbers shared by every well.
+    :param workspace: The well's workspace, whose rates are left at the last pressure tried.
+    :param low: A pressure at which the net rate is not positive.
+    :param high: The highest pressure to look at.
+    :param relevant_oil: Whether the well injects oil.
+    :param relevant_water: Whether the well injects water.
+    :param relevant_gas: Whether the well injects gas.
+    :returns: The pressure, or `NaN` if the net rate is not positive at `high`, or a solve did not
+        converge.
+    """
+    probe = solve_connections(
+        settings=settings,
+        workspace=workspace,
+        reference_pressure=high,
+        relevant_oil=relevant_oil,
+        relevant_water=relevant_water,
+        relevant_gas=relevant_gas,
+        is_injector=True,
+    )
+    if not probe.converged or get_net_connection_rate(workspace=workspace) <= 0.0:
+        return math.nan
+
+    for _ in range(100):
+        middle = 0.5 * (low + high)
+        probe = solve_connections(
+            settings=settings,
+            workspace=workspace,
+            reference_pressure=middle,
+            relevant_oil=relevant_oil,
+            relevant_water=relevant_water,
+            relevant_gas=relevant_gas,
+            is_injector=True,
+        )
+        if not probe.converged:
+            return math.nan
+        if get_net_connection_rate(workspace=workspace) > 0.0:
+            high = middle
+        else:
+            low = middle
+        if high - low <= 1e-12 * max(1.0, abs(high)):
+            break
+    return 0.5 * (low + high)
+
+
+@numba.njit(cache=True, error_model="numpy")
 def resolve_well_once(
     row: Integer,
     inputs: CompiledWellInputs,
@@ -390,6 +513,11 @@ def resolve_well_once(
         static_well_indices=static_well_indices,  # type: ignore[arg-type]
         connection_conductivities=inputs.connection_conductivities[start:stop],  # type: ignore[arg-type]
         d_factor=inputs.d_factors[row],
+        d_coefficients=inputs.d_coefficients[start:stop],  # type: ignore[arg-type]
+        injectivity_pressures=inputs.injectivity_pressures[start:stop],  # type: ignore[arg-type]
+        injectivity_gradients=inputs.injectivity_gradients[start:stop],  # type: ignore[arg-type]
+        injectivity_modes=inputs.injectivity_modes[start:stop],  # type: ignore[arg-type]
+        injectivity_peaks=inputs.injectivity_peaks[start:stop],  # type: ignore[arg-type]
         allows_crossflow=inputs.crossflow_flags[row] == 1,
         connection_fluids=cell,
         representative_depths=inputs.representative_depths[start:stop],  # type: ignore[arg-type]
@@ -774,7 +902,7 @@ def resolve_well_once(
                 if thp_code != RESOLVED:
                     return thp_code
 
-        elif kind == LIMIT_RATE:
+        elif kind == LIMIT_RATE or (kind == LIMIT_DRAWDOWN and not is_injector):
             quantity = limits.quantities[limit_row]
             limit_oil, limit_water, limit_gas = get_quantity_phases(
                 quantity=quantity,
@@ -802,7 +930,17 @@ def resolve_well_once(
                     probe.surface_oil_rate + probe.surface_water_rate + probe.surface_gas_rate
                 )
 
-            if current_rate > limits.max_values[limit_row]:
+            # A drawdown limit is the rate the well gives for that drawdown at the conditions of
+            # its connections now, so it moves with them
+            rate_ceiling = limits.max_values[limit_row]
+            if kind == LIMIT_DRAWDOWN:
+                rate_ceiling *= get_surface_productivity(
+                    workspace=workspace,
+                    quantity=quantity,
+                    radial_flow_constant=settings.radial_flow_constant,
+                )
+
+            if current_rate > rate_ceiling:
                 bisected = bisect_rate(
                     settings=settings,
                     workspace=workspace,
@@ -810,7 +948,7 @@ def resolve_well_once(
                     relevant_water=limit_water,
                     relevant_gas=limit_gas,
                     is_injector=is_injector,
-                    target=limits.max_values[limit_row],
+                    target=rate_ceiling,
                     low=min_pressure,
                     high=max_pressure,
                     reservoir_condition=reservoir_quantity,
@@ -879,23 +1017,61 @@ def resolve_well_once(
     if shut_in:
         governing_row = economic_row
 
-    # An injector whose pressure is held below the reservoir's in every connection would draw fluid
-    # in from the reservoir and give it back to the surface. It injects nothing instead, as a well
-    # that is shut does, though no limit has shut it. One that still injects in some connection
-    # keeps the flow between its connections.
+    # An injector held at the pressure of a BHP limit that allows crossflow and would draw fluid in
+    # from the reservoir at that pressure is held to a net rate of zero instead, and its pressure
+    # floats to the one at which the flows of its connections cancel: the ones the reservoir
+    # pushes back draw, the others inject. Any other injector whose pressure is below that of every
+    # connection injects nothing, as a well that is shut does, though no limit has shut it.
     drawing_in = False
+    floating = False
     if is_injector and not shut_in and not is_stopped:
-        drawing_in = (
-            workspace.connection_oil_rates.max() <= 0.0
-            and workspace.connection_water_rates.max() <= 0.0
-            and workspace.connection_gas_rates.max() <= 0.0
+        is_held_by_bhp_limit = (
+            governing_row != UNSET_INT and limits.kinds[governing_row] == LIMIT_BHP
         )
+        if (
+            workspace.allows_crossflow
+            and is_held_by_bhp_limit
+            and get_net_connection_rate(workspace=workspace) <= 0.0
+        ):
+            floating_bhp = find_zero_net_pressure(
+                settings=settings,
+                workspace=workspace,
+                low=bhp,
+                high=max_pressure,
+                relevant_oil=relevant_oil,
+                relevant_water=relevant_water,
+                relevant_gas=relevant_gas,
+            )
+            if math.isfinite(floating_bhp):
+                bhp = floating_bhp
+                result = solve_connections(
+                    settings=settings,
+                    workspace=workspace,
+                    reference_pressure=bhp,
+                    relevant_oil=relevant_oil,
+                    relevant_water=relevant_water,
+                    relevant_gas=relevant_gas,
+                    is_injector=is_injector,
+                )
+                if not result.converged:
+                    record_unsettled(
+                        outputs=outputs, row=row, pressure=bhp, result=result, settings=settings
+                    )
+                    return NOT_CONVERGED
+                floating = True
+
+        if not floating:
+            drawing_in = (
+                workspace.connection_oil_rates.max() <= 0.0
+                and workspace.connection_water_rates.max() <= 0.0
+                and workspace.connection_gas_rates.max() <= 0.0
+            )
 
     reported_oil, reported_water, reported_gas = rates.oil, rates.water, rates.gas
     reported_surface_oil = surface_rates.oil
     reported_surface_water = surface_rates.water
     reported_surface_gas = surface_rates.gas
-    if shut_in or drawing_in:
+    if shut_in or drawing_in or floating:
         reported_oil, reported_water, reported_gas = 0.0, 0.0, 0.0
         reported_surface_oil, reported_surface_water, reported_surface_gas = 0.0, 0.0, 0.0
     elif is_injector and workspace.allows_crossflow:
@@ -943,7 +1119,7 @@ def resolve_well_once(
         thp_connection_oil = workspace.connection_oil_rates
         thp_connection_water = workspace.connection_water_rates
         thp_connection_gas = workspace.connection_gas_rates
-        if shut_in or drawing_in:
+        if shut_in or drawing_in or floating:
             thp_oil, thp_water, thp_gas = 0.0, 0.0, 0.0
             thp_surface_oil, thp_surface_water, thp_surface_gas = 0.0, 0.0, 0.0
             nominal_oil[:] = 0.0

@@ -66,6 +66,7 @@ from bores.deck.operators import Operation
 from bores.types import FiveDimensions, Integer, Number, NumberArray, OneDimension, TwoDimensions
 
 __all__ = [
+    "CECON",
     "COMPDAT",
     "COMPSEGS",
     "CSKIN",
@@ -77,6 +78,7 @@ __all__ = [
     "GCONPROD",
     "GECON",
     "GRUPTREE",
+    "SOURCE",
     "TSTEP",
     "TUNING",
     "VFPINJ",
@@ -86,13 +88,17 @@ __all__ = [
     "WCONINJH",
     "WCONPROD",
     "WDFAC",
+    "WDFACCOR",
     "WECON",
+    "WECONINJ",
+    "WELDRAW",
     "WELOPEN",
     "WELPI",
     "WELSEGS",
     "WELSPECS",
     "WELTARG",
     "WGRUPCON",
+    "WINJMULT",
     "WLIFT",
     "WLIST",
     "WPAVE",
@@ -773,6 +779,197 @@ Fields:
 - `k1` / `k2`: the first and last layer; `0`, the default, is any.
 - `skin`: the skin the connections take in place of their own. Their connection factors change as
   the skin does in the Peaceman equation.
+"""
+
+CECON = ScheduledRecordKeyword[str | float](
+    "CECON",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field("i", int, required=False, default=0),
+        Field("j", int, required=False, default=0),
+        Field("k1", int, required=False, default=0),
+        Field("k2", int, required=False, default=0),
+        Field("max_water_cut", np.float64, required=False, default=None),
+        Field("max_gor", np.float64, required=False, default=None),
+        Field("max_wgr", np.float64, required=False, default=None),
+        Field(
+            "workover_action",
+            uppercase,
+            required=False,
+            default="NONE",
+            options={"NONE", "CON", "+CON", "WELL"},
+        ),
+    ],
+)
+"""
+`CECON 'WELL' I J K1 K2 [max_water_cut] [max_gor] [max_wgr] [workover_action] / ... /`
+- economic limits of the connections of a well.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `i` / `j`: the column of the connections the limits apply to; `0`, the default, is any.
+- `k1` / `k2`: the first and last layer; `0`, the default, is any.
+- `max_water_cut`: the highest water cut a connection may have; `None` is no limit.
+- `max_gor`: the highest gas-oil ratio a connection may have; `None` is no limit.
+- `max_wgr`: the highest water-gas ratio a connection may have; `None` is no limit.
+- `workover_action`: what is done to a connection that breaks a limit: `NONE` (nothing), `CON`
+  (close it), `+CON` (close it and every connection of the well below it) or `WELL` (shut the
+  well).
+
+A record states all the limits of the connections it names again, so the limits of an earlier
+record on them that it leaves out are withdrawn.
+"""
+
+WECONINJ = ScheduledRecordKeyword[str | float](
+    "WECONINJ",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field("min_rate", np.float64, required=False, default=None),
+        Field(
+            "limited_quantity",
+            uppercase,
+            required=False,
+            default="RATE",
+            options={"RATE", "POTN"},
+        ),
+    ],
+)
+"""
+`WECONINJ 'WELL' [min_rate] [limited_quantity] / ... /`
+- the economic limit of an injector.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `min_rate`: the lowest surface rate the well may inject at; the well is shut in once its rate
+  falls below it. `None` is no limit.
+- `limited_quantity`: what the limit is applied to: the well's `RATE`, or its potential (`POTN`,
+  which is not applied).
+
+A record states the limit of the wells it names again, so one with no rate withdraws it.
+"""
+
+WELDRAW = ScheduledRecordKeyword[str | float](
+    "WELDRAW",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field("max_drawdown", np.float64),
+        Field(
+            "phase",
+            uppercase,
+            required=False,
+            default=None,
+            options={"OIL", "WATER", "GAS", "LIQ"},
+        ),
+        Field("use_limit", type=yes_no, required=False, default=False),
+        Field("grid_blocks", uppercase, required=False, default="AVG", options={"AVG", "MAX"}),
+    ],
+)
+"""
+`WELDRAW 'WELL' MAX_DRAWDOWN [PHASE] [USE_LIMIT] [GRID_BLOCKS] / ... /`
+- the largest drawdown a producer is held to.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `max_drawdown`: the drawdown, the difference between the pressure of the cells its connections
+  are in, weighed by connection factor and mobility, and its bottom hole pressure.
+- `phase`: the phase whose mobility weighs the connections: `GAS`, or `OIL`, `WATER` or `LIQ` for
+  the liquid. The preferred phase of the well if omitted.
+- `use_limit`: whether the limit also bounds the well's potential (not applied).
+- `grid_blocks`: how the pressures of the connections' cells are taken together: `AVG` weighs them
+  (`MAX` is not applied).
+
+A record replaces the limit of the wells it names.
+"""
+
+WINJMULT = ScheduledRecordKeyword[str | float](
+    "WINJMULT",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field("fracture_pressure", np.float64),
+        Field("multiplier_gradient", np.float64),
+        Field(
+            "mode",
+            uppercase,
+            required=False,
+            default="WREV",
+            options={"WREV", "CREV", "CIRR"},
+        ),
+        Field("i", int, required=False, default=0),
+        Field("j", int, required=False, default=0),
+        Field("k", int, required=False, default=0),
+    ],
+)
+"""
+`WINJMULT 'WELL' FRACTURE_PRESSURE MULTIPLIER_GRADIENT [MODE] I J K / ... /`
+- the connection factors of an injector grow with its pressure above the pressure that fractures
+the rock.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `fracture_pressure`: the pressure above which the connection factors grow.
+- `multiplier_gradient`: how much the multiplier grows for a unit of pressure above the fracture
+  pressure; the multiplier is `1 + gradient * (pressure - fracture_pressure)`.
+- `mode`: `WREV`, one multiplier for the whole well, which follows its pressure up and down;
+  `CREV`, one for each connection, which follows its own pressure up and down; or `CIRR`, one for
+  each connection, which keeps the largest value its pressure has given it.
+- `i` / `j` / `k`: the connections the record applies to; `0`, the default, is any.
+"""
+
+WDFACCOR = ScheduledRecordKeyword[str | float](
+    "WDFACCOR",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field("a", np.float64),
+        Field("b", np.float64),
+        Field("c", np.float64, required=False, default=0.0),
+    ],
+)
+"""
+`WDFACCOR 'WELL' A B C / ... /`
+- the non-Darcy flow coefficient of the connections of a gas well, from a correlation.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `a` / `b` / `c`: the constants of the inertial resistance, `beta = A * K ** B * porosity ** C`
+  for the permeability `K` in square metres. Each connection takes the skin
+  `beta * K * density * rate / (2 * pi * thickness * wellbore_radius * viscosity)`, with the
+  density and viscosity of the gas in its cell and its reservoir gas rate.
+"""
+
+SOURCE = ScheduledRecordKeyword[str | float](
+    "SOURCE",
+    fields=[
+        Field("i", int),
+        Field("j", int),
+        Field("k", int),
+        Field("component", uppercase),
+        Field("rate", np.float64),
+        Field("enthalpy", np.float64, required=False, default=None),
+        Field("temperature", np.float64, required=False, default=None),
+    ],
+)
+"""
+`SOURCE I J K COMPONENT RATE [ENTHALPY] [TEMPERATURE] / ... /`
+- a source or a sink of a component in a cell.
+
+Fields:
+
+- `i` / `j` / `k`: the cell.
+- `component`: `OIL`, `WATER` or `GAS`.
+- `rate`: the mass rate of the component in surface conditions, in pounds a day in FIELD units and
+  kilograms a day in METRIC; positive puts it into the cell and negative takes it out. It stays
+  until the keyword states the cell and component again.
+- `enthalpy` / `temperature`: the heat of what is put in, which the isothermal model does not use.
 """
 
 WTMULT = ScheduledRecordKeyword[str | float](
