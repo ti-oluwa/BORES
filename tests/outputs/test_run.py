@@ -31,6 +31,7 @@ from bores.wells.summary import (
     WellBottomHolePressure,
     WellOilProductionRate,
 )
+from tests.outputs.factories import make_phases
 from tests.simulation.factories import build_case, raise_in_the_schedule, with_action
 
 pytestmark = pytest.mark.integration
@@ -395,6 +396,7 @@ def write_fixed_run(*, directory: Path, values: dict[str, float]) -> Path:
         unit_system=UnitSystem.FIELD,
         dimensions=(2, 2, 2),
         start_date=None,
+        phases=make_phases(),
     )
     model = typing.cast("typing.Any", types.SimpleNamespace(wells=None))
     for step in range(3):

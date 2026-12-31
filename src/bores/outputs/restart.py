@@ -43,8 +43,16 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    Phases,
     TwoDimensions,
     UnitSystem,
+)
+from bores.units import get_darcy_flow_constant
+from bores.wells.controls import LimitKind
+from bores.wells.runtime.compile import (
+    UNSET_INT,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
 )
 
 __all__ = [
@@ -61,7 +69,7 @@ __all__ = [
 
 if typing.TYPE_CHECKING:
     from bores.reservoir.state import ReservoirState
-    from bores.wells.runtime.compile import CompiledWellSystem
+    from bores.wells.runtime.compile import CompiledLimits, CompiledWellSystem
     from bores.wells.runtime.workspace import WellsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -94,18 +102,32 @@ HOURS_PER_DAY: Number = 24.0
 SECONDS_PER_DAY: Number = 86400.0
 """Seconds in one day."""
 
-PRODUCER_CONTROL_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 7, 6: 6, 7: 8, 9: 5}
+PRODUCER_CONTROL_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 7, 6: 6, 9: 5}
 """The code of a producer's control by the tag of the compiled control mode: oil, water, gas,
-liquid and reservoir volume rates 1 to 5, a pressure at the tubing head 6, at the bottom 7, the
-group 8. Only the gas rate (3) has been checked against a file; the others follow the
-conventional numbering."""
+liquid and reservoir volume rates 1 to 5, a pressure at the bottom 7 and at the tubing head 6.
+The bottom-hole pressure (7) and the gas rate (3) have been checked against a file, the others
+follow the conventional numbering. Control by a group has no entry: it is written as
+`GROUP_CONTROL_CODE`."""
 
 INJECTOR_RATE_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3}
 """The code of an injector's rate control by the tag of its injected phase: oil 1, water 2, gas 3."""
 
-INJECTOR_OTHER_CODES: dict[int, int] = {1: 5, 2: 7, 3: 6, 4: 8}
+INJECTOR_OTHER_CODES: dict[int, int] = {1: 5, 2: 7, 3: 6}
 """The code of an injector's other controls by the tag of its mode: reservoir volume rate 5, a
-pressure at the tubing head 6, at the bottom 7, the group 8."""
+pressure at the bottom 7 and at the tubing head 6. Control by a group is `GROUP_CONTROL_CODE`."""
+
+GROUP_CONTROL_CODE = -1
+"""The code of a well that is on group control, which is the same for a producer and an injector."""
+
+LIMIT_RATE_CODES: dict[int, int] = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
+"""The code of the control a well is held at when a limit on a rate binds, by the tag of the rate's
+quantity: oil, water, gas, liquid and reservoir volume rates 1 to 5."""
+
+BOTTOM_HOLE_PRESSURE_CODE = 7
+"""The code of control by the pressure at the bottom of the well."""
+
+TUBING_HEAD_PRESSURE_CODE = 6
+"""The code of control by the pressure at the tubing head."""
 
 WELL_TYPE_PRODUCER = 1
 """The code of a producer in `IWEL`."""
@@ -171,8 +193,8 @@ class RestartLayout:
     start_date: datetime.datetime
     """The date that elapsed time `0` stands for."""
 
-    phases: tuple[Boolean, Boolean, Boolean]
-    """Whether oil, water and gas flow, in that order."""
+    phases: Phases
+    """The phases of the model and the components that move between them."""
 
     well_names: tuple[str, ...]
     """The names of the wells, in the order of the compiled wells."""
@@ -197,6 +219,11 @@ class RestartLayout:
 
     factors: dict[FileQuantity, Number] = attrs.field(factory=dict)
     """The number to multiply each kind of quantity of the model by to get the file's value."""
+
+    connection_factor_scale: Number = 1.0
+    """The number to multiply the well index of a connection, as the model holds it, by to get the
+    connection transmissibility factor of the file: the well index times the flow constant of the
+    model's unit system, in the unit of the file."""
 
     @property
     def n_wells(self) -> Integer:
@@ -243,13 +270,54 @@ def date_after(*, start: datetime.datetime, seconds: Number) -> datetime.datetim
         return datetime.datetime.max
 
 
+def get_control_code(
+    *,
+    mode: Integer,
+    is_injector: Boolean,
+    phase: Integer,
+    limits: "CompiledLimits",
+    limit_row: Integer,
+) -> Integer:
+    """
+    Gives the code of the control a well is held at: the limit that binds if one does, otherwise
+    group control, otherwise the control the well was given.
+
+    :param mode: The tag of the control mode the well was given.
+    :param is_injector: Whether the well is an injector.
+    :param phase: The tag of the phase an injector injects.
+    :param limits: The compiled limits of the wells.
+    :param limit_row: The row in `limits` of the limit that binds, `UNSET_INT` if none does.
+    :returns: The code, `0` if the control is not known.
+    """
+    if is_injector:
+        own = (
+            INJECTOR_RATE_CODES.get(phase, 0)
+            if mode == InjectorControlModeTag.RATE
+            else INJECTOR_OTHER_CODES.get(mode, 0)
+        )
+        on_group = mode == InjectorControlModeTag.GROUP
+    else:
+        own = PRODUCER_CONTROL_CODES.get(mode, 0)
+        on_group = mode == ProducerControlModeTag.GROUP
+
+    if limit_row != UNSET_INT:
+        kind = int(limits.kinds[limit_row])
+        if kind == LimitKind.BHP:
+            return BOTTOM_HOLE_PRESSURE_CODE
+        if kind == LimitKind.THP:
+            return TUBING_HEAD_PRESSURE_CODE
+        if kind == LimitKind.RATE:
+            return LIMIT_RATE_CODES.get(int(limits.quantities[limit_row]), own)
+    return GROUP_CONTROL_CODE if on_group else own
+
+
 def build_restart_layout(
     *,
     dimensions: tuple[Integer, Integer, Integer],
     active_cells: IntArray[OneDimension],
     unit_system: UnitSystem,
     start_date: datetime.datetime,
-    phases: tuple[Boolean, Boolean, Boolean],
+    phases: Phases,
     wells: "CompiledWellSystem | None",
 ) -> RestartLayout:
     """
@@ -259,7 +327,7 @@ def build_restart_layout(
     :param active_cells: The natural index of each active cell, ascending.
     :param unit_system: The unit system the values to write are in.
     :param start_date: The date that elapsed time `0` stands for.
-    :param phases: Whether oil, water and gas flow.
+    :param phases: The phases of the model and the components that move between them.
     :param wells: The compiled wells, `None` for a case without.
     :returns: The layout.
     """
@@ -327,6 +395,12 @@ def build_restart_layout(
         connection_directions=directions,
         most_connections=most,
         factors=factors,
+        connection_factor_scale=(
+            2.0
+            * np.pi
+            * get_darcy_flow_constant(unit_system)
+            * to_file_factor(quantity=FileQuantity.TRANSMISSIBILITY, unit_system=unit_system)
+        ),
     )
 
 
@@ -360,7 +434,7 @@ def build_headers(
     integers[2] = unit_code(layout.unit_system)
     integers[8:11] = (nx, ny, nz)
     integers[11] = layout.active_cells.shape[0]
-    oil, water, gas = layout.phases
+    oil, water, gas = layout.phases.oil, layout.phases.water, layout.phases.gas
     integers[14] = (1 if oil else 0) + (2 if water else 0) + (4 if gas else 0)
     integers[16] = n_wells
     integers[17] = layout.most_connections if with_wells else 0
@@ -376,8 +450,8 @@ def build_headers(
     integers[410] = date.second * 1_000_000 + date.microsecond
 
     logicals = np.zeros(HEADER_ITEMS[1], dtype=np.bool_)
-    logicals[0] = oil and gas
-    logicals[1] = oil and gas
+    logicals[0] = layout.phases.dissolved_gas_in_oil
+    logicals[1] = layout.phases.vaporized_oil
 
     doubles = np.zeros(HEADER_ITEMS[2], dtype=np.float64)
     doubles[0] = file_time
@@ -528,26 +602,27 @@ class RestartWriter:
         :param reservoir: The state of every cell.
         """
         layout = self.layout
-        oil, water, gas = layout.phases
+        phases = layout.phases
         factors = layout.factors
         arrays: list[tuple[str, typing.Any, Number]] = [
             ("PRESSURE", reservoir.pressure, factors[FileQuantity.PRESSURE])
         ]
-        if oil and gas:
+        if phases.dissolved_gas_in_oil:
             arrays.append((
                 "RS",
                 reservoir.solution_gor,
                 factors[FileQuantity.SOLUTION_GAS_OIL_RATIO],
             ))
+        if phases.vaporized_oil:
             arrays.append((
                 "RV",
                 reservoir.vaporized_oil_gas_ratio,
                 factors[FileQuantity.OIL_GAS_RATIO],
             ))
 
-        if gas:
+        if phases.gas:
             arrays.append(("SGAS", reservoir.gas_saturation, 1.0))
-        if water:
+        if phases.water:
             arrays.append(("SWAT", reservoir.water_saturation, 1.0))
 
         for name, array, factor in arrays:
@@ -606,20 +681,19 @@ class RestartWriter:
             )
             mode = int(controls.control_modes[row])
             phase = int(controls.injected_phases[row]) if is_injector else 0
+            sign = -1.0 if is_injector else 1.0
 
             iwel[first : first + 5] = (head[0], head[1], head[2], head[3], rows.shape[0])
             iwel[first + 6] = (
                 WELL_TYPE_INJECTORS.get(phase, 4) if is_injector else WELL_TYPE_PRODUCER
             )
-            if is_injector:
-                code = (
-                    INJECTOR_RATE_CODES.get(phase, 0)
-                    if mode == 0
-                    else INJECTOR_OTHER_CODES.get(mode, 0)
-                )
-            else:
-                code = PRODUCER_CONTROL_CODES.get(mode, 0)
-
+            code = get_control_code(
+                mode=mode,
+                is_injector=is_injector,
+                phase=phase,
+                limits=controls.limits,
+                limit_row=int(workspace.active_limit_rows[row]),
+            )
             iwel[first + 7] = code
             iwel[first + 8] = code
             iwel[first + 10] = 1 if open_well else 0
@@ -640,7 +714,6 @@ class RestartWriter:
             if np.isfinite(limit):
                 swel[row * WELL_ITEMS[1] + 6] = limit * pressure
 
-            sign = -1.0 if is_injector else 1.0
             oil = finite(workspace.surface_oil_rates[row]) * sign
             water = finite(workspace.surface_water_rates[row]) * sign
             gas = finite(workspace.surface_gas_rates[row]) * sign
@@ -675,6 +748,9 @@ class RestartWriter:
                 finite(workspace.cumulative_gas_volumes[row]) * gas_volume
             )
 
+            # A well with one connection gives it all it produces or takes, which is exact. With
+            # more, the workspace has no surface rate of a connection, so those items stay 0
+            single = rows.shape[0] == 1
             for number, position in enumerate(rows.tolist()):
                 at = (row * most + number) * CONNECTION_ITEMS[0]
                 ijk = layout.connection_ijk[position * 3 : position * 3 + 3]
@@ -687,11 +763,23 @@ class RestartWriter:
                 icon[at + 5] = 1 if is_open else 0
                 icon[at + 13] = layout.connection_directions[position]
                 shift = (row * most + number) * CONNECTION_ITEMS[1]
-                scon[shift] = finite(perforations.well_indices[position])
+                factor = (
+                    finite(perforations.well_indices[position]) * layout.connection_factor_scale
+                )
+                scon[shift] = factor
+                scon[shift + 11] = factor
                 scon[shift + 1] = finite(perforations.representative_depths[position])
                 scon[shift + 2] = 2.0 * finite(perforations.wellbore_radii[position])
                 level = (row * most + number) * CONNECTION_ITEMS[2]
                 xcon[level + 34] = finite(workspace.connection_pressures[position]) * pressure
+                connection_rate = (
+                    finite(workspace.connection_oil_rates[position])
+                    + finite(workspace.connection_water_rates[position])
+                    + finite(workspace.connection_gas_rates[position])
+                )
+                xcon[level + 49] = connection_rate * sign * reservoir_rate
+                if single:
+                    xcon[level : level + 3] = xwel[offset : offset + 3]
 
         add = self.writer.add
         names: list[str] = []

@@ -26,7 +26,7 @@ from bores.outputs.grid import get_cell_sizes
 from bores.outputs.records import ElementType, Record, write_records
 from bores.outputs.records.shapes import as_number_vector, as_whole_vector
 from bores.outputs.restart import RestartLayout, build_headers
-from bores.outputs.units import FileQuantity
+from bores.outputs.units import FileQuantity, to_file_factor
 from bores.types import Boolean, IntArray, Number, NumberArray, OneDimension
 
 __all__ = ["build_initial_records", "write_initial_file"]
@@ -58,7 +58,10 @@ def build_initial_records(
     grid = reservoir.grid
     rock = reservoir.rock
     regions = reservoir.regions
-    flow = factors[FileQuantity.RESERVOIR_RATE]
+    flow = to_file_factor(quantity=FileQuantity.TRANSMISSIBILITY, unit_system=layout.unit_system)
+    permeability = to_file_factor(
+        quantity=FileQuantity.PERMEABILITY, unit_system=layout.unit_system
+    )
     volume_factor = factors[FileQuantity.RESERVOIR_VOLUME]
 
     integers, logicals, doubles = build_headers(
@@ -91,9 +94,9 @@ def build_initial_records(
     real("DY", sizes_y)
     real("DZ", sizes_z)
     real("PORO", rock.porosity)
-    real("PERMX", rock.absolute_permeability.x)
-    real("PERMY", rock.absolute_permeability.y)
-    real("PERMZ", rock.absolute_permeability.z)
+    real("PERMX", rock.absolute_permeability.x, permeability)
+    real("PERMY", rock.absolute_permeability.y, permeability)
+    real("PERMZ", rock.absolute_permeability.z, permeability)
     real("NTG", rock.net_to_gross)
     real("TRANX", connections.transmissibility_x, flow)
     real("TRANY", connections.transmissibility_y, flow)
@@ -104,6 +107,7 @@ def build_initial_records(
         ("MULTZ", grid.positive_z_transmissibility_multipliers),
     ):
         real(name, np.ones(n_cells) if multipliers is None else multipliers)
+
     integer("EQLNUM", None if regions is None else regions.equilibrium_region)
     integer("FIPNUM", None if regions is None else regions.fluid_in_place_region)
     integer("PVTNUM", None if regions is None else regions.pvt_region)

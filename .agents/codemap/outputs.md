@@ -70,8 +70,11 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 - `restart.py`: `RestartCadence(mode=RestartMode.REPORT_STEPS|EVERY_STEP|YEARLY|MONTHLY, frequency=1)`, `build_restart_layout` (grid dimensions, active cells, phases, wells'
   heads and connections, unit factors), `RestartWriter.add_group(sequence=, time=, time_steps=, reservoir=, wells=, well_workspace=)` (SEQNUM, INTEHEAD 411, LOGIHEAD 121, DOUBHEAD 229,
   then for a group with wells IWEL SWEL XWEL ZWEL ICON SCON XCON, then STARTSOL, PRESSURE RS RV SGAS SWAT over the active cells, ENDSOL; a group is whole or cut off; header item 94 = 100 and
-  102 = 1 mark a file that cannot be restarted from; the well head is the first connection, a connection reads as vertical, the codes of a producer's control other than gas rate are unconfirmed;
-  XCON holds only the connection pressure), `RestartFile` (`sequences`, `times`, `read(name, group=)`, `cut_after(time=)`), `day_number`, `date_after` (a date past the year 9999 becomes the last date there is, with one warning; `DOUBHEAD` keeps the exact time).
+  102 = 1 mark a file that cannot be restarted from; the well head is the first connection, a connection reads as vertical; `build_restart_layout(phases=Phases, ...)`: `LOGIHEAD` 0 and 1 and the `RS` and `RV`
+  arrays follow `dissolved_gas_in_oil` and `vaporized_oil`; the control code of a well (`get_control_code`) is the binding limit's (`BHP` 7, `THP` 6, a rate by its quantity), else -1 on group control, else its own
+  (bottom-hole pressure 7 and gas rate 3 are checked against a file, the others follow the conventional numbering); `SCON` items 0 and 11 hold the connection factor of the file (`RestartLayout.connection_factor_scale`
+  times the well index, 10.61 for SPE1), and `XCON` holds the pressure (34), the reservoir rate (49) and, for a well with one connection only, the surface rates (0 to 2; with more connections they stay 0, as the
+  workspace has no surface rate of a connection), `RestartFile` (`sequences`, `times`, `read(name, group=)`, `cut_after(time=)`), `day_number`, `date_after` (a date past the year 9999 becomes the last date there is, with one warning; `DOUBHEAD` keeps the exact time).
 - `resume.py`: `find_summary_cut(path=, time=)` (the steps up to a time and the byte offset they end at).
 - `run.py` adds `OutputPlan.restart` (default every report step; `None` for none), `column_summary`, `ResumePoint`, `count_report_steps` (the report step number is the count of targets reached,
   forced to rise), and `RunOutputs(plan=, resume=)`: a lock `.NAME.outputs.writer` in the directory (`FileLockError`), `write_restart`, `is_restart_due`, ESMRY written in `finish` from the UNSMRY read back.
@@ -86,7 +89,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   pairs), `get_corner_point_arrays` (the `COORD`/`ZCORN` the grid keeps in `grid.metadata`; boxes of a Cartesian grid are rebuilt; any other grid raises `GridExportError`), `get_cell_thickness` (`DZ`: the mean of the four corner
   distances, not the bounding box).
 - `initial.py`: `write_initial_file`, `build_initial_records` (the three headers, PORV over all cells in RB, then over the active cells DEPTH DX DY DZ PORO PERMX/Y/Z NTG TRANX/Y/Z MULTX/Y/Z EQLNUM FIPNUM PVTNUM SATNUM, then TRANNNC in
-  the order of NNC1; the tables are not written).
+  the order of NNC1; the tables are not written). `PERMX/Y/Z` are in millidarcies and `TRANX/Y/Z`, `TRANNNC` in the transmissibility unit of the file (`FileQuantity.PERMEABILITY`, `TRANSMISSIBILITY`) for every unit system, SI included.
 - Not written, by decision: `TABDIMS` and the `TAB` table arrays of the static file (a tool that rebuilds fluid properties from the file would need them; every per-cell array matches the reference without them), and the group arrays of the restart file unless the output review decided otherwise (see its fix plan). A whole-file compare against the reference therefore flags those records only. Add them if a tool refuses our files for lacking them.
 - `OutputPlan.grid` and `.initial` (both on) write the files in `RunOutputs.start`, once, atomically; a failure goes to `output_errors`. Checked with the OPM tools on SPE3, SPE9_CP_SHORT and NNC_AND_EDITNNC: dimensions, active cells,
   coordinates and every property array agree; only the order of the NNC list differs from a reference run (ours is by cell numbers, theirs by the deck).

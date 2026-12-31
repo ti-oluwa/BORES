@@ -87,6 +87,13 @@ class FileQuantity(enum.Enum):
     FRACTION = "FRACTION"
     """A number with no unit: a saturation, a water cut, a relative permeability."""
 
+    PERMEABILITY = "PERMEABILITY"
+    """A permeability, in millidarcies in every file system. A model in `SI` holds square metres."""
+
+    TRANSMISSIBILITY = "TRANSMISSIBILITY"
+    """A flow transmissibility: a reservoir rate times a viscosity over a pressure, such as
+    `RB/DAY` times `CP` over `PSI` in `FIELD`."""
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class QuantityUnits:
@@ -186,6 +193,19 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
 
     unit = model_sizes(field=1.0, metric=1.0, lab=1.0)
     one = uniform(metric=1.0, field=1.0, lab=1.0)
+    millidarcy = c.MILLIDARCY_TO_SQUARE_METER
+    centipoise = c.CENTIPOISE_TO_PASCAL_SECONDS
+    # A reservoir rate times a viscosity over a pressure, as an SI size (cubic metres)
+    file_transmissibility = {
+        system: file_reservoir_volume[system] * centipoise / file_time[system] / pressure
+        for system, pressure in uniform(metric=bar, field=psi, lab=atmosphere).items()
+    }
+    model_transmissibility = {
+        UnitSystem.FIELD: cubic_foot * centipoise / day / psi,
+        UnitSystem.METRIC: centipoise / day / bar,
+        UnitSystem.LAB: cubic_centimetre * centipoise / hour / atmosphere,
+        UnitSystem.SI: 1.0,
+    }
     return {
         FileQuantity.TIME: QuantityUnits(
             labels=labelled(metric="DAYS", field="DAYS", lab="HOURS"),
@@ -255,6 +275,16 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
             labels=labelled(metric="", field="", lab=""),
             file_si=one,
             model_si=unit,
+        ),
+        FileQuantity.PERMEABILITY: QuantityUnits(
+            labels=labelled(metric="MD", field="MD", lab="MD"),
+            file_si=uniform(metric=millidarcy, field=millidarcy, lab=millidarcy),
+            model_si=model_sizes(field=millidarcy, metric=millidarcy, lab=millidarcy),
+        ),
+        FileQuantity.TRANSMISSIBILITY: QuantityUnits(
+            labels=labelled(metric="CP.RM3/DAY/BARS", field="CP.RB/DAY/PSI", lab="CP.RCC/HR/ATM"),
+            file_si=file_transmissibility,
+            model_si=model_transmissibility,
         ),
     }
 

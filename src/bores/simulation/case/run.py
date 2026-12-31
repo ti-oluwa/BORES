@@ -596,6 +596,9 @@ def _run(
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
     if outputs is not None:
+        run_phases = case.runspec.phases
+        # The solver workspace needs them, so a run that got here has them
+        assert run_phases is not None
         grid_dimensions = case.model.reservoir.grid.dimensions  # type: ignore[attr-defined]
         outputs.start(
             quantities=collect_summary_quantities(case.schedule.items),
@@ -607,10 +610,7 @@ def _run(
             ),
             start_date=runspec.start_date,
             active_cells=workspace.topology.active.row_to_cell,
-            phases=tuple(
-                name in {phase.name.lower() for phase in workspace.phase_system.components}
-                for name in ("oil", "water", "gas")
-            ),  # type: ignore[arg-type]
+            phases=run_phases,
             wells=case.model.wells,
             reservoir=case.model.reservoir,  # type: ignore[arg-type]
             connections=workspace.topology.connections,

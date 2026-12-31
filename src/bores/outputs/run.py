@@ -76,6 +76,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    Phases,
     UnitSystem,
 )
 from bores.wells.summary import WellBottomHolePressure
@@ -498,8 +499,8 @@ class RunOutputs:
         unit_system: UnitSystem,
         dimensions: tuple[Integer, Integer, Integer],
         start_date: datetime.datetime | None,
+        phases: Phases,
         active_cells: IntArray[OneDimension] | None = None,
-        phases: tuple[Boolean, Boolean, Boolean] = (True, True, True),
         wells: "CompiledWellSystem | None" = None,
         resume_at: ResumePoint | None = None,
         reservoir: "Reservoir | None" = None,
@@ -516,7 +517,7 @@ class RunOutputs:
         :param start_date: The date that elapsed time `0` stands for.
         :param active_cells: The natural index of each active cell, ascending. Every cell if
             `None`.
-        :param phases: Whether oil, water and gas flow.
+        :param phases: The phases of the model and the components that move between them.
         :param wells: The compiled wells, `None` for a case without.
         :param resume_at: Where the checkpoint is, for a run that continues.
         :param reservoir: The reservoir, for the grid and static properties files.
