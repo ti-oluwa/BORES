@@ -351,7 +351,7 @@ never fail a run.
 | --- | --- | --- |
 | `DIRECT_SOLVES` | direct solves were used | the iterative chain failed; which systems and what to try |
 | `LINEAR_FAILURES` | a preconditioner or solver other than the default is set and iterations per solve are high | go back to CPR |
-| `HIGH_LINEAR_ITERATIONS` | iterations per solve above a bound while the linear solve is most of the time | tighten nothing; try FGMRES with the K-cycle |
+| `HIGH_LINEAR_ITERATIONS` | iterations per solve above a bound while the linear solve is most of the time | the default chain; else try `pre_sweep` (L1) |
 | `LOOSE_OR_TIGHT_TOLERANCE` | `linear_tolerance` far tighter than 1e-3 | the default does the same Newton work with fewer iterations |
 | `MEMORY_SECOND_STAGE` | large system with CPR and ILU(0) | `second_stage="block_dilu"` holds no copy of the matrix |
 | `WASTED_STEPS` | a large share of attempts cut | name the reasons; first step size and report steps |
@@ -402,3 +402,23 @@ takes up to eight times as long.
 - **P3. Support `NONNC`** (no connections between cells that are not (i, j, k) neighbours), so its
   "not used" warning goes. First verify against a reference run on a small scratch deck what it does
   with pinch-outs and explicit `NNC` entries, and record what was found.
+
+## L1 result: SPE10 model 1
+
+Whole runs, wall seconds and linear iterations (`default` is CPR with BiCGSTAB, 52 to 53 s, 51,194).
+
+| Variant | Wall | Linear iterations |
+| --- | --- | --- |
+| K-cycle with FGMRES | 149 | 182,019 |
+| FGMRES | 110 | 120,914 |
+| `pairing_passes` 1 / 3 | 61 / 59 | 54,050 / 64,255 |
+| `post_sweeps` 2 | 52 | 44,835 |
+| `coarse_sweeps` 4 | 55 | 51,194 |
+| `block_dilu` second stage | 55 | 50,672 |
+| `strength_threshold` 0.5 | 51 | 46,067 |
+| `pre_sweep` | 43 to 51 | 31,423 |
+
+The two candidates on other decks (`default` / `pre_sweep` / `strength_threshold` 0.5): SPE9 13.2 / 14.6 /
+12.6 s; synthetic 30,400 18.3 / 14.8 / 17.8 s (170 / 135 / 166 Newton); Norne 30 steps 34.9 to 40.3 / 39.6
+/ 35.7 s (154 / 178 / 157 Newton). Nothing was adopted: `pre_sweep` hurts SPE9 and Norne and the rest is
+within noise. The `HIGH_LINEAR_ITERATIONS` hint now names `pre_sweep`, not the K-cycle.

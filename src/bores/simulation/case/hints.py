@@ -169,9 +169,8 @@ def make_hints(
             'Try `linear_preconditioner="cpr"`, the default.'
             if preconditioners[0] != "cpr"
             else (
-                'A K-cycle (`cycle="k"` of the CPR pressure solve) with `linear_solver="fgmres"` '
-                "is the stronger option. It takes fewer iterations but each costs more, so "
-                "compare run times."
+                "`pre_sweep=True` of the CPR options takes fewer iterations that each cost more. "
+                "It gained on some models and lost on others, so compare run times."
             )
         )
         hints.append(
