@@ -16,6 +16,7 @@ from bores.profiling import NUMBER_OF_ENTRIES, STEP_BOUNDARY
 from bores.reservoir.boundary.cache import commit_boundary_conditions
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.assembly import begin_step
+from bores.solvers.assembly.flow_regions import accumulate_flow_between_regions
 from bores.solvers.assembly.wells import (
     commit_injectivity_peaks,
     has_economic_limits,
@@ -201,6 +202,8 @@ def _finish_step(
 
     advance_hysteresis(workspace=workspace)
     carry_closure_residual(workspace=workspace, time_step_size=time_step_size)
+    if workspace.flow_regions is not None:
+        accumulate_flow_between_regions(workspace=workspace, time_step_size=time_step_size)
     if workspace.wells is not None:
         accumulate_well_volumes(workspace=workspace.wells.workspace, step_size=time_step_size)
         # The limits are judged on the converged state only: inside an iteration an unconverged

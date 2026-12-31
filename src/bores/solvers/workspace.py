@@ -43,6 +43,11 @@ from bores.solvers.assembly.boundary import (
     check_boundary_phases,
 )
 from bores.solvers.assembly.bridging import build_bridges
+from bores.solvers.assembly.flow_regions import (
+    FlowRegions,
+    build_flow_regions,
+    get_requested_flow_regions,
+)
 from bores.solvers.assembly.thresholds import (
     build_threshold_pressures,
     resolve_default_threshold_pressures,
@@ -625,6 +630,13 @@ class SolverWorkspace(typing.NamedTuple):
     summed over the cells and the steps, as a surface volume of each component in the wells' units
     (stb or standard cubic length). It is what the closure of the loop leaves unbalanced, and the
     ledger carries it: the material balance error is minus this sum, up to rounding.
+    """
+
+    flow_regions: FlowRegions | None = None
+    """
+    The flow between the fluid-in-place regions that the schedule's summary vectors ask for
+    (`ROFR`, `RGFT`, ...), added up after every accepted step. `None` when no vector asks, and
+    nothing is then evaluated.
     """
 
 
@@ -1216,6 +1228,17 @@ def build_solver_workspace(
         detailed_rows=np.ones(n_rows, dtype=np.bool_),  # type: ignore[arg-type]
         linear_cache={},
         closure_residual=np.zeros(phase_system.n_components, dtype=np.float64),  # type: ignore[arg-type]
+        flow_regions=(
+            None
+            if reservoir.regions is None or reservoir.regions.fluid_in_place_region is None
+            else build_flow_regions(
+                requested=get_requested_flow_regions(items=case.schedule.items),
+                regions=reservoir.regions.fluid_in_place_region,
+                row_to_cell=row_to_cell,
+                connections=connections,
+                stb_to_volume_factor=static.stb_to_volume_factor,
+            )
+        ),
     )
     if equilibrium_region is not None and np.isnan(connections.threshold_pressure).any():
         resolve_default_threshold_pressures(
