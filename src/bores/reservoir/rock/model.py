@@ -698,6 +698,7 @@ class Rock:
                     source=self,
                     message=f"{int((porosity > 0.6).sum())} cell(s) have porosity above 0.6.",
                 )
+
         report.require(
             condition=bool(
                 ((net_to_gross >= 0.0) & (net_to_gross <= 1.0) | ~np.isfinite(net_to_gross)).all()
@@ -731,6 +732,7 @@ class Rock:
                 source=self,
                 message=f"`{name}` must lie in [0, 1] in every cell.",
             )
+
         if (self.irreducible_water_saturation < self.connate_water_saturation).any():
             report.warn(
                 source=self,

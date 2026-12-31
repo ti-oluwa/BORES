@@ -157,10 +157,16 @@ def solve_gmres(
 
     while True:
         beta = compute_true_residual(
-            block=block, matrix=matrix, border=border, rhs=rhs, x=x, out=r
+            block=block,
+            matrix=matrix,
+            border=border,
+            rhs=rhs,
+            x=x,
+            out=r,
         )
         if not np.isfinite(beta):
             return status.NON_FINITE_VECTOR, total, np.nan, notices
+
         if beta <= target:
             return status.CONVERGED, total, beta / norm_rhs, notices
         if estimated:
@@ -195,9 +201,20 @@ def solve_gmres(
                 u[i] = basis[j, i]
 
             apply_preconditioner(
-                block=block, matrix=matrix, data=data, border=border, rhs=u, out=z
+                block=block,
+                matrix=matrix,
+                data=data,
+                border=border,
+                rhs=u,
+                out=z,
             )
-            apply_system(block=block, matrix=matrix, border=border, x=z, out=basis[j + 1])
+            apply_system(
+                block=block,
+                matrix=matrix,
+                border=border,
+                x=z,
+                out=basis[j + 1],
+            )
             before = np.sqrt(dot(a=basis[j + 1], b=basis[j + 1]))
             for i in range(j + 1):
                 coefficient = dot(a=basis[j + 1], b=basis[i])
@@ -270,6 +287,13 @@ def solve_gmres(
             for k in range(n):
                 u[k] += coefficient * basis[i, k]
 
-        apply_preconditioner(block=block, matrix=matrix, data=data, border=border, rhs=u, out=z)
+        apply_preconditioner(
+            block=block,
+            matrix=matrix,
+            data=data,
+            border=border,
+            rhs=u,
+            out=z,
+        )
         for k in range(n):
             x[k] += z[k]

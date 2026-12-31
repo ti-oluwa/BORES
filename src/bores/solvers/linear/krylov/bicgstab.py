@@ -181,9 +181,20 @@ def solve_bicgstab(
                 p[i] = r[i] + beta * (p[i] - omega * v[i])
 
             apply_preconditioner(
-                block=block, matrix=matrix, data=data, border=border, rhs=p, out=y
+                block=block,
+                matrix=matrix,
+                data=data,
+                border=border,
+                rhs=p,
+                out=y,
             )
-            apply_system(block=block, matrix=matrix, border=border, x=y, out=v)
+            apply_system(
+                block=block,
+                matrix=matrix,
+                border=border,
+                x=y,
+                out=v,
+            )
             denominator = dot(a=shadow, b=v)
             if denominator == 0.0 or not np.isfinite(denominator):
                 needs_restart = True
@@ -200,9 +211,20 @@ def solve_bicgstab(
                 return status.NON_FINITE_VECTOR, iteration, np.nan, notices
 
             apply_preconditioner(
-                block=block, matrix=matrix, data=data, border=border, rhs=r, out=z
+                block=block,
+                matrix=matrix,
+                data=data,
+                border=border,
+                rhs=r,
+                out=z,
             )
-            apply_system(block=block, matrix=matrix, border=border, x=z, out=t)
+            apply_system(
+                block=block,
+                matrix=matrix,
+                border=border,
+                x=z,
+                out=t,
+            )
             t_dot_t = dot(a=t, b=t)
             converged = False
             if t_dot_t == 0.0 or not np.isfinite(t_dot_t):
@@ -224,7 +246,12 @@ def solve_bicgstab(
 
             if converged:
                 true_norm = compute_true_residual(
-                    block=block, matrix=matrix, border=border, rhs=rhs, x=x, out=h
+                    block=block,
+                    matrix=matrix,
+                    border=border,
+                    rhs=rhs,
+                    x=x,
+                    out=h,
                 )
                 if not np.isfinite(true_norm):
                     return status.NON_FINITE_VECTOR, iteration, np.nan, notices
@@ -243,7 +270,12 @@ def solve_bicgstab(
             restarts += 1
             notices |= status.RESTARTED_NOTICE
             norm_r = compute_true_residual(
-                block=block, matrix=matrix, border=border, rhs=rhs, x=x, out=r
+                block=block,
+                matrix=matrix,
+                border=border,
+                rhs=rhs,
+                x=x,
+                out=r,
             )
             if not np.isfinite(norm_r):
                 return status.NON_FINITE_VECTOR, iteration, np.nan, notices
