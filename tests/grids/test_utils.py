@@ -1,8 +1,8 @@
 """Tests for `bores.grids.utils`."""
 
-import typing
+import logging
+import re
 import warnings
-from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -31,26 +31,28 @@ def reference(
     k1: int,
     k2: int,
     face_direction: str,
-    label: str,
-) -> tuple[IntArray[OneDimension], list[str]] | tuple[IntArray[OneDimension], list]:
-    """Resolves the box one cell at a time, using the scalar grid methods."""
+) -> tuple[IntArray[OneDimension], dict[str, list[tuple[int, int, int]]]]:
+    """Resolves the box one cell at a time, using the scalar grid methods, and lists the skipped
+    cells by reason."""
     axis, sign = FACE_DIRECTION_AXIS_SIGN[face_direction]
     nx, ny, nz = grid.dimensions
     position_of_face = {int(face): n for n, face in enumerate(grid.boundary_face_indices)}
     positions: set[int] = set()
-    messages: list[str] = []
+    skipped: dict[str, list[tuple[int, int, int]]] = {
+        "outside": [],
+        "inactive": [],
+        "no face": [],
+        "neighbour": [],
+    }
     for k in range(k1, k2 + 1):
         for j in range(j1, j2 + 1):
             for i in range(i1, i2 + 1):
-                cell_label = f"{label}: cell ({i},{j},{k})"
                 if not (1 <= i <= nx and 1 <= j <= ny and 1 <= k <= nz):
-                    messages.append(
-                        f"{cell_label} is outside grid bounds ({nx}x{ny}x{nz}). Skipping."
-                    )
+                    skipped["outside"].append((i, j, k))
                     continue
                 cell = int(grid.flat_index(i - 1, j - 1, k - 1))
                 if not grid.is_cell_active(cell):
-                    messages.append(f"{cell_label} is inactive. Skipping connection.")
+                    skipped["inactive"].append((i, j, k))
                     continue
                 matched = None
                 for face in grid.get_cell_face_indices(cell):
@@ -60,25 +62,18 @@ def reference(
                         matched = int(face)
                         break
                 if matched is None:
-                    messages.append(f"{cell_label} has no {face_direction!r} face. Skipping.")
+                    skipped["no face"].append((i, j, k))
                 elif matched not in position_of_face:
-                    messages.append(
-                        f"{cell_label}'s {face_direction!r} face is not a boundary face. "
-                        "It has an active neighbour. Boundary conditions can only attach to "
-                        "boundary faces. Skipping."
-                    )
+                    skipped["neighbour"].append((i, j, k))
                 else:
                     positions.add(position_of_face[matched])
-    return np.asarray(sorted(positions), dtype=np.int32), messages
+    return np.asarray(sorted(positions), dtype=np.int32), skipped
 
 
-def resolve(
-    function: Callable[..., typing.Any], grid: Grid, **box: int | str
-) -> tuple[IntArray[OneDimension], list[str]] | tuple[IntArray[OneDimension], list]:
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = function(grid, **box)
-    return result, [str(item.message) for item in caught]
+def count_in(message: str, pattern: str) -> int:
+    """The count a message gives right before `pattern`, or 0 when it does not mention it."""
+    found = re.search(rf"(\d+) (?:of \d+ cells )?(?:are |have |were )?{pattern}", message)
+    return int(found.group(1)) if found else 0
 
 
 def boxes(nx: int, ny: int, nz: int) -> list[tuple[int, ...]]:
@@ -128,21 +123,47 @@ class TestResolveBoundaryFacesForBox:
     """`resolve_boundary_faces_for_box` against a plain one-cell-at-a-time reference."""
 
     @pytest.mark.parametrize("name", sorted(GRIDS))
-    def test_matches_the_one_cell_at_a_time_reference(self, name: str) -> None:
+    def test_matches_the_one_cell_at_a_time_reference(
+        self, name: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
         grid = GRIDS[name]()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            for direction in FACE_DIRECTION_AXIS_SIGN:
-                for i1, i2, j1, j2, k1, k2 in boxes(*grid.dimensions):
-                    box = {
-                        "i1": i1, "i2": i2, "j1": j1, "j2": j2, "k1": k1, "k2": k2,
-                        "face_direction": direction, "label": "REC",
-                    }  # fmt: skip
-                    expected, expected_messages = reference(grid, **box)
-                    found, messages = resolve(resolve_boundary_faces_for_box, grid, **box)
-                    assert np.array_equal(found, expected), (name, box)
-                    assert found.dtype == expected.dtype
-                    assert messages == expected_messages, (name, box)
+        for direction in FACE_DIRECTION_AXIS_SIGN:
+            for i1, i2, j1, j2, k1, k2 in boxes(*grid.dimensions):
+                box = {
+                    "i1": i1, "i2": i2, "j1": j1, "j2": j2, "k1": k1, "k2": k2,
+                    "face_direction": direction,
+                }  # fmt: skip
+                expected, skipped = reference(grid, **box)
+                caplog.clear()
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    with caplog.at_level(logging.INFO, logger="bores.grids.utils"):
+                        found = resolve_boundary_faces_for_box(grid, label="REC", **box)
+                assert np.array_equal(found, expected), (name, box)
+                assert found.dtype == expected.dtype
+
+                # Deck mistakes: one warning per reason, naming the count.
+                messages = [str(item.message) for item in caught]
+                assert len(messages) == bool(skipped["outside"]) + bool(skipped["no face"])
+                assert sum(count_in(m, "outside grid bounds") for m in messages) == len(
+                    skipped["outside"]
+                )
+                assert sum(count_in(m, "no ") for m in messages if "face and" in m) in (
+                    0,
+                    len(skipped["no face"]),
+                )
+                for message in messages:
+                    assert all(item.filename == __file__ for item in caught), message
+
+                # What the keyword specifies: at most one log record, with the counts.
+                records = [r.getMessage() for r in caplog.records if r.name == "bores.grids.utils"]
+                quiet = not skipped["neighbour"] and not skipped["inactive"]
+                assert len(records) == (0 if quiet else 1), (name, box)
+                if records:
+                    assert count_in(records[0], "have an active neighbour") == len(
+                        skipped["neighbour"]
+                    )
+                    assert count_in(records[0], "are inactive") == len(skipped["inactive"])
 
 
 class TestFaceNextToAnInactiveCell:
@@ -167,13 +188,18 @@ class TestFaceNextToAnInactiveCell:
         face = grid.boundary_face_indices[positions[0]]
         assert grid.face_cell_indices[face].max() == 0
 
-    def test_a_face_towards_an_active_neighbour_is_still_refused(self) -> None:
+    def test_a_face_towards_an_active_neighbour_is_logged_not_warned(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
-        with pytest.warns(UserWarning, match="active neighbour"):
-            positions = resolve_boundary_faces_for_box(
-                grid, i1=1, i2=1, j1=1, j2=1, k1=1, k2=1, face_direction="I+"
-            )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with caplog.at_level(logging.INFO, logger="bores.grids.utils"):
+                positions = resolve_boundary_faces_for_box(
+                    grid, i1=1, i2=1, j1=1, j2=1, k1=1, k2=1, face_direction="I+"
+                )
         assert len(positions) == 0
+        assert "active neighbour" in caplog.text
 
 
 class TestMakePyvistaGrid:

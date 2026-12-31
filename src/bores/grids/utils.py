@@ -1,5 +1,6 @@
 """Gridding utilities"""
 
+import logging
 import math
 import typing
 import warnings
@@ -22,6 +23,11 @@ from bores.types import (
 )
 
 __all__ = ["make_pyvista_mesh", "resolve_boundary_faces_for_box"]
+
+logger = logging.getLogger(__name__)
+
+MAX_CELLS_LISTED: Integer = 3
+"""How many skipped cells a log record or warning about a box names."""
 
 
 SIDE_ALIASES: dict[str, Side] = {
@@ -181,13 +187,13 @@ def resolve_boundary_faces_for_box(
     `classify_boundary_faces` uses) via `Grid.get_face_normal_for_cell`,
     and includes it only when that face is a boundary face of the grid. A face between an active
     and an inactive cell is one: the grid detaches inactive cells, so the active cell's face
-    towards them is a boundary face and is connected like the edge of the grid. A cell is skipped,
-    with a warning naming it, when:
+    towards them is a boundary face and is connected like the edge of the grid. A cell is skipped when:
 
-    - it is outside `grid`'s bounds,
-    - it is inactive,
-    - its face in `face_direction` is an interior face, which has an active neighbour. A boundary
-      condition can only attach to a boundary face.
+    - it is outside `grid`'s bounds, or has no face in `face_direction` (deck mistakes: one
+      warning per reason per call, with the count and the first cells),
+    - it is inactive, or its face in `face_direction` is an interior face, which has an active
+      neighbour (a boundary condition can only attach to a boundary face). The keyword specifies
+      this by default, so it is one `INFO` log record per call, with the counts and first cells.
 
     When a cell has more than one face sharing `face_direction`'s
     dominant axis/sign (possible on irregular corner-point geometry), the
@@ -201,7 +207,7 @@ def resolve_boundary_faces_for_box(
     :param k1: 1-based start K index.
     :param k2: 1-based end K index (inclusive).
     :param face_direction: One of `'I+'`, `'I-'`, `'J+'`, `'J-'`, `'K+'`, `'K-'`.
-    :param label: Identifies the source record in warning messages.
+    :param label: Identifies the source record in warning and log messages.
     :returns: Sorted, de-duplicated `int32` array of boundary face positions.
     :raises ValidationError: If `face_direction` is invalid, or `grid` has
         no resolvable `dimensions`.
@@ -230,27 +236,18 @@ def resolve_boundary_faces_for_box(
     box_k = running // (n_i * n_j) + k1 if n_i and n_j else running
     del running
 
-    # Why a cell is skipped, per cell of the box. `None` means it is used.
-    skip_reason: list[str | None] = [None] * n_box
+    # Rows of the box's cells skipped, by reason.
     inside = (
         (box_i >= 1) & (box_i <= nx) & (box_j >= 1) & (box_j <= ny) & (box_k >= 1) & (box_k <= nz)
     )
     inside_rows = np.flatnonzero(inside)
-    for row in np.flatnonzero(~inside):
-        skip_reason[row] = (
-            f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]}) is outside grid bounds "
-            f"({nx}x{ny}x{nz}). Skipping."
-        )
+    outside_rows = np.flatnonzero(~inside)
 
     cells = grid.flat_indices(
         box_i[inside_rows] - 1, box_j[inside_rows] - 1, box_k[inside_rows] - 1
     )
     active = grid.are_cells_active(cells)
-    for row in inside_rows[~active]:
-        skip_reason[row] = (
-            f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]}) is inactive. "
-            "Skipping connection."
-        )
+    inactive_rows = inside_rows[~active]
     candidate_rows = inside_rows[active]
     candidate_cells = cells[active]
 
@@ -277,23 +274,46 @@ def resolve_boundary_faces_for_box(
     )
     position = np.where(matched_face >= 0, boundary_position_of_face[matched_face], -1)
 
-    for row in candidate_rows[matched_face < 0]:
-        skip_reason[row] = (
-            f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]}) has no "
-            f"{face_direction!r} face. Skipping."
+    no_face_rows = candidate_rows[matched_face < 0]
+    interior_rows = candidate_rows[(matched_face >= 0) & (position < 0)]
+
+    def describe(rows: IntArray[OneDimension]) -> str:
+        shown = ", ".join(
+            f"({box_i[row]},{box_j[row]},{box_k[row]})" for row in rows[:MAX_CELLS_LISTED]
+        )
+        return shown + (", ..." if len(rows) > MAX_CELLS_LISTED else "")
+
+    # Deck mistakes: one warning per reason.
+    if len(outside_rows):
+        warnings.warn(
+            f"{label}: {len(outside_rows)} of {n_box} cells are outside grid bounds "
+            f"({nx}x{ny}x{nz}) and were skipped (first: {describe(outside_rows)}).",
+            stacklevel=2,
+        )
+    if len(no_face_rows):
+        warnings.warn(
+            f"{label}: {len(no_face_rows)} of {n_box} cells have no {face_direction!r} face and "
+            f"were skipped (first: {describe(no_face_rows)}).",
+            stacklevel=2,
         )
 
-    for row in candidate_rows[(matched_face >= 0) & (position < 0)]:
-        skip_reason[row] = (
-            f"{label}: cell ({box_i[row]},{box_j[row]},{box_k[row]})'s {face_direction!r} "
-            "face is not a boundary face. It has an active neighbour. Boundary conditions can "
-            "only attach to boundary faces. Skipping."
+    # What the keyword specifies by default: one log record.
+    if len(inactive_rows) or len(interior_rows):
+        causes = []
+        if len(interior_rows):
+            causes.append(
+                f"{len(interior_rows)} have an active neighbour across the {face_direction!r} "
+                f"face (first: {describe(interior_rows)})"
+            )
+        if len(inactive_rows):
+            causes.append(f"{len(inactive_rows)} are inactive (first: {describe(inactive_rows)})")
+        logger.info(
+            "%s: %d of %d cells skipped: %s",
+            label,
+            len(interior_rows) + len(inactive_rows),
+            n_box,
+            "; ".join(causes),
         )
-
-    # Warn in the order the cells are listed, as one cell at a time would.
-    for reason in skip_reason:
-        if reason is not None:
-            warnings.warn(reason, stacklevel=2)
 
     return typing.cast(
         "IntArray[OneDimension]", np.unique(position[position >= 0]).astype(np.int32)
