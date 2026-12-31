@@ -117,8 +117,10 @@ from bores.deck.keywords.props import (
     SGL,
     SGLPC,
     SGOF,
+    SGOFLET,
     SGU,
     SGWFN,
+    SLGOF,
     SOF2,
     SOF3,
     SOGCR,
@@ -132,6 +134,7 @@ from bores.deck.keywords.props import (
     SWL,
     SWLPC,
     SWOF,
+    SWOFLET,
     SWU,
     TRACER,
 )
@@ -339,6 +342,7 @@ from bores.deck.keywords.summary import (
     WWPT,
 )
 from bores.deck.operators import Operation, resolve_operations
+from bores.deck.saturation_tables import TABLE_SOURCES, read_table_source
 from bores.logs import timed
 from bores.types import Integer, Number, TextOrPath, UnitSystem
 
@@ -534,6 +538,9 @@ PROPS_KEYWORDS = frozenset({
     SOF3,
     SWFN,
     SWOF,
+    SLGOF,
+    SWOFLET,
+    SGOFLET,
 })
 """The keywords of the `PROPS` section."""
 
@@ -1227,14 +1234,20 @@ class DeckFile:
         """
         Returns whether `k` occurs anywhere in the deck. Either as an
         explicit record of its own, or as the target of a `BOX`/`EQUALS`/
-        `ADD`/`MULTIPLY`/`COPY`/`MAXVALUE`/`MINVALUE` operator record.
+        `ADD`/`MULTIPLY`/`COPY`/`MAXVALUE`/`MINVALUE` operator record. A saturation table keyword
+        (`SWOF`, `SGOF`) also counts as present when the deck writes the keyword that stands for
+        it (`SWOFLET`, `SLGOF`, `SGOFLET`).
 
         A keyword like `DZ` set purely via `EQUALS 'DZ' ... /` never appears
         as its own record line, but `ArrayKeyword.parse` can still fully
         resolve it from the operator timeline alone, so it counts as present.
         """
         name = k.name if isinstance(k, Keyword) else k.upper()
-        return self._deck.has(name) or name in self._operation_targets
+        return (
+            self._deck.has(name)
+            or name in self._operation_targets
+            or any(self._deck.has(source) for source in TABLE_SOURCES.get(name, ()))
+        )
 
     def has_many(self, *ks: str | Keyword[typing.Any]) -> dict[str, bool]:
         """
@@ -1257,7 +1270,9 @@ class DeckFile:
         names = [k.name.upper() if isinstance(k, Keyword) else k.upper() for k in ks]
         targets = self._operation_targets
         return {
-            name: present or name in targets
+            name: present
+            or name in targets
+            or any(self._deck.has(source) for source in TABLE_SOURCES.get(name, ()))
             for name, present in self._deck.has_many(*names).items()
         }
 
@@ -1396,6 +1411,9 @@ class DeckFile:
         key = k.upper()
         if key not in self._registry or not self.has(key):
             return None
+
+        if key in TABLE_SOURCES and not self._deck.has(key):
+            return read_table_source(self, key)
 
         if use_cache and key in self._cache:
             cached = self._cache[key]

@@ -2,7 +2,7 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 273, partial 25, harmless 85, critical 266
+Counts: supported 276, partial 25, harmless 85, critical 263
 
 ## CRITICAL (effort to support in brackets)
 
@@ -27,7 +27,6 @@ Counts: supported 273, partial 25, harmless 85, critical 266
 - [medium] Hydrogen and carbon dioxide solubility models are not supported. `CO2SOL H2SOL H2STORE TPSA`
 - [medium] Gravity drainage is not supported. `GRAVDR`
 - [medium] Directional saturation regions are not supported. `IMBNUMX IMBNUMY IMBNUMZ KRNUMX KRNUMY KRNUMZ`
-- [small] Its saturation tables are not read, so the saturation functions they define are missing. `SGOFLET SLGOF SWOFLET`
 - [small] The analytic aquifer it defines is not created. `AQUFET`
 - [medium] Its limits on dissolution and vaporization are not applied. `DRSDTCON DRSDTR VAPPARS`
 - [small] Productivity index rescaling is not applied. `WELPI`
@@ -73,7 +72,7 @@ Counts: supported 273, partial 25, harmless 85, critical 266
 - `SPECGRID`: The number of cells is used. The number of reservoirs and the radial grid flag are not.
 - `STONE1`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
 - `STONE2`: The three-phase oil relative permeability model is chosen by the `mixing_rule` argument, not by the deck.
-- `TUNING`: The time step sizes and growth, the cut after a failed step and the material balance tolerance are used. The iteration limits and the remaining items are not.
+- `TUNING`: The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.
 - `WCONHIST`: The wet gas and natural gas liquid rates are not used.
 - `WECON`: The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.
 - `WELSEGS`: The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.
@@ -110,7 +109,7 @@ Counts: supported 273, partial 25, harmless 85, critical 266
 - `ROCKOPTS`: stress_option (partial), store_option (partial), equilibration_option (partial)
 - `SATOPTS`: DIRECT (critical), SURFTENS (critical), IRREVERS (partial)
 - `SPECGRID`: numres (partial), gflag (partial)
-- `TUNING`: every item except convergence_failure_cut_factor, initial_time_step, maximum_material_balance_error, maximum_time_step, maximum_time_step_increase_factor, minimum_time_step (partial).
+- `TUNING`: every item except convergence_failure_cut_factor, initial_time_step, maximum_linear_iterations, maximum_material_balance_error, maximum_newton_iterations, maximum_nonlinear_convergence_error, maximum_pressure_change_per_time_step, maximum_saturation_change_per_time_step, maximum_time_step, maximum_time_step_increase_factor, minimum_newton_iterations, minimum_time_step, target_material_balance_error, target_nonlinear_convergence_error (partial).
 - `WCONHIST`: wet_gas_rate (partial), natural_gas_liquid_rate (partial)
 - `WECON`: follow_on_well (partial), limited_quantity (partial), second_max_water_cut (partial), second_water_cut_workover_action (partial), max_gas_liquid_ratio (partial), min_liquid_production_rate (partial), max_temperature (partial), min_reservoir_fluid_rate (partial)
 - `WELSPECS`: auto_shut (partial), density_calculation_method (partial), well_model (partial), frontsim_item_1 (harmless), frontsim_item_2 (harmless), polymer_table_number (harmless)
@@ -137,18 +136,19 @@ Counts: supported 273, partial 25, harmless 85, critical 266
 
 ## SUPPORTED
 
-AAQP AAQR ADDREG COPYREG EQUALREG MULTIREG OPERATE OPERATER ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ANQP
-ANQR ANQT AQUANCON AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS
-BSOIL BSWAT BWKR BWSAT CO2STOR CO2STORE COMPDAT COORD COPY DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV
-DZ DZV EDIT EHYSTR ENDBOX EQLNUM EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FGOR FGPR FGPT FIELD FIPNUM FLPR
-FOIP FOIPG FOIPL FOIR FOIT FOPR FOPT FPORV FPR FPRH FPRP FWCT FWIP FWIPG FWIPL FWIR FWIT FWPR FWPT GAS GASWAT
-GDORIENT GRAVITY GRID GRIDUNIT GRUPTREE IKRG IKRGR IKRO IKRORG IKRORW IKRW IKRWR IMBNUM IPCG IPCW ISGCR ISGL
-ISGLPC ISGU ISOGCR ISOWCR ISWCR ISWL ISWLPC ISWU JFUNC KRG KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS
-MAXVALUE METRIC MINPORV MINPV MINPVV MINVALUE MULTFLT MULTIPLY MULTNUM MULTPV MULTREGT MULTX MULTX- MULTY
-MULTY- MULTZ MULTZ- NEWTON NOSIM NTG OIL OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO PORV
-PRESSURE PROPS PVCDO PVCO PVDG PVDO PVTG PVTGW PVTNUM PVTO PVTW REGIONS RGIP RGIPG RGIPL ROCK ROCKNUM ROCKTAB
-ROIP ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD RWIP RWIPG RWIPL
-SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGU SGWFN SOF2 SOF3 SOGCR SOIL SOLUTION SOWCR
-START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL SWLPC SWOF SWU TEMPVD TIMESTEP TITLE TOPS TRANX
-TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP WCONINJH WCONPROD WDFAC WELOPEN WELTARG WGIR WGIT
-WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR WOPT WPIMULT WTHP WWCT WWIR WWIT WWPR WWPT ZCORN
+AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFETP AQUFLUX AQUNUM
+AQUTAB BGKR BGSAT BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CO2STOR CO2STORE
+COMPDAT COORD COPY COPYREG DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV DZ DZV EDIT EHYSTR ENDBOX EQLNUM
+EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP FOIPG FOIPL FOIR FOIT
+FOPR FOPT FPORV FPR FPRH FPRP FWCT FWIP FWIPG FWIPL FWIR FWIT FWPR FWPT GAS GASWAT GDORIENT GRAVITY GRID
+GRIDUNIT GRUPTREE IKRG IKRGR IKRO IKRORG IKRORW IKRW IKRWR IMBNUM IPCG IPCW ISGCR ISGL ISGLPC ISGU ISOGCR
+ISOWCR ISWCR ISWL ISWLPC ISWU JFUNC KRG KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS MAXVALUE METRIC
+MINPORV MINPV MINPVV MINVALUE MULTFLT MULTIPLY MULTNUM MULTIREG MULTPV MULTREGT MULTX MULTX- MULTY MULTY-
+MULTZ MULTZ- NEWTON NOSIM NTG OIL OPERATE OPERATER OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO
+PORV PRESSURE PROPS PVCDO PVCO PVDG PVDO PVTG PVTGW PVTNUM PVTO PVTW REGIONS RGIP RGIPG RGIPL ROCK ROCKNUM
+ROCKTAB ROIP ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD RWIP RWIPG
+RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2 SOF3 SOGCR
+SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL SWLPC SWOF SWOFLET SWU
+TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP WCONINJH WCONPROD
+WDFAC WELOPEN WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLPR WOIR WOIT WOPR WOPT WPIMULT WTHP WWCT WWIR WWIT WWPR
+WWPT ZCORN

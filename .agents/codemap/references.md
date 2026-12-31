@@ -51,6 +51,13 @@ code before the references pass and was left as it was.
   parameter.
 - `satfunc/scaling/`: end-point scaling and `SWATINIT` follow the keywords' documented behaviour; no paper.
 
+## deck (`deck/`)
+
+- `saturation_tables.py`: Lomeland, Ebeltoft and Thomas (2005) for the LET relative permeability
+  shape and Lomeland (2018) for the LET capillary pressure shape (to verify). Where the normalized
+  saturations and end points sit for each curve follows a reference simulator's documented
+  behaviour, checked against its output.
+
 ## reservoir (`reservoir/`), grids, initialization
 
 - `reservoir/boundary/aquifers/`: Carter and Tracy (1960), Fetkovich (1971), van Everdingen and Hurst
@@ -95,6 +102,7 @@ Check these against the real sources. `grep -rn "to verify" src/bores` finds the
   `correlations/water.py`.
 - Garcia (2001) report number LBNL-49023, and which published correlation CoolProp uses for CO2
   viscosity, `blackoil/pvt/co2_storage.py`.
+- The details of Lomeland (2018), the LET capillary pressure, `deck/saturation_tables.py`.
 - A primary source for end-point scaling and `SWATINIT`, `blackoil/satfunc/scaling/`.
 - The exact form of the `ROCK` pore volume multiplier, `reservoir/rock/compressibility.py`.
 - Klins, Bouchard and Cable (1988) pages, and whether Edwardson et al. (1962) is the source of the

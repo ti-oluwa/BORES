@@ -122,8 +122,10 @@ __all__ = [
     "SGL",
     "SGLPC",
     "SGOF",
+    "SGOFLET",
     "SGU",
     "SGWFN",
+    "SLGOF",
     "SOF2",
     "SOF3",
     "SOGCR",
@@ -137,6 +139,7 @@ __all__ = [
     "SWL",
     "SWLPC",
     "SWOF",
+    "SWOFLET",
     "SWU",
     "TRACER",
 ]
@@ -624,6 +627,120 @@ Each table (one per saturation region) contains rows:
 - `pcog`: gas-oil capillary pressure Pcog = Pg - Po (psi / bar).
 
 Rows must be in ascending `sg` order.
+"""
+
+SLGOF = TableKeyword(
+    "SLGOF",
+    columns=[
+        Field("sl", fraction),
+        Field("krg", fraction),
+        Field("krog", fraction),
+        Field("pcog", np.float64),
+    ],
+)
+"""
+`SLGOF` - gas saturation function table indexed by the liquid saturation (first relperm family).
+
+Each table (one per saturation region) contains rows:
+
+- `sl`: liquid saturation, the water and oil together, `1 - Sg` [-].
+- `krg`: gas relative permeability [-].
+- `krog`: oil relative permeability in presence of gas [-].
+- `pcog`: gas-oil capillary pressure Pcog = Pg - Po (psi / bar).
+
+Rows must be in ascending `sl` order. The table is the `SGOF` table with its rows reversed and
+`Sg = 1 - Sl`, which is how the saturation functions read it.
+"""
+
+SWOFLET = TableKeyword(
+    "SWOFLET",
+    columns=[
+        Field("connate_water_saturation", fraction),
+        Field("critical_water_saturation", fraction),
+        Field("water_l", np.float64),
+        Field("water_e", np.float64),
+        Field("water_t", np.float64),
+        Field("water_end_point_relative_permeability", fraction),
+        Field("residual_oil_saturation", fraction),
+        Field("critical_oil_saturation", fraction),
+        Field("oil_l", np.float64),
+        Field("oil_e", np.float64),
+        Field("oil_t", np.float64),
+        Field("oil_end_point_relative_permeability", fraction),
+        Field("capillary_pressure_l", np.float64),
+        Field("capillary_pressure_e", np.float64),
+        Field("capillary_pressure_t", np.float64),
+        Field("capillary_pressure_at_connate_water", np.float64),
+        Field("capillary_pressure_at_residual_oil", np.float64),
+    ],
+)
+"""
+`SWOFLET` - water saturation function of one region from the parameters of the LET correlation
+(first relperm family), as a `SWOF` table is.
+
+Each record is one saturation region, with the items:
+
+- `connate_water_saturation`: lowest water saturation of the table, `Swco` [-].
+- `critical_water_saturation`: water saturation below which water does not flow, `Swcr` [-].
+- `water_l`, `water_e`, `water_t`: the L, E and T parameters of the water curve.
+- `water_end_point_relative_permeability`: water relative permeability at the largest mobile
+  water saturation, `Krtw` [-].
+- `residual_oil_saturation`: lowest oil saturation of the table, `Sorw` [-].
+- `critical_oil_saturation`: oil saturation below which oil does not flow, `Sowcr` [-].
+- `oil_l`, `oil_e`, `oil_t`: the L, E and T parameters of the oil curve.
+- `oil_end_point_relative_permeability`: oil relative permeability at the smallest mobile
+  water saturation, `Krto` [-].
+- `capillary_pressure_l`, `capillary_pressure_e`, `capillary_pressure_t`: the L, E and T
+  parameters of the oil-water capillary pressure curve.
+- `capillary_pressure_at_connate_water`: Pcow at `Swco` (psi / bar).
+- `capillary_pressure_at_residual_oil`: Pcow at `1 - Sorw` (psi / bar).
+"""
+
+SGOFLET = TableKeyword(
+    "SGOFLET",
+    columns=[
+        Field("minimum_gas_saturation", fraction),
+        Field("critical_gas_saturation", fraction),
+        Field("gas_l", np.float64),
+        Field("gas_e", np.float64),
+        Field("gas_t", np.float64),
+        Field("gas_end_point_relative_permeability", fraction),
+        Field("residual_oil_saturation", fraction),
+        Field("critical_oil_saturation", fraction),
+        Field("oil_l", np.float64),
+        Field("oil_e", np.float64),
+        Field("oil_t", np.float64),
+        Field("oil_end_point_relative_permeability", fraction),
+        Field("capillary_pressure_l", np.float64),
+        Field("capillary_pressure_e", np.float64),
+        Field("capillary_pressure_t", np.float64),
+        Field("capillary_pressure_at_largest_gas", np.float64),
+        Field("capillary_pressure_at_smallest_gas", np.float64),
+    ],
+)
+"""
+`SGOFLET` - gas saturation function of one region from the parameters of the LET correlation
+(first relperm family), as a `SGOF` table is.
+
+Each record is one saturation region, with the items:
+
+- `minimum_gas_saturation`: lowest gas saturation of the table, `Sgl` [-].
+- `critical_gas_saturation`: gas saturation below which gas does not flow, `Sgcr` [-].
+- `gas_l`, `gas_e`, `gas_t`: the L, E and T parameters of the gas curve.
+- `gas_end_point_relative_permeability`: gas relative permeability at the largest mobile gas
+  saturation, `Krtg` [-].
+- `residual_oil_saturation`: lowest oil saturation of the table, `Sorg` [-].
+- `critical_oil_saturation`: oil saturation below which oil does not flow, `Sogcr` [-].
+- `oil_l`, `oil_e`, `oil_t`: the L, E and T parameters of the oil curve.
+- `oil_end_point_relative_permeability`: oil relative permeability at the smallest mobile gas
+  saturation, `Krtog` [-].
+- `capillary_pressure_l`, `capillary_pressure_e`, `capillary_pressure_t`: the L, E and T
+  parameters of the gas-oil capillary pressure curve.
+- `capillary_pressure_at_largest_gas`: Pcog at `1 - Swco - Sorg` (psi / bar).
+- `capillary_pressure_at_smallest_gas`: Pcog at `Sgl` (psi / bar).
+
+The connate water saturation `Swco` is the one of the region's `SWOFLET` record, or the first
+water saturation of its `SWOF` table.
 """
 
 SWFN = TableKeyword(
