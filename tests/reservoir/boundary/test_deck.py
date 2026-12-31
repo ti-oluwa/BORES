@@ -237,3 +237,18 @@ class TestAquanconNextToAnActiveCell:
     def test_no_leaves_the_face_out(self, answer: str) -> None:
         _, connections = self.resolve(answer)
         assert connections is None or len(connections.interior_faces) == 0
+
+
+class TestAquanconOnAFaceWithNoArea:
+    def test_a_face_with_no_area_is_refused_with_the_aquifer_named(self) -> None:
+        from bores.errors import ValidationError
+        from bores.grids.factories.cartesian import make_cartesian_grid
+        from bores.reservoir.boundary.deck import resolve_aquancon_connections
+
+        grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=100.0, dy=100.0, dz=50.0)
+        grid.face_areas[grid.boundary_face_indices] = 0.0
+        deck = DeckFile(
+            "AQUANCON\n 7 1 1 1 1 1 1 I- 1* 1.0 NO /\n/\n", unit_system=UnitSystem.FIELD
+        )
+        with pytest.raises(ValidationError, match="aquifer 7"):
+            resolve_aquancon_connections(deck, grid, 7)

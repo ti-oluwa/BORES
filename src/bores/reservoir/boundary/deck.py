@@ -261,6 +261,14 @@ def resolve_aquancon_connections(
     )
     face_areas = np.zeros(len(positions))
     face_areas[position_group] = np.concatenate(attached_areas)
+    unusable = np.flatnonzero(~np.isfinite(face_areas) | (face_areas <= 0.0))
+    if len(unusable):
+        raise ValidationError(
+            f"`AQUANCON` aquifer {aquifer_id!r} is connected to {len(unusable)} boundary face(s) "
+            f"whose area is zero or not finite, the first at boundary position "
+            f"{int(positions[unusable[0]])}. An aquifer can not be attached to a face that has "
+            "no area."
+        )
 
     all_faces = np.concatenate(attached_faces)
     all_owners = np.concatenate(attached_owners)
@@ -273,6 +281,14 @@ def resolve_aquancon_connections(
     )
     interior_areas = np.zeros(len(pair_keys))
     interior_areas[pair_group] = np.concatenate(attached_interior_areas)
+    unusable = np.flatnonzero(~np.isfinite(interior_areas) | (interior_areas <= 0.0))
+    if len(unusable):
+        raise ValidationError(
+            f"`AQUANCON` aquifer {aquifer_id!r} is connected to {len(unusable)} interior face(s) "
+            f"whose area is zero or not finite, the first being face "
+            f"{int(pair_keys[unusable[0]] // owner_span)}. An aquifer can not be attached to a "
+            "face that has no area."
+        )
     return AquiferConnections(
         face_positions=positions.astype(np.int32),  # type: ignore[arg-type]
         interior_faces=pair_keys // owner_span,  # type: ignore[arg-type]
