@@ -52,3 +52,22 @@ class TestProgressBarLayout:
             assert ("load 5" in figures) == (columns == 120)
         finally:
             observer.on_run_end(None, None)
+
+
+class TestProgressBarClosing:
+    """Only the bar stays on the screen when the run ends."""
+
+    def test_the_line_below_the_bar_is_cleared_and_closed_before_the_bar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        closed: list[str] = []
+        observer = ProgressObserver()
+        observer.on_run_start(make_info())
+        assert observer.bar is not None and observer.status is not None
+        assert observer.status.leave is False
+
+        for name, handle in (("status", observer.status), ("bar", observer.bar)):
+            monkeypatch.setattr(handle, "close", lambda name=name: closed.append(name))
+        observer.on_run_end(None, None)
+
+        assert closed == ["status", "bar"]

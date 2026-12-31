@@ -118,8 +118,8 @@ class ProgressObserver(RunObserver):
 
     The bar tracks elapsed simulation time, with its colour changing to yellow after a rejected
     step and red if the run fails, and keeps its width whatever the figures say. The line below it
-    is cut to the width of the terminal. Both close when the run ends, and the final run
-    statistics and any stop reason are printed.
+    is cut to the width of the terminal and is cleared when the run ends, so that only the bar
+    stays on the screen, followed by the final run statistics and any stop reason.
     """
 
     BAR_FORMAT = (
@@ -168,6 +168,7 @@ class ProgressObserver(RunObserver):
             desc="",
             dynamic_ncols=True,
             position=1,
+            leave=False,
         )
 
     def on_step_rejected(self, report: RejectionReport) -> None:
