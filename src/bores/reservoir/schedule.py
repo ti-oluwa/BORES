@@ -3,6 +3,7 @@ Reservoir changes a schedule makes: the `MULTREGT` multipliers between regions, 
 record of the `SCHEDULE` section is written at.
 """
 
+import logging
 import typing
 
 import attrs
@@ -16,12 +17,14 @@ from bores.reservoir.transmissibility.region_multipliers import (
 from bores.schedule.base import Action, ScheduleContext, ScheduleItem
 from bores.schedule.events import TimeEvent
 from bores.types import UnitSystem
-from bores.units import get_conversion_factors, get_darcy_flow_constant
+from bores.units import TIME_UNIT_PER_UNIT_SYSTEM, get_conversion_factors, get_darcy_flow_constant
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
 
 __all__ = ["SetRegionMultipliers", "load_region_multiplier_schedule"]
+
+logger = logging.getLogger(__name__)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -63,6 +66,13 @@ class SetRegionMultipliers(Action["CompiledBlackOilModel"]):
             reservoir.regions, transmissibility_multipliers=self.tables
         )
         reservoir.invalidate_transmissibilities()
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Set the region multipliers, %d table(s), at %g %s.",
+                len(self.tables),
+                context.time,
+                TIME_UNIT_PER_UNIT_SYSTEM[context.unit_system],
+            )
         workspace = context.extra.get("solver_workspace")
         if workspace is None:
             return model

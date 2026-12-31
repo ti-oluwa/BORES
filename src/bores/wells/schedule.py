@@ -1,6 +1,7 @@
 """Well-specific `Event`/`Action` implementations, built on `bores.schedule`."""
 
 import enum
+import logging
 import typing
 
 import attrs
@@ -23,7 +24,7 @@ from bores.types import (
     UnitConversionFactors,
     UnitSystem,
 )
-from bores.units import get_conversion_factors
+from bores.units import TIME_UNIT_PER_UNIT_SYSTEM, get_conversion_factors
 from bores.wells.base import CompletionStatus, WellStatus
 from bores.wells.controls import (
     EconomicQuantity,
@@ -100,6 +101,39 @@ __all__ = [
     "resolve_wells",
     "targets_inactive_cells",
 ]
+
+
+logger = logging.getLogger(__name__)
+
+
+def describe_statuses(status: CompletionStatus | tuple[CompletionStatus, ...]) -> str:
+    """
+    Names the status an action sets, for the log.
+
+    :param status: One status for every well, or one for each.
+    :returns: The status in lower case, or the statuses joined by commas.
+    """
+    if isinstance(status, CompletionStatus):
+        return status.name.lower()
+    return ",".join(item.name.lower() for item in status)
+
+
+def log_well_action(*, what: str, targets: typing.Sequence[str], context: ScheduleContext) -> None:
+    """
+    Logs at debug level what a schedule action did and to which wells or group, and when.
+
+    :param what: What was done, as a phrase that the targets follow, such as `"Shut"`.
+    :param targets: The names of the wells or the group the action acted on.
+    :param context: The moment the action fired, for the time and its unit.
+    """
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(
+            "%s %s at %g %s.",
+            what,
+            ", ".join(targets),
+            context.time,
+            TIME_UNIT_PER_UNIT_SYSTEM[context.unit_system],
+        )
 
 
 def resolve_well(
@@ -511,10 +545,11 @@ class ActivateWells(WellAction):
         Sets every named well's own schedule status to `ACTIVE`, in one bulk write.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with every named well activated.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(what="Activated", targets=self.well_names, context=context)
         wells.set_schedule_status(well_row=well_rows, status=WellStatus.ACTIVE)
         return model
 
@@ -564,10 +599,15 @@ class UpdateWellStatuses(WellAction):
         status of the targeted connections otherwise, in one bulk write.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the wells or targeted connections patched.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(
+            what=f"Set status {describe_statuses(self.status)} on",
+            targets=self.well_names,
+            context=context,
+        )
         status = broadcast_or_match(self.status, count=len(self.well_names), field_name="status")
         if not (self.i or self.j or self.k1 or self.k2):
             wells.set_open_status(well_row=well_rows, status=status)
@@ -651,10 +691,13 @@ class MultiplyConnectionFactors(WellAction):
         every named well, in one bulk write.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the targeted connections patched.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(
+            what="Multiplied the connection factors of", targets=self.well_names, context=context
+        )
         multiplier = broadcast_or_match(
             self.multiplier, count=len(self.well_names), field_name="multiplier"
         )
@@ -713,10 +756,13 @@ class ActivateCompletions(WellAction):
         across every named well, in one bulk write.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the targeted connections activated.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(
+            what="Activated the completions of", targets=self.well_names, context=context
+        )
         perforations = wells.perforations
         active = get_well_status_tag(WellStatus.ACTIVE)
         grid = model.reservoir.grid if (self.i or self.j or self.k1 or self.k2) else None
@@ -828,11 +874,12 @@ class SetWellControls(WellAction):
         Overwrites every field given, in place, on every named well's control.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with every named well's control patched.
         :raises ValidationError: If a mode doesn't apply to its well's kind. Nothing is changed.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(what="Changed the controls of", targets=self.well_names, context=context)
         controls = wells.controls
         count = len(self.well_names)
         modes = as_list(self.mode, count=count, field_name="mode")
@@ -964,12 +1011,13 @@ class SetWellTargets(WellAction):
         call, not one call per well.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with every named well's control patched.
         :raises ValidationError: If a well's `control_mode` doesn't
             apply to its kind, or names a target with no value given.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(what="Changed the targets of", targets=self.well_names, context=context)
         controls = wells.controls
         count = len(self.well_names)
         control_modes = broadcast_or_match(
@@ -1235,13 +1283,14 @@ class SetLimits(WellAction):
         patched and others not.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with every target's limit patched.
         :raises ValidationError: If `kinds`/`quantities` don't line up
             with `well_names` per `mode`, or a target has no matching
             limit from the start of the run.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(what="Set the limits of", targets=self.well_names, context=context)
         limits = wells.controls.limits
         if self.mode == ApplicationMode.ONE_TO_ONE:
             self.apply_one_to_one(limits=limits, well_rows=well_rows)
@@ -1368,10 +1417,11 @@ class ClearLimits(WellAction):
         Clears every limit row of the named wells that is of one of the kinds.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the limits cleared.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(what="Cleared the limits of", targets=self.well_names, context=context)
         limits = wells.controls.limits
         kinds = {int(kind) for kind in self.kinds}
         rows = [
@@ -1427,11 +1477,12 @@ class SetGroupLimit(WellAction):
         Overwrites every field given, in place, on the group's matching limit row.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the group's limit patched.
         :raises ValidationError: If the group had no matching limit from the start of the run.
         """
         group_row, wells = resolve_group(model=model, group_name=self.group_name)
+        log_well_action(what="Set a limit of", targets=(self.group_name,), context=context)
         limits: CompiledGroupLimits = wells.group_controls.limits  # type: ignore[union-attr]
         row = limits.find_limit_row(group_row=group_row, quantity=self.quantity)
         if row is None:
@@ -1473,11 +1524,12 @@ class SetGroupControl(WellAction):
         Writes the group's control mode, target rate and injected phase.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the group's control changed.
         :raises ValidationError: If the group has no row, or the mode is not of its kind.
         """
         group_row, wells = resolve_group(model=model, group_name=self.group_name)
+        log_well_action(what="Changed the control of", targets=(self.group_name,), context=context)
         controls = typing.cast("CompiledGroupControls", wells.group_controls)
         control = self.control.convert(model.unit_system)
         is_injector_mode = isinstance(control.mode, GroupInjectorControlMode)
@@ -1520,11 +1572,12 @@ class SetGuideRates(WellAction):
         Writes the guide rates.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the guide rates changed.
         :raises ValidationError: If a well has no row, or a number of values does not match.
         """
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        log_well_action(what="Set the guide rates of", targets=self.well_names, context=context)
         values = as_list(self.guide_rates, count=len(self.well_names), field_name="guide_rates")
         wells.controls.set_guide_rate(well_row=well_rows, value=np.asarray(values, dtype=float))  # type: ignore[arg-type]
         return model
@@ -1693,11 +1746,12 @@ class SetWellLift(WellAction):
         Applies the lift settings that were given.
 
         :param model: The model to change.
-        :param context: The current moment's context. Unused.
+        :param context: The current moment's context, for the log.
         :returns: `model`, with the well's lift settings patched.
         :raises ValidationError: If an ALQ is given for an injector, or a value is invalid.
         """
         well_row, wells = resolve_well(model=model, well_name=self.well_name)
+        log_well_action(what="Changed the lift of", targets=(self.well_name,), context=context)
         controls = wells.controls
         if (
             self.artificial_lift_quantity is not None

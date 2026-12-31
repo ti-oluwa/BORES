@@ -948,3 +948,27 @@ class TestSpe9GroupDeck:
         modes = [item.action.control.mode for item in items]
         assert modes == [GroupProducerControlMode.OIL_RATE, GroupProducerControlMode.NONE]
         assert items[0].action.control.target_rate == pytest.approx(1500.0)
+
+
+class TestWellActionLog:
+    """A well action tells the debug log which well it acted on and when."""
+
+    def test_shutting_a_well_logs_its_name_and_the_time(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from bores.wells.base import CompletionStatus
+        from bores.wells.schedule import ShutInWells
+
+        changed: list[tuple[list[int], list[CompletionStatus]]] = []
+        wells = types.SimpleNamespace(
+            well_row=lambda *, name: [0],
+            set_open_status=lambda *, well_row, status: changed.append((well_row, status)),
+        )
+        model = types.SimpleNamespace(wells=wells)
+        with caplog.at_level("DEBUG", logger="bores.wells.schedule"):
+            ShutInWells(well_names=("A-23",))(model, ScheduleContext(time=120.0))
+        assert changed
+        assert any(
+            "A-23" in message and "120" in message and "shut" in message
+            for message in caplog.messages
+        )
