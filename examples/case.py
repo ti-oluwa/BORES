@@ -340,7 +340,7 @@ def main(
             title=title or (None if deck.has("TITLE") else deck_path.stem),
             temperature=fallback_temperature(deck) if temperature is None else temperature,
             on_inverted_cells=inverted_cells,
-            # keyword_strictness='low'
+            # strictness='low'
         )
         newton_options = bores.NewtonOptions(
             newton_tolerance=newton_tolerance,

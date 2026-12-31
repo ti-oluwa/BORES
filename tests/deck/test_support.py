@@ -163,7 +163,7 @@ class TestKeywordStrictness:
         assert "OLDTRAN (RUNSPEC line 6)" in message
         assert "THPRESFT (GRID line 11)" in message
         assert "SATOPTS item DIRECT" in message
-        assert "keyword_strictness='low'" in message
+        assert "strictness='low'" in message
 
     def test_low_warns_once_for_the_critical_findings_and_goes_on(self) -> None:
         with pytest.warns(KeywordSupportWarning) as recorded:

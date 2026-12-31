@@ -1,6 +1,6 @@
 # Deck keyword support (`src/bores/deck/support.py`)
 
-What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
+What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
 Counts: supported 288, partial 28, harmless 88, critical 250
 

@@ -87,7 +87,7 @@ def load_case(*, name: str) -> object:
         DeckFile(str(path), encoding="latin-1", unit_system=UnitSystem[unit_system]),
         temperature=temperature,
         title=name,
-        keyword_strictness="low",
+        strictness="low",
     )
 
 

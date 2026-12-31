@@ -175,7 +175,7 @@ class TestUnsupportedEndpointScaling:
     ) -> None:
         deck = write_endscale_deck(record="DIRECT REVERS", tmp_path=tmp_path)
         with pytest.warns(UserWarning), pytest.raises(CaseLoadError, match="not supported"):
-            SimulationCase.from_deck(deck, temperature=200.0, keyword_strictness="low")
+            SimulationCase.from_deck(deck, temperature=200.0, strictness="low")
 
     def test_irrevers_without_direct_is_ignored_with_a_warning(self, tmp_path: Path) -> None:
         deck = write_endscale_deck(record="NODIR IRREVERS", tmp_path=tmp_path)
@@ -339,5 +339,5 @@ class TestKeywordStrictness:
 
         monkeypatch.setattr(case_deck, "check_keyword_support", stop)
         with pytest.raises(CaseLoadError, match="stop"):
-            load_case(deck_with(tmp_path, ""), temperature=200.0, keyword_strictness="low")
+            load_case(deck_with(tmp_path, ""), temperature=200.0, strictness="low")
         assert received["strictness"] == "low"

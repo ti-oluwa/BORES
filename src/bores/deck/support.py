@@ -879,8 +879,7 @@ def check_keyword_support(
         )
         if strictness == "high":
             raise UnsupportedKeywordError(
-                problem
-                + "\nRemove them, or load with `keyword_strictness='low'` to go on without them "
+                problem + "\nRemove them, or load with `strictness='low'` to go on without them "
                 "and accept results that differ from what the deck asks for."
             )
         warnings.warn(

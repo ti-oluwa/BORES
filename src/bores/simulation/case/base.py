@@ -617,7 +617,7 @@ class SimulationCase:
         on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
         extra_time_targets: typing.Iterable[TimeTargetSource] = (),
         output_dtype: npt.DTypeLike = None,
-        keyword_strictness: KeywordStrictness = "high",
+        strictness: KeywordStrictness = "high",
     ) -> Self:
         """
         Loads a `SimulationCase` from a deck.
@@ -710,12 +710,12 @@ class SimulationCase:
         :param output_dtype: Dtype of the arrays in the states a run yields, `float64` or
             `float32`. Defaults to `bores.precision.get_dtype()`. Everything is loaded and solved in
             `float64` whatever it is.
-        :param keyword_strictness: What to do about deck keywords that are not supported and
+        :param strictness: What to do about deck keywords that are not supported and
             would change the results if they were. `"high"` stops the load and names all of them
             at once, `"low"` warns instead and goes on. Partly supported and unknown keywords are
             warned about either way. See `bores.deck.support.describe_keyword_support`.
         :returns: The loaded `SimulationCase`.
-        :raises UnsupportedKeywordError: If `keyword_strictness` is `"high"` and the deck holds a
+        :raises UnsupportedKeywordError: If `strictness` is `"high"` and the deck holds a
             keyword that is not supported and would change the results.
         """
         if saturation_samples is None:
@@ -760,6 +760,6 @@ class SimulationCase:
             on_inverted_cells=on_inverted_cells,
             extra_time_targets=extra_time_targets,
             output_dtype=output_dtype,
-            keyword_strictness=keyword_strictness,
+            strictness=strictness,
         )
         return typing.cast(Self, case)

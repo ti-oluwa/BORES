@@ -349,7 +349,7 @@ def load_case(
     on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
     extra_time_targets: typing.Iterable[TimeTargetSource] = (),
     output_dtype: npt.DTypeLike = None,
-    keyword_strictness: KeywordStrictness = "high",
+    strictness: KeywordStrictness = "high",
 ) -> SimulationCase:
     """
     Loads a full `SimulationCase` from a deck: grid, rock, fluid, initial
@@ -443,13 +443,13 @@ def load_case(
         region with a new name is added; see `BoundaryConditions.override`.
         Converted to `unit_system` if given in a different one. If the
         deck defines no boundary conditions, this is used as-is.
-    :param keyword_strictness: What to do about deck keywords that are not supported and would
+    :param strictness: What to do about deck keywords that are not supported and would
         change the results if they were (`bores.deck.support.KEYWORD_SUPPORT`). `"high"` stops the
         load and names all of them at once, so a deck is never run with part of it silently
         dropped. `"low"` warns instead and goes on. Keywords that are only partly supported or not
         known are warned about either way. `describe_keyword_support` lists them all.
     :returns: The loaded `SimulationCase`.
-    :raises UnsupportedKeywordError: If `keyword_strictness` is `"high"` and the deck holds a
+    :raises UnsupportedKeywordError: If `strictness` is `"high"` and the deck holds a
         keyword that is not supported and would change the results.
     :raises CaseLoadError: If the deck has no `TITLE` and no `title` is given, if an option is
         given that has no effect because the component it configures was supplied instead (see
@@ -519,7 +519,7 @@ def load_case(
         needs_wells=wells is None,
     )
     warn_deck_dimensions(deck_file)
-    check_keyword_support(deck_file, strictness=keyword_strictness, stacklevel=3)
+    check_keyword_support(deck_file, strictness=strictness, stacklevel=3)
 
     deck_unit_system = deck_file.unit_system
     unit_system = unit_system if unit_system is not None else deck_unit_system
