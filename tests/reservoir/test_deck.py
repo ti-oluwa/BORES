@@ -19,6 +19,7 @@ from bores.reservoir.deck import (
     AQUIFER_SUMMARY_VECTORS,
     BLOCK_SUMMARY_VECTORS,
     FIELD_SUMMARY_VECTORS,
+    REGION_FLOW_SUMMARY_VECTORS,
     REGION_SUMMARY_VECTORS,
     get_fluid_in_place_regions,
     load_summary_quantities,
@@ -318,6 +319,21 @@ class TestLoadSummaryQuantities:
     @pytest.mark.parametrize("mnemonic", sorted(REGION_SUMMARY_VECTORS))
     def test_a_region_mnemonic_without_fipnum_requests_region_one(self, mnemonic: str) -> None:
         assert [quantity.key for quantity in self.load(f"{mnemonic}\n")] == [f"{mnemonic}:1"]
+
+    @pytest.mark.parametrize("mnemonic", sorted(REGION_FLOW_SUMMARY_VECTORS))
+    def test_a_region_flow_mnemonic_requests_each_listed_pair_once(self, mnemonic: str) -> None:
+        quantities = self.load(f"{mnemonic}\n 1 2 /\n 2 1 /\n 1 2 /\n/\n")
+        assert [type(quantity) for quantity in quantities] == [
+            REGION_FLOW_SUMMARY_VECTORS[mnemonic]
+        ] * 2
+        assert [quantity.key for quantity in quantities] == [f"{mnemonic}:1-2", f"{mnemonic}:2-1"]
+
+    def test_a_region_flow_pair_numbered_below_one_is_rejected(self) -> None:
+        with pytest.raises(DeckParseError, match="numbered from 1"):
+            self.load("ROFR\n 0 2 /\n/\n")
+
+    def test_a_region_flow_mnemonic_without_pairs_requests_nothing(self) -> None:
+        assert self.load("ROFR\n/\n") == []
 
     @pytest.mark.parametrize("mnemonic", sorted(BLOCK_SUMMARY_VECTORS))
     def test_a_block_mnemonic_requests_each_listed_cell(self, mnemonic: str) -> None:

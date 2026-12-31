@@ -19,6 +19,7 @@ __all__ = [
     "AQUIFER_SUMMARY_VECTORS",
     "BLOCK_SUMMARY_VECTORS",
     "FIELD_SUMMARY_VECTORS",
+    "REGION_FLOW_SUMMARY_VECTORS",
     "REGION_SUMMARY_VECTORS",
     "get_fluid_in_place_regions",
     "load_summary_quantities",
@@ -58,6 +59,20 @@ REGION_SUMMARY_VECTORS: dict[str, type[rs.RegionVector]] = {
     "RWIPG": rs.RegionWaterInPlaceInGas,
 }
 """Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per `FIPNUM` region."""
+
+REGION_FLOW_SUMMARY_VECTORS: dict[str, type[rs.RegionFlowVector]] = {
+    "ROFR": rs.RegionOilFlowRate,
+    "ROFT": rs.RegionOilFlowTotal,
+    "ROFTL": rs.RegionOilFlowTotalInOil,
+    "ROFTG": rs.RegionOilFlowTotalInGas,
+    "RGFR": rs.RegionGasFlowRate,
+    "RGFT": rs.RegionGasFlowTotal,
+    "RGFTL": rs.RegionGasFlowTotalDissolved,
+    "RGFTG": rs.RegionGasFlowTotalFree,
+    "RWFR": rs.RegionWaterFlowRate,
+    "RWFT": rs.RegionWaterFlowTotal,
+}
+"""Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per listed pair of `FIPNUM` regions."""
 
 AQUIFER_SUMMARY_VECTORS: dict[str, type[rs.AquiferVector]] = {
     "ANQT": rs.AquiferWaterInflux,
@@ -119,6 +134,8 @@ def load_summary_quantities(
     - Region vectors (`ROIP`, `RPR`, ...) request one vector per listed fluid-in-place region. With
       no region list they request every `FIPNUM` region in the deck, or region 1 if the deck has
       none.
+    - Region flow vectors (`ROFR`, `RGFT`, ...) request one vector per listed pair of `FIPNUM`
+      regions. A pair listed twice is recorded once.
     - Numerical aquifer vectors (`ANQT`, `ANQR`, `ANQP`) request one vector per listed aquifer, or
       per `AQUNUM` aquifer with no list.
     - Block vectors (`BPR`, `BPORV`, `BGSAT`, `BOSAT`, `BWSAT`, `BRS`, `BRV`, `BOKR`, `BWKR`, `BGKR` and
@@ -145,6 +162,23 @@ def load_summary_quantities(
             continue
         regions = [int(region) for region in requested] or get_fluid_in_place_regions(deck_file)
         quantities.extend(region_summary_cls(region=region) for region in regions)
+
+    flow_keys: set[str] = set()
+    for mnemonic, flow_summary_cls in REGION_FLOW_SUMMARY_VECTORS.items():
+        pairs = deck_file.get(mnemonic)
+        if pairs is None:
+            continue
+        for pair in pairs:
+            first, second = int(pair["first"]), int(pair["second"])
+            if first < 1 or second < 1:
+                raise DeckParseError(
+                    f"{mnemonic}: the regions of a pair are numbered from 1, but got {first} "
+                    f"and {second}."
+                )
+            flow = flow_summary_cls(first=first, second=second)
+            if flow.key not in flow_keys:
+                flow_keys.add(flow.key)
+                quantities.append(flow)
 
     for mnemonic, analytic_summary_cls in ANALYTIC_AQUIFER_SUMMARY_VECTORS.items():
         requested = deck_file.get(mnemonic)

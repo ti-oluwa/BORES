@@ -41,6 +41,9 @@ Every vector above has a matching `bores.wells.summary` `Summary` implementation
 **Region vectors** (one series per FIP region; optionally restricted to named region numbers):
 
 - `ROIP` / `RGIP` / `RWIP`: reservoir oil/gas/water in place.
+- `ROFR` / `RGFR` / `RWFR` and `ROFT` / `RGFT` / `RWFT` (and `ROFTL`, `ROFTG`, `RGFTL`, `RGFTG`):
+  flow of oil/gas/water from one `FIPNUM` region to another, as a rate and as a total. They list
+  pairs of regions as `FROM TO /` lines.
 
 **Block vectors** (one series per listed grid cell, given as `I J K /` lines closed by a final `/`):
 
@@ -125,9 +128,17 @@ __all__ = [
     "FWPT",
     "MLINEARS",
     "NEWTON",
+    "RGFR",
+    "RGFT",
+    "RGFTG",
+    "RGFTL",
     "RGIP",
     "RGIPG",
     "RGIPL",
+    "ROFR",
+    "ROFT",
+    "ROFTG",
+    "ROFTL",
     "ROIP",
     "ROIPG",
     "ROIPL",
@@ -142,6 +153,8 @@ __all__ = [
     "RPTSCHED",
     "RPTSOL",
     "RUNSUM",
+    "RWFR",
+    "RWFT",
     "RWIP",
     "RWIPG",
     "RWIPL",
@@ -430,6 +443,114 @@ def block_vector(name: str) -> RepeatedRecordKeyword[int]:
         name,
         fields=[Field("i", int), Field("j", int), Field("k", int)],
     )
+
+
+def region_pair_vector(name: str) -> RepeatedRecordKeyword[int]:
+    """
+    Builds a `SUMMARY`-section selector of the flow between two fluid-in-place regions.
+
+    The vector lists the pairs of regions to report, one `FROM TO /` line per pair, closed by a
+    final `/`. The flow is positive from the first region to the second.
+
+    :param name: Keyword name (for example `"ROFR"`).
+    :returns: A keyword whose `parse` returns one `{"first": ..., "second": ...}` dict per
+        listed pair, in file order. Repeated occurrences of the keyword are concatenated. `None`
+        if the keyword is absent.
+    """
+    return RepeatedRecordKeyword[int](
+        name,
+        fields=[Field("first", int), Field("second", int)],
+    )
+
+
+ROFR = region_pair_vector("ROFR")
+"""
+`ROFR` - flow between two fluid-in-place regions: rate of stock-tank oil, as liquid and as vapor in the gas.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+ROFT = region_pair_vector("ROFT")
+"""
+`ROFT` - flow between two fluid-in-place regions: total of stock-tank oil, as liquid and as vapor in the gas.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+ROFTL = region_pair_vector("ROFTL")
+"""
+`ROFTL` - flow between two fluid-in-place regions: total of stock-tank oil in the oil phase.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+ROFTG = region_pair_vector("ROFTG")
+"""
+`ROFTG` - flow between two fluid-in-place regions: total of stock-tank oil as vapor in the gas phase.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+RGFR = region_pair_vector("RGFR")
+"""
+`RGFR` - flow between two fluid-in-place regions: rate of gas, free and dissolved in the oil and water.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+RGFT = region_pair_vector("RGFT")
+"""
+`RGFT` - flow between two fluid-in-place regions: total of gas, free and dissolved in the oil and water.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+RGFTL = region_pair_vector("RGFTL")
+"""
+`RGFTL` - flow between two fluid-in-place regions: total of gas dissolved in the oil and water.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+RGFTG = region_pair_vector("RGFTG")
+"""
+`RGFTG` - flow between two fluid-in-place regions: total of free gas.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+RWFR = region_pair_vector("RWFR")
+"""
+`RWFR` - flow between two fluid-in-place regions: rate of stock-tank water.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
+
+
+RWFT = region_pair_vector("RWFT")
+"""
+`RWFT` - flow between two fluid-in-place regions: total of stock-tank water.
+
+Takes one `FROM TO /` line per pair of `FIPNUM` regions, closed by a final `/`. `parse` returns
+a list of `{"first", "second"}` dicts.
+"""
 
 
 BGKR = block_vector("BGKR")

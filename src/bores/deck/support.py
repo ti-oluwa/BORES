@@ -247,9 +247,10 @@ SUPPORTED_KEYWORDS: str = (
     "KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS MAXVALUE METRIC MINPORV MINPV MINPVV MINVALUE MULTFLT "
     "MULTIPLY MULTNUM MULTIREG MULTPV MULTREGT MULTX MULTX- MULTY MULTY- MULTZ MULTZ- NEWTON NOSIM NTG OIL "
     "OPERATE OPERATER OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO PORV PRESSURE PROPS PVCDO PVCO "
-    "PVDG PVDO PVTG PVTGW PVTNUM PVTO PVTW REGIONS RGIP RGIPG RGIPL ROCK ROCKNUM ROCKTAB ROIP "
+    "PVDG PVDO PVTG PVTGW PVTNUM PVTO PVTW REGIONS RGFR RGFT RGFTG RGFTL RGIP RGIPG RGIPL ROCK ROCKNUM ROCKTAB "
+    "ROFR ROFT ROFTG ROFTL ROIP "
     "ROIPG ROIPL RPORV RPR RPRH RPRP RS RSVD RSW RTEMP RTEMPVD RUNSPEC RV RVVD RVW RVWVD RWIP "
-    "RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2 "
+    "RWFR RWFT RWIPG RWIPL SALINITY SATNUM SCALECRS SCHEDULE SGAS SGCR SGFN SGL SGLPC SGOF SGOFLET SGU SGWFN SLGOF SOF2 "
     "SOF3 SOGCR SOIL SOLUTION SOWCR START STCOND SUMMARY SWAT SWATINIT SWCON SWCR SWCRIT SWFN SWL "
     "SWLPC SWOF SWOFLET SWU TEMPVD TIMESTEP TITLE TOPS TRANX TRANY TRANZ TSTEP VAPOIL VAPWAT VFPINJ VFPPROD WATER WBHP "
     "WCONINJH WCONPROD WDFAC WELOPEN WELPI WELTARG WGIR WGIT WGOR WGPR WGPT WLIFT WLIST WLPR WOIR WOIT WOPR "
@@ -260,7 +261,7 @@ SUPPORTED_KEYWORDS: str = (
 SUPPORTED_NOTES: Mapping[str, str] = {
     "EDITNNC": "The multiplier of the diffusivity is outside the model and is not used.",
     "EDITNNCR": "The diffusivity is outside the model and is not used. The region multiplier applies once to the replaced value, where the reference applies it twice.",
-    "FLUXNUM": "It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.",
+    "FLUXNUM": "It is the region array of `MULTREGT` records that name `F`. The flow between regions (`ROFR`, `RGFT`, ...) is reported between `FIPNUM` regions, not `FLUXNUM` regions.",
     "AQUCT": "The initial salt concentration is outside the model and is not used.",
     "EQUIL": "The compositional items and the option for initializing the gas phase are outside the model and are not used.",
     "STONE": "Selects Stone's second model, as `STONE2` does. A `mixing_rule` passed to `load_case` overrides it.",

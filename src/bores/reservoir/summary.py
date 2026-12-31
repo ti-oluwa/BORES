@@ -67,9 +67,17 @@ __all__ = [
     "FWIP",
     "FWIPG",
     "FWIPL",
+    "RGFR",
+    "RGFT",
+    "RGFTG",
+    "RGFTL",
     "RGIP",
     "RGIPG",
     "RGIPL",
+    "ROFR",
+    "ROFT",
+    "ROFTG",
+    "ROFTL",
     "ROIP",
     "ROIPG",
     "ROIPL",
@@ -77,6 +85,8 @@ __all__ = [
     "RPR",
     "RPRH",
     "RPRP",
+    "RWFR",
+    "RWFT",
     "RWIP",
     "RWIPG",
     "RWIPL",
@@ -115,15 +125,26 @@ __all__ = [
     "InPlaceQuantity",
     "PressureWeight",
     "RegionAveragePressure",
+    "RegionFlowVector",
+    "RegionGasFlowRate",
+    "RegionGasFlowTotal",
+    "RegionGasFlowTotalDissolved",
+    "RegionGasFlowTotalFree",
     "RegionGasInPlace",
     "RegionGasInPlaceDissolved",
     "RegionGasInPlaceFree",
     "RegionHydrocarbonAveragePressure",
+    "RegionOilFlowRate",
+    "RegionOilFlowTotal",
+    "RegionOilFlowTotalInGas",
+    "RegionOilFlowTotalInOil",
     "RegionOilInPlace",
     "RegionOilInPlaceInGas",
     "RegionOilInPlaceInOil",
     "RegionPoreVolume",
     "RegionPoreVolumeAveragePressure",
+    "RegionWaterFlowRate",
+    "RegionWaterFlowTotal",
     "RegionWaterInPlace",
     "RegionWaterInPlaceInGas",
     "RegionWaterInPlaceInWater",
@@ -1003,6 +1024,157 @@ class RegionWaterInPlaceInGas(RegionInPlace):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class RegionFlowVector(Summary["CompiledBlackOilModel"]):
+    """
+    Base for the flow of a component from one fluid-in-place region to another.
+
+    The flow is the surface volume that crosses the connections between the cells of the two
+    regions, at the converged state of every accepted step: connections between neighbouring
+    cells, non-neighbour connections and the bridges over removed cells. Wells and aquifers are
+    not among them. It is positive from `first` to `second`, so the flow the other way round is
+    its negative. A rate is the flow of the last accepted step, and a total is what the rates have
+    added up to over the run. Stock-tank oil and water are in the wells' units (barrels in
+    FIELD), and gas, in standard cubic feet in FIELD, counts the gas dissolved in the oil and
+    water with the free gas.
+
+    Subclasses set `mnemonic`, `terms` and `cumulative`.
+    """
+
+    mnemonic: typing.ClassVar[str] = ""
+
+    terms: typing.ClassVar[tuple[int, ...]] = ()
+    """The parts of the flow the vector adds up, as indexes into `flow_regions.FLOW_TERMS`."""
+
+    cumulative: typing.ClassVar[bool] = False
+    """Whether the vector is the total over the run and not the rate of the last step."""
+
+    first: Integer = 1
+    """The region the flow leaves."""
+
+    second: Integer = 2
+    """The region the flow enters."""
+
+    @property
+    def key(self) -> str:
+        """
+        Returns this vector's report key.
+
+        :returns: The mnemonic and the two region numbers, e.g. `"ROFR:1-2"`.
+        """
+        return f"{self.mnemonic}:{self.first}-{self.second}"
+
+    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+        """
+        Reads the flow from `first` to `second`.
+
+        :param model: The model, which is not read.
+        :param context: The current moment's context, carrying the solver workspace.
+        :returns: The flow, zero if no connection joins the two regions.
+        :raises SummaryError: If the run's solver workspace keeps no flows between regions.
+        """
+        workspace = context.extra.get("solver_workspace")
+        flows = getattr(workspace, "flow_regions", None)
+        if flows is None:
+            raise SummaryError(
+                f"{self.key}: the run's solver workspace keeps no flow between regions, which "
+                "it does when it is built from a case whose schedule records such a vector."
+            )
+        return flows.read(
+            first=self.first,
+            second=self.second,
+            terms=self.terms,
+            cumulative=self.cumulative,
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionOilFlowRate(RegionFlowVector):
+    """Rate of stock-tank oil from one region to another, as liquid and as vapor in the gas (`ROFR`)."""
+
+    mnemonic = "ROFR"
+    terms = (0, 1)
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionOilFlowTotal(RegionFlowVector):
+    """Stock-tank oil that has gone from one region to another, as liquid and as vapor in the gas (`ROFT`)."""
+
+    mnemonic = "ROFT"
+    terms = (0, 1)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionOilFlowTotalInOil(RegionFlowVector):
+    """Stock-tank oil that has gone from one region to another in the oil phase (`ROFTL`)."""
+
+    mnemonic = "ROFTL"
+    terms = (0,)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionOilFlowTotalInGas(RegionFlowVector):
+    """Stock-tank oil that has gone from one region to another as vapor in the gas phase (`ROFTG`)."""
+
+    mnemonic = "ROFTG"
+    terms = (1,)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionGasFlowRate(RegionFlowVector):
+    """Rate of gas from one region to another, free and dissolved in the oil and water (`RGFR`)."""
+
+    mnemonic = "RGFR"
+    terms = (2, 3)
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionGasFlowTotal(RegionFlowVector):
+    """Gas that has gone from one region to another, free and dissolved in the oil and water (`RGFT`)."""
+
+    mnemonic = "RGFT"
+    terms = (2, 3)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionGasFlowTotalDissolved(RegionFlowVector):
+    """Gas that has gone from one region to another dissolved in the oil and water (`RGFTL`)."""
+
+    mnemonic = "RGFTL"
+    terms = (2,)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionGasFlowTotalFree(RegionFlowVector):
+    """Gas that has gone from one region to another as free gas (`RGFTG`)."""
+
+    mnemonic = "RGFTG"
+    terms = (3,)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionWaterFlowRate(RegionFlowVector):
+    """Rate of stock-tank water from one region to another, liquid and vaporized in the gas (`RWFR`)."""
+
+    mnemonic = "RWFR"
+    terms = (4,)
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class RegionWaterFlowTotal(RegionFlowVector):
+    """Stock-tank water that has gone from one region to another, liquid and vaporized in the gas (`RWFT`)."""
+
+    mnemonic = "RWFT"
+    terms = (4,)
+    cumulative = True
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class AquiferVector(Summary["CompiledBlackOilModel"]):
     """
     Base for a vector over the cells of one numerical aquifer (`AQUNUM`).
@@ -1675,6 +1847,16 @@ RGIPG = RegionGasInPlaceFree
 RWIP = RegionWaterInPlace
 RWIPL = RegionWaterInPlaceInWater
 RWIPG = RegionWaterInPlaceInGas
+ROFR = RegionOilFlowRate
+ROFT = RegionOilFlowTotal
+ROFTL = RegionOilFlowTotalInOil
+ROFTG = RegionOilFlowTotalInGas
+RGFR = RegionGasFlowRate
+RGFT = RegionGasFlowTotal
+RGFTL = RegionGasFlowTotalDissolved
+RGFTG = RegionGasFlowTotalFree
+RWFR = RegionWaterFlowRate
+RWFT = RegionWaterFlowTotal
 BPORV = BlockPoreVolume
 BPR = BlockPressure
 BPRESSUR = BlockPressure

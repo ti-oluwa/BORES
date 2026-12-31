@@ -9,6 +9,7 @@ import pytest
 
 from bores.constants import Constants, ConstantsContext
 from bores.errors import ValidationError
+from bores.outputs.keywords import parse_key
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile
 from bores.outputs.records import RecordFile, write_records
 from bores.outputs.summary import (
@@ -228,6 +229,46 @@ class TestRoundTrip:
         assert len(back.series("FOPR")[0]) == 2
         assert back.series("FOPR")[1][0] == pytest.approx(report.series("FOPR")[1][1], rel=1e-6)
         assert "left out" in caplog.text
+
+
+class TestRegionFlowVectors:
+    """The flow from one region to another is numbered by its pair of regions and keeps its sign."""
+
+    KEYS = ("ROFR:1-2", "ROFR:2-1", "ROFT:2-3", "RGFR:1-2", "RGFT:2-3", "RWFT:1-3")
+
+    def write_flows(self, tmp_path: Path) -> Path:
+        report = SummaryReport()
+        report.record_all(
+            keys=list(self.KEYS),
+            values=[500.0, -500.0, 2000.0, 7000.0, 9000.0, 30.0],
+            time=1.0,
+            date=START + datetime.timedelta(days=1.0),
+        )
+        return write(directory=tmp_path, report=report)
+
+    def test_a_pair_is_numbered_from_its_first_region_and_its_second_shifted_by_ten(
+        self, tmp_path: Path
+    ) -> None:
+        with RecordFile(self.write_flows(tmp_path)) as spec:
+            keywords = spec["KEYWORDS"].read()
+            numbers = spec["NUMS"].read()
+        assert numbers[keywords.index("ROFR")] == 1 + 32768 * 12
+        assert numbers[keywords.index("ROFR") + 1] == 2 + 32768 * 11
+
+    def test_the_keys_and_the_values_come_back_in_the_units_of_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        with SummaryFile(self.write_flows(tmp_path)) as summary:
+            assert set(self.KEYS) <= set(summary.keys)
+            assert summary.units["ROFR:1-2"] == "STB/DAY"
+            assert summary.units["RGFT:2-3"] == "MSCF"
+            assert summary.read("ROFR:2-1")[1][0] == pytest.approx(-500.0, rel=1e-6)
+            assert summary.read("RGFR:1-2")[1][0] == pytest.approx(7.0, rel=1e-6)
+
+    @pytest.mark.parametrize("key", ["ROFR:1", "ROFR:1-", "ROFR:a-b", "ROFR:0-1", "ROFR"])
+    def test_a_flow_key_that_does_not_name_two_regions_is_refused(self, key: str) -> None:
+        with pytest.raises(ValidationError):
+            parse_key(key=key, dimensions=DIMENSIONS)
 
 
 class TestSeparateFiles:

@@ -6,7 +6,8 @@ the number a summary specification file holds, and back.
 A vector is named by its mnemonic. Its scope is the first letter: `F` for the whole field, `W` for
 one well, `R` for one region, `B` for one cell, `A` for one aquifer and `G` for one group. A well
 or a group is named. A region or an aquifer is numbered. A cell is numbered as
-`i + nx * (j - 1) + nx * ny * (k - 1)`, with `i`, `j` and `k` counted from 1.
+`i + nx * (j - 1) + nx * ny * (k - 1)`, with `i`, `j` and `k` counted from 1. The flow from one
+region to another (`ROFR:1-2`) is numbered as `first + 32768 * (second + 10)`.
 """
 
 import enum
@@ -34,6 +35,30 @@ NO_NAME = ":+:+:+:+"
 
 NO_NUMBER: Integer = 0
 """What a file holds as the number of a vector that has none."""
+
+PAIR_QUALIFIER = re.compile(r"^(\d+)-(\d+)$")
+"""The qualifier of a vector of the flow between two regions: the two region numbers."""
+
+REGION_FLOW_MNEMONICS = frozenset({
+    "ROFR",
+    "ROFT",
+    "ROFTL",
+    "ROFTG",
+    "RGFR",
+    "RGFT",
+    "RGFTL",
+    "RGFTG",
+    "RWFR",
+    "RWFT",
+})
+"""The vectors of the flow from one region to another. A file numbers the pair of regions."""
+
+PAIR_SHIFT = 32768
+"""What the second region of a pair, counted from ten above its number, is multiplied by in the
+number a file holds for the pair."""
+
+PAIR_OFFSET = 10
+"""What is added to the number of the second region of a pair before it is multiplied."""
 
 CELL_QUALIFIER = re.compile(r"^(\d+),(\d+),(\d+)$")
 """The qualifier of a vector of one cell: the three indices counted from 1."""
@@ -77,12 +102,40 @@ def group_quantities(
 VECTOR_QUANTITIES: dict[str, FileQuantity] = {
     **group_quantities(
         quantity=FileQuantity.LIQUID_RATE,
-        mnemonics=("FOPR", "FWPR", "FLPR", "FOIR", "FWIR", "WOPR", "WWPR", "WLPR", "WOIR", "WWIR"),
+        mnemonics=(
+            "FOPR",
+            "FWPR",
+            "FLPR",
+            "FOIR",
+            "FWIR",
+            "WOPR",
+            "WWPR",
+            "WLPR",
+            "WOIR",
+            "WWIR",
+            "ROFR",
+            "RWFR",
+        ),
     ),
-    **group_quantities(quantity=FileQuantity.GAS_RATE, mnemonics=("FGPR", "FGIR", "WGPR", "WGIR")),
+    **group_quantities(
+        quantity=FileQuantity.GAS_RATE, mnemonics=("FGPR", "FGIR", "WGPR", "WGIR", "RGFR")
+    ),
     **group_quantities(
         quantity=FileQuantity.LIQUID_VOLUME,
-        mnemonics=("FOPT", "FWPT", "FOIT", "FWIT", "WOPT", "WWPT", "WOIT", "WWIT"),
+        mnemonics=(
+            "FOPT",
+            "FWPT",
+            "FOIT",
+            "FWIT",
+            "WOPT",
+            "WWPT",
+            "WOIT",
+            "WWIT",
+            "ROFT",
+            "ROFTL",
+            "ROFTG",
+            "RWFT",
+        ),
     ),
     **group_quantities(
         quantity=FileQuantity.IN_PLACE_LIQUID_VOLUME,
@@ -114,6 +167,9 @@ VECTOR_QUANTITIES: dict[str, FileQuantity] = {
             "RGIP",
             "RGIPL",
             "RGIPG",
+            "RGFT",
+            "RGFTL",
+            "RGFTG",
         ),
     ),
     # The influx of an analytic aquifer is a volume at reservoir conditions (`AAQT`, `AAQR`),
@@ -196,8 +252,8 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
     """
     Turns the key of a vector of a `SummaryReport` into what a file holds to name it.
 
-    :param key: The key, `MNEMONIC` or `MNEMONIC:QUALIFIER`, such as `"WBHP:PROD"`, `"ROIP:2"`
-        or `"BPR:7,7,4"`.
+    :param key: The key, `MNEMONIC` or `MNEMONIC:QUALIFIER`, such as `"WBHP:PROD"`, `"ROIP:2"`,
+        `"ROFR:1-2"` (the flow from region 1 to region 2) or `"BPR:7,7,4"`.
     :param dimensions: The cells of the grid along `i`, `j` and `k`, which number a cell.
     :returns: The keyword, the scope, the name and the number.
     :raises ValidationError: If the scope has no meaning for the key, the qualifier is missing or
@@ -222,6 +278,18 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
 
     if scope in (VectorScope.WELL, VectorScope.GROUP):
         return VectorName(mnemonic=mnemonic, scope=scope, name=qualifier)
+    if mnemonic in REGION_FLOW_MNEMONICS:
+        pair = PAIR_QUALIFIER.match(qualifier)
+        if pair is None or int(pair.group(1)) < 1 or int(pair.group(2)) < 1:
+            raise ValidationError(
+                f"{key!r} needs `from-to` region numbers from 1 as its qualifier."
+            )
+        first, second = int(pair.group(1)), int(pair.group(2))
+        return VectorName(
+            mnemonic=mnemonic,
+            scope=scope,
+            number=first + PAIR_SHIFT * (second + PAIR_OFFSET),
+        )
     if scope in (VectorScope.REGION, VectorScope.AQUIFER):
         if not qualifier.isdigit() or int(qualifier) < 1:
             raise ValidationError(f"{key!r} needs a number from 1 as its qualifier.")
@@ -257,4 +325,8 @@ def build_key(*, vector: VectorName, dimensions: tuple[Integer, Integer, Integer
         k, rest = divmod(int(vector.number) - 1, nx * ny)
         j, i = divmod(rest, nx)
         return f"{vector.mnemonic}:{i + 1},{j + 1},{k + 1}"
+
+    if vector.mnemonic in REGION_FLOW_MNEMONICS:
+        second, first = divmod(int(vector.number), PAIR_SHIFT)
+        return f"{vector.mnemonic}:{first}-{second - PAIR_OFFSET}"
     return f"{vector.mnemonic}:{int(vector.number)}"
