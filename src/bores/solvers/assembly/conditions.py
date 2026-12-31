@@ -1,31 +1,64 @@
 """Reads the conditions of cells at the state a solver workspace holds, for the schedule's actions."""
 
+import typing
+
+import attrs
 import numpy as np
 
 from bores.solvers.assembly.properties import evaluate_properties
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import IntArray, OneDimension
+from bores.types import IntArray, Integer, OneDimension
 from bores.wells.productivity import GAS, OIL, WATER, CellConditions
 
-__all__ = ["read_cell_conditions"]
+__all__ = ["CellConditionsReader", "read_evaluated_conditions"]
 
 
-def read_cell_conditions(
+@attrs.define(slots=True)
+class CellConditionsReader:
+    """
+    Reads the conditions of cells for the schedule's actions, evaluating the properties of the
+    whole grid once per state the run is at rather than once per reading.
+    """
+
+    workspace: SolverWorkspace
+    """The solver workspace, whose unknowns after a step are the ones the step accepted."""
+
+    get_version: typing.Callable[[], Integer]
+    """Returns a number that changes whenever the state the workspace holds does, such as the
+    count of accepted steps."""
+
+    evaluated_version: Integer | None = attrs.field(default=None, init=False)
+    """The version at which the properties were last evaluated, `None` before the first reading."""
+
+    def __call__(self, cells: IntArray[OneDimension]) -> CellConditions:
+        """
+        Reads the conditions of cells at the unknowns the workspace holds.
+
+        The properties are evaluated at those unknowns first, unless that was done already for the
+        same version, so what was left by the last iterate is not read in their place.
+
+        :param cells: Shape `(n,)`. The index of each cell to read.
+        :returns: The conditions of each cell. A cell that has no row in the solver (an inactive
+            one) has zero mobility.
+        """
+        version = self.get_version()
+        if version != self.evaluated_version:
+            evaluate_properties(workspace=self.workspace)
+            self.evaluated_version = version
+        return read_evaluated_conditions(workspace=self.workspace, cells=cells)
+
+
+def read_evaluated_conditions(
     *, workspace: SolverWorkspace, cells: IntArray[OneDimension]
 ) -> CellConditions:
     """
-    Reads the conditions of cells at the unknowns the workspace holds, which after a step are the
-    ones the step accepted.
+    Reads the conditions of cells from the properties the workspace holds, without evaluating them.
 
-    The properties are evaluated at those unknowns first, so what was left by the last iterate is
-    not read in their place.
-
-    :param workspace: The solver workspace.
+    :param workspace: The solver workspace, whose properties are those of the state to read.
     :param cells: Shape `(n,)`. The index of each cell to read.
     :returns: The conditions of each cell. A cell that has no row in the solver (an inactive one)
         has zero mobility.
     """
-    evaluate_properties(workspace=workspace)
     properties = workspace.properties
     system = workspace.phase_system
     rows = workspace.topology.active.cell_to_row[np.asarray(cells, dtype=np.intp)]
