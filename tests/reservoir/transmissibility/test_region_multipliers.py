@@ -131,7 +131,7 @@ class TestBuildRegionMultipliers:
     def test_a_record_for_a_region_outside_the_numbers_of_the_cells_warns_that_it_has_no_effect(
         self,
     ) -> None:
-        with pytest.warns(UserWarning, match=r"region\(s\) \[7\].*no effect"):
+        with pytest.warns(UserWarning, match=r"1 `MULTREGT` record\(s\).*no effect.*\[7\]"):
             build(" 1 7 0.1 /\n")
 
     def test_a_region_inside_the_range_that_no_cell_has_is_left_alone(self) -> None:
