@@ -2229,6 +2229,27 @@ class TestSwatinitNotHonoured:
         assert not result.honoured.any()
         np.testing.assert_array_equal(result.water_saturation, 0.3)
 
+    def test_a_cell_already_at_its_swatinit_is_not_counted(
+        self, capillary_case: SimulationCase, recwarn: pytest.WarningsRecorder
+    ) -> None:
+        """In the water zone `SWATINIT` and equilibrium are both 1, so there is nothing to warn of."""
+        from bores.initialization import scale_capillary_pressure_to_initial_water
+
+        reservoir = capillary_case.model.reservoir
+        n_cells = reservoir.n_cells
+        result = scale_capillary_pressure_to_initial_water(
+            initial_water_saturation=np.ones(n_cells),
+            capillary_target=np.full(n_cells, -1.0),
+            water_saturation=np.ones(n_cells),
+            gas_saturation=np.zeros(n_cells),
+            rock=reservoir.rock,
+            satfunc=capillary_case.model.fluid.satfunc,
+            saturation_region=np.ones(n_cells, dtype=np.int32),
+            dtype=np.float64,
+        )
+        assert not [w for w in recwarn if "not honoured" in str(w.message)]
+        np.testing.assert_array_equal(result.water_saturation, 1.0)
+
     def test_a_positive_capillary_pressure_holds_it(self, capillary_case: SimulationCase) -> None:
         result = self.honour(capillary_case, 3.0)
         assert result.honoured.all()

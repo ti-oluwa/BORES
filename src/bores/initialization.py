@@ -3301,6 +3301,10 @@ def rock_with_scaled_capillary_pressure(*, rock: Rock, result: InitialWaterScali
     )
 
 
+SWATINIT_AGREEMENT_TOLERANCE: float = 1e-6
+"""How close equilibrium's water saturation must be to `SWATINIT` for the cell to count as holding it."""
+
+
 def scale_capillary_pressure_to_initial_water(
     *,
     initial_water_saturation: CellArray,
@@ -3323,7 +3327,9 @@ def scale_capillary_pressure_to_initial_water(
     capillary pressure curve, moved down to it. Gas in a cell is limited to `1 - SWATINIT`,
     so `SWATINIT` wins where it and the gas-oil inversion overlap.
 
-    A cell keeps the saturation equilibrium gave it, with a warning that counts them, when
+    A cell keeps the saturation equilibrium gave it, with a warning that counts them (unless the
+    saturation already is its `SWATINIT`, as in the water zone, where nothing is left to honour),
+    when
     equilibrium asks for no positive capillary pressure of it (it is at or below the free water
     level, or no water profile reaches it), when its region has no tabulated oil-water capillary
     pressure curve, which excludes parametric models and hysteresis tables, or when the table's
@@ -3356,7 +3362,13 @@ def scale_capillary_pressure_to_initial_water(
             honoured=typing.cast("BooleanCellArray", honoured),
         )
 
-    unreachable = np.count_nonzero(wanted & ~(capillary_target > 0.0))
+    # A cell that equilibrium already holds at its `SWATINIT` (the water zone, where both are 1)
+    # has nothing left to honour, so it is not counted among those that are not
+    unreachable = np.count_nonzero(
+        wanted
+        & ~(capillary_target > 0.0)
+        & (np.abs(initial_water_saturation - water) > SWATINIT_AGREEMENT_TOLERANCE)
+    )
     wanted &= capillary_target > 0.0
     scaling = build_endpoint_scaling(
         rock=rock, satfunc=satfunc, saturation_region=saturation_region
