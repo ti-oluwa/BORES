@@ -188,6 +188,7 @@ from bores.deck.keywords.runspec import (
 from bores.deck.keywords.schedule import (
     COMPDAT,
     COMPSEGS,
+    CSKIN,
     DATES,
     DRSDT,
     DRVDT,
@@ -598,6 +599,7 @@ SCHEDULE_KEYWORDS = frozenset({
     WCONPROD,
     WPIMULT,
     WTEST,
+    CSKIN,
     FBHPDEF,
     WTMULT,
     WLIST,

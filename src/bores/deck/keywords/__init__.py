@@ -189,6 +189,7 @@ from bores.deck.keywords.runspec import (
 from bores.deck.keywords.schedule import (
     COMPDAT,
     COMPSEGS,
+    CSKIN,
     DATES,
     DRSDT,
     DRVDT,
@@ -657,6 +658,7 @@ __all__ = [
     "WPAVE",
     "WPIMULT",
     "WTEST",
+    "CSKIN",
     "FBHPDEF",
     "WTMULT",
     "WLIST",

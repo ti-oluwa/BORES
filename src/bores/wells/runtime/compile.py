@@ -391,6 +391,14 @@ class CompiledPerforations(typing.NamedTuple):
     and no schedule action changes that. A solver sets it when it is built.
     """
 
+    resistances: NumberArray[OneDimension]
+    """
+    Shape `(n_rows,)`. What the connection's conductivity is divided by to give its connection
+    factor as it was compiled, before any multiplier a schedule applied: the radial term of the
+    Peaceman equation plus the skin. `NaN` on an overridden connection, which has no such split.
+    A change of skin reads it, and keeps it up to date.
+    """
+
     def connection_rows(self, *, well_row: Integer) -> range:
         """
         Returns a well's own row range, without the caller needing to know about `well_offsets`.
@@ -2281,6 +2289,12 @@ def compile_perforations(
             for connection in connections
         ),
         row_statuses=np.ones(count, dtype=np.int32),
+        resistances=number_column(
+            connection.conductivity / connection.well_index
+            if connection.conductivity is not None and connection.well_index
+            else np.nan
+            for connection in connections
+        ),
     )
 
 

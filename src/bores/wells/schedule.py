@@ -99,6 +99,7 @@ __all__ = [
     "RateThreshold",
     "SetGroupControl",
     "SetGroupLimit",
+    "SetConnectionSkins",
     "SetGuideRates",
     "SetLimits",
     "SetProductivityIndex",
@@ -977,6 +978,104 @@ class MultiplyWellTargets(WellAction):
             control_mode=self.control_mode,
             value=float(current) * self.factor,
         )(model, context)
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetConnectionSkins(WellAction):
+    """
+    Gives the connections of a well a new skin, which changes their connection factors as the skin
+    does in the Peaceman equation. A deck `CSKIN` record loads as one of these.
+
+    Each connection in effect and named by the target takes the new skin, and its connection factor
+    changes by the ratio of the resistances (the radial term plus the skin) before and after, so a
+    multiplier a schedule applied before stays. A connection whose factor the deck gave has no
+    resistance to change, and keeps its factor with a warning.
+    """
+
+    well_name: str
+    """The well to act on."""
+
+    skin: Number
+    """The skin to give the connections."""
+
+    i: Integer = 0
+    """The connection's grid I index (1-based), or `0` to target every connection on the well."""
+
+    j: Integer = 0
+    """The connection's grid J index (1-based), or `0`. Only meaningful together with `i`."""
+
+    k1: Integer = 0
+    """The starting grid K index (1-based) of the targeted layer range, or `0`."""
+
+    k2: Integer = 0
+    """The ending grid K index (1-based) of the targeted layer range, or `0`."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Gives the targeted connections the skin and scales their connection factors to it.
+
+        :param model: The model to change.
+        :param context: The current moment's context, for the log.
+        :returns: `model`, with the targeted connections changed.
+        :raises ValidationError: If the skin leaves a connection with no pressure drop between its
+            drainage radius and the wellbore.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=(self.well_name,))
+        perforations = wells.perforations
+        rows, _ = get_many_matching_connection_rows(
+            perforations=perforations,
+            well_rows=well_rows,
+            i=self.i,
+            j=self.j,
+            k1=self.k1,
+            k2=self.k2,
+            grid=model.reservoir.grid if (self.i or self.j or self.k1 or self.k2) else None,
+            well_names=(self.well_name,),
+            active_only=True,
+        )
+        old_resistances = perforations.resistances[rows]
+        has_split = np.isfinite(old_resistances)
+        if not has_split.all():
+            logger.warning(
+                "Well %s has %d connection(s) whose connection factor the deck gave, so their "
+                "skin does not change it.",
+                self.well_name,
+                int((~has_split).sum()),
+            )
+        rows = rows[has_split]
+        old_resistances = old_resistances[has_split]
+        new_resistances = old_resistances + (self.skin - perforations.skins[rows])
+        if (new_resistances <= 0.0).any():
+            raise ValidationError(
+                f"A skin of {self.skin:g} leaves a connection of well {self.well_name!r} with no "
+                "pressure drop between its drainage radius and the wellbore."
+            )
+
+        before = (
+            read_connection_column(
+                perforations=perforations, well_rows=well_rows, column="well_indices"
+            )
+            if is_logging_changes()
+            else None
+        )
+        perforations.multiply_well_index(row=rows, factor=old_resistances / new_resistances)
+        perforations.resistances[rows] = new_resistances
+        perforations.skins[rows] = self.skin
+        if before is not None:
+            log_connection_changes(
+                perforations=perforations,
+                well_rows=well_rows,
+                names=(self.well_name,),
+                column="well_indices",
+                label=f"connection factor, for a skin of {self.skin:g},",
+                before=before,
+                meanings=None,
+                grid=model.reservoir.grid,
+                context=context,
+            )
+        return model
 
 
 @attrs.frozen(kw_only=True, slots=True)

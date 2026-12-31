@@ -68,6 +68,7 @@ from bores.types import FiveDimensions, Integer, Number, NumberArray, OneDimensi
 __all__ = [
     "COMPDAT",
     "COMPSEGS",
+    "CSKIN",
     "DATES",
     "DRSDT",
     "DRVDT",
@@ -749,6 +750,31 @@ A `WCONPROD` or `WCONINJE` after the keyword takes the value in place of its own
 until the keyword is given again. An item left out here leaves the wells with no such limit.
 """
 
+CSKIN = ScheduledRecordKeyword[str | float](
+    "CSKIN",
+    expands_well_patterns=True,
+    fields=[
+        Field("well", str),
+        Field("i", int, required=False, default=0),
+        Field("j", int, required=False, default=0),
+        Field("k1", int, required=False, default=0),
+        Field("k2", int, required=False, default=0),
+        Field("skin", np.float64),
+    ],
+)
+"""
+`CSKIN 'WELL' I J K1 K2 SKIN / ... /`
+- give the connections of a well a skin factor.
+
+Fields:
+
+- `well`: well name, or a pattern or well list.
+- `i` / `j`: the column of the connections to give the skin to; `0`, the default, is any.
+- `k1` / `k2`: the first and last layer; `0`, the default, is any.
+- `skin`: the skin the connections take in place of their own. Their connection factors change as
+  the skin does in the Peaceman equation.
+"""
+
 WTMULT = ScheduledRecordKeyword[str | float](
     "WTMULT",
     expands_well_patterns=True,
@@ -1419,7 +1445,7 @@ class WellListKeyword(Keyword[list[dict[str, typing.Any]]]):
                 "name": edit.name,
                 "action": edit.action,
                 "wells": edit.wells,
-                "schedule_time": start_times[edit.position],
+                "schedule_time": start_times[edit.position],  # type: ignore[arg-type]
             }
             for edit in edits
         ]

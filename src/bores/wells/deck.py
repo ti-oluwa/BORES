@@ -79,6 +79,7 @@ from bores.wells.schedule import (
     MultiplyConnectionFactors,
     MultiplyWellTargets,
     RateThreshold,
+    SetConnectionSkins,
     SetGroupControl,
     SetGroupLimit,
     SetGuideRates,
@@ -2939,6 +2940,26 @@ def load_well_schedule(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"welopen:{record['well']}@{schedule_time}",
+            )
+        )
+
+    for record in deck_file.get_shared("CSKIN") or empty:
+        if not is_due(record):
+            continue
+        schedule_time = record["schedule_time"]
+        cskin_layers = connection_layers(record, keyword="CSKIN")
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetConnectionSkins(
+                    well_name=record["well"],
+                    skin=record["skin"],
+                    i=record["i"],
+                    j=record["j"],
+                    k1=cskin_layers[0],
+                    k2=cskin_layers[1],
+                ),
+                name=f"cskin:{record['well']}@{schedule_time}",
             )
         )
 
