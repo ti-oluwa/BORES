@@ -23,7 +23,7 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.filesystem.locks import FileLock
 from bores.filesystem.safety import check_name
-from bores.outputs.connections import sort_connections
+from bores.outputs.connections import MINIMUM_PAIR_TRANSMISSIBILITY, sort_connections
 from bores.outputs.evaluation import RowReader
 from bores.outputs.grid import write_grid_file
 from bores.outputs.initial import write_initial_file
@@ -703,6 +703,10 @@ class RunOutputs:
                 transmissibility=connections.transmissibility,
                 row_to_cell=layout.active_cells,
                 dimensions=layout.dimensions,
+                minimum_pair_transmissibility=MINIMUM_PAIR_TRANSMISSIBILITY
+                / to_file_factor(
+                    quantity=FileQuantity.TRANSMISSIBILITY, unit_system=layout.unit_system
+                ),
             )
         except Exception as error:
             for path in asked:

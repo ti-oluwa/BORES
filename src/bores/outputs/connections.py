@@ -14,12 +14,17 @@ from bores.outputs.records.shapes import as_number_vector, as_whole_vector
 from bores.types import (
     IntArray,
     Integer,
+    Number,
     NumberArray,
     OneDimension,
     TwoDimensions,
 )
 
-__all__ = ["SortedConnections", "sort_connections"]
+__all__ = ["MINIMUM_PAIR_TRANSMISSIBILITY", "SortedConnections", "sort_connections"]
+
+MINIMUM_PAIR_TRANSMISSIBILITY = 1.0e-6
+"""The transmissibility, in the unit of the files, below which a pair outside the neighbours of the
+index is left out of the list of pairs: it carries no flow worth a connection."""
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -52,16 +57,21 @@ def sort_connections(
     transmissibility: NumberArray[OneDimension],
     row_to_cell: IntArray[OneDimension],
     dimensions: tuple[Integer, Integer, Integer],
+    minimum_pair_transmissibility: Number = 0.0,
 ) -> SortedConnections:
     """
     Sorts connections into the transmissibilities of neighbours and the list of other pairs.
 
     Several connections between the same two cells (a face cut by a fault into pieces) are added.
+    Two cells of one column with only inactive cells between them (a pinch-out, or cells too small
+    to be active) are neighbours along `k`: the cell above holds their transmissibility.
 
     :param rows: Shape `(connections, 2)`: the two rows of each connection.
     :param transmissibility: The flow transmissibility of each connection.
     :param row_to_cell: The natural index of the cell of each row.
     :param dimensions: The cells of the grid along `i`, `j` and `k`.
+    :param minimum_pair_transmissibility: Pairs outside the neighbours whose summed
+        transmissibility is below this are left out of the list of pairs.
     :returns: The sorted connections.
     """
     nx, ny, nz = dimensions
@@ -74,7 +84,18 @@ def sort_connections(
 
     along_i = (step == 1) & (low % nx != nx - 1)
     along_j = (step == nx) & ((low // nx) % ny != ny - 1)
-    along_k = (step == nx * ny) & ~along_j
+    layer = nx * ny
+    along_k = (step == layer) & ~along_j
+    # Cells of one column are `layer` apart, and they are neighbours when no active cell is
+    # between them
+    across_gap = (step > layer) & (step % layer == 0)
+    if across_gap.any():
+        active = np.zeros(n_cells, dtype=np.int64)
+        active[np.unique(row_to_cell.astype(np.int64))] = 1
+        # Active cells above each cell in its column, the cell included
+        above = np.cumsum(active.reshape(nz, layer), axis=0).reshape(-1)
+        between = above[high - layer] - above[low]
+        along_k |= across_gap & (between == 0)
 
     def accumulate(selected: IntArray[OneDimension]) -> NumberArray[OneDimension]:
         return as_number_vector(
@@ -86,6 +107,8 @@ def sort_connections(
     pairs = low[others] * n_cells + high[others]
     unique, inverse = np.unique(pairs, return_inverse=True)
     sums = np.bincount(inverse, weights=transmissibility[others], minlength=unique.shape[0])
+    kept = sums >= minimum_pair_transmissibility
+    unique, sums = unique[kept], sums[kept]
     return SortedConnections(
         transmissibility_x=accumulate(as_whole_vector(np.flatnonzero(along_i))),
         transmissibility_y=accumulate(as_whole_vector(np.flatnonzero(along_j))),
