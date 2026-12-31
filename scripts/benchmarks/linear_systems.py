@@ -199,9 +199,7 @@ class System:
         self.strengths = data["strengths"] if "strengths" in data.files else None
         size = self.values.shape[1]
         if workspace is None or not workspace.matches(indptr=self.indptr, indices=self.indices):  # type: ignore[attr-defined]
-            workspace = build_linear_workspace(
-                indptr=self.indptr, indices=self.indices, size=size
-            )
+            workspace = build_linear_workspace(indptr=self.indptr, indices=self.indices, size=size)
         self.workspace = workspace
         self.matrix = workspace.get_matrix(values=self.values)  # type: ignore[attr-defined]
 
@@ -390,9 +388,7 @@ def sequence(*, arguments: argparse.Namespace) -> None:
             f"{system.name:22s} its {result.iterations:4d} ms {1e3 * elapsed:8.2f} "  # type: ignore[attr-defined]
             f"code {result.code}"  # type: ignore[attr-defined]
         )
-    print(
-        f"total iterations {total_iterations}, ms {1e3 * total_time:.1f}, failures {failures}"
-    )
+    print(f"total iterations {total_iterations}, ms {1e3 * total_time:.1f}, failures {failures}")
 
 
 def main() -> None:

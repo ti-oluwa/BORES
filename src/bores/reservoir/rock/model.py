@@ -745,7 +745,7 @@ class Rock:
                 source=self,
                 message=f"`{name}` must lie in [0, 1] in every cell.",
             )
-            
+
         if (self.irreducible_water_saturation < self.connate_water_saturation).any():
             report.warn(
                 source=self,
