@@ -390,3 +390,15 @@ is `reuse_preconditioner` as it is (kept within a Newton loop), `hierarchy` keep
 
 Nothing was adopted and reuse stays off. Only the two smallest cases gain, by 0.3 s at most, and Norne
 takes up to eight times as long.
+
+## Added by the owner after L1-L3
+
+- **P1. Precision API redesign**, `.agents/plans/precision-api.md`, all four stages. Owner's answers:
+  rename `with_precision` to `output_precision`; remove the solve-side `dtype` parameters (stage 3);
+  `StateOutput` allows only single and double; refuse a well tolerance that is too tight rather than
+  raise it silently. No shims. Gates after stages 1, 3 and 4. List the `docs/` pages, do not edit them.
+- **P2. Ensemble workers.** Test whether the parent's custom constants and unit-system context reach
+  members built in a worker, and fix it if they do not.
+- **P3. Support `NONNC`** (no connections between cells that are not (i, j, k) neighbours), so its
+  "not used" warning goes. First verify against a reference run on a small scratch deck what it does
+  with pinch-outs and explicit `NNC` entries, and record what was found.

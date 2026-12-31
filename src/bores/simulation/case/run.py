@@ -69,6 +69,7 @@ from bores.simulation.case.checkpoint import (
     collect_workspace_arrays,
 )
 from bores.simulation.case.disable import describe_disabled, strip_disabled
+from bores.simulation.case.hints import make_hints
 from bores.simulation.case.memory import start_memory_guard
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
@@ -459,6 +460,12 @@ def run_case(
             summary.stop_reason = handle.reason or CLOSED_REASON
 
         handle.finish(status=status, reason=summary.stop_reason)
+        if case.runspec.output_options.hints:
+            add_hints(
+                summary=summary,
+                options=newton_options or case.runspec.newton_options,
+                run_id=handle.id,
+            )
         if not failed:
             logs.log_event(
                 logger,
@@ -504,6 +511,39 @@ def run_case(
         if run_outputs is not None:
             # Held until the reports have written the end of the run
             run_outputs.release()
+
+
+def add_hints(*, summary: RunSummary, options: NewtonOptions, run_id: str) -> None:
+    """
+    Puts the setup hints of a run on its summary and logs them. It never raises, as a hint is not
+    worth a run.
+
+    :param summary: The summary of the run that ended.
+    :param options: The Newton options the run started with.
+    :param run_id: The id of the run, for the log.
+    """
+    try:
+        summary.hints = make_hints(
+            options=options,
+            active_cells=summary.active_cells,
+            steps=summary.steps,
+            rejections=summary.rejections,
+            profile=summary.profile,
+        )
+        for hint in summary.hints:
+            logs.log_event(
+                logger,
+                logging.INFO,
+                "run_hint",
+                "Hint %s: %s",
+                hint.code,
+                hint.message,
+                run_id=run_id,
+                hint=hint.code,
+                setting=hint.setting,
+            )
+    except Exception:
+        logger.debug("The setup hints of the run could not be drawn", exc_info=True)
 
 
 def _run(
@@ -595,6 +635,7 @@ def _run(
 
     run_profile = summary.profile
     summary.setup_seconds = clock.perf_counter() - setup_started
+    summary.active_cells = int(solver_workspace.topology.active.n_rows)
     if run_profile is not None:
         run_profile.setup_seconds = summary.setup_seconds
 

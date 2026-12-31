@@ -30,6 +30,7 @@ from bores.outputs.run import OutputError
 from bores.profiling import RunProfile
 from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.hints import Hint
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.members import Member
@@ -410,7 +411,7 @@ class ResultsDirectory:
             directory, in one of the formats: a result file that names another place would have a
             store of somewhere else read as the member's.
         """
-        expected = {get_states_file(stem=self.files.states, format=fmt) for fmt in STATE_FORMATS}
+        expected = {get_states_file(stem=self.files.states, format=fmt) for fmt in STATE_FORMATS}  # type: ignore[arg-type]
         if not isinstance(name, str) or name not in expected:
             raise UnsafePathError(
                 f"A result file names {name!r} for the states of a member, which is none of "
@@ -534,6 +535,7 @@ _SUMMARY_TYPES: dict[str, tuple[typing.Any, Boolean]] = {
     "steps": (int, False),
     "rejections": (int, False),
     "newton_iterations": (int, False),
+    "active_cells": (int, False),
     "time": ((int, float), False),
     "wall_time": ((int, float), False),
     "stopped_by_schedule": (bool, False),
@@ -584,10 +586,13 @@ def _load_run_summary(fields: typing.Mapping[str, typing.Any]) -> RunSummary:
         if name in fields:
             _check_type(fields[name], kind, allow_none=allow_none, name=name)
     rest = {
-        name: value for name, value in fields.items() if name not in {"profile", "output_errors"}
+        name: value
+        for name, value in fields.items()
+        if name not in {"profile", "output_errors", "hints"}
     }
     summary = RunSummary(**to_tuples(rest))
     summary.output_errors = [OutputError(**error) for error in fields.get("output_errors") or ()]
+    summary.hints = tuple(Hint(**hint) for hint in fields.get("hints") or ())
     profile = fields.get("profile")
     if profile is not None:
         summary.profile = RunProfile(

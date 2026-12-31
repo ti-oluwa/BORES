@@ -1,22 +1,26 @@
 """What a run writes and reports."""
 
 import enum
+import os
 import typing
 
 import attrs
 from typing_extensions import Self
 
-from bores.profiling import default_profile
+from bores.errors import ValidationError
+from bores.profiling import PROFILE_FALSE_WORDS, PROFILE_TRUE_WORDS, default_profile
 from bores.types import Boolean, Integer, Number
 from bores.updates import update
 from bores.validation import ValidationReport, validator
 
 __all__ = [
+    "HINTS_ENVIRONMENT_VARIABLE",
     "NON_FINITE_STATE_ACTION",
     "MessageLimits",
     "NonFiniteStateAction",
     "OutputOptions",
     "ReportRequest",
+    "default_hints",
 ]
 
 
@@ -32,6 +36,31 @@ class NonFiniteStateAction(enum.Enum):
 
 NON_FINITE_STATE_ACTION = NonFiniteStateAction.END
 """The default of `OutputOptions.non_finite_state_action`."""
+
+
+HINTS_ENVIRONMENT_VARIABLE = "BORES_HINTS"
+"""The environment variable that sets whether runs give setup hints when their spec does not say.
+It reads `1`, `true`, `on`, `yes` or `0`, `false`, `off`, `no`, in any case."""
+
+
+def default_hints() -> Boolean:
+    """
+    Whether runs give setup hints unless a spec says otherwise.
+
+    :returns: What `HINTS_ENVIRONMENT_VARIABLE` says, `False` when it is not set.
+    :raises ValidationError: If it is set to something that is not a switch.
+    """
+    value = os.environ.get(HINTS_ENVIRONMENT_VARIABLE)
+    if value is None:
+        return False
+    word = value.strip().lower()
+    if word in PROFILE_TRUE_WORDS or word in PROFILE_FALSE_WORDS:
+        return word in PROFILE_TRUE_WORDS
+    raise ValidationError(
+        f"The environment variable {HINTS_ENVIRONMENT_VARIABLE} is {value!r}, which is not a "
+        f"switch. Use one of {sorted(PROFILE_TRUE_WORDS)} to have hints or "
+        f"{sorted(PROFILE_FALSE_WORDS)} to not."
+    )
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -158,6 +187,13 @@ class OutputOptions:
     Whether a run times its phases and counts its work (`RunSummary.profile`,
     `StepReport.profile`). A run's own `profile` argument takes the place of it. Its default is
     set by the environment variable `BORES_PROFILE` and is on without it.
+    """
+
+    hints: Boolean = attrs.field(factory=default_hints)
+    """
+    Whether a run draws hints on its setup when it ends (`RunSummary.hints`, logged at `INFO`).
+    They advise and change nothing. Its default is set by the environment variable `BORES_HINTS`
+    and is off without it.
     """
 
     echo_input: Boolean = True

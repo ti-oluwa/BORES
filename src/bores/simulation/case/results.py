@@ -14,6 +14,7 @@ from bores.outputs.run import OutputError
 from bores.profiling import RunProfile
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.checkpoint import RunCheckpoint
+from bores.simulation.case.hints import Hint
 from bores.simulation.monitoring.reports import StepReport
 from bores.solvers.newton.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number
@@ -88,6 +89,13 @@ class RunSummary:
     """Where the run's time went and how much work it did, summed over its attempts: the time of
     each phase and the counters, for the accepted steps and for the attempts that were cut. `None`
     for a run that was not profiled."""
+
+    active_cells: Integer = 0
+    """The active cells of the model, `0` for a run that did not get as far as building them."""
+
+    hints: tuple[Hint, ...] = ()
+    """The hints on the setup of the run (`bores.simulation.case.hints`), drawn when it ends. None
+    unless `OutputOptions.hints` is set."""
 
     output_errors: list[OutputError] = attrs.field(factory=list)
     """
