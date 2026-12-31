@@ -591,7 +591,9 @@ def _run(
     # the case's arrays once, upcast, and nothing is rounded back between steps.
     with logs.timed(logger, "Building the simulation and solver workspaces", level=logging.INFO):
         simulation_workspace = case.build_workspace()
-        workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
+        solver_workspace = build_solver_workspace(
+            case=case, simulation_workspace=simulation_workspace
+        )
 
     run_profile = summary.profile
     summary.setup_seconds = clock.perf_counter() - setup_started
@@ -615,11 +617,11 @@ def _run(
                 else (case.model.reservoir.n_cells, 1, 1)
             ),
             start_date=runspec.start_date,
-            active_cells=workspace.topology.active.row_to_cell,
+            active_cells=solver_workspace.topology.active.row_to_cell,
             phases=run_phases,
             wells=case.model.wells,
             reservoir=case.model.reservoir,  # type: ignore[arg-type]
-            connections=workspace.topology.connections,
+            connections=solver_workspace.topology.connections,
             time_targets=case.time_targets,
             time_tolerance=timer.time_tolerance,
             resume_at=(
@@ -630,10 +632,10 @@ def _run(
         )
 
     firings = Firings()
-    compute_quiescent_source(workspace=workspace)
-    initial_volumes = compute_in_place_volumes(workspace=workspace)
+    compute_quiescent_source(workspace=solver_workspace)
+    initial_volumes = compute_in_place_volumes(workspace=solver_workspace)
     if restart is not None:
-        apply_workspace_arrays(workspace=workspace, arrays=restart.arrays)
+        apply_workspace_arrays(workspace=solver_workspace, arrays=restart.arrays)
         # The schedule is not replayed, and a checkpoint does not hold the topology, so the
         # reservoir and the connections still have the multipliers of the start. Those in force at
         # the checkpoint are the last of the actions dated up to then.
@@ -651,7 +653,7 @@ def _run(
                 ScheduleContext(
                     time=restart.time,
                     unit_system=case.model.unit_system,
-                    extra={"solver_workspace": workspace},
+                    extra={"solver_workspace": solver_workspace},
                 ),
             )
 
@@ -670,7 +672,7 @@ def _run(
                 ScheduleContext(
                     time=restart.time,
                     unit_system=case.model.unit_system,
-                    extra={"solver_workspace": workspace},
+                    extra={"solver_workspace": solver_workspace},
                 ),
             )
 
@@ -692,8 +694,8 @@ def _run(
             )
 
         # The caches the checkpoint leaves out are empty, so the first step evaluates in full
-        workspace.state.evaluated[0] = False
-        workspace.state.properties_current[0] = False
+        solver_workspace.state.evaluated[0] = False
+        solver_workspace.state.properties_current[0] = False
         firings = Firings(
             counts=dict(restart.firings_counts),
             last_times=dict(restart.firings_last_times),
@@ -735,7 +737,7 @@ def _run(
         return RunCheckpoint(
             arrays={
                 path: array.copy()
-                for path, array in collect_workspace_arrays(workspace=workspace).items()
+                for path, array in collect_workspace_arrays(workspace=solver_workspace).items()
             },
             timer=timer.dump_state(),
             firings_counts=dict(firings.counts),
@@ -780,7 +782,7 @@ def _run(
         if state_builder is None:
             state_builder = ModelStateBuilder(
                 case=case,
-                workspace=workspace,
+                workspace=solver_workspace,
                 simulation_workspace=simulation_workspace,
                 non_finite_state_action=runspec.output_options.non_finite_state_action,
             )
@@ -795,7 +797,7 @@ def _run(
 
     def read_conditions(cells: IntArray[OneDimension]) -> CellConditions:
         """Reads the conditions of cells at the state the run is at, for the schedule's actions."""
-        return read_cell_conditions(workspace=workspace, cells=cells)
+        return read_cell_conditions(workspace=solver_workspace, cells=cells)
 
     # What the schedule's actions and the summary vectors read of the run
     schedule_extra: dict[str, object] = {
@@ -803,7 +805,7 @@ def _run(
         "timer": timer,
         "summary_report": case.summary,
         "workspace": simulation_workspace,
-        "solver_workspace": workspace,
+        "solver_workspace": solver_workspace,
         "runspec": runspec,
         SOLVER_CHANGES_KEY: solver_changes,
     }
@@ -844,15 +846,15 @@ def _run(
         edited = firings.applied != applied_before
         if edited:
             # An item may have edited what the cached properties were evaluated from
-            workspace.state.evaluated[0] = False
-            workspace.state.accepted_mass_valid[0] = False
+            solver_workspace.state.evaluated[0] = False
+            solver_workspace.state.accepted_mass_valid[0] = False
             if state_builder is not None:
                 state_builder.mark_edited()
 
         if edited or first_advance:
             # Only an item that edits the model can open or shut a completion
             refresh_well_layout(
-                workspace=workspace,
+                workspace=solver_workspace,
                 cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
             )
         return stop
@@ -928,15 +930,17 @@ def _run(
     run_info = RunInfo(
         simulation_time=timer.simulation_time * days_per_unit,
         n_cells=case.model.reservoir.n_cells,
-        n_active_cells=workspace.topology.active.row_to_cell.shape[0],
-        components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
+        n_active_cells=solver_workspace.topology.active.row_to_cell.shape[0],
+        components=tuple(phase.name.lower() for phase in solver_workspace.phase_system.components),
         runspec=attrs.evolve(runspec, newton_options=base_options),
-        workspace_bytes=count_bytes(workspace),
+        workspace_bytes=count_bytes(solver_workspace),
         metrics=metrics,
         title=case.title,
         unit_system=case.model.unit_system.value,
         pressure_unit=PRESSURE_UNITS.get(case.model.unit_system, ""),
-        n_wells=0 if workspace.wells is None else len(workspace.wells.compiled.names),
+        n_wells=0
+        if solver_workspace.wells is None
+        else len(solver_workspace.wells.compiled.names),
         run_id=handle.id,
     )
     notify(observers, "on_run_start", run_info, summary=summary)
@@ -991,7 +995,7 @@ def _run(
     if restart is not None:
         # The schedule is not replayed: what it did is in the arrays of the checkpoint
         refresh_well_layout(
-            workspace=workspace,
+            workspace=solver_workspace,
             cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
         )
         stopped = False
@@ -1016,10 +1020,12 @@ def _run(
             )
 
         # One check a step, and no reading of the wells unless the debug log wants them
-        watching_wells = is_logging_changes() and workspace.wells is not None
-        statuses_before = read_open_statuses(workspace=workspace) if watching_wells else None
+        watching_wells = is_logging_changes() and solver_workspace.wells is not None
+        statuses_before = (
+            read_open_statuses(workspace=solver_workspace) if watching_wells else None
+        )
         connections_before = (
-            read_connection_statuses(workspace=workspace) if watching_wells else None
+            read_connection_statuses(workspace=solver_workspace) if watching_wells else None
         )
         step_started = tick()
         accepted_totals[CONTROL] += step_started - loop_mark
@@ -1033,10 +1039,10 @@ def _run(
             options = with_timer_balance_limits(
                 options=base_options,
                 timer=timer,
-                pore_volume=float(workspace.static.reference_pore_volumes.sum()),
+                pore_volume=float(solver_workspace.static.reference_pore_volumes.sum()),
             )
             result = solve_timestep(
-                workspace=workspace,
+                workspace=solver_workspace,
                 time_step_size=step_size,
                 time=timer.elapsed_time + step_size,
                 newton_options=options,
@@ -1112,7 +1118,7 @@ def _run(
                         newton_iterations=result.iterations,
                         cnv=tuple(result.report.cnv.tolist()) if result.report else (),
                         worst_cell=(
-                            get_worst_cell_of(workspace=workspace, report=result.report)
+                            get_worst_cell_of(workspace=solver_workspace, report=result.report)
                             if result.report
                             else None
                         ),
@@ -1136,7 +1142,7 @@ def _run(
             maximum_allowed_pressure_change=limit,
             maximum_saturation_change=result.maximum_saturation_change,
             maximum_allowed_saturation_change=saturation_limit,
-            **get_relative_balances(result=result, workspace=workspace),
+            **get_relative_balances(result=result, workspace=solver_workspace),
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
@@ -1179,7 +1185,7 @@ def _run(
             states_before = accepted_totals[OUTPUT]
             step_report = attach_metrics(
                 build_step_report(
-                    workspace=workspace,
+                    workspace=solver_workspace,
                     result=result,
                     step=summary.steps,
                     time=timer.elapsed_time,
@@ -1203,19 +1209,19 @@ def _run(
             accepted_totals[OUTPUT] = states_before + (tick() - accepted)
 
         if statuses_before is not None:
-            statuses_solved = read_open_statuses(workspace=workspace)
+            statuses_solved = read_open_statuses(workspace=solver_workspace)
             assert statuses_solved is not None
             log_limit_changes(
-                workspace=workspace,
+                workspace=solver_workspace,
                 before=statuses_before,
                 after=statuses_solved,
                 time=timer.elapsed_time * days_per_unit,
                 time_unit="d",
             )
-            connections_solved = read_connection_statuses(workspace=workspace)
+            connections_solved = read_connection_statuses(workspace=solver_workspace)
             assert connections_before is not None and connections_solved is not None
             log_connection_changes(
-                workspace=workspace,
+                workspace=solver_workspace,
                 before=connections_before,
                 after=connections_solved,
                 grid=case.model.reservoir.grid,
@@ -1303,7 +1309,7 @@ def _run(
         # Only a run that ended early has a reason. A stop during the last step changes nothing
         summary.stop_reason = handle.reason if handle.stop_requested else end_reason
 
-    summary.ledger = build_ledger(workspace=workspace, initial_volumes=initial_volumes)
+    summary.ledger = build_ledger(workspace=solver_workspace, initial_volumes=initial_volumes)
     summary.wall_time = clock.perf_counter() - started - held
     summary.held_seconds = held
     if yield_states is not False and yielded_step != summary.steps:
