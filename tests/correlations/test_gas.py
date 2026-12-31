@@ -3,8 +3,8 @@ import pytest
 from scipy.optimize import brentq
 
 from bores.correlations import gas
+from bores.elementwise import Elementwise
 from bores.errors import ValidationError
-from bores.numerics.elementwise import Elementwise
 from bores.types import FloatArray, Number, OneDimension
 
 

@@ -59,14 +59,13 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 
 | Map file | Source |
 | --- | --- |
-| [core.md](core.md) | `constants, types, units, errors, precision, utils, validation, datastructures, dataframes` (top-level modules) |
+| [core.md](core.md) | `constants, types, units, errors, precision, utils, validation, datastructures, dataframes, elementwise` (top-level modules) |
 | [grids.md](grids.md) | `grids/` |
 | [reservoir.md](reservoir.md) | `reservoir/` (rock, boundary, faults, regions, state, transmissibility, summary...) |
 | [blackoil/overview.md](blackoil/overview.md) | `blackoil/` model, compile, fluids, caches, pressure, state |
 | [blackoil/pvt.md](blackoil/pvt.md) | `blackoil/pvt/`, `blackoil/pseudo_pressure.py` |
 | [blackoil/satfunc.md](blackoil/satfunc.md) | `blackoil/satfunc/` |
 | [correlations.md](correlations.md) | `correlations/` |
-| [numerics.md](numerics.md) | `numerics/` |
 | [initialization.md](initialization.md) | `initialization.py` |
 | [simulation.md](simulation.md) | `profiling.py` (the run profile: phases, counters, `RunProfile`, `BORES_PROFILE`; imported by `solvers/` and `simulation/`); `threads.py` (the default numba thread count: physical cores, `choose_thread_count`; imports nothing from bores but `types`) |
 | [wells.md](wells.md) | `wells/` (base, model, controls, groups, compile, deck, schedule, state, summary, workspace, indices) |

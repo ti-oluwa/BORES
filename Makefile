@@ -5,7 +5,7 @@ PYTEST = uv run pytest tests $(ARGS)
 
 .PHONY: help test test-all test-slow test-only-slow test-unit test-integration \
 	test-core test-grids test-reservoir test-blackoil test-wells test-deck test-simulation \
-	test-schedule test-timestep test-serde test-correlations test-solvers test-outputs test-numerics lint format check typecheck ci \
+	test-schedule test-timestep test-serde test-correlations test-solvers test-outputs test-elementwise lint format check typecheck ci \
 	sync lock build docs docs-serve clean clean-numba clean-build clean-caches distclean
 
 help:
@@ -15,7 +15,7 @@ help:
 	@echo "By kind:                        test-unit  test-integration"
 	@echo "By package:                     test-core  test-grids  test-reservoir  test-blackoil"
 	@echo "                                test-wells  test-deck  test-simulation  test-schedule"
-	@echo "                                test-timestep  test-serde  test-correlations  test-solvers  test-outputs  test-numerics"
+	@echo "                                test-timestep  test-serde  test-correlations  test-solvers  test-outputs  test-elementwise"
 	@echo "Code quality:                   lint  format  check  typecheck  ci"
 	@echo "Environment:                    sync  lock"
 	@echo "Packaging and docs:             build  docs  docs-serve"
@@ -79,8 +79,8 @@ test-solvers:
 test-outputs:
 	$(PYTEST) -m outputs
 
-test-numerics:
-	$(PYTEST) -m numerics
+test-elementwise:
+	uv run pytest tests/test_elementwise.py $(ARGS)
 
 # Code quality
 lint:
