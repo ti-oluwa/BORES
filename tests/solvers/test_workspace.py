@@ -70,12 +70,6 @@ class TestWorkspaceShapes:
 class TestStaticTerms:
     """What the run keeps fixed."""
 
-    def test_the_inverse_pore_volumes_invert_the_pore_volumes(self, spe1: Built) -> None:
-        static = spe1.workspace.static
-        np.testing.assert_allclose(
-            static.inverse_reference_pore_volumes * static.reference_pore_volumes, 1.0, rtol=1e-15
-        )
-
     def test_the_surface_densities_are_those_of_the_regions_tables(self, spe1: Built) -> None:
         pvt_static = spe1.case.model.fluid.pvt.region(1).static
         densities = spe1.workspace.static.surface_densities

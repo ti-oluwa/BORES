@@ -148,9 +148,6 @@ class StaticTerms(typing.NamedTuple):
     reference_pore_volumes: FloatArray[OneDimension]
     """Shape `(n_rows,)`. Pore volume at the rock's reference pressure."""
 
-    inverse_reference_pore_volumes: FloatArray[OneDimension]
-    """Shape `(n_rows,)`. `1 / reference_pore_volumes`, so that a division is a multiplication."""
-
     surface_densities: FloatArray[TwoDimensions]
     """Shape `(n_rows, 3)`. Stock-tank densities in oil, water, gas order, `NaN` where unknown."""
 
@@ -885,7 +882,6 @@ def build_solver_workspace(
     )
     static = StaticTerms(
         reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
-        inverse_reference_pore_volumes=1.0 / reference_pore_volumes,  # type: ignore[arg-type]
         surface_densities=get_surface_densities(case=case, row_to_cell=row_to_cell),
         reference_densities=reference_densities,
         inverse_reference_densities=1.0 / reference_densities,  # type: ignore[arg-type]

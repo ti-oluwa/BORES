@@ -75,14 +75,6 @@ class MobilityCache(typing.NamedTuple):
     """Derivative of total mobility w.r.t. `Rs`, dλT/dRs (only oil depends on it)."""
     dʎT_drv: CellArray
     """Derivative of total mobility w.r.t. `Rv`, dλT/dRv (only gas depends on it)."""
-    dʎg_drvw: CellArray
-    """
-    Derivative of gas mobility w.r.t. vaporized water-gas ratio, dλg/dRvw. `NaN` where the PVT
-    derivative is `NaN` and everywhere in a model whose gas carries no water vapor. Water
-    viscosity does not depend on the gas it holds (`Rsw`), so water mobility has no such term.
-    """
-    dʎT_drvw: CellArray
-    """Derivative of total mobility w.r.t. `Rvw`, dλT/dRvw (only gas depends on it)."""
 
     # d(phase mobility)/d(water saturation)
     dʎw_dsw: CellArray
@@ -140,8 +132,6 @@ def update_mobility_cache(
     dμg_dp = pvt_cache.dμg_dp
     dμo_drs = pvt_cache.dμo_drs
     dμg_drv = pvt_cache.dμg_drv
-    dμg_drvw = pvt_cache.dμg_drvw
-    has_vapor = dμg_drvw.shape[0] == water_viscosity.shape[0]
     water_relative_permeability = satfunc_cache.water_relative_permeability
     oil_relative_permeability = satfunc_cache.oil_relative_permeability
     gas_relative_permeability = satfunc_cache.gas_relative_permeability
@@ -170,8 +160,6 @@ def update_mobility_cache(
     out_dʎg_drv = out.dʎg_drv
     out_dʎT_drs = out.dʎT_drs
     out_dʎT_drv = out.dʎT_drv
-    out_dʎg_drvw = out.dʎg_drvw
-    out_dʎT_drvw = out.dʎT_drvw
     out_dʎw_dsw = out.dʎw_dsw
     out_dʎo_dsw = out.dʎo_dsw
     out_dʎg_dsw = out.dʎg_dsw
@@ -233,10 +221,6 @@ def update_mobility_cache(
         out_dʎg_drv[i] = dʎg_drv
         out_dʎT_drs[i] = dʎo_drs
         out_dʎT_drv[i] = dʎg_drv
-        # The cache keeps the derivatives with respect to `Rvw` only for a gas that carries vapor
-        dʎg_drvw = -krg * dμg_drvw[i] / μg**2 if has_vapor else np.nan
-        out_dʎg_drvw[i] = dʎg_drvw
-        out_dʎT_drvw[i] = dʎg_drvw
         # Saturation derivatives: viscosity doesn't depend on saturation, so this is
         # a plain chain rule: d(ʎ_phase)/dS_j = d(kr_phase)/dS_j / μ_phase
         dʎw_dsw = dkrw_dsw[i] / μw

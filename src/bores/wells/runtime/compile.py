@@ -364,9 +364,6 @@ class CompiledPerforations(typing.NamedTuple):
     skins: NumberArray[OneDimension]
     """Shape `(n_rows,)`."""
 
-    partial_penetration_fractions: NumberArray[OneDimension]
-    """Shape `(n_rows,)`."""
-
     representative_depths: NumberArray[OneDimension]
     """Shape `(n_rows,)`. For the hydrostatic term in wellbore pressure-drop."""
 
@@ -2263,9 +2260,6 @@ def compile_perforations(
             connection.perforation.wellbore_radius for connection in connections
         ),
         skins=number_column(connection.perforation.skin for connection in connections),
-        partial_penetration_fractions=number_column(
-            connection.partial_penetration_fraction for connection in connections
-        ),
         representative_depths=number_column(
             connection.representative_depth for connection in connections
         ),
