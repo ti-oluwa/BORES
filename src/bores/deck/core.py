@@ -92,11 +92,31 @@ def strip_comments(text: str) -> str:
     only protects text up to the end of its own line, so an unclosed quote cannot swallow a comment.
     Newlines are always kept, so line structure is unchanged.
     """
-    if "--" not in text:
+    if "--" in text:
+        if "'" not in text and '"' not in text:
+            text = COMMENT_RE.sub("", text)
+        else:
+            text = QUOTED_OR_COMMENT_RE.sub(r"\1", text)
+    return strip_skipped(text)
+
+
+SKIPPED_BLOCK_RE = re.compile(
+    r"^[ \t]*SKIP(?:100)?[ \t]*\r?$.*?^[ \t]*ENDSKIP[ \t]*\r?$",
+    re.IGNORECASE | re.DOTALL | re.MULTILINE,
+)
+"""A `SKIP` (or `SKIP100`) line through the next `ENDSKIP` line: text the deck tells a run to skip."""
+
+
+def strip_skipped(text: str) -> str:
+    """
+    Blanks the blocks between `SKIP` (or `SKIP100`) and `ENDSKIP`, which a run does not read.
+
+    A `SKIP300` block is read, as it is skipped only by compositional runs. Newlines are kept, so
+    line numbers do not change. A `SKIP` with no `ENDSKIP` after it is left as it is.
+    """
+    if "SKIP" not in text and "skip" not in text and "Skip" not in text:
         return text
-    if "'" not in text and '"' not in text:
-        return COMMENT_RE.sub("", text)
-    return QUOTED_OR_COMMENT_RE.sub(r"\1", text)
+    return SKIPPED_BLOCK_RE.sub(lambda match: "\n" * match.group(0).count("\n"), text)
 
 
 RECORD_LIKE_RE = re.compile(r"""['"+\-.\d]""")

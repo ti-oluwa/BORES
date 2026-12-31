@@ -22,6 +22,7 @@ from bores.deck.file import DeckFile
 from bores.deck.keywords.runspec import START
 from bores.deck.phases import declares_phases, read_deck_phases
 from bores.deck.precheck import find_missing
+from bores.deck.support import KeywordStrictness, check_keyword_support
 from bores.errors import CaseLoadError, ValidationError
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.corner_point import InvertedCellPolicy
@@ -78,42 +79,6 @@ from bores.wells.schedule import check_thp_references, check_vfp_references
 __all__ = ["check_cell_counts", "check_deck_requirements", "load_case", "load_summary_schedule"]
 
 logger = logging.getLogger(__name__)
-
-
-UNREAD_FLOW_KEYWORDS: tuple[str, ...] = (
-    "TRANX",
-    "TRANY",
-    "TRANZ",
-    "MULTPV",
-    "EDITNNC",
-    "MINPORV",
-    "MINPVV",
-    "THPRES",
-)
-"""Deck keywords that change the flow between cells or the pore volume, and that are not read."""
-
-
-def warn_unread_flow_keywords(
-    deck_file: DeckFile, *, title: str, stacklevel: int = 2
-) -> list[str]:
-    """
-    Warns about deck keywords that change flow or pore volume but are not read.
-
-    :param deck_file: The deck to check.
-    :param title: The deck's title, for the message.
-    :param stacklevel: The `warnings.warn` stack level the warning points at.
-    :returns: The keywords found, in the order of `UNREAD_FLOW_KEYWORDS`. Empty if none.
-    """
-    found = [keyword for keyword in UNREAD_FLOW_KEYWORDS if deck_file.has(keyword)]
-    if found:
-        names = ", ".join(f"`{keyword}`" for keyword in found)
-        warnings.warn(
-            f"The deck {title!r} uses {names}, which change the flow between cells or the pore "
-            "volume and are not read, so they have no effect on the result.",
-            UserWarning,
-            stacklevel=stacklevel,
-        )
-    return found
 
 
 def load_summary_schedule(
@@ -376,6 +341,7 @@ def load_case(
     on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
     extra_time_targets: typing.Iterable[TimeTargetSource] = (),
     output_dtype: npt.DTypeLike = None,
+    keyword_strictness: KeywordStrictness = "high",
 ) -> SimulationCase:
     """
     Loads a full `SimulationCase` from a deck: grid, rock, fluid, initial
@@ -469,7 +435,14 @@ def load_case(
         region with a new name is added; see `BoundaryConditions.override`.
         Converted to `unit_system` if given in a different one. If the
         deck defines no boundary conditions, this is used as-is.
+    :param keyword_strictness: What to do about deck keywords that are not supported and would
+        change the results if they were (`bores.deck.support.KEYWORD_SUPPORT`). `"high"` stops the
+        load and names all of them at once, so a deck is never run with part of it silently
+        dropped. `"low"` warns instead and goes on. Keywords that are only partly supported or not
+        known are warned about either way. `describe_keyword_support` lists them all.
     :returns: The loaded `SimulationCase`.
+    :raises UnsupportedKeywordError: If `keyword_strictness` is `"high"` and the deck holds a
+        keyword that is not supported and would change the results.
     :raises CaseLoadError: If the deck has no `TITLE` and no `title` is given, if an option is
         given that has no effect because the component it configures was supplied instead (see
         `satfunc`, `equilibrium`, `initial_state`, and `wells`), if a supplied component does not
@@ -538,7 +511,7 @@ def load_case(
         needs_wells=wells is None,
     )
     warn_deck_dimensions(deck_file)
-    warn_unread_flow_keywords(deck_file, title=title, stacklevel=3)
+    check_keyword_support(deck_file, strictness=keyword_strictness, stacklevel=3)
 
     deck_unit_system = deck_file.unit_system
     unit_system = unit_system if unit_system is not None else deck_unit_system

@@ -1102,6 +1102,7 @@ class DeckFile:
         ]
         if not declared:
             return None
+
         if len(declared) > 1:
             names = ", ".join(f"`{name}`" for name, _ in declared)
             report(
@@ -1241,6 +1242,68 @@ class DeckFile:
             name: present or name in targets
             for name, present in self._deck.has_many(*names).items()
         }
+
+    def describe_location(self, k: str, /) -> str:
+        """
+        Says where a keyword is in the deck, for use in messages.
+
+        :param k: Keyword name, case-insensitive.
+        :returns: `"line 155"` for one occurrence, `"lines 155, 340"` for several, or an empty
+            string if the keyword is absent or its lines are unknown.
+        """
+        return self._deck.describe_location(k)
+
+    def lines_of(self, k: str, /) -> list[Integer]:
+        """
+        Lists the lines of every record of a keyword, in file order.
+
+        :param k: Keyword name, case-insensitive.
+        :returns: The line of each record, counted in the deck text after includes are inlined.
+            Empty if the keyword is absent.
+        """
+        return [record.line for record in self._deck.get_records_for(k)]
+
+    def field_defaults(self, k: str, /) -> dict[str, typing.Any]:
+        """
+        Gives the value each item of a keyword's record takes when the deck leaves it out.
+
+        :param k: Keyword name, case-insensitive.
+        :returns: `{item: default}` for a record keyword, flattened over the groups of a
+            keyword that has them. Empty for a keyword that has no named items or is not
+            registered on this deck.
+        """
+        keyword = self._registry.get(k.upper())
+        if keyword is None:
+            return {}
+        fields = getattr(keyword, "fields", None)
+        if fields is not None:
+            return {field.name: field.default for field in fields}
+        groups = getattr(keyword, "records", None)
+        if groups is None:
+            return {}
+        return {field.name: field.default for _, group in groups for field in group}
+
+    def first_occurrences(self) -> dict[str, tuple[str, Integer]]:
+        """
+        Finds where each keyword of the deck first appears, in one pass over the scanned records.
+
+        A section runs from its own keyword to the next section keyword. This reads the index of
+        the scanned deck and parses nothing. Lines count in the deck text after its includes are
+        inlined and its skipped blocks are blanked.
+
+        :returns: `{NAME: (section, line)}` in file order, with the section name upper-case and
+            empty before the first section keyword. A section keyword maps to itself.
+        """
+        section_names = {keyword.name for keyword in SECTION_KEYWORDS}
+        found: dict[str, tuple[str, Integer]] = {}
+        section = ""
+        for record in self._deck.records:
+            name = record.keyword
+            if name in section_names:
+                section = name
+            if name not in found:
+                found[name] = (section, record.line)
+        return found
 
     def has_after(self, k: str, section: str, /) -> bool:
         """

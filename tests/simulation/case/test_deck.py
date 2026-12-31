@@ -12,11 +12,12 @@ import bores.simulation.case.deck as case_deck
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.deck import DeckFile
+from bores.deck.support import UnsupportedKeywordError
 from bores.errors import CaseLoadError, ValidationError
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.case.deck import load_summary_schedule
+from bores.simulation.case.deck import load_case, load_summary_schedule
 from bores.types import Boolean
-from tests.factories import SPE1_DECK, SPE3_DECK
+from tests.factories import SPE1_DECK
 
 
 @pytest.fixture(scope="module")
@@ -166,8 +167,15 @@ class TestUnsupportedEndpointScaling:
     @pytest.mark.parametrize("record", ["DIRECT REVERS", "DIRECT IRREVERS"])
     def test_endscale_with_direct_is_rejected(self, record: str, tmp_path: Path) -> None:
         deck = write_endscale_deck(record=record, tmp_path=tmp_path)
-        with pytest.raises(CaseLoadError, match="not supported"):
+        with pytest.raises(UnsupportedKeywordError, match="ENDSCALE item directional = DIRECT"):
             SimulationCase.from_deck(deck, temperature=200.0)
+
+    def test_the_case_still_refuses_it_when_the_keyword_check_is_relaxed(
+        self, tmp_path: Path
+    ) -> None:
+        deck = write_endscale_deck(record="DIRECT REVERS", tmp_path=tmp_path)
+        with pytest.warns(UserWarning), pytest.raises(CaseLoadError, match="not supported"):
+            SimulationCase.from_deck(deck, temperature=200.0, keyword_strictness="low")
 
     def test_irrevers_without_direct_is_ignored_with_a_warning(self, tmp_path: Path) -> None:
         deck = write_endscale_deck(record="NODIR IRREVERS", tmp_path=tmp_path)
@@ -309,36 +317,27 @@ def deck_with(tmp_path: Path, extra: str) -> DeckFile:
     return DeckFile(path, encoding="utf-8")
 
 
-class TestUnreadFlowKeywordWarning:
-    """A deck keyword that changes flow or pore volume but is not read is warned about."""
+class TestKeywordStrictness:
+    """A keyword that is not supported and changes the results stops the load by default."""
 
-    @pytest.mark.parametrize("keyword", case_deck.UNREAD_FLOW_KEYWORDS)
-    def test_each_keyword_warns_once_and_is_named(self, tmp_path: Path, keyword: str) -> None:
+    @pytest.mark.parametrize("keyword", ["TRANX", "MULTPV", "THPRES", "MINPVV"])
+    def test_a_critical_keyword_stops_the_load_and_is_named(
+        self, tmp_path: Path, keyword: str
+    ) -> None:
         deck_file = deck_with(tmp_path, f"{keyword}\n 1 /\n")
-        with pytest.warns(UserWarning) as recorded:
-            found = case_deck.warn_unread_flow_keywords(deck_file, title="t")
-        assert found == [keyword]
-        assert len(recorded) == 1
-        assert keyword in str(recorded[0].message)
-        assert recorded[0].filename == __file__
+        with pytest.raises(UnsupportedKeywordError, match=keyword):
+            load_case(deck_file, temperature=200.0)
 
-    def test_every_keyword_found_is_named_in_one_warning(self, tmp_path: Path) -> None:
-        deck_file = deck_with(tmp_path, "THPRES\n 1 2 3 /\n/\nMINPVV\n 1 /\n")
-        with pytest.warns(UserWarning) as recorded:
-            case_deck.warn_unread_flow_keywords(deck_file, title="t")
-        assert len(recorded) == 1
-        assert "THPRES" in str(recorded[0].message)
-        assert "MINPVV" in str(recorded[0].message)
+    def test_the_strictness_reaches_the_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        received: dict[str, typing.Any] = {}
 
-    @pytest.mark.parametrize("deck_path", [SPE1_DECK, SPE3_DECK])
-    def test_a_deck_without_them_does_not_warn(self, deck_path: Path) -> None:
-        deck_file = DeckFile(deck_path, encoding="utf-8")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert case_deck.warn_unread_flow_keywords(deck_file, title="t") == []
+        def stop(*args: typing.Any, **kwargs: typing.Any) -> None:
+            received.update(kwargs)
+            raise CaseLoadError("stop")
 
-    def test_keywords_the_code_reads_do_not_warn(self, tmp_path: Path) -> None:
-        deck_file = deck_with(tmp_path, "MINPV\n 1 /\nMULTX\n 1 /\nPINCH\n /\n")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            assert case_deck.warn_unread_flow_keywords(deck_file, title="t") == []
+        monkeypatch.setattr(case_deck, "check_keyword_support", stop)
+        with pytest.raises(CaseLoadError, match="stop"):
+            load_case(deck_with(tmp_path, ""), temperature=200.0, keyword_strictness="low")
+        assert received["strictness"] == "low"
