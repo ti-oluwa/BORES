@@ -12,7 +12,8 @@ Vectors come in three scopes, named by their leading letter:
   the first cell.
 
 Every volume is in the model's own unit system and is stock-tank volume (standard volume for
-gas), so FIELD reports cubic feet, not barrels. Pressures are oil phase pressures.
+gas), so FIELD reports cubic feet, not barrels. This differs from the well vectors of
+`bores.wells.summary`, which report stock-tank barrels of oil and water in FIELD. Pressures are oil phase pressures.
 Every class has a short alias named after its deck mnemonic (`FOIP = FieldOilInPlace`).
 """
 

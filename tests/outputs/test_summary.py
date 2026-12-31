@@ -17,6 +17,7 @@ from bores.outputs.summary import (
     layout_records,
     write_summary_files,
 )
+from bores.constants import Constants, ConstantsContext
 from bores.schedule.summary import SummaryReport
 from bores.types import Integer, UnitSystem
 
@@ -26,12 +27,9 @@ DIMENSIONS = (9, 9, 4)
 START = datetime.datetime(2015, 1, 1)
 """The start date of the reports below."""
 
-STB_IN_CUBIC_FEET = 5.614583333333333
-"""Cubic feet in a stock-tank barrel."""
-
 
 def make_report(*, times: list[float] | None = None) -> SummaryReport:
-    """Records a `FIELD` report: rates in cubic feet per day, pressures, a cell and a region."""
+    """Records a `FIELD` report: oil in barrels per day, gas in standard cubic feet per day, pressures, a cell and a region."""
     report = SummaryReport()
     for step, time in enumerate(times or [1.0, 4.0, 13.0, 40.0]):
         report.record_all(
@@ -46,11 +44,11 @@ def make_report(*, times: list[float] | None = None) -> SummaryReport:
                 "BRS:1,1,1",
             ],
             values=[
-                STB_IN_CUBIC_FEET * 1000.0 + step,
+                1000.0 + step,
                 2000.0 + step,
                 0.25,
                 np.nan if step == 1 else 3000.0 - 10.0 * step,
-                STB_IN_CUBIC_FEET * 5.0 * (step + 1),
+                5.0 * (step + 1),
                 2500.0 - step,
                 1.0e6,
                 400.0,
@@ -90,7 +88,7 @@ class TestFileContent:
             assert summary.units["FOPR"] == "STB/DAY"
             assert summary.units["FGPR"] == "MSCF/DAY"
         assert times.tolist() == [1.0, 4.0, 13.0, 40.0]
-        assert oil == pytest.approx([1000.0, 1000.178, 1000.356, 1000.534], rel=1e-5)
+        assert oil == pytest.approx([1000.0, 1001.0, 1002.0, 1003.0], rel=1e-5)
         assert gas == pytest.approx([2.0, 2.001, 2.002, 2.003], rel=1e-6)
         assert pressure[1] == 0.0
         assert cut.tolist() == [0.25] * 4
@@ -168,14 +166,14 @@ class TestRoundTrip:
             assert back_values == pytest.approx(expected, rel=2e-6, abs=1e-9)
         assert back.moment_dates[1] == START + datetime.timedelta(days=4.0)
 
-    def test_a_metric_report_read_as_field_is_in_cubic_feet(self, tmp_path: Path) -> None:
+    def test_a_metric_report_read_as_field_is_in_barrels(self, tmp_path: Path) -> None:
         report = SummaryReport()
         report.record_all(keys=["FOPR", "BPR:1,1,1"], values=[159.0, 200.0], time=1.0)
         path = write(directory=tmp_path, report=report, unit_system=UnitSystem.METRIC)
         with SummaryFile(path) as summary:
             assert summary.unit_system is UnitSystem.METRIC
             field = summary.to_report(unit_system=UnitSystem.FIELD)
-        assert field.series("FOPR")[1][0] == pytest.approx(159.0 * 35.31466672, rel=1e-6)
+        assert field.series("FOPR")[1][0] == pytest.approx(159.0 / 0.158987294928, rel=1e-6)
         assert field.series("BPR:1,1,1")[1][0] == pytest.approx(200.0 * 14.5037738, rel=1e-6)
 
     def test_steps_that_float_precision_puts_at_one_time_keep_the_last(
@@ -208,9 +206,7 @@ class TestSeparateFiles:
                 path=files.step_path(SeparateFile.SUMMARY, step=step),
                 first_step=step,
             ) as writer:
-                writer.add_step(
-                    time=float(step), values=np.array([STB_IN_CUBIC_FEET * 100.0 * step])
-                )
+                writer.add_step(time=float(step), values=np.array([100.0 * step]))
         with SummaryFile(tmp_path / "CASE") as summary:
             times, oil = summary.read("FOPR")
         assert times.tolist() == [1.0, 2.0]
@@ -227,13 +223,13 @@ class TestAppend:
         path = tmp_path / "CASE.UNSMRY"
         with SummaryWriter(layout=layout, model_unit_system=UnitSystem.FIELD, path=path) as writer:
             for time in (1.0, 2.0, 3.0):
-                writer.add_step(time=time, values=np.array([STB_IN_CUBIC_FEET]))
+                writer.add_step(time=time, values=np.array([1.0]))
         whole = path.read_bytes()
         path.write_bytes(whole[:-20])
         with SummaryWriter(
             layout=layout, model_unit_system=UnitSystem.FIELD, path=path, append=True, first_step=2
         ) as writer:
-            writer.add_step(time=3.0, values=np.array([2 * STB_IN_CUBIC_FEET]))
+            writer.add_step(time=3.0, values=np.array([2.0]))
         write_records(path=tmp_path / "CASE.SMSPEC", records=layout_records(layout))
         with SummaryFile(tmp_path / "CASE") as summary:
             times, oil = summary.read("FOPR")
@@ -241,21 +237,38 @@ class TestAppend:
         assert oil == pytest.approx([1.0, 1.0, 2.0])
 
 
-class TestFixedUnits:
-    """The files of a run do not depend on the constants in force."""
+class TestConstantsInForce:
+    """The conversion factors are those of the constants in force when a file is written or read."""
 
-    def test_the_values_written_are_the_same_in_another_constants_context(
-        self, tmp_path: Path
-    ) -> None:
-        from bores.constants import Constants, ConstantsContext
+    def test_a_changed_context_changes_the_value_written(self, tmp_path: Path) -> None:
+        report = SummaryReport()
+        report.record_all(keys=["FOIP", "FOPR"], values=[5.614583333333333e3, 100.0], time=1.0)
+        first = write(directory=tmp_path / "a", report=report)
+        with ConstantsContext(Constants({"BARRELS_TO_CUBIC_METER": 0.2})):
+            second = write(directory=tmp_path / "b", report=report)
+        with SummaryFile(first) as summary:
+            default_in_place = summary.read("FOIP")[1][0]
+            default_rate = summary.read("FOPR")[1][0]
+        with SummaryFile(second) as summary:
+            changed_in_place = summary.read("FOIP")[1][0]
+            changed_rate = summary.read("FOPR")[1][0]
+        # A barrel of 0.2 cubic metres makes a cubic foot hold fewer of them
+        assert default_in_place == pytest.approx(1000.0, rel=1e-6)
+        assert changed_in_place == pytest.approx(
+            5.614583333333333e3 * 0.028316846592 / 0.2, rel=1e-6
+        )
+        # A model's barrels are the file's, whatever a barrel is
+        assert default_rate == changed_rate == pytest.approx(100.0)
 
+    def test_a_round_trip_under_one_context_returns_the_values(self, tmp_path: Path) -> None:
         report = make_report()
-        first = tmp_path / "a"
-        second = tmp_path / "b"
-        write(directory=first, report=report)
-        with ConstantsContext(Constants({"FEET_TO_METERS": 0.5, "SECONDS_PER_DAY": 100.0})):
-            write(directory=second, report=report)
-        assert (first / "CASE.UNSMRY").read_bytes() == (second / "CASE.UNSMRY").read_bytes()
+        with ConstantsContext(Constants({"FEET_TO_METERS": 0.31, "BARRELS_TO_CUBIC_METER": 0.17})):
+            path = write(directory=tmp_path, report=report)
+            with SummaryFile(path) as summary:
+                back = summary.to_report(unit_system=UnitSystem.FIELD)
+        for key in report.key_names:
+            expected = np.nan_to_num(report.series(key)[1], nan=0.0)
+            assert back.series(key)[1] == pytest.approx(expected, rel=2e-6, abs=1e-9)
 
 
 REFERENCE_DIRECTORY = Path("/home/tioluwa/Projects/opm-tests/spe3")

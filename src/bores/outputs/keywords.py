@@ -82,15 +82,11 @@ VECTOR_QUANTITIES: dict[str, FileQuantity] = {
     **group_quantities(quantity=FileQuantity.GAS_RATE, mnemonics=("FGPR", "FGIR", "WGPR", "WGIR")),
     **group_quantities(
         quantity=FileQuantity.LIQUID_VOLUME,
+        mnemonics=("FOPT", "FWPT", "FOIT", "FWIT", "WOPT", "WWPT", "WOIT", "WWIT"),
+    ),
+    **group_quantities(
+        quantity=FileQuantity.IN_PLACE_LIQUID_VOLUME,
         mnemonics=(
-            "FOPT",
-            "FWPT",
-            "FOIT",
-            "FWIT",
-            "WOPT",
-            "WWPT",
-            "WOIT",
-            "WWIT",
             "FOIP",
             "FOIPL",
             "FOIPG",
@@ -103,7 +99,6 @@ VECTOR_QUANTITIES: dict[str, FileQuantity] = {
             "RWIP",
             "RWIPL",
             "RWIPG",
-            "ANQT",
         ),
     ),
     **group_quantities(
@@ -123,7 +118,7 @@ VECTOR_QUANTITIES: dict[str, FileQuantity] = {
     ),
     **group_quantities(
         quantity=FileQuantity.RESERVOIR_VOLUME,
-        mnemonics=("FPORV", "RPORV", "BPORV", "AAQT"),
+        mnemonics=("FPORV", "RPORV", "BPORV", "AAQT", "ANQT"),
     ),
     **group_quantities(quantity=FileQuantity.RESERVOIR_RATE, mnemonics=("AAQR",)),
     **group_quantities(

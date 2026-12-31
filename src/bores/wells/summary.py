@@ -6,8 +6,10 @@ named after its deck mnemonic (`FOPR = FieldOilProductionRate`). All rates are s
 
 Production vectors only count producers and injection vectors only count injectors, so a
 well's injection vectors read zero for a producer and its production vectors read
-zero for an injector. Every volume and rate is in the model's own unit system, so FIELD
-reports cubic feet and cubic feet per day, not barrels. Cumulative totals
+zero for an injector. Every volume and rate is in the model's own unit system. In FIELD the oil
+and water rates and totals are in stock-tank barrels (per day) and the gas in standard cubic feet
+(per day), because the workspace divides the reservoir flow by the formation volume factor and by
+the volume of a stock-tank barrel. Cumulative totals
 (`FOPT`, `WWIT`, ...) read the workspace's running volumes, which the run advances every
 accepted step with `bores.wells.runtime.workspace.accumulate_well_volumes`.
 

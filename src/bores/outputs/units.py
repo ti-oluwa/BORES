@@ -2,19 +2,21 @@
 The units of the values in a result file, and how to get there from the units of a model.
 
 A result file states its unit system (metric, field or lab) and labels each vector with its unit.
-The labels are part of the file, and BORES does not count the way the files do. In `FIELD` a model
-holds liquids and reservoir volumes in cubic feet and gas in standard cubic feet, where the file
-holds stock-tank barrels, reservoir barrels and thousands of standard cubic feet. A plain copy of
-a value would be wrong by 1000 or by 5.6146, and it would look plausible, so every quantity is
-converted through its SI value here, and nowhere else.
+The labels are part of the file, and BORES does not count the way the files do. In `FIELD` the
+surface oil and water rates and volumes of a well are held in stock-tank barrels, the gas in
+standard cubic feet, and the volumes of the reservoir (fluids in place, pore volumes) in cubic
+feet. A file holds stock-tank barrels (`STB`), thousands of standard cubic feet (`MSCF`) and
+reservoir barrels (`RB`), as other programs expect to find them. A plain copy of a value would
+be wrong by 1000 or by 5.6146, and it would look plausible, so every quantity is converted through
+its SI value here, and nowhere else.
 
 A model in `UnitSystem.SI` has no code in the files, so its files are written in `METRIC`.
 
-The factors are the defaults of the constants API (`bores.constants.Constants()`), read once when
-this module is imported and never retyped here. A file therefore never depends on the constants
-in force when it is written: its labels are a contract (`PSIA` means exactly psia), a file that
-BORES writes and reads back gives the same SI values whatever context is active, and other tools
-know nothing of overrides.
+Every factor comes from the constants in force (`bores.constants.c`) at the moment a file is
+written or read, so a user's own conversion factors are respected. The file side carries the
+conventional labels, and reading converts back to the units BORES holds, with the same
+constants. A file read under the constants it was written under gives back the values written.
+Nothing is read when this module is imported.
 """
 
 import enum
@@ -22,13 +24,14 @@ import typing
 
 import attrs
 
-from bores.constants import Constants
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import Integer, Number, UnitSystem
 
 __all__ = [
     "FILE_UNIT_SYSTEMS",
     "FileQuantity",
+    "get_units",
     "file_unit_system",
     "from_file_factor",
     "infer_unit_system",
@@ -52,13 +55,16 @@ class FileQuantity(enum.Enum):
     """A pressure."""
 
     LIQUID_VOLUME = "LIQUID_VOLUME"
-    """A volume of oil or water at surface conditions."""
+    """A volume of oil or water produced or injected, at surface conditions."""
+
+    IN_PLACE_LIQUID_VOLUME = "IN_PLACE_LIQUID_VOLUME"
+    """A volume of oil or water in place, as a stock-tank volume held in cubic feet in `FIELD`."""
 
     GAS_VOLUME = "GAS_VOLUME"
     """A volume of gas at surface conditions."""
 
     RESERVOIR_VOLUME = "RESERVOIR_VOLUME"
-    """A volume at reservoir conditions, such as a pore volume."""
+    """A volume at reservoir conditions, such as a pore volume. Held in cubic feet in `FIELD`."""
 
     LIQUID_RATE = "LIQUID_RATE"
     """A rate of oil or water at surface conditions."""
@@ -152,17 +158,12 @@ def labelled(**labels: str) -> dict[UnitSystem, str]:
     }
 
 
-DEFAULTS = Constants()
-"""The default constants, which every factor of this module comes from. Fixed at import."""
-
-
 def build_quantities() -> dict[FileQuantity, QuantityUnits]:
     """
-    Builds the unit of every kind of quantity from the default constants.
+    Builds the unit of every kind of quantity from the constants in force.
 
     :returns: The units by quantity.
     """
-    c = DEFAULTS
     foot = c.FEET_TO_METERS
     cubic_foot = foot**3
     barrel = c.BARRELS_TO_CUBIC_METER
@@ -174,9 +175,10 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
     cubic_centimetre = c.CUBIC_CENTIMETERS_TO_CUBIC_METERS
 
     model_time = model_sizes(field=day, metric=day, lab=hour)
-    model_liquid_volume = model_sizes(field=cubic_foot, metric=1.0, lab=cubic_centimetre)
-    model_gas_volume = model_liquid_volume
-    model_reservoir_volume = model_liquid_volume
+    model_liquid_volume = model_sizes(field=barrel, metric=1.0, lab=cubic_centimetre)
+    model_in_place_volume = model_sizes(field=cubic_foot, metric=1.0, lab=cubic_centimetre)
+    model_gas_volume = model_in_place_volume
+    model_reservoir_volume = model_in_place_volume
     file_time = uniform(metric=day, field=day, lab=hour)
     file_liquid_volume = uniform(metric=1.0, field=barrel, lab=cubic_centimetre)
     file_gas_volume = uniform(metric=1.0, field=1000.0 * cubic_foot, lab=cubic_centimetre)
@@ -199,6 +201,11 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
             labels=labelled(metric="SM3", field="STB", lab="SCC"),
             file_si=file_liquid_volume,
             model_si=model_liquid_volume,
+        ),
+        FileQuantity.IN_PLACE_LIQUID_VOLUME: QuantityUnits(
+            labels=labelled(metric="SM3", field="STB", lab="SCC"),
+            file_si=file_liquid_volume,
+            model_si=model_in_place_volume,
         ),
         FileQuantity.GAS_VOLUME: QuantityUnits(
             labels=labelled(metric="SM3", field="MSCF", lab="SCC"),
@@ -226,7 +233,7 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
             model_si=per(top=model_reservoir_volume, bottom=model_time),
         ),
         # A gas rate over an oil rate, both from the model's rates: standard cubic feet over
-        # cubic feet in `FIELD`
+        # stock-tank barrels in `FIELD`
         FileQuantity.GAS_OIL_RATIO: QuantityUnits(
             labels=labelled(metric="SM3/SM3", field="MSCF/STB", lab="SCC/SCC"),
             file_si=per(top=file_gas_volume, bottom=file_liquid_volume),
@@ -252,8 +259,15 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
     }
 
 
-QUANTITIES: dict[FileQuantity, QuantityUnits] = build_quantities()
-"""The unit of every kind of quantity, fixed at import."""
+def get_units(quantity: FileQuantity) -> QuantityUnits:
+    """
+    Gives the unit of one kind of quantity, from the constants in force now.
+
+    :param quantity: The kind of quantity.
+    :returns: Its unit in every system.
+    """
+    return build_quantities()[quantity]
+
 
 UNIT_CODES: dict[UnitSystem, int] = {
     UnitSystem.METRIC: 1,
@@ -305,7 +319,7 @@ def unit_label(*, quantity: FileQuantity, unit_system: UnitSystem) -> str:
     :param unit_system: The unit system of the model.
     :returns: The label, such as `"STB/DAY"`, blank for a quantity with no unit.
     """
-    return QUANTITIES[quantity].labels[file_unit_system(unit_system)]
+    return get_units(quantity).labels[file_unit_system(unit_system)]
 
 
 def to_file_factor(*, quantity: FileQuantity, unit_system: UnitSystem) -> Number:
@@ -316,7 +330,7 @@ def to_file_factor(*, quantity: FileQuantity, unit_system: UnitSystem) -> Number
     :param unit_system: The unit system of the model.
     :returns: The factor.
     """
-    units = QUANTITIES[quantity]
+    units = get_units(quantity)
     return units.model_si[unit_system] / units.file_si[file_unit_system(unit_system)]
 
 
@@ -331,7 +345,7 @@ def from_file_factor(
     :param unit_system: The unit system of the model to give the value in.
     :returns: The factor.
     """
-    units = QUANTITIES[quantity]
+    units = get_units(quantity)
     return units.file_si[file_unit_system(file_system)] / units.model_si[unit_system]
 
 
@@ -345,7 +359,7 @@ def infer_unit_system(*, labels: typing.Iterable[tuple[FileQuantity, str]]) -> U
     candidates = list(FILE_UNIT_SYSTEMS)
     for quantity, label in labels:
         agreeing = [
-            system for system in candidates if QUANTITIES[quantity].labels[system] == label.strip()
+            system for system in candidates if get_units(quantity).labels[system] == label.strip()
         ]
         if agreeing:
             candidates = agreeing

@@ -41,12 +41,14 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 
 ## Summary files (stage 2)
 
-- `units.py`: `FileQuantity` (TIME, PRESSURE, LIQUID/GAS/RESERVOIR volume and rate, GAS_OIL_RATIO,
-  SOLUTION_GAS_OIL_RATIO, OIL_GAS_RATIO, FRACTION), `unit_label`, `to_file_factor` (model unit to file
-  unit), `from_file_factor`, `unit_code`, `infer_unit_system`. Every factor is an SI size taken from
-  `Constants()` defaults (`DEFAULTS`) once at import, so a file never depends on the constants context in
-  force. `FIELD` liquids and reservoir volumes are cubic feet in the model and STB/RB in the file, gas is
-  scf and MSCF; SI is written as METRIC.
+- `units.py`: `FileQuantity` (TIME, PRESSURE, LIQUID_VOLUME/RATE, IN_PLACE_LIQUID_VOLUME, GAS and
+  RESERVOIR volume and rate, GAS_OIL_RATIO, SOLUTION_GAS_OIL_RATIO, OIL_GAS_RATIO, FRACTION), `get_units`,
+  `unit_label`, `to_file_factor` (model unit to file unit), `from_file_factor`, `unit_code`,
+  `infer_unit_system`. Every factor is an SI size taken from the constants in force (`c.*`) each time it
+  is asked for, never at import, so a user's conversion factors are respected on writing and on reading.
+  The file side keeps the conventional labels. `FIELD` model: well oil and water rates and totals are STB
+  (file STB), gas is scf (file MSCF), fluids in place and reservoir volumes are ft3 (file STB for liquids in
+  place, RB for pore volumes). SI is written as METRIC.
 - `keywords.py`: `VECTOR_QUANTITIES` (mnemonic to quantity, every vector BORES records), `VectorScope`
   (first letter), `parse_key`/`build_key` (`WBHP:PROD`, `ROIP:2`, `BPR:7,7,4` to keyword, name and number,
   a cell is `i + nx*(j-1) + nx*ny*(k-1)`).

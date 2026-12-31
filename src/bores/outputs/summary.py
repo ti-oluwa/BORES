@@ -20,6 +20,7 @@ from pathlib import Path
 import attrs
 import numpy as np
 
+from bores.constants import c
 from bores.errors import OutputFormatError, ValidationError
 from bores.outputs.keywords import (
     NO_NAME,
@@ -33,11 +34,10 @@ from bores.outputs.keywords import (
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile
 from bores.outputs.records import ElementType, Record, RecordFile, RecordWriter, write_records
 from bores.outputs.units import (
-    DEFAULTS,
-    QUANTITIES,
     FileQuantity,
     file_unit_system,
     from_file_factor,
+    get_units,
     infer_unit_system,
     to_file_factor,
     unit_code,
@@ -282,8 +282,8 @@ def years_per_file_time(*, unit_system: UnitSystem) -> Number:
     :param unit_system: The unit system of the file.
     :returns: Years per day, or per hour for a lab file.
     """
-    seconds = QUANTITIES[FileQuantity.TIME].file_si[file_unit_system(unit_system)]
-    return seconds / (DEFAULTS.SECONDS_PER_DAY * DEFAULTS.DAYS_PER_YEAR)
+    seconds = get_units(FileQuantity.TIME).file_si[file_unit_system(unit_system)]
+    return seconds / (c.SECONDS_PER_DAY * c.DAYS_PER_YEAR)
 
 
 class SummaryWriter:
@@ -813,7 +813,7 @@ class SummaryFile:
                 self.files.name,
                 times.shape[0] - kept.shape[0],
             )
-        seconds = QUANTITIES[FileQuantity.TIME].file_si[file_system]
+        seconds = get_units(FileQuantity.TIME).file_si[file_system]
         dates = [
             self.layout.start_date + datetime.timedelta(seconds=float(value) * seconds)
             for value in matrix[kept, 0]
