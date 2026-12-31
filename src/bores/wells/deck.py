@@ -18,6 +18,7 @@ from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
 from bores.schedule.actions import RunSequence
 from bores.schedule.base import Action, Event, Schedule, ScheduleItem
+from bores.schedule.changes import list_names
 from bores.schedule.events import AllOf, AnyOf, ComparisonOperator, TimeEvent, TimeWindowEvent
 from bores.schedule.summary import Summary, build_summary_schedule
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
@@ -864,6 +865,15 @@ def apply_well_segments(
             stacklevel=2,
         )
 
+    without_compsegs = [name for name in headers_by_well if not compsegs_by_well.get(name)]
+    if without_compsegs:
+        warnings.warn(
+            f"{len(without_compsegs)} well(s) have `WELSEGS` but no `COMPSEGS`, so their "
+            "connections are not attached to their segments and only their reference depth is "
+            f"taken from them: {list_names(without_compsegs)}.",
+            stacklevel=2,
+        )
+
     for well_name, headers in headers_by_well.items():
         well = updated_wells[well_name]
         # The path may still change at the time the well gets its first connection, but not once
@@ -874,11 +884,6 @@ def apply_well_segments(
         )
         occurrences = compsegs_by_well.get(well_name)
         if not occurrences:
-            warnings.warn(
-                f"Well {well_name!r} has `WELSEGS` but no `COMPSEGS`, so its connections are not "
-                "attached to its segments. Only its reference depth is taken from them.",
-                stacklevel=2,
-            )
             updated_wells[well_name] = attrs.evolve(well, reference_depth=segments.top.depth)
             continue
 
@@ -985,10 +990,11 @@ def load_wells_from_records(
 
     # A well that `WELSPECS` names again is the well of its last record, and is built once.
     last_welspecs = {record["well"]: record for record in welspecs_records}
-    for name in sorted(compdat_by_well.keys() - last_welspecs.keys()):
+    undefined = sorted(compdat_by_well.keys() - last_welspecs.keys())
+    if undefined:
         warnings.warn(
-            f"`COMPDAT` names well {name!r}, which `WELSPECS` does not define, so its "
-            "connections are ignored.",
+            f"`COMPDAT` names {len(undefined)} well(s) that `WELSPECS` does not define, so their "
+            f"connections are ignored: {list_names(undefined)}.",
             stacklevel=2,
         )
 

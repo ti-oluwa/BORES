@@ -44,11 +44,11 @@ from __future__ import annotations
 
 import functools
 import importlib
+import logging
 import os
 import subprocess
 import sys
 import typing
-import warnings
 
 import attrs
 import numpy as np
@@ -56,6 +56,8 @@ import numpy as np
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import Integer, Number
+
+logger = logging.getLogger(__name__)
 
 if typing.TYPE_CHECKING:
     from bores.simulation.monitoring.reports import RunInfo, StepReport
@@ -547,10 +549,11 @@ class MetricRecorder:
             except Exception as error:
                 self.failures[metric.name] += 1
                 if self.failures[metric.name] == 1:
-                    warnings.warn(
-                        f"Metric {metric.name!r} failed and is recorded as NaN: "
-                        f"{type(error).__name__}: {error}",
-                        stacklevel=2,
+                    logger.warning(
+                        "Metric %r failed and is recorded as NaN: %s: %s",
+                        metric.name,
+                        type(error).__name__,
+                        error,
                     )
 
                 if self.failures[metric.name] >= self.maximum_consecutive_failures:

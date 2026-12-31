@@ -49,6 +49,13 @@ class TestFaults:
             pairs = resolve_fault_cell_pairs(fault, NX, NY, NZ)
         assert pairs.lower.shape == (0,)
 
+    def test_many_pairs_leaving_the_grid_make_one_warning_that_counts_them(self) -> None:
+        fault = Fault(name="edge", i1=1, i2=NX, j1=1, j2=NY, k1=NZ, k2=NZ, face_direction="Z")
+        with pytest.warns(UserWarning, match="outside grid bounds") as record:
+            resolve_fault_cell_pairs(fault, NX, NY, NZ)
+        assert len(record) == 1
+        assert f"{NX * NY} neighbour cell(s)" in str(record[0].message)
+
     def test_apply_classifies_the_shared_faces_and_stores_the_multiplier(self, grid: Grid) -> None:
         fault = Fault(
             name="A",

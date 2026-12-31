@@ -1,5 +1,6 @@
 """Tests for `bores.grids.io.grdecl`."""
 
+import logging
 import warnings
 from pathlib import Path
 
@@ -251,11 +252,10 @@ class TestAssembleGrid:
     def test_dipping_tops_and_varying_dz_are_kept_and_connected(self, tmp_path: Path) -> None:
         tops = [2000 + 5 * i + 3 * j for j in range(NY) for i in range(NX)]
         dz = [1 + 0.2 * i + 0.1 * k for k in range(NZ) for j in range(NY) for i in range(NX)]
-        with pytest.warns(UserWarning, match="do not overlap"):
-            grid = load_grdecl(
-                write_deck(tmp_path, cartesian_deck(dz=dz, tops=tops)),
-                unit_system=UnitSystem.FIELD,
-            )
+        grid = load_grdecl(
+            write_deck(tmp_path, cartesian_deck(dz=dz, tops=tops)),
+            unit_system=UnitSystem.FIELD,
+        )
         assert grid.cell_volumes.sum() == pytest.approx(sum(dz) * 10 * 12, rel=1e-12)
         thickness = np.array(dz, dtype=float).reshape(NZ, NY, NX)
         layer_tops = np.array(tops, dtype=float).reshape(1, NY, NX) + (
@@ -274,7 +274,6 @@ class TestBlockCentredGeometry:
         deck = cartesian_deck(**deck_arguments)  # type: ignore[arg-type]
         return load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
 
-    @pytest.mark.filterwarnings("ignore:.*do not overlap")
     @pytest.mark.parametrize(
         "case",
         ["varying-dz-by-column", "dipping-tops", "inactive-cell-with-large-dz"],
@@ -319,7 +318,9 @@ class TestBlockCentredGeometry:
         face = grid.interior_face_indices[0]
         assert grid.face_areas[face] == pytest.approx(12 * 5)
 
-    def test_cells_that_do_not_overlap_in_depth_are_reported(self, tmp_path: Path) -> None:
+    def test_cells_that_do_not_overlap_in_depth_are_reported(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         deck = (
             "SPECGRID\n2 1 1 1 F /\nGRIDUNIT\nFEET /\n"
             + keyword("DX", [10, 10])
@@ -327,8 +328,10 @@ class TestBlockCentredGeometry:
             + keyword("DZ", [2, 2])
             + keyword("TOPS", [1000, 1010])
         )
-        with pytest.warns(UserWarning, match="do not overlap"):
+        with caplog.at_level(logging.INFO, logger="bores.grids.io.grdecl"):
             load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+        assert [record.levelno for record in caplog.records] == [logging.INFO]
+        assert "do not overlap" in caplog.text
 
     @staticmethod
     def stepped_deck(*, tops: list[int], dz: list[int]) -> str:
@@ -341,24 +344,18 @@ class TestBlockCentredGeometry:
             + keyword("TOPS", tops)
         )
 
-    def test_the_warning_says_how_many_of_the_pairs_do_not_overlap_and_what_that_means(
-        self, tmp_path: Path
+    def test_the_log_says_how_many_of_the_pairs_do_not_overlap_and_what_that_means(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         # Of the three pairs, the first overlaps and the other two are a step of 10 apart
         deck = self.stepped_deck(tops=[1000, 1001, 1011, 1021], dz=[2, 2, 2, 2])
-        with pytest.warns(UserWarning, match="do not overlap") as record:
+        with caplog.at_level(logging.INFO, logger="bores.grids.io.grdecl"):
             load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
-        message = str(record[0].message)
+        message = caplog.records[0].getMessage()
         assert message.startswith("2 of 3 pairs")
         assert "no flow passes directly" in message
         assert "COORD" in message
         assert "ZCORN" in message
-
-    def test_the_warning_points_at_the_code_that_loaded_the_grid(self, tmp_path: Path) -> None:
-        deck = self.stepped_deck(tops=[1000, 1010], dz=[2, 2])
-        with pytest.warns(UserWarning, match="do not overlap") as record:
-            load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
-        assert record[0].filename == __file__
 
     def test_inactive_cells_are_not_counted_in_the_pairs(self) -> None:
         tops = np.array([[[1000.0, 1010.0, 1020.0]]])

@@ -42,6 +42,7 @@ from bores.grids.factories.base import (
     map_xy_to_map_space,
     validate_map_axes,
 )
+from bores.schedule.changes import list_names
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -2713,17 +2714,13 @@ def resolve_fault_face_indices(
         return np.where(found, unique_faces[position] if len(unique_keys) else -1, -1)
 
     result: dict[str, list[IntArray[OneDimension]]] = {}
-    warned_names: set[str] = set()
+    clamped_names: list[str] = []
+    unrecognised: list[str] = []
 
     for record in fault_records:
         face_direction = record.face_direction.upper()
         if face_direction not in FACE_DIRECTION_TO_LOCAL:
-            warnings.warn(
-                f"Fault {record.name!r}: unrecognised face direction "
-                f"{record.face_direction!r}. "
-                f"Valid: {sorted(FACE_DIRECTION_TO_LOCAL)}. Skipping.",
-                stacklevel=4,
-            )
+            unrecognised.append(f"{record.name!r} ({record.face_direction!r})")
             continue
 
         step = -1 if face_direction.endswith("-") else 1
@@ -2745,13 +2742,8 @@ def resolve_fault_face_indices(
             record.j2,
             record.k1 - 1,
             record.k2,
-        ) and record.name not in warned_names:
-            warned_names.add(record.name)
-            warnings.warn(
-                f"Fault {record.name!r}: a record reaches past the grid ({nx} x {ny} x {nz}) "
-                "and is clamped to it.",
-                stacklevel=4,
-            )
+        ) and record.name not in clamped_names:
+            clamped_names.append(record.name)
 
         k_range = np.arange(k_first, k_last, dtype=np.int64)
         j_range = np.arange(j_first, j_last, dtype=np.int64)
@@ -2817,6 +2809,19 @@ def resolve_fault_face_indices(
 
         if found_faces and sum(len(faces) for faces in found_faces) > 0:
             result.setdefault(record.name, []).extend(found_faces)
+
+    if unrecognised:
+        warnings.warn(
+            f"{len(unrecognised)} fault record(s) have an unrecognised face direction and are "
+            f"skipped: {list_names(unrecognised)}. Valid: {sorted(FACE_DIRECTION_TO_LOCAL)}.",
+            stacklevel=4,
+        )
+    if clamped_names:
+        warnings.warn(
+            f"{len(clamped_names)} fault(s) have a record that reaches past the grid "
+            f"({nx} x {ny} x {nz}), which is clamped to it: {list_names(clamped_names)}.",
+            stacklevel=4,
+        )
 
     return {
         name: typing.cast(

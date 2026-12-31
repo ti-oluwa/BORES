@@ -9,6 +9,7 @@ from typing_extensions import Self
 from bores.errors import ValidationError
 from bores.reservoir.boundary.base import BoundaryCondition
 from bores.reservoir.boundary.types import ConstantFluxBoundary
+from bores.schedule.changes import list_names
 from bores.types import (
     IntArray,
     NDimension,
@@ -231,6 +232,7 @@ class BoundaryConditions:
             contested = unique_positions[counts > 1]
             if contested.size > 0:
                 owner_of_contested: dict[int, str] = {}
+                overlaps: list[str] = []
                 for region in self.regions:
                     positions = np.asarray(region.face_positions, dtype=np.int64)
                     taken = positions[np.isin(positions, contested)]
@@ -242,16 +244,21 @@ class BoundaryConditions:
                         })
                         n_taken = sum(1 for p in taken.tolist() if int(p) in owner_of_contested)
                         if n_taken > 0:
-                            warnings.warn(
-                                f"{n_taken} boundary face position(s) assigned by region "
-                                f"{region.name!r} are already assigned by region(s) "
-                                f"{earlier}. Region {region.name!r} (later in list) will "
-                                "take effect.",
-                                UserWarning,
-                                stacklevel=3,
+                            overlaps.append(
+                                f"{n_taken} face position(s) of region {region.name!r} are "
+                                f"already assigned by region(s) {earlier}"
                             )
                         for p in taken.tolist():
                             owner_of_contested[int(p)] = region.name
+
+                if overlaps:
+                    warnings.warn(
+                        f"{len(overlaps)} region(s) take over boundary faces an earlier region "
+                        f"assigned, and the later region in the list takes effect: "
+                        f"{list_names(overlaps)}.",
+                        UserWarning,
+                        stacklevel=3,
+                    )
 
         unit_system = self.unit_system
         if unit_system is None:

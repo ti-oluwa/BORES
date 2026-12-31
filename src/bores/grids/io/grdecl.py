@@ -23,8 +23,8 @@ Both grid types also emit (when present on the grid):
 `FAULTS`, `MULTFLT`, `NNC`, `PINCH`.
 """
 
+import logging
 import math
-import sys
 import typing
 import warnings
 from pathlib import Path
@@ -69,6 +69,8 @@ from bores.types import (
 )
 
 __all__ = ["dump_grdecl", "load_grdecl"]
+
+logger = logging.getLogger(__name__)
 
 
 UNITS_MAP: dict[str, UnitSystem] = {
@@ -559,24 +561,6 @@ class LateralPairCounts(typing.NamedTuple):
     """Pairs of active cells that are neighbours along i or j in the same layer."""
 
 
-def get_external_stacklevel() -> int:
-    """
-    Returns the `stacklevel` that attributes a warning to the first caller outside the `bores`
-    package, so that it points at the code that called the library. Call it from the function that
-    warns.
-
-    :returns: The `stacklevel` of the `warnings.warn` call that follows.
-    """
-    frame = sys._getframe(1)
-    level = 1
-    while (
-        frame.f_back is not None and frame.f_globals.get("__name__", "").split(".")[0] == "bores"
-    ):
-        frame = frame.f_back
-        level += 1
-    return level
-
-
 def count_laterally_disconnected_pairs(
     cell_tops: npt.NDArray[np.float64],
     cell_thicknesses: npt.NDArray[np.float64],
@@ -1038,14 +1022,15 @@ def assemble_cartesian_grid(
 
     pairs = count_laterally_disconnected_pairs(cell_tops, dz_cells, actnum)
     if pairs.disconnected:
-        warnings.warn(
-            f"{pairs.disconnected} of {pairs.total} pairs of side-by-side active cells do not "
-            "overlap in depth, because the step in `TOPS` between them is at least the cell "
-            "thickness. Cells are connected where their faces overlap, so no flow passes directly "
-            "between the two cells of such a pair; each one flows to the cells of other layers "
-            "that it touches across that side. If the layers are meant to be continuous, as in a "
-            "dipping reservoir, give the grid with `COORD` and `ZCORN`.",
-            stacklevel=get_external_stacklevel(),
+        logger.info(
+            "%d of %d pairs of side-by-side active cells do not overlap in depth, because the "
+            "step in `TOPS` between them is at least the cell thickness. Cells are connected "
+            "where their faces overlap, so no flow passes directly between the two cells of such "
+            "a pair; each one flows to the cells of other layers that it touches across that "
+            "side. If the layers are meant to be continuous, as in a dipping reservoir, give the "
+            "grid with `COORD` and `ZCORN`.",
+            pairs.disconnected,
+            pairs.total,
         )
     coord, zcorn = cartesian_corner_point_arrays(dx_1d, dy_1d, cell_tops, dz_cells)
     zcorn = apply_zcorn_shifts(deck_file, zcorn.ravel(), nx, ny, nz).reshape(

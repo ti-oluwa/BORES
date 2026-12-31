@@ -766,6 +766,7 @@ def restrict_to_faces(
     encroachable = aquifers.encroachable_waters.copy()
     constants = aquifers.aquifer_constants.copy()
     indices = aquifers.productivity_indices.copy()
+    unattached = 0
     for row in range(n_aquifers):
         start, stop = aquifers.region_offsets[row], aquifers.region_offsets[row + 1]
         positions = aquifers.face_positions[start:stop]
@@ -779,12 +780,7 @@ def restrict_to_faces(
         kept_slices.append(keep)
         offsets.append(offsets[-1] + keep.shape[0])
         if keep.shape[0] == 0:
-            warnings.warn(
-                "An aquifer is attached to no cell that the solver has a row for, so it can "
-                "deliver nothing.",
-                UserWarning,
-                stacklevel=2,
-            )
+            unattached += 1
             new_weights.append(np.empty(0, dtype=aquifers.face_weights.dtype))  # type: ignore[arg-type]
             constants[row] = 0.0 if aquifers.kinds[row] == CARTER_TRACY_AQUIFER_KIND else np.nan
             indices[row] = 0.0 if aquifers.kinds[row] == FETKOVICH_AQUIFER_KIND else np.nan
@@ -814,6 +810,14 @@ def restrict_to_faces(
         aquifer_constants=constants,
         productivity_indices=indices,
     )
+
+    if unattached:
+        warnings.warn(
+            f"{unattached} of {n_aquifers} aquifer(s) are attached to no cell that the solver "
+            "has a row for, so they can deliver nothing.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     flux_values = share_total_fluxes(compiled, usable=usable)
     return compiled._replace(

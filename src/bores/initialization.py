@@ -3095,13 +3095,15 @@ def warn_on_unused_dissolution_data(
             not phases.dissolved_gas_in_water,
         ),
     )
-    for field, values, not_allowed in checks:
-        if not_allowed and np.any(values):
-            warnings.warn(
-                f"`{field}` is nonzero, but the model does not allow it.",
-                UserWarning,
-                stacklevel=3,
-            )
+    nonzero = [field for field, values, not_allowed in checks if not_allowed and np.any(values)]
+    if nonzero:
+        names = ", ".join(f"`{field}`" for field in nonzero)
+        warnings.warn(
+            f"{names} {'is' if len(nonzero) == 1 else 'are'} nonzero, but the model does not "
+            "allow it.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def warn_on_inconsistent_phase_state(
@@ -3210,21 +3212,26 @@ def warn_on_inconsistent_phase_state(
         if explicit_fields
         else "No field was supplied explicitly."
     )
+    descriptions: list[str] = []
     for description, (offending, shortfall) in findings.items():
         if active is not None:
             offending = offending & active
 
         count = int(offending.sum())
         if count:
-            warnings.warn(
-                f"{count} cell(s) have {description}; the largest difference is "
-                f"{float(shortfall[offending].max()):.4g} in pressure units. {mixing} The state "
-                "does not lie on the fluid's saturation curve, so supply `pressure`, "
-                "`solution_gor` and `vaporized_oil_gas_ratio` together, or let equilibration "
-                "derive them together.",
-                UserWarning,
-                stacklevel=3,
+            descriptions.append(
+                f"{count} cell(s) have {description} (the largest difference is "
+                f"{float(shortfall[offending].max()):.4g} in pressure units)"
             )
+
+    if descriptions:
+        warnings.warn(
+            f"{'; '.join(descriptions)}. {mixing} The state does not lie on the fluid's "
+            "saturation curve, so supply `pressure`, `solution_gor` and "
+            "`vaporized_oil_gas_ratio` together, or let equilibration derive them together.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 class InitialWaterScaling(typing.NamedTuple):
@@ -3407,6 +3414,7 @@ def scale_capillary_pressure_to_initial_water(
         honoured[cells] = True
 
     gas[honoured] = np.minimum(gas[honoured], 1.0 - water[honoured])
+    reasons: list[str] = []
     for count, reason in (
         (
             unreachable,
@@ -3416,12 +3424,15 @@ def scale_capillary_pressure_to_initial_water(
         (flat_curve, "their capillary pressure curve is zero at that saturation"),
     ):
         if count:
-            warnings.warn(
-                f"`SWATINIT` is not honoured in {count} cell(s), because {reason}; they keep "
-                "the water saturation equilibration gave them.",
-                category=UserWarning,
-                stacklevel=3,
-            )
+            reasons.append(f"in {count} cell(s) because {reason}")
+
+    if reasons:
+        warnings.warn(
+            f"`SWATINIT` is not honoured {'; '.join(reasons)}; those cells keep the water "
+            "saturation equilibration gave them.",
+            category=UserWarning,
+            stacklevel=3,
+        )
     return InitialWaterScaling(
         water_saturation=typing.cast("CellArray", water),
         gas_saturation=typing.cast("CellArray", gas),
@@ -3869,20 +3880,23 @@ def initialize_state_and_rock(
         # matched against an `EQUIL`-only Rs/Rv profile, is a legitimate,
         # if unusual, use of the per-field override contract above.
         pressure_is_explicit = explicit["pressure"] is not None
-        for gas_ratio_field in oil_dependent_fields if has_oil else ():
-            if pressure_is_explicit != (explicit[gas_ratio_field] is not None):
-                warnings.warn(
-                    f"`pressure` is explicit but `{gas_ratio_field}` is "
-                    "`EQUIL`-derived (or vice versa); the two may be "
-                    "physically inconsistent since `EQUIL` derives "
-                    f"`{gas_ratio_field}` from its own internally-integrated "
-                    "hydrostatic pressure profile, not from the explicit "
-                    "`pressure` array. Supply both explicitly, or neither, "
-                    "to guarantee a state consistent with the oil "
-                    "bubble-point / gas dew-point curve.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+        mismatched_fields = [
+            field
+            for field in (oil_dependent_fields if has_oil else ())
+            if pressure_is_explicit != (explicit[field] is not None)
+        ]
+        if mismatched_fields:
+            names = ", ".join(f"`{field}`" for field in mismatched_fields)
+            warnings.warn(
+                f"`pressure` is explicit but {names} "
+                f"{'is' if len(mismatched_fields) == 1 else 'are'} `EQUIL`-derived (or vice "
+                "versa); the two may be physically inconsistent since `EQUIL` derives them from "
+                "its own internally-integrated hydrostatic pressure profile, not from the "
+                "explicit `pressure` array. Supply both explicitly, or neither, to guarantee a "
+                "state consistent with the oil bubble-point / gas dew-point curve.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     def resolve(field: str, equilibrium_value: CellArray | None) -> CellArray:
         value = explicit[field]

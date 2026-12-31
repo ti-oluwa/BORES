@@ -1451,7 +1451,7 @@ class TestWellSegments:
             + "WELSEGS\n 'P' 8000 100 1* INC /\n 2 2 1 1 100 100 0.5 /\n/\n"
             + self.COMPSEGS.format(first="110 150", second="150 190")
         )
-        with pytest.warns(UserWarning, match="'Q'.*does not define"):
+        with pytest.warns(UserWarning, match="does not define.*Q"):
             well = load_segmented_well(text)
         assert [(p.top_md, p.bottom_md) for p in well.perforations] == [
             (110.0, 150.0),

@@ -26,6 +26,7 @@ from bores.blackoil.satfunc.scaling.endpoints import (
     make_table_axis_buffers,
     pick,
 )
+from bores.schedule.changes import list_names
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -535,20 +536,17 @@ def check_capillary_keywords_have_curves(
 
     n_cells = len(rock.porosity)
     regions = np.ones(n_cells, dtype=np.int32) if saturation_region is None else saturation_region
+    leverett_regions: list[str] = []
+    unscaled_curves: dict[str, list[str]] = {}
+    unscaled_initial_water: list[str] = []
     for region in np.unique(regions).tolist():
         if region not in satfunc.tables:
             continue
 
         pressure = satfunc.region(region).capillary_pressure
-        label = f"saturation region {region}"
         if j_function is not None:
             if isinstance(pressure, LeverettJCapillaryPressureTable):
-                report.warn(
-                    source="Rock",
-                    message=f"In {label}, `JFUNC` is in the deck, but this region's capillary pressure is a "
-                    "Leverett J-function model that already depends on porosity and "
-                    "permeability, so `JFUNC` has no effect here.",
-                )
+                leverett_regions.append(str(region))
                 continue
 
             for curve, applies, found in (
@@ -564,22 +562,39 @@ def check_capillary_keywords_have_curves(
                 ),
             ):
                 if applies and found is None:
-                    report.warn(
-                        source="Rock",
-                        message=f"In {label}, `JFUNC` scales the {curve} curve, but this region has no "
-                        f"tabulated {curve} capillary pressure curve, so it has no effect here.",
-                    )
+                    unscaled_curves.setdefault(curve, []).append(str(region))
 
         if wants_initial and get_maximum_water_capillary_pressure(pressure) is None:
             held = initial_water[regions == region]  # type: ignore[index]
             count = int(np.count_nonzero(np.isfinite(held)))
             if count:
-                report.warn(
-                    source="Rock",
-                    message=f"In {label}, `SWATINIT` is given in {count} cell(s), but this region has no "
-                    "tabulated water capillary pressure curve to scale, so they keep the "
-                    "saturation equilibrium gives them.",
-                )
+                unscaled_initial_water.append(f"{region} ({count} cell(s))")
+
+    if leverett_regions:
+        report.warn(
+            source="Rock",
+            message=f"`JFUNC` is in the deck, but the capillary pressure of saturation region(s) "
+            f"{list_names(leverett_regions)} ({len(leverett_regions)} in all) is a Leverett "
+            "J-function model that already depends on porosity and permeability, so `JFUNC` "
+            "has no effect there.",
+        )
+
+    for curve, curve_regions in unscaled_curves.items():
+        report.warn(
+            source="Rock",
+            message=f"`JFUNC` scales the {curve} curve, but saturation region(s) "
+            f"{list_names(curve_regions)} ({len(curve_regions)} in all) have no tabulated "
+            f"{curve} capillary pressure curve, so it has no effect there.",
+        )
+
+    if unscaled_initial_water:
+        report.warn(
+            source="Rock",
+            message=f"`SWATINIT` is given in saturation region(s) "
+            f"{list_names(unscaled_initial_water)} ({len(unscaled_initial_water)} in all), "
+            "which have no tabulated water capillary pressure curve to scale, so those cells "
+            "keep the saturation equilibrium gives them.",
+        )
 
 
 def build_endpoint_scaling(

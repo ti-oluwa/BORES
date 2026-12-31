@@ -14,6 +14,7 @@ from bores.grids.factories.base import (
     map_xy_to_map_space,
     validate_map_axes,
 )
+from bores.schedule.changes import list_names
 from bores.types import (
     FloatArray,
     IntArray,
@@ -262,16 +263,12 @@ def resolve_fault_face_indices(
     :returns: Mapping from fault name to the indices of its faces.
     """
     result: dict[str, list[int]] = {}
+    unrecognised: list[str] = []
 
     for record in fault_records:
         face_dir = record.face_direction.upper()
         if face_dir not in VALID_FAULT_FACE_DIRECTIONS:
-            warnings.warn(
-                f"Fault {record.name!r}: unrecognised face direction "
-                f"{record.face_direction!r}. "
-                f"Valid: {sorted(VALID_FAULT_FACE_DIRECTIONS)}. Skipping.",
-                stacklevel=4,
-            )
+            unrecognised.append(f"{record.name!r} ({record.face_direction!r})")
             continue
 
         negative = face_dir.endswith("-")
@@ -306,6 +303,13 @@ def resolve_fault_face_indices(
                 existing.extend(face_indices)
             else:
                 result[record.name] = face_indices
+
+    if unrecognised:
+        warnings.warn(
+            f"{len(unrecognised)} fault record(s) have an unrecognised face direction and are "
+            f"skipped: {list_names(unrecognised)}. Valid: {sorted(VALID_FAULT_FACE_DIRECTIONS)}.",
+            stacklevel=4,
+        )
 
     return {
         name: typing.cast("IntArray[OneDimension]", np.unique(np.asarray(idxs, dtype=np.int32)))

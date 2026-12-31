@@ -131,12 +131,13 @@ class TestMetricsOfARun:
         assert recorded.sum() >= 1
         assert list(table.loc[recorded, "step"] % 3) == [0] * int(recorded.sum())
 
-    def test_a_metric_that_raises_does_not_stop_the_run(self) -> None:
+    def test_a_metric_that_raises_does_not_stop_the_run(self, caplog) -> None:
         def broken(context) -> float:
             raise RuntimeError("no value")
 
-        with pytest.warns(UserWarning, match="broken"):
+        with caplog.at_level(logging.WARNING):
             history = run_with_metrics([Metric(name="broken", compute=broken), double_pressure])
+        assert "Metric 'broken' failed" in caplog.text
         table = history.steps_table()
         assert history.summary is not None
         assert len(table) == history.summary.steps
@@ -195,7 +196,7 @@ class TestMetricsOfARun:
 
 
 class TestMetricRecorder:
-    def test_a_metric_that_fails_three_times_in_a_row_is_dropped(self) -> None:
+    def test_a_metric_that_fails_three_times_in_a_row_is_dropped(self, caplog) -> None:
         calls = []
 
         def broken(context) -> float:
@@ -206,8 +207,9 @@ class TestMetricRecorder:
             [Metric(name="broken", compute=broken)], maximum_consecutive_failures=3
         )
         context = type("C", (), {"report": type("R", (), {"step": 1})()})()
-        with pytest.warns(UserWarning):
+        with caplog.at_level(logging.WARNING):
             results = [recorder.evaluate(context) for _ in range(5)]  # type: ignore[arg-type]
+        assert len(caplog.records) == 1
         assert len(calls) == 3
         assert np.isnan(results[0]["broken"]) and results[4] == {}
 
@@ -223,11 +225,12 @@ class TestMetricRecorder:
         found = recorder.evaluate(context)["one"]  # type: ignore[arg-type]
         assert (found, type(found)) == (expected, type(expected))
 
-    def test_what_is_no_number_is_a_failure_of_the_metric(self) -> None:
+    def test_what_is_no_number_is_a_failure_of_the_metric(self, caplog) -> None:
         recorder = MetricRecorder([Metric(name="one", compute=lambda context: threading.Lock())])  # type: ignore[arg-type,return-value]
         context = type("C", (), {"report": type("R", (), {"step": 1})()})()
-        with pytest.warns(UserWarning, match="one"):
+        with caplog.at_level(logging.WARNING):
             assert np.isnan(recorder.evaluate(context)["one"])  # type: ignore[arg-type]
+        assert "Metric 'one' failed" in caplog.text
 
     def test_repeated_names_are_refused(self) -> None:
         one = Metric(name="same", compute=lambda context: 1.0)

@@ -20,6 +20,7 @@ from bores.errors import ValidationError
 if typing.TYPE_CHECKING:
     from bores.reservoir.regions import Regions
 
+from bores.schedule.changes import list_names
 from bores.types import (
     Boolean,
     CellArray,
@@ -156,6 +157,7 @@ def build_region_multipliers(
     same: dict[str, dict[int, tuple[Number, int, int]]] = {}
     present: dict[str, IntCellArray] = {}
     n_pairs = 0
+    outside_records: list[str] = []
     for record in records:
         multiplier = float(record["transmissibility_multiplier"])
         if not np.isfinite(multiplier):
@@ -191,12 +193,8 @@ def build_region_multipliers(
             if region >= 0 and not every[0] <= region <= every[-1]
         ]
         if missing and warn:
-            warnings.warn(
-                f"`MULTREGT` multiplies between region(s) {sorted(set(missing))} of "
-                f"`{name.upper()}`, which are outside the region numbers the cells have "
-                f"({every[0]} to {every[-1]}), so this record has no effect.",
-                UserWarning,
-                stacklevel=2,
+            outside_records.append(
+                f"{sorted(set(missing))} of `{name.upper()}` (cells have {every[0]} to {every[-1]})"
             )
 
         sources = [source] if source >= 0 else every.tolist()
@@ -217,6 +215,15 @@ def build_region_multipliers(
                         same.setdefault(name, {})[first] = value  # type: ignore[arg-type,assignment]
                     continue
                 pairs.setdefault(name, {})[min(first, second), max(first, second)] = value  # type: ignore[arg-type,assignment]
+
+    if outside_records:
+        warnings.warn(
+            f"{len(outside_records)} `MULTREGT` record(s) multiply between regions outside the "
+            f"region numbers the cells have, so they have no effect: "
+            f"{list_names(outside_records)}.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     tables = []
     for name in dict.fromkeys([*pairs, *same]):

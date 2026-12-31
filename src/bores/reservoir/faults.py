@@ -12,6 +12,7 @@ from bores.deck.file import DeckFile
 from bores.errors import ValidationError
 from bores.grids.base import ConnectionType, Grid
 from bores.grids.factories.base import VALID_FAULT_FACE_DIRECTIONS
+from bores.schedule.changes import MAX_NAMES_LISTED
 from bores.types import BooleanArray, IntArray, Integer, Number, OneDimension, TwoDimensions
 
 __all__ = ["Fault", "apply_faults", "remove_faults"]
@@ -506,17 +507,21 @@ def resolve_fault_cell_pairs(
     if in_bounds.all():
         return FaultCellPairs(lower=lower, upper=upper)
 
-    for position in np.flatnonzero(~in_bounds):
+    outside: list[str] = []
+    for position in np.flatnonzero(~in_bounds)[:MAX_NAMES_LISTED]:
         i = fault.i1 + position % ni
         j = fault.j1 + (position // ni) % nj
         k = fault.k1 + position // (ni * nj)
         neighbour = [i, j, k]
         neighbour[axis] += step
-        warnings.warn(
-            f"Fault {fault.name!r}: neighbour cell ({neighbour[0]},{neighbour[1]},{neighbour[2]}) "
-            f"is outside grid bounds ({nx}x{ny}x{nz}). Skipping pair.",
-            stacklevel=5,
-        )
+        outside.append(f"({neighbour[0]},{neighbour[1]},{neighbour[2]})")
+    skipped = int(np.count_nonzero(~in_bounds))
+    warnings.warn(
+        f"Fault {fault.name!r}: {skipped} neighbour cell(s) are outside grid bounds "
+        f"({nx}x{ny}x{nz}) and their pairs are skipped (first: {', '.join(outside)}"
+        f"{', ...' if skipped > MAX_NAMES_LISTED else ''}).",
+        stacklevel=5,
+    )
     return FaultCellPairs(
         lower=typing.cast("IntArray[OneDimension]", lower[in_bounds]),
         upper=typing.cast("IntArray[OneDimension]", upper[in_bounds]),
