@@ -1,14 +1,17 @@
 import inspect
+import threading
 import typing
-from collections.abc import Callable, Iterable, Mapping
+import warnings
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
+import attrs
 import numba  # type: ignore[import-untyped]
 import numpy as np
 import numpy.typing as npt
 from numba.np.ufunc.dufunc import DUFunc  # type: ignore[import-untyped]
 
 from bores.errors import ValidationError
-from bores.types import AnyDimension, Boolean, NDimension, Number, NumberOrArray
+from bores.types import AnyDimension, Boolean, Integer, NDimension, Number, NumberOrArray
 
 __all__ = ["Elementwise", "elementwise", "resolve_result_dtype"]
 
@@ -27,8 +30,11 @@ Validator = Callable[[Mapping[str, NumberOrArray[AnyDimension]]], None]
 COMPILED_FLOAT_DTYPES = (np.dtype(np.float32), np.dtype(np.float64))
 """Floating point dtypes the compiled correlations compute in."""
 
-TYPED_OPERANDS = (np.ndarray, np.generic, list, tuple)
-"""Operand types that carry a dtype or may need one resolved. Plain Python numbers do not."""
+PLAIN_NUMBER_TYPES = frozenset({float, int, bool, np.float64})
+"""Operand types that need no dtype resolution, as the compiled scalar loop takes them as they are."""
+
+SUPPORTED_DTYPE_KINDS = frozenset("biuf")
+"""NumPy dtype kinds a correlation accepts: boolean, signed and unsigned integer, and floating point."""
 
 PARALLEL_SIGNATURE_TYPES = ("float64", "float32")
 """Argument and result types a parallel correlation is compiled for."""
@@ -69,22 +75,92 @@ def prepare_operand(value: NumberOrArray[NDimension]) -> NumberOrArray[NDimensio
     return value
 
 
-def get_extremes(value: NumberOrArray[AnyDimension]) -> tuple[Number, Number]:
-    """
-    Returns smallest and largest element of a number or array.
+@attrs.frozen
+class Limit:
+    """A bound that every element of a checked argument must respect."""
 
-    An empty array gives `(inf, -inf)`, which no range check rejects.
+    value: Number
+    """The limit itself."""
 
-    :param value: A number, array, or sequence of numbers.
-    :return: `(smallest, largest)`.
+    strict: Boolean
+    """Whether an element equal to the limit is also invalid."""
+
+    message: str
+    """Message of the `ValidationError` raised when an element breaks the limit."""
+
+
+@attrs.frozen
+class ArgumentCheck:
+    """The checks of one argument, prepared when the function is defined."""
+
+    name: str
+    """Name of the argument."""
+
+    index: Integer
+    """Position of the argument in the scalar function."""
+
+    lower_limits: tuple[Limit, ...]
+    """Limits no element may fall below."""
+
+    upper_limits: tuple[Limit, ...]
+    """Limits no element may exceed."""
+
+    needs_minimum: Boolean
     """
-    if isinstance(value, np.ndarray):
-        if value.size == 0:
-            return np.inf, -np.inf
-        return value.min(), value.max()
-    if isinstance(value, (list, tuple)):
-        return np.min(value), np.max(value)
-    return value, value  # type: ignore[return-value]
+    Whether the smallest element is needed. It is also needed to find NaN when the
+    argument has no finite limits, as the minimum of an array with NaN is NaN.
+    """
+
+    needs_maximum: Boolean
+    """Whether the largest element is needed."""
+
+
+def build_argument_checks(
+    argument_names: tuple[str, ...],
+    positive: tuple[str, ...],
+    non_negative: tuple[str, ...],
+    bounds: Mapping[str, tuple[Number, Number]],
+) -> tuple[ArgumentCheck, ...]:
+    """
+    Gathers the declared ranges into one set of checks per argument. A bound that is
+    infinite never fails, so it is left out and the pass over the array it needs is saved.
+
+    :param argument_names: Names of the arguments of the scalar function, in order.
+    :param positive: Names of arguments that must be greater than zero.
+    :param non_negative: Names of arguments that must be at least zero.
+    :param bounds: Names of arguments mapped to their inclusive `(lower, upper)` range.
+    :return: The checks, in the order of the arguments.
+    """
+    lower: dict[str, list[Limit]] = {}
+    upper: dict[str, list[Limit]] = {}
+    for name in positive:
+        lower.setdefault(name, []).append(
+            Limit(value=0, strict=True, message=f"`{name}` must be greater than zero.")
+        )
+    for name in non_negative:
+        lower.setdefault(name, []).append(
+            Limit(value=0, strict=False, message=f"`{name}` must be non-negative.")
+        )
+    for name, (low, high) in bounds.items():
+        message = f"`{name}` must be between {low} and {high}."
+        if low != -np.inf:
+            lower.setdefault(name, []).append(Limit(value=low, strict=False, message=message))
+        if high != np.inf:
+            upper.setdefault(name, []).append(Limit(value=high, strict=False, message=message))
+
+    checked = {*positive, *non_negative, *bounds}
+    return tuple(
+        ArgumentCheck(
+            name=name,
+            index=index,
+            lower_limits=tuple(lower.get(name, ())),
+            upper_limits=tuple(upper.get(name, ())),
+            needs_minimum=bool(lower.get(name)) or not upper.get(name),
+            needs_maximum=bool(upper.get(name)),
+        )
+        for index, name in enumerate(argument_names)
+        if name in checked
+    )
 
 
 class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
@@ -106,7 +182,13 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
     input dtype. Calls with only Python numbers skip dtype resolution entirely.
 
     Argument checks declared on the decorator run once per call, on the whole
-    input, before any computation.
+    input, before any computation. A NaN in a checked argument is invalid. Arguments
+    that are not checked, such as a sentinel default of NaN, may be NaN.
+
+    Operands must be booleans, integers or floats, or sequences of them. Other
+    dtypes raise `TypeError` and arrays that cannot be broadcast against each other
+    raise `ValueError`, both naming the function. If the parallel loop cannot be
+    compiled, one warning is issued and the single-threaded loop is used instead.
     """
 
     def __init__(
@@ -118,7 +200,7 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
         bounds: Mapping[str, tuple[Number, Number]] | None = None,
         validators: Iterable[Validator] = (),
         validate: Boolean = True,
-        cache: bool = True,
+        cache: Boolean = True,
         target: Target = "cpu",
         numba_options: Mapping[str, NumbaOption] | None = None,
     ) -> None:
@@ -148,63 +230,143 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
             raise ValueError(f"Unknown target {target!r}. Use 'cpu' or 'parallel'.")
 
         self.numba_options = dict(numba_options or {})
+        """Options passed through to numba when compiling."""
+
         super().__init__(
             py_func, identity=None, cache=cache, targetoptions=dict(self.numba_options)
         )
         self.py_func = py_func
+        """The scalar implementation."""
+
         self.cache = cache
+        """Whether compiled code is cached on disk between sessions."""
+
         self.target = target
+        """Where the compiled loop runs for array operands."""
+
         parameters = inspect.signature(py_func).parameters
         self.argument_names = tuple(parameters)
+        """Names of the arguments of the scalar function, in order."""
+
+        self.argument_count = len(self.argument_names)
+        """Number of arguments of the scalar function."""
+
         self.defaults: dict[str, Number] = {
             name: parameter.default
             for name, parameter in parameters.items()
             if parameter.default is not inspect.Parameter.empty
         }
+        """Default values of the arguments that have one."""
+
         self.positive = tuple(positive)
+        """Names of arguments that must be strictly greater than zero."""
+
         self.non_negative = tuple(non_negative)
+        """Names of arguments that must be greater than or equal to zero."""
+
         self.bounds = dict(bounds or {})
+        """Names of arguments mapped to their inclusive `(lower, upper)` range."""
+
         self.validators = tuple(validators)
+        """Checks of combinations of arguments."""
+
         self.validate = validate
+        """Whether calls check the arguments."""
+
         self.parallel_loop: np.ufunc | None = None
+        """The multi-threaded loop, once compiled."""
+
         self.float32_loop: np.ufunc | None = None
+        """The single-threaded float32 loop, once compiled."""
+
+        self.compile_lock = threading.Lock()
+        """Guards the lazy compilation of the loops, so threads share one loop."""
+
+        self.failed_loops: set[str] = set()
+        """Names of the loops that could not be compiled and are replaced by a slower path."""
+
         unknown = {*self.positive, *self.non_negative, *self.bounds} - set(self.argument_names)
         if unknown:
             raise ValueError(
                 f"Checked arguments {sorted(unknown)} are not parameters of {py_func.__name__!r}."
             )
+        self.argument_checks = build_argument_checks(
+            argument_names=self.argument_names,
+            positive=self.positive,
+            non_negative=self.non_negative,
+            bounds=self.bounds,
+        )
+        """The prepared checks of the declared ranges, one per checked argument."""
 
-    def get_parallel_loop(self) -> np.ufunc:
-        """
-        Returns the multi-threaded loop, compiling it on first use.
+        self.has_checks = bool(self.argument_checks or self.validators)
+        """Whether there is anything to check."""
 
-        :return: A universal function over float64 or float32 arrays.
+    def compile_loop(self, *, name: str, signatures: list[str], target: Target) -> np.ufunc | None:
         """
-        if self.parallel_loop is None:
-            arity = len(self.argument_names)
-            signatures = [
-                f"{dtype}({', '.join([dtype] * arity)})" for dtype in PARALLEL_SIGNATURE_TYPES
-            ]
-            self.parallel_loop = numba.vectorize(
-                signatures, target="parallel", cache=self.cache, **self.numba_options
+        Compiles a loop over the scalar function. A failure is warned about once and
+        returns `None`, so the caller can use another loop.
+
+        :param name: Name of the loop, for the warning.
+        :param signatures: Numba signatures to compile the loop for.
+        :param target: Where the loop runs.
+        :return: The loop, or `None` if it could not be compiled.
+        """
+        try:
+            return numba.vectorize(
+                signatures, target=target, cache=self.cache, **self.numba_options
             )(self.py_func)
-        return typing.cast("np.ufunc", self.parallel_loop)
+        except Exception as error:
+            self.failed_loops.add(name)
+            warnings.warn(
+                f"The {name} loop of {self.__name__!r} could not be compiled "
+                f"({type(error).__name__}: {error}). A slower loop is used instead.",
+                RuntimeWarning,
+                stacklevel=4,
+            )
+            return None
 
-    def get_float32_loop(self) -> np.ufunc:
+    def get_parallel_loop(self) -> np.ufunc | None:
         """
-        Returns the single-threaded loop over float32 operands, compiling it on first use.
+        Returns the multi-threaded loop, compiling it on first use. Threads that ask
+        at the same time get the same loop.
+
+        :return: A universal function over float64 or float32 arrays, or `None` if it
+            could not be compiled.
+        """
+        if self.parallel_loop is None and "parallel" not in self.failed_loops:
+            with self.compile_lock:
+                if self.parallel_loop is None and "parallel" not in self.failed_loops:
+                    arity = self.argument_count
+                    self.parallel_loop = self.compile_loop(
+                        name="parallel",
+                        signatures=[
+                            f"{dtype}({', '.join([dtype] * arity)})"
+                            for dtype in PARALLEL_SIGNATURE_TYPES
+                        ],
+                        target="parallel",
+                    )
+        return self.parallel_loop
+
+    def get_float32_loop(self) -> np.ufunc | None:
+        """
+        Returns the single-threaded loop over float32 operands, compiling it on first
+        use. Threads that ask at the same time get the same loop.
 
         The loop writes its result as float32 directly, so no cast of the result is needed.
 
-        :return: A universal function over float32 arrays.
+        :return: A universal function over float32 arrays, or `None` if it could not
+            be compiled.
         """
-        if self.float32_loop is None:
-            arity = len(self.argument_names)
-            signature = f"float32({', '.join(['float32'] * arity)})"
-            self.float32_loop = numba.vectorize(
-                [signature], target="cpu", cache=self.cache, **self.numba_options
-            )(self.py_func)
-        return typing.cast("np.ufunc", self.float32_loop)
+        if self.float32_loop is None and "float32" not in self.failed_loops:
+            with self.compile_lock:
+                if self.float32_loop is None and "float32" not in self.failed_loops:
+                    arity = self.argument_count
+                    self.float32_loop = self.compile_loop(
+                        name="float32",
+                        signatures=[f"float32({', '.join(['float32'] * arity)})"],
+                        target="cpu",
+                    )
+        return self.float32_loop
 
     def bind(
         self,
@@ -218,87 +380,139 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
         :param args: Positional arguments of the call.
         :param kwargs: Keyword arguments of the call.
         :return: All arguments in positional order.
-        :raises TypeError: If an argument is missing, repeated or unknown.
+        :raises TypeError: If an argument is missing, repeated or unknown. The message
+            lists the valid argument names.
         """
         names = self.argument_names
-        if len(args) > len(names):
+        given = len(args)
+        if given > self.argument_count:
             raise TypeError(
-                f"{self.__name__}() takes {len(names)} arguments but {len(args)} were given."
+                f"{self.__name__}() takes {self.argument_count} arguments but {given} were given. "
+                f"Valid arguments are: {', '.join(names)}."
             )
-        if len(args) == len(names) and not kwargs:
+        if given == self.argument_count and not kwargs:
             return args
 
-        repeated = set(names[: len(args)]) & set(kwargs)
-        if repeated:
-            raise TypeError(
-                f"{self.__name__}() got multiple values for argument {sorted(repeated)[0]!r}."
-            )
-        unknown = set(kwargs) - set(names)
-        if unknown:
-            raise TypeError(
-                f"{self.__name__}() got an unexpected keyword argument {sorted(unknown)[0]!r}."
-            )
-
         filled = list(args)
-        for name in names[len(args) :]:
+        used = 0
+        for name in names[given:]:
             if name in kwargs:
                 filled.append(kwargs[name])
+                used += 1
             elif name in self.defaults:
                 filled.append(self.defaults[name])
             else:
-                raise TypeError(f"{self.__name__}() missing required argument {name!r}.")
+                raise TypeError(
+                    f"{self.__name__}() missing required argument {name!r}. "
+                    f"Valid arguments are: {', '.join(names)}."
+                )
+
+        if used != len(kwargs):
+            for name in kwargs:
+                if name in names[:given]:
+                    raise TypeError(
+                        f"{self.__name__}() got multiple values for argument {name!r}."
+                    )
+                if name not in names:
+                    raise TypeError(
+                        f"{self.__name__}() got an unexpected keyword argument {name!r}. "
+                        f"Valid arguments are: {', '.join(names)}."
+                    )
         return tuple(filled)
 
-    def check(self, values: tuple[NumberOrArray[AnyDimension], ...]) -> None:
+    def prepare(
+        self, values: tuple[NumberOrArray[AnyDimension], ...]
+    ) -> list[NumberOrArray[AnyDimension]]:
         """
-        Validates the declared argument ranges.
+        Turns sequences into arrays and rejects operands of an unsupported dtype or
+        of shapes that cannot be broadcast against each other.
 
         :param values: All arguments in positional order.
-        :raises ValidationError: If any element of a checked argument is outside its range.
+        :return: The operands, with every sequence replaced by an array.
+        :raises TypeError: If an operand is not made of booleans, integers or floats.
+        :raises ValueError: If the shapes of the arrays cannot be broadcast.
         """
-        by_name = dict(zip(self.argument_names, values, strict=False))
-        extremes: dict[str, tuple[Number, Number]] = {}
+        operands: list[NumberOrArray[AnyDimension]] = []
+        shapes: list[tuple[int, ...]] = []
+        for name, value in zip(self.argument_names, values, strict=False):
+            if value.__class__ in PLAIN_NUMBER_TYPES:
+                operands.append(value)
+                continue
+            if not isinstance(value, (np.ndarray, np.generic)):
+                try:
+                    value = np.asarray(value)
+                except (ValueError, TypeError) as error:
+                    raise TypeError(
+                        f"{self.__name__}() argument {name!r} of type "
+                        f"{type(value).__name__!r} cannot be converted to an array of numbers."
+                    ) from error
+            if value.dtype.kind not in SUPPORTED_DTYPE_KINDS:
+                raise TypeError(
+                    f"{self.__name__}() argument {name!r} has dtype {value.dtype}, but only "
+                    "boolean, integer and floating point operands are supported."
+                )
+            if isinstance(value, np.ndarray):
+                shapes.append(value.shape)
+            operands.append(value)
 
-        def get_checked_extremes(name: str) -> tuple[Number, Number] | None:
-            value = by_name.get(name)
-            if value is None:
-                return None
-            if name not in extremes:
-                extremes[name] = get_extremes(value)
-            return extremes[name]
+        if len(shapes) > 1 and any(shape != shapes[0] for shape in shapes):
+            try:
+                np.broadcast_shapes(*shapes)
+            except ValueError as error:
+                raise ValueError(
+                    f"{self.__name__}() cannot broadcast its arguments with shapes "
+                    f"{', '.join(str(shape) for shape in shapes)}."
+                ) from error
+        return operands
 
-        for name in self.positive:
-            found = get_checked_extremes(name)
-            if found is not None and found[0] <= 0:
-                raise ValidationError(f"`{name}` must be greater than zero.")
+    def check(self, values: Sequence[NumberOrArray[AnyDimension]]) -> None:
+        """
+        Validates the declared argument ranges and the validators. A NaN in a checked
+        argument is invalid. Empty arrays have nothing to check.
 
-        for name in self.non_negative:
-            found = get_checked_extremes(name)
-            if found is not None and found[0] < 0:
-                raise ValidationError(f"`{name}` must be non-negative.")
+        :param values: All arguments in positional order.
+        :raises ValidationError: If any element of a checked argument is outside its
+            range or NaN, or a validator rejects the arguments.
+        """
+        for argument in self.argument_checks:
+            value = values[argument.index]
+            if value.__class__ in PLAIN_NUMBER_TYPES:
+                low = high = value
+            elif isinstance(value, np.ndarray):
+                if value.size == 0:
+                    continue
+                low = np.minimum.reduce(value, axis=None) if argument.needs_minimum else None
+                high = np.maximum.reduce(value, axis=None) if argument.needs_maximum else None
+            else:
+                low = high = value
 
-        for name, (lower, upper) in self.bounds.items():
-            found = get_checked_extremes(name)
-            if found is not None and (found[0] < lower or found[1] > upper):
-                raise ValidationError(f"`{name}` must be between {lower} and {upper}.")
+            if (low is not None and low != low) or (high is not None and high != high):
+                raise ValidationError(f"`{argument.name}` must not be NaN.")
+            for limit in argument.lower_limits:
+                if low <= limit.value if limit.strict else low < limit.value:  # type: ignore[operator]
+                    raise ValidationError(limit.message)
+            for limit in argument.upper_limits:
+                if high > limit.value:  # type: ignore[operator]
+                    raise ValidationError(limit.message)
 
-        for validator in self.validators:
-            validator(by_name)
+        if self.validators:
+            by_name = dict(zip(self.argument_names, values, strict=False))
+            for validator in self.validators:
+                validator(by_name)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
-        values = self.bind(
-            args=typing.cast("tuple[NumberOrArray[AnyDimension], ...]", args),
-            kwargs=typing.cast("Mapping[str, NumberOrArray[AnyDimension]]", kwargs),
-        )
-        if self.validate and (
-            self.positive or self.non_negative or self.bounds or self.validators
-        ):
-            self.check(values)
-        return self.evaluate(values)
+        if kwargs or len(args) != self.argument_count:
+            values = self.bind(
+                args=typing.cast("tuple[NumberOrArray[AnyDimension], ...]", args),
+                kwargs=typing.cast("Mapping[str, NumberOrArray[AnyDimension]]", kwargs),
+            )
+        else:
+            values = typing.cast("tuple[NumberOrArray[AnyDimension], ...]", args)
+        return self.run(values, validate=self.validate)
 
     def unchecked(self, *args: P.args, **kwargs: P.kwargs) -> R:
         """
-        Callses the function without checking the arguments against the declared ranges and
+        Calls the function without checking the arguments against the declared ranges and
         validators. Use it where the inputs are already known to be valid.
 
         :param args: Positional arguments, as for a normal call.
@@ -309,37 +523,54 @@ class Elementwise(DUFunc, typing.Generic[P, R]):  # type: ignore[misc]
             args=typing.cast("tuple[NumberOrArray[AnyDimension], ...]", args),
             kwargs=typing.cast("Mapping[str, NumberOrArray[AnyDimension]]", kwargs),
         )
-        return self.evaluate(values)
+        return self.run(values, validate=False)
 
-    def evaluate(self, values: tuple[NumberOrArray[AnyDimension], ...]) -> R:
+    def run(self, values: tuple[NumberOrArray[AnyDimension], ...], *, validate: Boolean) -> R:
         """
-        Computes the result for arguments that are already in positional order and checked.
+        Checks the arguments if asked to and computes the result.
 
         :param values: All arguments in positional order.
+        :param validate: Whether to check the arguments against the declared ranges.
         :return: A number for number arguments, otherwise an array.
         """
-        if not any(isinstance(v, TYPED_OPERANDS) for v in values):
+        for value in values:
+            if value.__class__ not in PLAIN_NUMBER_TYPES:
+                break
+        else:
+            if validate and self.has_checks:
+                self.check(values)
             return super().__call__(*values)
 
-        typed = [np.asarray(v) if isinstance(v, (list, tuple)) else v for v in values]
-        target = np.result_type(*typed)
-        has_array = any(isinstance(v, np.ndarray) for v in typed)
+        operands = self.prepare(values)
+        if validate and self.has_checks:
+            self.check(operands)
+        return self.evaluate(operands)
+
+    def evaluate(self, operands: list[NumberOrArray[AnyDimension]]) -> R:
+        """
+        Computes the result for operands that are already prepared and checked.
+
+        :param operands: All arguments in positional order, with sequences as arrays.
+        :return: A number for number arguments, otherwise an array.
+        """
+        target = np.result_type(*operands)
+        use_parallel = self.target == "parallel" and any(
+            isinstance(operand, np.ndarray) for operand in operands
+        )
 
         if target == np.float32:
-            loop = (
-                self.get_parallel_loop()
-                if self.target == "parallel" and has_array
-                else self.get_float32_loop()
-            )
-            return loop(*typed)  # type: ignore[no-any-return]
+            loop = self.get_parallel_loop() if use_parallel else None
+            if loop is None:
+                loop = self.get_float32_loop()
+            if loop is not None:
+                return loop(*operands)  # type: ignore[no-any-return]
 
-        operands = [prepare_operand(v) for v in typed]  # type: ignore[arg-type]
-        if self.target == "parallel" and has_array:
-            result: typing.Any = self.get_parallel_loop()(
-                *(np.asarray(o, dtype=np.float64) for o in operands)
-            )
+        prepared = [prepare_operand(operand) for operand in operands]  # type: ignore[arg-type]
+        loop = self.get_parallel_loop() if use_parallel else None
+        if loop is not None:
+            result: typing.Any = loop(*(np.asarray(o, dtype=np.float64) for o in prepared))
         else:
-            result = super().__call__(*operands)
+            result = super().__call__(*prepared)
 
         if result.dtype != target and result.dtype.kind == target.kind:
             result = result.astype(target, copy=False)
@@ -356,7 +587,7 @@ def elementwise(
     bounds: Mapping[str, tuple[Number, Number]] | None = ...,
     validators: Iterable[Validator] = ...,
     validate: Boolean = ...,
-    cache: bool = ...,
+    cache: Boolean = ...,
     target: Target = ...,
     numba_options: Mapping[str, NumbaOption] | None = ...,
 ) -> Callable[[Callable[P, R]], Elementwise[P, R]]: ...
@@ -371,7 +602,7 @@ def elementwise(
     bounds: Mapping[str, tuple[Number, Number]] | None = None,
     validators: Iterable[Validator] = (),
     validate: Boolean = True,
-    cache: bool = True,
+    cache: Boolean = True,
     target: Target = "cpu",
     numba_options: Mapping[str, NumbaOption] | None = None,
 ) -> Elementwise[P, R] | Callable[[Callable[P, R]], Elementwise[P, R]]:
