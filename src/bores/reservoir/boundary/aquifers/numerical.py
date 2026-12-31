@@ -174,8 +174,9 @@ def compute_side_geometry(
             offsets = np.asarray(grid.face_side_offsets)[faces, slot, :]
         else:
             offsets = np.asarray(grid.face_centroids)[faces] - grid.cell_centroids[cells]
-        squared = np.einsum("fi,fi->f", offsets, offsets)
-        projected = np.abs(np.einsum("fi,fi->f", normals, offsets))
+
+        squared = np.einsum("fi,fi->f", offsets, offsets)  # type: ignore[call-arg]
+        projected = np.abs(np.einsum("fi,fi->f", normals, offsets))  # type: ignore[call-arg]
         factor = np.divide(
             face_areas[faces] * projected, squared, out=np.zeros(len(faces)), where=squared > 0.0
         )
@@ -554,7 +555,6 @@ class AquiferCellData(typing.NamedTuple):
     """Saturation regions of the records, `0` where there is none."""
 
 
-# TODO: Make the implementation a lot more optimized (jitted, better datastrutures)
 @attrs.frozen(slots=True)
 class NumericalAquifers:
     """The numerical aquifers of a deck."""

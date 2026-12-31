@@ -383,7 +383,6 @@ def resolve_cell_spacing(
     return flat.reshape(nz, ny, nx)
 
 
-# TODO: Can we make use of jitting here? Will it improve things in terms of perfromance?
 def uniform_along_other_axes(
     spacing: npt.NDArray[np.float64], axis: str
 ) -> npt.NDArray[np.float64] | None:

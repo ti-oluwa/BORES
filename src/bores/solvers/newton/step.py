@@ -223,7 +223,6 @@ def _finish_step(
     return result
 
 
-# TODO: Looks like a suitable njit candidate
 def carry_closure_residual(*, workspace: SolverWorkspace, time_step_size: Number) -> None:
     """
     Adds what the converged step's residual leaves, as a surface volume of each component, to the

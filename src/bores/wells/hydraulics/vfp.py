@@ -1765,7 +1765,7 @@ def compute_reservoir_rates(
     )
 
 
-def bisect_bhp_for_thp(  # TODO: make jitted
+def bisect_bhp_for_thp(
     *,
     wellbore: WellBoreModel,
     reference_depth: Number,
@@ -1935,7 +1935,7 @@ def measure_table_error(
     )
 
 
-def as_vfp_table(  # TODO: Make a major portion of this jitted
+def as_vfp_table(
     wellbore: WellBoreModel,
     *,
     table_number: Integer,

@@ -11,6 +11,9 @@ a cell with free gas would otherwise report the ratio it had before the gas appe
 What cannot change in a run is built once, read-only, and shared by every state: the temperature,
 and the ratios and saturation pressures of a phase system that has no such ratio. Every other array
 is new for each state, so a state does not change when the run goes on.
+
+This module stays with the solvers: it reads the solver workspace and its property evaluation, and
+`reservoir` is imported by the solvers, so a builder in `reservoir` would import them back.
 """
 
 import typing
@@ -639,7 +642,6 @@ def describe_non_finite(*, cells: ReportedCells) -> str | None:
     return "; ".join(found) if found else None
 
 
-# TODO: Move to the "reservoir/" module if possible without circular imports
 class ReservoirStateBuilder:
     """
     Builds the reservoir states of one run from its solver workspace.

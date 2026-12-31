@@ -32,10 +32,6 @@ VTK_POLYHEDRON = 42
 """VTK cell type identifier of a polyhedron."""
 
 
-# TODO: How performant is this going to be will this be able to handle large
-# grid sizes efficiently - memory and speed wise. Or improvements can be made?
-
-
 def check_decompressed_size(payload: bytes, *, maximum_bytes: Integer) -> None:
     """
     Adds up the sizes that the data arrays of a compressed `.vtu` document declare for themselves
