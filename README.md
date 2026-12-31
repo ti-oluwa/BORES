@@ -32,11 +32,11 @@ uv add "git+https://github.com/ti-oluwa/bores.git@main"   # the latest code, ahe
 
 You need Python 3.10 or newer. Don't be surprised if your first run takes a few minutes, because the solver's inner loops compile then. They're cached, so every run after that starts straight away.
 
-There are a few optional extras too: `loguru`, `tbb`, `yaml` and `toml` (for example `uv add "bores-framework[yaml]"`).
+Some things need an optional extra. Tables of results need `pandas` or `polars`, `.h5` stores need `hdf5`, `.zarr` stores need `zarr`, 3D views need `pyvista`, and mesh files need `meshio`. There are also `loguru`, `tbb`, `yaml` and `toml`. You add one like this, `uv add "bores-framework[pandas,hdf5]"`.
 
 ## What you can do with it
 
-You can copy and run the examples below as they are. They use the SPE1 benchmark deck from this repository, `data/SPE1CASE1.DATA`, and you can swap in a deck of your own whenever you like.
+You can copy and run the examples below as they are. They use the SPE1 benchmark deck from this repository, `data/spe1/SPE1CASE1.DATA`, and you can swap in a deck of your own whenever you like.
 
 ### Simulate a reservoir
 
@@ -47,7 +47,7 @@ import bores
 from bores.deck import DeckFile
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
-deck = DeckFile("data/SPE1CASE1.DATA", encoding="utf-8")
+deck = DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 tubing = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
 
 case = bores.SimulationCase.from_deck(deck, tubing_performance=tubing, temperature=200.0)
@@ -60,7 +60,7 @@ summary = update.summary
 print(summary.steps, "steps,", summary.rejections, "cut and retried")
 ```
 
-Before it starts, `bores.run` checks your case. If something is wrong, such as cells with no pore volume, it warns you or refuses to run. You can pass `validate=False` if you want to skip that check.
+Before it starts, `bores.run` checks your case. If something is wrong, such as cells with no pore volume, it warns you or refuses to run. You can pass `validate=False` if you want to skip that check. It also estimates how much memory the run needs. If that's more than the machine can give, it refuses to start with a `MemoryLimitError`, and it stops the run if the process grows past the limit later on (`RunSpec.memory_options` sets the limit).
 
 A **state** is a snapshot of the reservoir at one moment. It holds the pressure, the water, oil and gas saturations and the dissolved gas of every cell, plus the rate and bottom-hole pressure of every well. The arrays are flat, with one value per cell, and `case.model.reservoir.grid` tells you where each cell is.
 
@@ -98,7 +98,7 @@ If a run can't go on, it raises a `SimulationCaseError`. Don't worry about losin
 
 ### Use the grid you have
 
-Real reservoirs aren't boxes, and you don't have to pretend they are. BORES works on regular Cartesian grids, on **corner-point** grids with faults, and on unstructured polyhedral meshes, including connections between cells that aren't neighbours. It reads and writes GRDECL and VTU, and it reads whatever `meshio` and Gmsh can read. If you want to look at a result on the grid, you can do this:
+Real reservoirs aren't boxes, and you don't have to pretend they are. BORES works on regular Cartesian grids, on **corner-point** grids with faults, and on unstructured polyhedral meshes, including connections between cells that aren't neighbours. It reads and writes GRDECL and VTU, and it reads whatever `meshio` and Gmsh can read. If you want to look at a result on the grid, you can do this (it needs `pyvista`):
 
 ```python
 import pyvista as pv
@@ -127,13 +127,13 @@ You don't need a deck at all. Everything a case is made of is an object you can 
 
 A reservoir starts out in balance. Pressure grows with depth, and the fluids sit in layers by density. BORES builds that starting state from the deck's equilibrium data, including transition zones, wet gas and depth tables.
 
-Most fields are also connected to water outside the model. To handle that, you can add Fetkovich and Carter-Tracy **aquifers**, or constant-pressure, constant-flux and productivity-index boundaries. They let water push in (or fluid leave) while the run goes on, and everything that crosses a boundary is counted in the material balance, so nothing goes missing.
+Most fields are also connected to water outside the model. To handle that, you can add Fetkovich and Carter-Tracy **aquifers** (a deck's `AQUFET`, `AQUCT` and `AQUANCON` give you them), or constant-pressure, constant-flux and productivity-index boundaries. They let water push in (or fluid leave) while the run goes on, and everything that crosses a boundary is counted in the material balance, so nothing goes missing.
 
 ### Wells and the schedule
 
 You can control a well by bottom-hole pressure or by rate. A well can have several branches, and you can give it limits (a minimum pressure, a maximum water cut, a group target) that switch its control when they're hit. You can also model the wellbore itself, with five flow correlations (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, Woldesemayat and Ghajar) and lift tables, so tubing losses become part of the solution.
 
-A **schedule** lets you change the field while it runs. You can open or close wells, change targets, scale connection factors, change a group's control, or end the run. You decide when an action fires. It can be at a given time or date, every so many days or steps, or when a condition on the model becomes true, and you can combine conditions with `AllOf` and `AnyOf`. If your deck already has a schedule, BORES reads it as it is, including controls that are given to wells and groups later in the run.
+A **schedule** lets you change the field while it runs. You can open or close wells, change targets, scale connection factors, change a group's control, or end the run. You decide when an action fires. It can be at a given time or date, every so many days or steps, or when a condition on the model becomes true, and you can combine conditions with `AllOf` and `AnyOf`. If your deck already has a schedule, BORES reads it as it is, including controls that are given to wells and groups later in the run, a `TUNING` that changes the solver settings part-way through, lists of wells (`WLIST`), economic limits (`CECON`, `WECONINJ`), drawdown limits (`WELDRAW`) and connection skin (`CSKIN`).
 
 ### Watch a run and record it
 
@@ -150,7 +150,7 @@ cuts = history.rejections_table()  # one row per cut step, with the reason
 wells = history.wells_table()  # per-well values over the run
 ```
 
-A **metric** is a number of your own that you want recorded as the run goes. It then shows up in the panel, in the log and as a column of `steps_table()`:
+You can ask for a table of the same figures too, for example `history.describe(table=True)`. A **metric** is a number of your own that you want recorded as the run goes. It then shows up in the panel, in the log and as a column of `steps_table()`:
 
 ```python
 @bores.metric(name="mean pressure", unit="psia", format="{:.1f}", every=5)
@@ -244,7 +244,7 @@ plan = bores.OutputPlan(
 )
 ```
 
-If you'd rather take the choices from the deck, `bores.OutputPlan.from_deck(deck, directory="results/spe1")` reads them from `RPTRST` (how often to write the restart file), `FMTOUT`, `INIT` and `RPTSCHED`, and names the files after the deck. For an ensemble, `bores.EnsembleOutput(directory=..., case_files=plan)` has each member write its own files into its own directory.
+If you'd rather take the choices from the deck, `bores.OutputPlan.from_deck(deck, directory="results/spe1")` reads them from `RPTRST` (how often to write the restart file), `FMTOUT`, `INIT` and `RPTSCHED`, and names the files after the deck. For an ensemble, `bores.EnsembleOutput(directory=..., case_files=plan)` has each member write its own files into `members/<id>` under that directory (the plan's own `directory` isn't used there, and the plan names the files).
 
 If you stop a run and pick it up from a checkpoint with the same plan, the files are cut back to where the checkpoint was and the run goes on writing to them. The files end up the same as if the run had never stopped.
 
@@ -256,18 +256,21 @@ To study uncertainty or to pick a design, you often need to run the same model m
 import bores
 
 
-def build(vertical_factor: float):
-    deck = bores.DeckFile("data/SPE1CASE1.DATA", encoding="utf-8")
+def build(tolerance: float):
+    deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
     case = bores.SimulationCase.from_deck(deck, temperature=200.0)
-    return case.update(
-        ...
-    )  # change the case here using `vertical_factor`, with `case.update(...)`
+    return case.update(  # change the case here, using the member's parameters
+        runspec=lambda spec: spec.update(
+            newton_options=lambda options: options.update(newton_tolerance=tolerance),
+            timer=lambda timer: timer.update(simulation_time=100),
+        ),
+    )
 
 
 def main():
     members = [
-        bores.Member(id=f"kv-{factor}", case=build, parameters={"vertical_factor": factor})
-        for factor in (0.1, 0.5, 1.0, 2.0)
+        bores.Member(id=f"tol-{tol}", case=build, parameters={"tolerance": tol})
+        for tol in (1e-3, 1e-4, 1e-5, 1e-6)
     ]
     ensemble = bores.Ensemble(
         members,
@@ -281,7 +284,7 @@ def main():
 
     print(update.summary.as_dataframe())  # one row per member: status, parameters, steps
     # Each member's own summary vectors can be read from its result:
-    #   update.summary.results["kv-1.0"].load_report().as_dataframe()
+    #   update.summary.results["tol-1e-05"].load_report().as_dataframe()
 
 
 if __name__ == "__main__":  # required with worker processes
@@ -357,11 +360,11 @@ Decks, meshes and stored results often come from someone else, so BORES treats t
 
 BORES is in the middle of a rewrite, moving from simple boxes to free-form grids. So the documentation site and the PyPI release may describe an older interface. This README describes `main`.
 
-**Works today:** deck parsing and `SimulationCase.from_deck`, the fully implicit black-oil solver with wells and aquifers, grids, fluid and rock models, hysteresis, schedules, restart, ensembles and storage.
+**Works today:** deck parsing and `SimulationCase.from_deck` (including `THPRES` threshold pressures, `TRANX`/`TRANY`/`TRANZ`, `EDITNNC`, `MULTPV`, `MINPORV` and the Stone three-phase models), the fully implicit black-oil solver with wells and aquifers, grids, fluid and rock models, hysteresis, schedules, restart, result files, ensembles and storage.
 
 **Not there yet:**
 
-- Some deck keywords are still not supported in the black-oil core. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, compositional, radial grids, local grid refinement, dual porosity, surface networks and gas lift. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), and directional end point scaling (`DIRECT`). A deck with a keyword BORES can't honour is refused by default. Pass `keyword_strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
+- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, compositional, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). A deck that restarts from a restart file isn't read either, unless you give the case its own initial state. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `keyword_strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.support.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results have been compared with another proven simulator on the SPE1, SPE3 and SPE9 comparison cases, the Egg model and many small decks, one keyword at a time. Pressures and rates mostly agree to a fraction of a percent, but that covers only those cases, and not every feature has a comparison. Use the results to learn, to explore, and to compare cases with each other, not as the final answer.
 
