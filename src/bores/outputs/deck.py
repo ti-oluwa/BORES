@@ -14,7 +14,7 @@ if typing.TYPE_CHECKING:
     from bores.outputs.run import OutputPlan
     from bores.simulation.runspec.options.output import OutputOptions, ReportRequest
 
-__all__ = ["load_output_plan", "get_restart_cadence", "get_restart_schedule"]
+__all__ = ["get_restart_cadence", "get_restart_schedule", "load_output_plan"]
 
 logger = logging.getLogger(__name__)
 
