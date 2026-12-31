@@ -1,4 +1,10 @@
-"""Compiled, array-based boundary condition structures."""
+"""
+Compiled, array-based boundary condition structures.
+
+Only the analytic aquifers (Carter-Tracy and Fetkovich) are compiled here. A numerical aquifer
+(`AQUNUM`, `AQUCON`) is made of cells and connections that the grid holds, so the solver reads
+it as part of the reservoir and it has no compiled form (see `aquifers.numerical`).
+"""
 
 import enum
 import math
@@ -47,9 +53,6 @@ __all__ = [
     "restrict_to_faces",
     "share_total_fluxes",
 ]
-
-
-# TODO: Are numerical aquifer compiled here too
 
 
 class AquiferKind(enum.IntEnum):

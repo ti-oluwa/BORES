@@ -1,6 +1,5 @@
 """How a step is solved: the Newton method and its linear solver, and how far a step may go."""
 
-import logging
 import typing
 from collections.abc import Sequence
 
@@ -39,7 +38,6 @@ __all__ = [
     "STRICT_WELL_NEWTON_ITERATIONS",
     "NewtonOptions",
     "StepLimitOptions",
-    "upgrade_newton_options",
 ]
 
 NEWTON_TOLERANCE = 1e-4
@@ -521,137 +519,14 @@ class StepLimitOptions:
         return update(self, **changes)
 
 
-REMOVED_NEWTON_FIELDS: tuple[str, ...] = (
-    "direct_solve_row_limit",
-    "use_compiled_solver",
-    "compiled_solver_enabled",
-    "compiled_border_size_limit",
-)
-"""The linear solver fields of earlier versions that have no counterpart now."""
-
-RENAMED_NEWTON_FIELDS: typing.Mapping[str, str] = {
-    "reuse_factorization": "reuse_preconditioner",
-    "factorization_refresh_iterations": "preconditioner_refresh_iterations",
-    "eisenstat_walker": "use_eisenstat_walker_forcing",
-}
-"""The linear solver fields of earlier versions that were renamed, by old name."""
-
-logger = logging.getLogger(__name__)
-
-
-# TODO: No need for all these backward compatibility machinery
-def upgrade_solver_setting(value: typing.Any) -> typing.Any:
-    """
-    Rewrites a saved `linear_solver` of an earlier version: LGMRES and GCROT are GMRES, a repeat is
-    dropped and `"direct"` goes last.
-
-    :param value: A name or a sequence of names.
-    :returns: The same, as the current version reads it.
-    """
-    if isinstance(value, str):
-        return "gmres" if value in ("lgmres", "gcrotmk") else value
-    names: list[str] = []
-    for name in value:
-        name = "gmres" if name in ("lgmres", "gcrotmk") else name
-        if name not in names:
-            names.append(name)
-    if "direct" in names:
-        names.remove("direct")
-        names.append("direct")
-    return tuple(names)
-
-
-def upgrade_preconditioner_setting(value: typing.Any) -> typing.Any:
-    """
-    Rewrites a saved `linear_preconditioner` of an earlier version: the block ILU is `block_ilu0`
-    and none is the block Jacobi.
-
-    :param value: A name, `None` or a sequence of names.
-    :returns: The same, as the current version reads it.
-    """
-    if value is None:
-        return "block_jacobi"
-    if isinstance(value, str):
-        return "block_ilu0" if value in ("block_ilu", "ilu") else value
-
-    names: list[str] = []
-    for name in value:
-        name = "block_ilu0" if name in ("block_ilu", "ilu") else name
-        if name not in names:
-            names.append(name)
-    return tuple(names)
-
-
-def upgrade_newton_options(data: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:
-    """
-    Rewrites the saved Newton options of an earlier version into the names and values of this one.
-    Data that has only the current names passes through unchanged.
-
-    The old default preconditioner, the block ILU, becomes `block_ilu0`: a saved run keeps its
-    preconditioner and does not move to CPR. A name that the data has in both forms is taken as the
-    current one.
-
-    :param data: The saved fields.
-    :returns: The fields as this version reads them.
-    """
-    upgraded = dict(data)
-    changes: list[str] = []
-
-    for name in REMOVED_NEWTON_FIELDS:
-        if upgraded.pop(name, None) is not None:
-            changes.append(f"{name} dropped")
-
-    for old, new in RENAMED_NEWTON_FIELDS.items():
-        if old in upgraded:
-            value = upgraded.pop(old)
-            if new not in upgraded:
-                upgraded[new] = value
-            changes.append(f"{old} -> {new}")
-
-    if "fallback_to_direct" in upgraded:
-        if not upgraded.pop("fallback_to_direct"):
-            options = dict(upgraded.get("linear_options") or {})
-            options.setdefault("direct", {"maximum_rows": 0})
-            upgraded["linear_options"] = options
-        changes.append("fallback_to_direct -> linear_options['direct']")
-
-    if "linear_solver" in upgraded:
-        value = upgrade_solver_setting(upgraded["linear_solver"])
-        if value != upgraded["linear_solver"] and not (
-            isinstance(upgraded["linear_solver"], (list, tuple))
-            and tuple(upgraded["linear_solver"]) == value
-        ):
-            changes.append("linear_solver")
-        upgraded["linear_solver"] = value
-
-    if "linear_preconditioner" in upgraded:
-        value = upgrade_preconditioner_setting(upgraded["linear_preconditioner"])
-        if value != upgraded["linear_preconditioner"] and not (
-            isinstance(upgraded["linear_preconditioner"], (list, tuple))
-            and tuple(upgraded["linear_preconditioner"]) == value
-        ):
-            changes.append("linear_preconditioner")
-        upgraded["linear_preconditioner"] = value
-
-    if "linear_scaling" in upgraded and upgraded["linear_scaling"] is None:
-        upgraded["linear_scaling"] = False
-        changes.append("linear_scaling")
-
-    if changes:
-        logger.info(
-            "Saved Newton options of an earlier version were upgraded: %s", ", ".join(changes)
-        )
-    return upgraded
-
-
 def register_newton_options_loader() -> None:
-    """Makes the loader of saved data read the Newton options of earlier versions."""
+    """Registers how saved Newton options are read and written, with their linear option set."""
     from bores.serde.base import converter
 
     def structure_newton_options(data: typing.Any, cls: type[NewtonOptions]) -> NewtonOptions:
         if isinstance(data, NewtonOptions):
             return data
-        return converter.structure_attrs_fromdict(upgrade_newton_options(data), cls)  # type: ignore[attr-defined]
+        return converter.structure_attrs_fromdict(data, cls)  # type: ignore[attr-defined]
 
     def unstructure_newton_options(options: NewtonOptions) -> dict[str, typing.Any]:
         data = converter.unstructure_attrs_asdict(options)  # type: ignore[attr-defined]

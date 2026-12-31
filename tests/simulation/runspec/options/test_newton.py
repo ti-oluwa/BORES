@@ -4,7 +4,7 @@ import attrs
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.runspec.options.newton import NewtonOptions, upgrade_newton_options
+from bores.simulation.runspec.options.newton import NewtonOptions
 
 
 class TestLinearSolverNames:
@@ -87,35 +87,3 @@ class TestLinearSolverChains:
     def test_a_set_has_no_order_and_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="order"):
             NewtonOptions(linear_solver={"bicgstab", "gmres"})  # type: ignore[arg-type]
-
-
-class TestUpgradeNewtonOptions:
-    """Saved options of an earlier version are read as this version's."""
-
-    def test_the_old_names_become_the_current_ones(self) -> None:
-        upgraded = upgrade_newton_options({
-            "linear_solver": ["lgmres", "direct", "gmres"],
-            "linear_preconditioner": "block_ilu",
-            "linear_scaling": None,
-            "use_compiled_solver": True,
-            "reuse_factorization": True,
-            "fallback_to_direct": False,
-        })
-        options = NewtonOptions(**upgraded)
-        assert options.linear_solver == ("gmres", "direct")
-        assert options.linear_preconditioner == "block_ilu0"
-        assert options.linear_scaling is False
-        assert options.reuse_preconditioner
-        assert options.linear_options.direct.maximum_rows == 0
-
-    def test_current_data_passes_through_unchanged(self) -> None:
-        data = {"linear_solver": "gmres", "linear_preconditioner": ("cpr",)}
-        assert upgrade_newton_options(data) == data
-
-
-class TestUpgradeOfRenamedForcingTerm:
-    """The switch of the Eisenstat-Walker rule was renamed."""
-
-    def test_a_saved_file_with_the_old_name_still_loads(self) -> None:
-        upgraded = upgrade_newton_options({"eisenstat_walker": True})
-        assert NewtonOptions(**upgraded).use_eisenstat_walker_forcing is True

@@ -78,9 +78,6 @@ def get_method_codes(methods: str | typing.Sequence[str]) -> npt.NDArray[np.int6
     return np.array([METHOD_CODES[name] for name in names], dtype=np.int64)
 
 
-# TODO: Seems we dont do diagonal scaling. Is it that it is not valid scaling method?
-
-
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def scale_blocks(
     block: tuple,
