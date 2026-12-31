@@ -1184,11 +1184,12 @@ class SetDFactorCorrelations(WellAction):
     The inertial resistance of a connection is `beta = a * K ** b * porosity ** c`, with the
     permeability `K` in square metres and `beta` in reciprocal metres. The connection's skin from
     it is `beta * density * rate * K / (2 * pi * h * wellbore radius * viscosity)`, with `h` the
-    thickness of the cell, and the density, the rate and the viscosity those of the gas phase at the
+    thickness of the cell, or of the connection when the deck gave its permeability thickness
+    (that over the permeability of the cell), and the density, the rate and the viscosity those of the gas phase at the
     connection, so that it follows them and is added to the skin of the well's own `D` factor.
 
-    A connection whose factor the deck gave has no permeability thickness stored, so it takes the
-    one of its cell for the conversion of the skin to a change of factor.
+    A connection whose factor the deck gave without a permeability thickness takes the one of its
+    cell for the conversion of the skin to a change of factor.
     """
 
     well_name: str
@@ -1236,6 +1237,12 @@ class SetDFactorCorrelations(WellAction):
         units = DFACTOR_UNITS[model.unit_system]
         # Permeability in millidarcies in either unit system, and the correlation is in metric
         effective_permeability = np.sqrt(permeability_x * permeability_y)
+        net_to_gross = np.ravel(rock.net_to_gross)[cells]
+        # A connection whose permeability thickness the deck gave is as thick as that thickness
+        # makes it at the permeability of its cell, which is not always the thickness of the cell
+        given = perforations.connection_conductivities[rows]
+        known = ~np.isnan(given)
+        thickness = np.where(known, given / effective_permeability, thickness)
         permeability = effective_permeability * MILLIDARCY_TO_SQUARE_METRE
         beta = self.a * permeability**self.b * porosity**self.c
         radius = perforations.wellbore_radii[rows] * units["length"]
@@ -1245,10 +1252,9 @@ class SetDFactorCorrelations(WellAction):
         perforations.d_coefficients[rows] = (
             coefficient * units["density"] * units["rate"] / units["viscosity"]
         )
-        unknown = rows[np.isnan(perforations.connection_conductivities[rows])]
+        unknown = rows[~known]
         if unknown.shape[0]:
-            keep = np.isin(rows, unknown)
-            net_to_gross = np.ravel(rock.net_to_gross)[cells]
+            keep = ~known
             perforations.connection_conductivities[unknown] = (
                 effective_permeability[keep] * thickness[keep] * net_to_gross[keep]
             )

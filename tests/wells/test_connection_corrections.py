@@ -133,3 +133,15 @@ class TestSetDFactorCorrelations:
         assert np.isfinite(coefficient[0]) and coefficient[0] > 0.0
         # the other well has no correlation
         assert np.isnan(coefficient[1:]).all()
+
+    def test_a_connection_given_a_larger_permeability_thickness_is_thicker_and_has_a_smaller_coefficient(
+        self,
+    ) -> None:
+        case = build_case()
+        perforations = case.model.wells.perforations  # type: ignore[union-attr]
+        action = SetDFactorCorrelations(well_name="PROD", a=4.9e-6, b=-1.15, c=0.0)
+        action(case.model, CONTEXT)
+        before = perforations.d_coefficients[0]
+        perforations.connection_conductivities[0] *= 2.0
+        action(case.model, CONTEXT)
+        assert perforations.d_coefficients[0] == pytest.approx(before / 2.0, rel=1e-9)
