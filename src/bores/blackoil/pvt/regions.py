@@ -47,6 +47,7 @@ from bores.types import (
     Integer,
     InterpolationMethod,
     Number,
+    NumberArray,
     OneDimension,
     Phases,
     ThreeDimensions,
@@ -1486,7 +1487,7 @@ def build_gas_data_from_pvtgw(
 
     stb_to_volume = get_stb_to_volume_factor(unit_system)
     pressure_values, pressure_rows = _read_pvtgw_rows(
-        pvtgw_records, unit_system=unit_system, dtype=dtype
+        pvtgw_records=pvtgw_records, unit_system=unit_system, dtype=dtype
     )
     n_pressures = len(pressure_values)
     saturated_rvw = np.empty(n_pressures, dtype=dtype)
@@ -1544,7 +1545,7 @@ def build_gas_data_from_pvtgw(
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", compressibility),
         water_vapor=(
             build_water_vapor_data_from_pvtgw(
-                pvtgw_records,
+                pvtgw_records=pvtgw_records,
                 density_record=density_record,
                 unit_system=unit_system,
                 dtype=dtype,
@@ -1562,7 +1563,10 @@ def _read_pvtgw_rows(
     *,
     unit_system: UnitSystem,
     dtype: npt.DTypeLike,
-) -> tuple[FloatArray[OneDimension], list[tuple[FloatArray, FloatArray, FloatArray]]]:
+) -> tuple[
+    FloatArray[OneDimension],
+    list[tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]]],
+]:
     """
     Reads the rows of a parsed `PVTGW` record set, grouped by pressure.
 
@@ -1591,7 +1595,9 @@ def _read_pvtgw_rows(
             f"`PVTGW` table requires at least 2 pressure values; got {len(pressure_to_rows)}."
         )
     pressure_keys = sorted(pressure_to_rows)
-    pressure_rows: list[tuple[FloatArray, FloatArray, FloatArray]] = []
+    pressure_rows: list[
+        tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]]
+    ] = []
     for pressure_key in pressure_keys:
         rows = sorted(pressure_to_rows[pressure_key], key=lambda row: row["vaporized_wgr"])
         rvw = np.array([row["vaporized_wgr"] * scf_to_mscf for row in rows], dtype=np.float64)
@@ -1609,12 +1615,14 @@ def _read_pvtgw_rows(
             raise ValidationError(
                 f"`PVTGW` viscosity values must be positive at pressure {pressure_key}."
             )
-        pressure_rows.append((rvw, fvf, viscosity))
+        pressure_rows.append((rvw, fvf, viscosity))  # type: ignore[arg-type]
     return np.array(pressure_keys, dtype=dtype), pressure_rows  # type: ignore[return-value]
 
 
 def _extended_piecewise_linear(
-    x: FloatArray[OneDimension], knots: FloatArray[OneDimension], values: FloatArray[OneDimension]
+    x: NumberArray[OneDimension],
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
 ) -> FloatArray[OneDimension]:
     """
     Reads a piecewise linear function that continues its first segment's slope below its first knot.
@@ -1672,7 +1680,7 @@ def build_water_vapor_data_from_pvtgw(
         get_stb_to_volume_factor(unit_system) * density_record["water"] / density_record["gas"]
     )
     pressures, pressure_rows = _read_pvtgw_rows(
-        pvtgw_records, unit_system=unit_system, dtype=dtype
+        pvtgw_records=pvtgw_records, unit_system=unit_system, dtype=dtype
     )
     n_pressures = len(pressures)
     saturated_ratio = np.array([rows[0][-1] for rows in pressure_rows])
@@ -1699,10 +1707,10 @@ def build_water_vapor_data_from_pvtgw(
         if len(rvw) > 1:
             at = knots * ratio
             excess_inverse_fvf[index] = (
-                _extended_piecewise_linear(at, rvw, inverse_fvf) - inverse_fvf[-1]  # type: ignore[arg-type]
+                _extended_piecewise_linear(x=at, knots=rvw, values=inverse_fvf) - inverse_fvf[-1]  # type: ignore[arg-type]
             )
             excess_inverse_fvf_viscosity[index] = (
-                _extended_piecewise_linear(at, rvw, inverse_fvf_viscosity)  # type: ignore[arg-type]
+                _extended_piecewise_linear(x=at, knots=rvw, values=inverse_fvf_viscosity)  # type: ignore[arg-type]
                 - inverse_fvf_viscosity[-1]
             )
         else:
@@ -2343,12 +2351,12 @@ def load_pvt_regions(
             and region_idx < len(pvtgw_records)
         ):
             water_vapor = build_water_vapor_data_from_pvtgw(
-                pvtgw_records[region_idx],
+                pvtgw_records=pvtgw_records[region_idx],
                 density_record=density_record,
                 unit_system=unit_system,
                 dtype=dtype,
             )
-            check_water_vapor_agrees_with_gas(gas_data, water_vapor)
+            check_water_vapor_agrees_with_gas(gas_data=gas_data, water_vapor=water_vapor)
             gas_data = attrs.evolve(gas_data, water_vapor=water_vapor)
 
         # Water

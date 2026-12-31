@@ -24,6 +24,7 @@ from bores.precision import get_compute_dtype
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.solvers.assembly.properties import evaluate_properties
 from bores.solvers.unknowns.variables import (
+    DRY_UNDERSATURATED_GAS,
     UNDERSATURATED_GAS,
     UNDERSATURATED_OIL,
     UNDERSATURATED_WATER,
@@ -51,6 +52,8 @@ __all__ = [
 ]
 
 OIL, WATER, GAS = 0, 1, 2
+VAPOR_WATER = 3
+"""Column of `CellProperties.ratios` that holds `Rvw`, the water the gas carries."""
 
 CHECKED_FIELDS: tuple[str, ...] = (
     "pressure",
@@ -412,8 +415,7 @@ def write_reported_cells(
     :param gas_saturation: Shape `(n_cells,)`.
     :param phase_pressures: Shape `(n_rows, 3)`. Oil, water and gas phase pressures.
     :param volume_factors: Shape `(n_rows, 3)`. Formation volume factors of the iterate.
-    :param ratios: Shape `(n_rows, 3)`. The ratio each phase carries: `Rs` of the oil, `Rsw` of the
-        water, and `Rv` or `Rvw` of the gas, whichever vaporizes in it.
+    :param ratios: Shape `(n_rows, 4)`. The ratios `Rs`, `Rsw`, `Rv` and `Rvw`, in that order.
     :param surface_densities: Shape `(n_rows, 3)`. Stock-tank oil, water and gas densities.
     :param pore_volumes: Shape `(n_cells,)`. Pore volumes at `pressure`.
     :param stb_to_volume_factor: Volume of a stock-tank barrel in the volume unit of the gas.
@@ -502,7 +504,7 @@ def write_reported_cells(
                 else constants.gas_solubility_in_water[cell]
             )
             rvw = (
-                ratios[row, GAS]
+                ratios[row, VAPOR_WATER]
                 if reports_vaporized_water_gas_ratio
                 else constants.vaporized_water_gas_ratio[cell]
             )
@@ -524,7 +526,9 @@ def write_reported_cells(
                 )
             if reports_gas_dew_point:
                 o_dew[cell] = (
-                    phase_pressures[row, GAS] if row_tag != UNDERSATURATED_GAS else np.nan
+                    phase_pressures[row, GAS]
+                    if row_tag != UNDERSATURATED_GAS and row_tag != DRY_UNDERSATURATED_GAS
+                    else np.nan
                 )
             if reports_water_bubble_point:
                 o_water_bubble[cell] = (
@@ -713,15 +717,12 @@ class ReservoirStateBuilder:
             )
 
         expected["the pore volumes"] = (inputs.pore_volumes.shape, (n_cells,))
-        for name in (
-            "phase_pressures",
-            "volume_factors",
-            "ratios",
-        ):
+        for name in ("phase_pressures", "volume_factors"):
             expected[f"`properties.{name}`"] = (
                 getattr(workspace.properties, name).shape,
                 (n_rows, 3),
             )
+        expected["`properties.ratios`"] = (workspace.properties.ratios.shape, (n_rows, 4))
 
         expected["`state.tag`"] = (workspace.state.tag.shape, (n_rows,))
         expected["the surface densities"] = (workspace.static.surface_densities.shape, (n_rows, 3))
@@ -899,7 +900,7 @@ class ReservoirStateBuilder:
                 cells.oil_bubble_point_pressure[at] = bubble
 
         if reporting.reports_gas_dew_point:
-            rows = np.flatnonzero(tag == UNDERSATURATED_GAS)
+            rows = np.flatnonzero((tag == UNDERSATURATED_GAS) | (tag == DRY_UNDERSATURATED_GAS))
             if rows.shape[0] > 0:
                 from bores.blackoil.caches.pvt import compute_saturation_pressures
 

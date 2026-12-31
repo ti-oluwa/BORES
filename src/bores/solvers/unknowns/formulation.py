@@ -11,12 +11,17 @@ tag has one meaning in every phase system, so a kernel branches on the tag alone
 water and another phase, then `X` when there is a third unknown. A gas-water system has `p` and
 `X` only, because `Sw = 1 - Sg` while gas is free and `Sw` stays free when it is not.
 
-**Reference state.** The first release of the solver refuses what it cannot yet solve (vaporized
-water beside oil, miscibility, oil and gas without water) instead of solving it wrongly.
+**Dry rows beside oil.** Where the gas holds less water than it could and there is no liquid water,
+the water saturation is not an unknown (it is zero) and its column holds the vaporized water ratio
+`Rvw` instead (`DRY_SATURATED` and `DRY_UNDERSATURATED_GAS`), so a row still has three unknowns.
+
+**Reference state.** The first release of the solver refuses what it cannot yet solve
+(miscibility, oil and gas without water, gas dissolved in water beside oil) instead of solving it
+wrongly.
 
 References:
     Coats, K. H. (1982). Reservoir simulation: state of the art. Journal of Petroleum Technology
-        34(8), 1633-1642.
+        34(8), 1633-1642 (the unknown that changes with the regime of a cell).
     Peaceman, D. W. (1977). Fundamentals of Numerical Reservoir Simulation. Elsevier, Amsterdam.
 
 Method: the black-oil equations in fully implicit form with pressure, water saturation and a third
@@ -70,6 +75,19 @@ class VariableTag(enum.IntEnum):
     """
     `X` is the vaporized water-gas ratio `Rvw`, in a gas-water system whose gas has taken the whole
     pore space: `Sg = 1` and `Sw = 0`, and the gas holds less water than it could.
+    """
+
+    DRY_SATURATED = 5
+    """
+    Gas beside oil with no liquid water, and gas that holds less water than it could. The column of
+    `Sw` holds `Rvw` and `X` is `Sg`; `Sw = 0` and `So = 1 - Sg`. Without `VAPOIL` it also covers a
+    cell whose gas has taken the whole pore space (`Sg = 1`, `So = 0`).
+    """
+
+    DRY_UNDERSATURATED_GAS = 6
+    """
+    As `DRY_SATURATED` with no mobile oil and gas that holds less oil than it could (`VAPOIL`): the
+    column of `Sw` holds `Rvw` and `X` is `Rv`, with `Sw = So = 0` and `Sg = 1`.
     """
 
 
@@ -133,15 +151,9 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
     :param phases: The phases and dissolution options of the model.
     :param physics_options: Supplies the miscibility model and `freeze_saturation_pressure`.
     :returns: The phase system.
-    :raises ValidationError: For vaporized water beside oil, a miscibility model other than `immiscible`,
-        oil and gas without water, gas dissolved in water beside oil, and a limit on the growth rate
-        of `Rs` or `Rv`, none of which the implicit solver handles yet.
+    :raises ValidationError: For a miscibility model other than `immiscible`, oil and gas without
+        water, and gas dissolved in water beside oil, none of which the implicit solver handles yet.
     """
-    if phases.vaporized_water and phases.oil:
-        raise ValidationError(
-            "`vaporized_water` (VAPWAT) together with oil is not supported by the implicit "
-            "solver yet; it is supported in a gas-water model."
-        )
     if physics_options.miscibility != "immiscible":
         raise ValidationError(
             f"`miscibility={physics_options.miscibility!r}` is not supported by the implicit "
@@ -175,7 +187,7 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
         (COMPONENT_GAS, COMPONENT_WATER): dissolved_gas_in_water,
         (COMPONENT_GAS, COMPONENT_OIL): dissolved_gas_in_oil,
         (COMPONENT_OIL, COMPONENT_GAS): vaporized_oil,
-        (COMPONENT_WATER, COMPONENT_GAS): phases.vaporized_water and gas_and_water_only,
+        (COMPONENT_WATER, COMPONENT_GAS): phases.vaporized_water and phases.gas and phases.water,
     }
     pairs = [
         pair
@@ -202,6 +214,10 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
             allowed.append(VariableTag.UNDERSATURATED_WATER)
         if gas_and_water_only and phases.vaporized_water:
             allowed.append(VariableTag.DRY_GAS)
+        if phases.is_three_phase and phases.vaporized_water:
+            allowed.append(VariableTag.DRY_SATURATED)
+            if vaporized_oil:
+                allowed.append(VariableTag.DRY_UNDERSATURATED_GAS)
 
     return PhaseSystem(
         components=components,
@@ -231,11 +247,12 @@ def regime_flags_from_tag(
     :param tag: Shape `(n_rows,)` `VariableTag` of each row.
     :param row_to_cell: Shape `(n_rows,)` cell of each row.
     :param out_oil_is_saturated: Shape `(n_cells,)`, `False` where the tag is `UNDERSATURATED_OIL`.
-    :param out_gas_is_saturated: Shape `(n_cells,)`, `False` where it is `UNDERSATURATED_GAS`.
+    :param out_gas_is_saturated: Shape `(n_cells,)`, `False` where it is `UNDERSATURATED_GAS` or
+        `DRY_UNDERSATURATED_GAS`.
     :param out_water_is_saturated: Shape `(n_cells,)`, `False` where it is `UNDERSATURATED_WATER`.
     """
     for row in numba.prange(tag.shape[0]):
         cell = row_to_cell[row]
         out_oil_is_saturated[cell] = tag[row] != 1
-        out_gas_is_saturated[cell] = tag[row] != 2
+        out_gas_is_saturated[cell] = tag[row] != 2 and tag[row] != 6
         out_water_is_saturated[cell] = tag[row] != 3

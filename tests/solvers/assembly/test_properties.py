@@ -145,6 +145,7 @@ class TestMassAgainstTheReservoirMasses:
         properties = workspace.properties
         row_to_cell = workspace.topology.active.row_to_cell
         has_oil = system.component_row[0] >= 0
+        carries_water_with_oil = bool(has_oil and np.any(np.all(system.pairs == [1, 2], axis=1)))
         pressure = (
             properties.phase_pressures[:, 0] if has_oil else properties.phase_pressures[:, 1]
         )
@@ -169,6 +170,8 @@ class TestMassAgainstTheReservoirMasses:
             gas_oil_capillary_pressure=properties.phase_pressures[:, 2]
             - properties.phase_pressures[:, 0],
             capillary_effects_enabled=inputs.capillary_effects_enabled,
+            vaporized_water=carries_water_with_oil,
+            held_vaporized_water_ratio=ratios[:, 3] if carries_water_with_oil else None,
             dtype=np.float64,
         )
         # The water the gas carries: its surface volume of gas, at the volume factor the row holds,
@@ -177,11 +180,9 @@ class TestMassAgainstTheReservoirMasses:
         free_gas = (
             saturations[:, 2] * inputs.pore_volumes[row_to_cell] / properties.volume_factors[:, 2]
         )
-        water_vapor = np.zeros_like(free_gas)
-        if not has_oil:
-            water_vapor = (
-                ratios[:, 2] * free_gas * densities[:, 1] * workspace.static.stb_to_volume_factor
-            )
+        water_vapor = (
+            ratios[:, 3] * free_gas * densities[:, 1] * workspace.static.stb_to_volume_factor
+        )
         expected = {
             0: masses.oil_mass + masses.vaporized_oil_mass_in_gas,
             1: masses.water_mass + water_vapor,

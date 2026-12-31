@@ -126,6 +126,9 @@ def get_water_vapor_volume_ratios(
         gas_density = region.static.stock_tank_gas_density
         if gas is None or not gas.has_vaporized_water or water_density is None or not gas_density:
             continue
+        if gas.water_vapor is not None:
+            # The gas of a model with oil has the vapor's volume in its cached `Bg` already
+            continue
         ratios[pvt_region == number] = volume_factor * water_density / gas_density
     return typing.cast("NumberArray[OneDimension]", ratios)
 

@@ -7,6 +7,7 @@ import numba  # type: ignore[import-untyped]
 import numpy as np
 import numpy.typing as npt
 
+from bores.blackoil.pvt.water_vapor import read_inverse_fvf_excess
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
@@ -247,6 +248,7 @@ def compute_masses(
 
         rvw = None
         vapor_volume_factor = None
+        inverse_fvf_excess = None
         if vaporized_water and pvt_region.tables.gas is not None:
             rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(pressure=p_gas, temperature=t)
             if rvw is not None:
@@ -270,6 +272,18 @@ def compute_masses(
                         holds_less, (1.0 + wet_per_ratio * held) / (1.0 + wet_per_ratio * rvw), 1.0
                     )
                     rvw = np.where(holds_less, held, rvw)
+                    vapor_tables = pvt_region.tables.gas.get_water_vapor_tables()
+                    if vapor_tables is not None:
+                        # The gas of a model with oil takes the change of its `1/Bg` that the
+                        # `PVTGW` rows give, not the model of the volume of the vapor
+                        vapor_volume_factor = None
+                        inverse_fvf_excess = read_inverse_fvf_excess(
+                            tables=vapor_tables,
+                            pressure=np.ascontiguousarray(p_gas, dtype=np.float64),
+                            ratio=np.ascontiguousarray(
+                                np.where(holds_less, held, np.nan), dtype=np.float64
+                            ),
+                        )
                 vaporized_water_gas_ratio[mask] = rvw
 
         if any_positive(values=sg):  # type: ignore[arg-type]
@@ -284,6 +298,9 @@ def compute_masses(
             )
             if bg is not None and vapor_volume_factor is not None:
                 bg = bg * vapor_volume_factor
+            elif bg is not None and inverse_fvf_excess is not None:
+                bg = 1.0 / (1.0 / bg + inverse_fvf_excess)
+
             if bg is None or rho_g_sc is None:
                 raise ValidationError(
                     f"`PVTNUM` {pvtnum}: gas FVF table or "

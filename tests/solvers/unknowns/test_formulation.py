@@ -21,6 +21,8 @@ UNDERSATURATED_OIL = VariableTag.UNDERSATURATED_OIL
 UNDERSATURATED_GAS = VariableTag.UNDERSATURATED_GAS
 UNDERSATURATED_WATER = VariableTag.UNDERSATURATED_WATER
 DRY_GAS = VariableTag.DRY_GAS
+DRY_SATURATED = VariableTag.DRY_SATURATED
+DRY_UNDERSATURATED_GAS = VariableTag.DRY_UNDERSATURATED_GAS
 
 ww, gw, oo, go, gg, og, wg = (1, 1), (2, 1), (0, 0), (2, 0), (2, 2), (0, 2), (1, 2)
 
@@ -124,6 +126,25 @@ def build(phases: Phases, **options: object) -> PhaseSystem:
     )
 
 
+class TestWaterVaporBesideOil:
+    """Gas that carries water beside oil has a pair for it and the tags of a row with no liquid water."""
+
+    def test_a_pair_and_the_dry_tags_are_allowed_with_vaporized_oil(self) -> None:
+        system = build(
+            make_phases(oil=True, water=True, gas=True, disgas=True, vapoil=True, vapwat=True)
+        )
+        assert system.pairs.tolist()[-1] == list(wg)
+        assert DRY_SATURATED in system.allowed_tags
+        assert DRY_UNDERSATURATED_GAS in system.allowed_tags
+
+    def test_the_second_dry_tag_needs_vaporized_oil_and_neither_survives_a_frozen_pressure(
+        self,
+    ) -> None:
+        phases = make_phases(oil=True, water=True, gas=True, disgas=True, vapwat=True)
+        assert DRY_UNDERSATURATED_GAS not in build(phases).allowed_tags
+        assert build(phases, freeze_saturation_pressure=True).allowed_tags == (SATURATED,)
+
+
 class TestPhaseSystem:
     """Each model gets the components, columns, pairs and tags its phases call for."""
 
@@ -166,11 +187,6 @@ class TestPhaseSystem:
 class TestRefusals:
     """What the solver cannot yet solve is refused, naming the option."""
 
-    def test_vaporized_water(self) -> None:
-        phases = make_phases(oil=True, water=True, gas=True, vapwat=True)
-        with pytest.raises(ValidationError, match="vaporized_water"):
-            build(phases)
-
     def test_a_miscibility_model(self) -> None:
         with pytest.raises(ValidationError, match="miscibility"):
             build(CASES["live_oil"][0], miscibility="todd-longstaff")
@@ -200,11 +216,18 @@ class TestRegimeFlags:
 
     def test_each_tag_clears_only_its_own_flag(self) -> None:
         tag = np.array(
-            [SATURATED, UNDERSATURATED_OIL, UNDERSATURATED_GAS, UNDERSATURATED_WATER],
+            [
+                SATURATED,
+                UNDERSATURATED_OIL,
+                UNDERSATURATED_GAS,
+                UNDERSATURATED_WATER,
+                DRY_SATURATED,
+                DRY_UNDERSATURATED_GAS,
+            ],
             dtype=np.int8,
         )
-        row_to_cell = np.array([0, 1, 2, 3], dtype=np.int32)
-        flags = [np.ones(4, dtype=bool) for _ in range(3)]
+        row_to_cell = np.array([0, 1, 2, 3, 4, 5], dtype=np.int32)
+        flags = [np.ones(6, dtype=bool) for _ in range(3)]
         regime_flags_from_tag(
             tag=tag,
             row_to_cell=row_to_cell,
@@ -213,9 +236,9 @@ class TestRegimeFlags:
             out_water_is_saturated=flags[2],
         )
         oil, gas, water = flags
-        assert oil.tolist() == [True, False, True, True]
-        assert gas.tolist() == [True, True, False, True]
-        assert water.tolist() == [True, True, True, False]
+        assert oil.tolist() == [True, False, True, True, True, True]
+        assert gas.tolist() == [True, True, False, True, True, False]
+        assert water.tolist() == [True, True, True, False, True, True]
 
     def test_a_cell_without_a_row_keeps_its_flags(self) -> None:
         tag = np.array([UNDERSATURATED_OIL], dtype=np.int8)

@@ -1347,12 +1347,26 @@ def initialize_center_point_equilibrium(
         # Wet gas: the gas's own `Rv(depth)` when `RVVD` is given, otherwise saturated gas
         vaporized_oil_ratio_at_depth = get_vaporized_oil_ratio_at(depth)
 
+        vapor_tables = gas_table.get_water_vapor_tables()
+
         def gas_density_at(pressure: ColumnValues) -> ColumnValues:
             density = gas_table.density(  # type: ignore[union-attr]
                 pressure=pressure,
                 temperature=temperature_at_depth,
                 vaporized_oil_ratio=vaporized_oil_ratio_at_depth,
             )
+            if vapor_tables is not None:
+                # The gas of a model with oil carries the water vapor on top of its own tables,
+                # saturated with it where it sits above liquid water (`E = 0`)
+                bg = gas_table.formation_volume_factor(  # type: ignore[union-attr]
+                    pressure=pressure,
+                    temperature=temperature_at_depth,
+                    vaporized_oil_ratio=vaporized_oil_ratio_at_depth,
+                )
+                saturated_ratio = gas_table.vaporized_water_gas_ratio(  # type: ignore[union-attr]
+                    pressure=pressure, temperature=temperature_at_depth
+                )
+                density = density + vapor_tables.water_mass * saturated_ratio / bg  # type: ignore[operator]
             return density.astype(dtype, copy=False)  # type: ignore[union-attr, return-value]
 
         return gas_density_at

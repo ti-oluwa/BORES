@@ -341,10 +341,14 @@ class CellProperties(typing.NamedTuple):
     """Shape `(n_rows, 3, n_variables)`."""
 
     ratios: FloatArray[TwoDimensions]
-    """Shape `(n_rows, 3)`. The dissolved or vaporized ratio carried by each phase: `Rs` in oil, `Rsw` in water, `Rv` in gas."""
+    """
+    Shape `(n_rows, 4)`. The dissolved or vaporized ratio carried by each phase: `Rs` in oil,
+    `Rsw` in water and `Rv` in gas (columns 0 to 2), and `Rvw` in gas, the water it carries, in
+    column 3.
+    """
 
     ratio_derivatives: FloatArray[ThreeDimensions]
-    """Shape `(n_rows, 3, n_variables)`."""
+    """Shape `(n_rows, 4, n_variables)`."""
 
     partial_densities: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_pairs)`. Mass of each (component, phase) pair per volume of the phase, `xi_ca`, in `PhaseSystem.pairs` order."""
@@ -612,6 +616,7 @@ def assign_initial_tags(
     vaporized_oil_ratio: FloatArray[OneDimension],
     gas_solubility_in_water: FloatArray[OneDimension],
     vaporized_water_ratio: FloatArray[OneDimension],
+    water_saturation: FloatArray[OneDimension],
     saturated_solution_gor: FloatArray[OneDimension],
     saturated_vaporized_oil_ratio: FloatArray[OneDimension],
     saturated_gas_solubility_in_water: FloatArray[OneDimension],
@@ -621,6 +626,7 @@ def assign_initial_tags(
     allow_undersaturated_gas: Boolean,
     allow_undersaturated_water: Boolean,
     allow_dry_gas: Boolean,
+    allow_dry_saturated: Boolean,
     oil_presence_saturation: Number,
     gas_presence_saturation: Number,
     out_tag: IntArray[OneDimension],
@@ -634,7 +640,9 @@ def assign_initial_tags(
     (a water-zone cell has `X = Sg = 0`). Without oil or without gas: free gas, or no dissolved gas to track,
     is `SATURATED`; otherwise a cell short of its solubility limit is `UNDERSATURATED_WATER`.
     Where the gas holds water as vapor, a cell whose gas fills the pore space and holds less water
-    than it could is `DRY_GAS`. A tag the system does not allow is never given.
+    than it could is `DRY_GAS`. With oil, a cell with free gas, no liquid water and gas that holds
+    less water than it could is `DRY_UNDERSATURATED_GAS` when it would be `UNDERSATURATED_GAS`, and
+    `DRY_SATURATED` otherwise. A tag the system does not allow is never given.
 
     All arrays are per row: the caller gathers the cell values through `row_to_cell`.
     """
@@ -670,6 +678,19 @@ def assign_initial_tags(
             < saturated_vaporized_water_ratio[row] * (1.0 - SATURATION_EPSILON)
         ):
             out_tag[row] = VariableTag.DRY_GAS
+
+        if (
+            allow_dry_saturated
+            and has_oil_and_gas
+            and has_gas
+            and water_saturation[row] <= 0.0
+            and vaporized_water_ratio[row]
+            < saturated_vaporized_water_ratio[row] * (1.0 - SATURATION_EPSILON)
+        ):
+            if out_tag[row] == VariableTag.UNDERSATURATED_GAS:
+                out_tag[row] = VariableTag.DRY_UNDERSATURATED_GAS
+            elif out_tag[row] == VariableTag.SATURATED:
+                out_tag[row] = VariableTag.DRY_SATURATED
 
 
 def warn_if_threading_layer_is_workqueue() -> None:
@@ -897,6 +918,7 @@ def build_solver_workspace(
         vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
         gas_solubility_in_water=gather(state.gas_solubility_in_water),  # type: ignore[arg-type]
         vaporized_water_ratio=gather(state.vaporized_water_gas_ratio),  # type: ignore[arg-type]
+        water_saturation=gather(state.water_saturation),  # type: ignore[arg-type]
         saturated_solution_gor=gather(pvt_cache.saturated_solution_gas_oil_ratio),  # type: ignore[arg-type]
         saturated_vaporized_oil_ratio=gather(pvt_cache.saturated_vaporized_oil_gas_ratio),  # type: ignore[arg-type]
         saturated_gas_solubility_in_water=gather(pvt_cache.water_gas_solubility_ratio),  # type: ignore[arg-type]
@@ -906,6 +928,7 @@ def build_solver_workspace(
         allow_undersaturated_gas=VariableTag.UNDERSATURATED_GAS in phase_system.allowed_tags,
         allow_undersaturated_water=VariableTag.UNDERSATURATED_WATER in phase_system.allowed_tags,
         allow_dry_gas=VariableTag.DRY_GAS in phase_system.allowed_tags,
+        allow_dry_saturated=VariableTag.DRY_SATURATED in phase_system.allowed_tags,
         oil_presence_saturation=(
             c.OIL_PRESENCE_SATURATION
             if options.oil_presence_saturation is None
@@ -988,8 +1011,8 @@ def build_solver_workspace(
         viscosity_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
         densities=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
         density_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
-        ratios=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
-        ratio_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        ratios=np.zeros((n_rows, 4), dtype=FLOAT),  # type: ignore[arg-type]
+        ratio_derivatives=np.zeros((n_rows, 4, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
         partial_densities=np.zeros((n_rows, n_pairs), dtype=FLOAT),  # type: ignore[arg-type]
         partial_density_derivatives=np.zeros((n_rows, n_pairs, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
         mobilities=np.zeros((n_rows, n_pairs), dtype=FLOAT),  # type: ignore[arg-type]

@@ -99,6 +99,7 @@ def unpack(system: SystemCase, tags: np.ndarray, x: np.ndarray) -> State:
         tag=tags,
         row_to_cell=ROW_TO_CELL,
         has_oil=system.has_oil,
+        vaporizes_water=False,
         water_column=system.water_column,
         switch_column=system.switch_column,
         out_pressure=out.pressure,

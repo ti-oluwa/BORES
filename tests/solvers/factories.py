@@ -63,6 +63,62 @@ def build_vaporized_water_text() -> str:
     return text.replace(" 0 200 0 0 0 0 0 0 0 /", " 0 200 50 0 0 0 0 0 0 /")
 
 
+VAPOR_ROW_FACTORS = ((0.0, 0.97, 1.02), (0.5, 0.985, 1.01), (1.0, 1.0, 1.0))
+"""
+The rows of each pressure of a `PVTGW` made by `with_water_vapor`: the fraction of the saturated
+`Rvw`, of the saturated `Bg` and of the saturated viscosity.
+"""
+
+VAPOR_SATURATED_RATIO = 0.005
+"""STB/Mscf of water in the saturated gas of `with_water_vapor`."""
+
+
+def with_water_vapor(text: str, *, vaporized_oil: bool) -> str:
+    """
+    A deck with `VAPWAT` and a `PVTGW` whose saturated rows are its gas table's saturated rows.
+
+    :param text: A deck with oil, gas and water, in FIELD units.
+    :param vaporized_oil: Whether the deck's gas is `PVTG` (`VAPOIL`). The `PVDG` of a deck without
+        it is replaced, so that `PVTGW` alone is the gas.
+    :returns: The deck text.
+    """
+    text = re.sub(r"^WATER\s*$", "WATER\nVAPWAT", text, count=1, flags=re.M)
+    if vaporized_oil:
+        block = re.search(r"^PVTG\b.*?^/\s*$", text, flags=re.M | re.S)
+        rows = re.findall(
+            r"^[ \t]*([0-9.]+)[ \t]+[0-9.]+[ \t]+([0-9.]+)[ \t]+([0-9.]+)",
+            block.group(0),
+            flags=re.M,  # type: ignore[union-attr]
+        )
+        # The first row of a pressure is its saturated one
+        seen: dict[str, tuple[str, str]] = {}
+        for pressure, fvf, viscosity in rows:
+            seen.setdefault(pressure, (fvf, viscosity))
+        saturated = [(float(p), float(f), float(v)) for p, (f, v) in seen.items()]
+    else:
+        block = re.search(r"^PVDG\b.*?/[ \t]*$", text, flags=re.M | re.S)
+        saturated = [
+            (float(p), float(f), float(v))
+            for p, f, v in re.findall(
+                r"^([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)",
+                block.group(0),
+                flags=re.M,  # type: ignore[union-attr]
+            )
+        ]
+        text = text.replace(block.group(0), "")  # type: ignore[union-attr]
+    lines = ["PVTGW"]
+    for pressure, fvf, viscosity in saturated:
+        for index, (ratio, fvf_factor, viscosity_factor) in enumerate(VAPOR_ROW_FACTORS):
+            lead = f"{pressure:g}" if index == 0 else ""
+            end = " /" if index == len(VAPOR_ROW_FACTORS) - 1 else ""
+            lines.append(
+                f"{lead:>8} {ratio * VAPOR_SATURATED_RATIO:.6g} {fvf * fvf_factor:.9g} "
+                f"{viscosity * viscosity_factor:.9g}{end}"
+            )
+    lines.append("/\n")
+    return re.sub(r"^PVTW\b", "\n".join(lines) + "\nPVTW", text, count=1, flags=re.M)
+
+
 IMBIBITION_RELATIVE_PERMEABILITY_FACTOR = 0.3
 """How much lower the imbibition curves of `with_hysteresis` are than the drainage curves."""
 
@@ -283,6 +339,10 @@ DECKS = {
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
     "vaporized_water": build_vaporized_water_text,
+    "wet_gas_water_vapor": lambda: with_water_vapor(SPE3_DECK.read_text(), vaporized_oil=True),
+    "live_oil_water_vapor": lambda: with_water_vapor(
+        without_drsdt(SPE1_DECK.read_text()), vaporized_oil=False
+    ),
 }
 
 

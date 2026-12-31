@@ -5,6 +5,7 @@ import numpy as np
 from bores.solvers.assembly.properties import evaluate_properties
 from bores.solvers.unknowns.formulation import VariableTag, regime_flags_from_tag
 from bores.solvers.workspace import SolverWorkspace
+from bores.types import Number
 from tests.solvers.factories import make_tiny_case
 
 SATURATED = VariableTag.SATURATED
@@ -17,10 +18,22 @@ def step_sizes(workspace: SolverWorkspace) -> np.ndarray:
     scales = np.abs(x).max(axis=0)
     steps = [1e-4 if scale <= 1.0 else 1e-3 * scale for scale in scales]
     # The vapor ratio of a dry row is far below one, so a step fit for a saturation is larger than it
-    dry = workspace.state.tag == VariableTag.DRY_GAS
+    tag = workspace.state.tag
+    system = workspace.phase_system
+    dry = tag == VariableTag.DRY_GAS
     if dry.any():
-        column = workspace.phase_system.switch_column
+        column = system.switch_column
         steps[column] = 1e-1 * np.abs(x[dry, column]).max()
+    # The water column of a row with no liquid water holds the water ratio of its gas
+    vaporizing = (tag == VariableTag.DRY_SATURATED) | (tag == VariableTag.DRY_UNDERSATURATED_GAS)
+    if vaporizing.any():
+        column = system.water_column
+        steps[column] = 1e-1 * np.abs(x[vaporizing, column]).max()
+    # The oil ratio of a dry gas with oil is small as well
+    dry_gas_with_oil = tag == VariableTag.DRY_UNDERSATURATED_GAS
+    if dry_gas_with_oil.any():
+        column = system.switch_column
+        steps[column] = 1e-1 * np.abs(x[dry_gas_with_oil, column]).max()
     steps[0] = 20.0
     return np.array(steps)
 
@@ -62,6 +75,33 @@ def switch_to_undersaturated(workspace: SolverWorkspace, *, tag: VariableTag) ->
     }[tag]
     workspace.state.tag[:] = tag
     workspace.state.x[:, workspace.phase_system.switch_column] = 0.5 * curve[row_to_cell]
+
+
+def switch_to_dry_gas_with_oil(
+    workspace: SolverWorkspace, *, tag: VariableTag, gas_saturation: Number
+) -> None:
+    """
+    Gives every row the dry tag of a model with oil, with half the saturated water ratio in its
+    water column and either the free gas saturation (saturated gas) or half the saturated oil
+    ratio (gas with no oil phase) in its switch column.
+
+    :param workspace: The workspace to change.
+    :param tag: `DRY_SATURATED` or `DRY_UNDERSATURATED_GAS`.
+    :param gas_saturation: The gas saturation of a `DRY_SATURATED` row.
+    """
+    evaluate_properties(workspace=workspace)
+    row_to_cell = workspace.topology.active.row_to_cell
+    cache = workspace.pvt_cache
+    workspace.state.tag[:] = tag
+    workspace.state.x[:, workspace.phase_system.water_column] = (
+        0.5 * cache.vaporized_water_gas_ratio[row_to_cell]
+    )
+    if tag is VariableTag.DRY_SATURATED:
+        workspace.state.x[:, workspace.phase_system.switch_column] = gas_saturation
+    else:
+        workspace.state.x[:, workspace.phase_system.switch_column] = (
+            0.5 * cache.saturated_vaporized_oil_gas_ratio[row_to_cell]
+        )
 
 
 def evaluate(workspace: SolverWorkspace, x: np.ndarray) -> None:
@@ -115,6 +155,13 @@ SCENARIOS = [
     Scenario("vaporized_water", SATURATED),
     Scenario("vaporized_water", VariableTag.UNDERSATURATED_WATER),
     Scenario("vaporized_water", VariableTag.DRY_GAS),
+    Scenario(case="wet_gas_water_vapor", tag=None, seed=14),
+    Scenario(case="wet_gas_water_vapor", tag=SATURATED, seed=14),
+    Scenario(case="wet_gas_water_vapor", tag=VariableTag.UNDERSATURATED_OIL, seed=14),
+    Scenario(case="wet_gas_water_vapor", tag=VariableTag.DRY_SATURATED, seed=14),
+    Scenario(case="wet_gas_water_vapor", tag=VariableTag.DRY_UNDERSATURATED_GAS, seed=14),
+    Scenario(case="live_oil_water_vapor", tag=None, seed=14),
+    Scenario(case="live_oil_water_vapor", tag=VariableTag.DRY_SATURATED, seed=14),
 ]
 
 
@@ -132,6 +179,8 @@ def prepare_workspace(scenario: Scenario) -> tuple[SolverWorkspace, tuple[np.nda
     move_off_the_table_knots(built, seed=scenario.seed)
     if scenario.tag is SATURATED:
         switch_to_saturated_gas(built, gas_saturation=scenario.gas_saturation)
+    elif scenario.tag in (VariableTag.DRY_SATURATED, VariableTag.DRY_UNDERSATURATED_GAS):
+        switch_to_dry_gas_with_oil(built, tag=scenario.tag, gas_saturation=scenario.gas_saturation)
     elif scenario.tag is not None:
         switch_to_undersaturated(built, tag=scenario.tag)
     evaluate_properties(workspace=built)

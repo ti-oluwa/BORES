@@ -124,6 +124,8 @@ __all__ = [
 ]
 
 OIL, WATER, GAS = 0, 1, 2
+VAPOR_WATER = 3
+"""Column of `CellProperties.ratios` that holds `Rvw`, the water the gas carries."""
 
 INVALID_RATE, INVALID_DERIVATIVE = 1, 2
 """What `find_invalid_well` found not finite: a connection's rate, or one of its derivatives."""
@@ -742,12 +744,12 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
     ]
     solution_ratios = properties.ratios[:, OIL] if has_oil else np.zeros(n_rows)
     vaporized_ratios = properties.ratios[:, GAS] if has_oil and has_gas else np.zeros(n_rows)
-    # Water dissolves gas only where there is gas, and the gas carries water only without oil
+    # Water dissolves gas, and the gas carries water, only where there is gas
     solution_water_ratios = (
         properties.ratios[:, WATER] if has_water and has_gas else np.zeros(n_rows)
     )
     vaporized_water_ratios = (
-        properties.ratios[:, GAS] if has_water and has_gas and not has_oil else np.zeros(n_rows)
+        properties.ratios[:, VAPOR_WATER] if has_water and has_gas else np.zeros(n_rows)
     )
     _set_history_targets_kernel(
         well_rows=np.flatnonzero(matching),  # type: ignore[arg-type]
@@ -1591,9 +1593,8 @@ def gather_slot_conditions(
         out_water_solution_ratio[connection] = (
             properties.ratios[row, WATER] if has_water and has_gas else 0.0
         )
-        # A gas that carries water carries no oil: a model with both is refused
         out_water_vapor_ratio[connection] = (
-            properties.ratios[row, GAS] if has_water and has_gas and not has_oil else 0.0
+            properties.ratios[row, VAPOR_WATER] if has_water and has_gas else 0.0
         )
         for slot in range(3):
             column = 0 if slot == 0 else (water_column if slot == 1 else switch_column)
@@ -1606,8 +1607,10 @@ def gather_slot_conditions(
                 out_dr[connection, 1, slot] = properties.ratio_derivatives[row, GAS, column]
             if has_water and has_gas:
                 out_dr[connection, 2, slot] = properties.ratio_derivatives[row, WATER, column]
-            if has_water and has_gas and not has_oil:
-                out_dr[connection, 3, slot] = properties.ratio_derivatives[row, GAS, column]
+            if has_water and has_gas:
+                out_dr[connection, 3, slot] = properties.ratio_derivatives[
+                    row, VAPOR_WATER, column
+                ]
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

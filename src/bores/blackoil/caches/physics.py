@@ -10,7 +10,12 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
-from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache, make_new_cache
+from bores.blackoil.caches.pvt import (
+    PVTCache,
+    compute_pvt_cache,
+    has_water_vapor,
+    make_new_cache,
+)
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
@@ -78,6 +83,7 @@ def compute_physics_cache(
     gas_is_saturated: BooleanCellArray | None = None,
     water_is_saturated: BooleanCellArray | None = None,
     pvt_region_groups: RegionGroups | None = None,
+    vaporized_water_ratio: CellArray | None = None,
     out: PhysicsCache | None = None,
     dtype: npt.DTypeLike = None,
     diagnostics: Boolean = False,
@@ -151,6 +157,8 @@ def compute_physics_cache(
     :param gas_is_saturated: Imposed gas regime. See `compute_pvt_cache`.
     :param water_is_saturated: Imposed water regime. See `compute_pvt_cache`.
     :param pvt_region_groups: Cells grouped by PVT region, built once. See `compute_pvt_cache`.
+    :param vaporized_water_ratio: Shape `(n_cells,)` `Rvw` of the gas, `NaN` where it is saturated
+        with water. See `compute_pvt_cache`.
     :return: The populated `PhysicsCache`. `out` itself if given, otherwise
         a newly allocated one. Always returned, never `None`.
     :raises ValueError: If `pressure`/`water_saturation` disagree on cell
@@ -206,10 +214,12 @@ def compute_physics_cache(
                 n_cells,
                 dtype=np.dtype(dtype) if dtype is not None else get_compute_dtype(),
                 diagnostics=diagnostics,
+                water_vapor=has_water_vapor(pvt=fluid.pvt, regions=np.unique(pvt_region)),
             )
         ),
         dtype=dtype,
         vaporized_oil_ratio=vaporized_oil_ratio,
+        vaporized_water_ratio=vaporized_water_ratio,
         freeze_saturation_pressure=freeze_saturation_pressure,
         frozen_bubble_point_pressure=frozen_bubble_point_pressure,
         frozen_dew_point_pressure=frozen_dew_point_pressure,

@@ -41,6 +41,7 @@ from bores.blackoil.pvt.fused import (
 )
 from bores.blackoil.pvt.live_oil import compose_quotient_viscosity, invert_interpolators
 from bores.blackoil.pvt.static import StaticPVT
+from bores.blackoil.pvt.water_vapor import WaterVaporTables, build_water_vapor_tables
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
@@ -624,6 +625,7 @@ _REBUILT_ON_LOAD = (
     "_fused_tables",
     "_fused_tables_built",
     "_gas_water_tables",
+    "_water_vapor_tables",
     "_warned_outside_range",
 )
 """The attributes of a `PVTTable` that a pickle leaves out and `__setstate__` builds again."""
@@ -807,6 +809,8 @@ class PVTTable(StoreSerializable):
         self._gas_water_tables: dict[int, GasWaterTables | None] = {}
         """The tables of a dry gas with the water that holds it, by the water table's `id`."""
         """Whether `_fused_tables` has been looked for."""
+        self._water_vapor_tables: WaterVaporTables | None = None
+        """The tables of the water vapor pass, found on first use."""
         self._warned_outside_range: bool = False
         """Whether the fused evaluation has said that cells left the pressure knots."""
         self._third_derivative_interpolatants: dict[str, typing.Any] = {}
@@ -1190,6 +1194,7 @@ class PVTTable(StoreSerializable):
         self._fused_tables = None
         self._fused_tables_built = False
         self._gas_water_tables = {}
+        self._water_vapor_tables = None
         self._warned_outside_range = False
         self.build_interpolants(self._data)
 
@@ -1546,6 +1551,25 @@ class PVTTable(StoreSerializable):
             self._fused_tables = self._build_fused_tables()
             self._fused_tables_built = True
         return self._fused_tables
+
+    def get_water_vapor_tables(self) -> WaterVaporTables | None:
+        """
+        Returns the tables the water vapor pass reads, built once.
+
+        :returns: The tables, or `None` for a gas with no water vapor tables.
+        :raises ValueError: If the table was built without the stock-tank water density, which
+            sets the mass the vapor adds.
+        """
+        data = self._data.water_vapor
+        if self._phase != FluidPhase.GAS or data is None:
+            return None
+        if self._water_vapor_tables is None:
+            if self._stock_tank_water_density is None:
+                raise ValueError("The water vapor pass needs the stock-tank water density.")
+            self._water_vapor_tables = build_water_vapor_tables(
+                data=data, water_mass=self._stb_to_volume * self._stock_tank_water_density
+            )
+        return self._water_vapor_tables
 
     def get_fused_gas_water_tables(self, water: "PVTTable") -> GasWaterTables | None:
         """
@@ -4677,7 +4701,7 @@ class PVTTable(StoreSerializable):
         )
 
     def _water_vapor_saturated_ratio(
-        self, pressure: TableQuery[NDimension], *, derivative: bool
+        self, pressure: TableQuery[NDimension], *, derivative: Boolean
     ) -> TableResult[NDimension]:
         """
         Reads `Rvw_sat(P)` or its slope from the water vapor tables, linearly between pressures
@@ -4715,7 +4739,7 @@ class PVTTable(StoreSerializable):
         if not self.has_vaporized_water:
             return None
         if self._data.water_vapor is not None:
-            return self._water_vapor_saturated_ratio(pressure, derivative=False)
+            return self._water_vapor_saturated_ratio(pressure=pressure, derivative=False)
         return self.query("vaporized_water_gas_ratio", pressure, temperature)
 
     rvw = Rvw = vaporized_water_gas_ratio
@@ -4734,7 +4758,7 @@ class PVTTable(StoreSerializable):
         if not self.has_vaporized_water:
             return None
         if self._data.water_vapor is not None:
-            return self._water_vapor_saturated_ratio(pressure, derivative=True)
+            return self._water_vapor_saturated_ratio(pressure=pressure, derivative=True)
         return self.query("vaporized_water_gas_ratio", pressure, temperature, derivative=True)
 
     dRvw_dP = drvw_dp

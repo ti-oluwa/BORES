@@ -31,6 +31,7 @@ from bores.blackoil.pvt.fused import (
 )
 from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTables
+from bores.blackoil.pvt.water_vapor import WaterVaporFields, apply_water_vapor
 from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import (
@@ -39,6 +40,7 @@ from bores.types import (
     CellArray,
     FluidPhase,
     IntCellArray,
+    Integer,
     Number,
 )
 
@@ -126,6 +128,16 @@ class PVTCache(typing.NamedTuple):
     """Derivative of gas viscosity w.r.t. `Rv`, dμg/dRv, at constant P."""
     dρg_drv: CellArray
     """Derivative of gas density w.r.t. `Rv`, dρg/dRv, at constant P."""
+    dbg_drvw: CellArray
+    """
+    Derivative of gas formation volume factor w.r.t. `Rvw`, dBg/dRvw, at constant P and `Rv`. Shape
+    `(0,)` unless the model has oil and its gas carries water vapor (`PVTGW` with `VAPWAT`), and
+    `NaN` there for a gas saturated with water.
+    """
+    dμg_drvw: CellArray
+    """Derivative of gas viscosity w.r.t. `Rvw`, dμg/dRvw. As `dbg_drvw`."""
+    dρg_drvw: CellArray
+    """Derivative of gas density w.r.t. `Rvw`, dρg/dRvw. As `dbg_drvw`."""
     dbw_drsw: CellArray
     """
     Derivative of water formation volume factor w.r.t. `Rsw`, dBw/dRsw, at constant P. `NaN`
@@ -258,8 +270,16 @@ The fields the solver never reads, which are for reporting. A cache built withou
 stores them. Its `diagnostics` argument turns them off for a cache that has them.
 """
 
+WATER_VAPOR_FIELDS: tuple[str, ...] = ("dbg_drvw", "dμg_drvw", "dρg_drvw")
+"""
+The derivatives with respect to `Rvw`. Their arrays have no cells unless the model has oil and its
+gas carries water vapor, so other runs use no more memory, and `CACHE_NAN_FIELDS` leaves them out.
+"""
+
 CACHE_NAN_FIELDS: tuple[str, ...] = tuple(
-    name for name in PVTCache._fields if name not in ("is_saturated", "pvt_region")
+    name
+    for name in PVTCache._fields
+    if name not in ("is_saturated", "pvt_region", *WATER_VAPOR_FIELDS)
 )
 
 
@@ -300,7 +320,38 @@ INERT_GAS: dict[str, Number] = {
 """Properties of the gas in a region with no gas table."""
 
 
-def make_new_cache(n_cells: int, dtype: npt.DTypeLike, diagnostics: Boolean = True) -> PVTCache:
+def has_water_vapor(pvt: PVT, regions: typing.Iterable[Integer]) -> Boolean:
+    """
+    Checks whether the gas of any of the regions carries water vapor beside oil (`PVTGW` with
+    `VAPWAT`).
+
+    :param pvt: The PVT regions.
+    :param regions: The 1-based PVT region numbers to look at.
+    :returns: Whether `compute_pvt_cache` runs the water vapor pass.
+    """
+    for number in regions:
+        gas = pvt[int(number)].tables.gas
+        if gas is not None and gas.water_vapor is not None:
+            return True
+    return False
+
+
+def make_new_cache(
+    n_cells: Integer,
+    dtype: npt.DTypeLike,
+    diagnostics: Boolean = True,
+    water_vapor: Boolean = False,
+) -> PVTCache:
+    """
+    Allocates a `PVTCache` of `NaN`.
+
+    :param n_cells: Number of cells.
+    :param dtype: Array dtype.
+    :param diagnostics: Whether to hold the fields for reporting (`DIAGNOSTIC_FIELDS`).
+    :param water_vapor: Whether to hold the derivatives with respect to `Rvw` (see
+        `has_water_vapor`).
+    :returns: The cache.
+    """
     fields = {
         name: (
             None
@@ -309,8 +360,13 @@ def make_new_cache(n_cells: int, dtype: npt.DTypeLike, diagnostics: Boolean = Tr
         )
         for name in CACHE_NAN_FIELDS
     }
+    vapor_fields = {
+        name: np.full(n_cells if water_vapor else 0, np.nan, dtype=dtype)
+        for name in WATER_VAPOR_FIELDS
+    }
     return PVTCache(
         **fields,  # type: ignore[arg-type]
+        **vapor_fields,  # type: ignore[arg-type]
         is_saturated=np.zeros(n_cells, dtype=np.bool_),
         pvt_region=np.zeros(n_cells, dtype=np.int32),
     )
@@ -674,6 +730,69 @@ def evaluate_fused_phases(
     return frozenset(done)
 
 
+def apply_region_water_vapor(
+    *,
+    cache: PVTCache,
+    tables: PVTTables,
+    cells: slice | npt.NDArray[np.integer] | npt.NDArray[np.bool_],
+    gas_pressure: CellArray,
+    vaporized_water_ratio: CellArray | None,
+    switching_only: Boolean,
+) -> None:
+    """
+    Applies the water vapor pass to one region's cells, after its gas has been evaluated.
+
+    Nothing happens for a region whose gas carries no water vapor tables. The pass adds the vapor
+    to what the cache holds, so it must run once per evaluation of the region, after the gas's own
+    fields and any ratio ceiling (which re-evaluates the capped gas) are final.
+
+    :param cache: The cache, with the gas of the region evaluated.
+    :param tables: The region's tables.
+    :param cells: The region's cells.
+    :param gas_pressure: Gas pressure of every cell.
+    :param vaporized_water_ratio: `Rvw` of every cell, `NaN` where the gas is saturated with
+        water. Every gas is saturated with water when it is not given.
+    :param switching_only: Whether only `Rvw_sat` and `Bg` were evaluated.
+    :raises ValueError: If the cache has no room for the derivatives with respect to `Rvw`.
+    """
+    gas = tables.gas
+    vapor_tables = gas.get_water_vapor_tables() if gas is not None else None
+    if vapor_tables is None:
+        return
+    if len(cache.dbg_drvw) != len(cache.gas_formation_volume_factor):
+        raise ValueError(
+            "The gas carries water vapor, so the cache needs room for its derivatives: build it "
+            "with `make_new_cache(..., water_vapor=True)`."
+        )
+    region_cells, every_cell = get_pvt_region_cells(cells)
+    has_ratio = vaporized_water_ratio is not None
+    apply_water_vapor(
+        cells=region_cells,  # type: ignore[arg-type]
+        every_cell=every_cell,
+        tables=vapor_tables,
+        gas_pressure=gas_pressure,  # type: ignore[arg-type]
+        ratio=vaporized_water_ratio if vaporized_water_ratio is not None else np.empty(0),  # type: ignore[arg-type]
+        has_ratio=has_ratio,
+        switching_only=switching_only,  # type: ignore[arg-type]
+        fields=WaterVaporFields(
+            fvf=cache.gas_formation_volume_factor,  # type: ignore[arg-type]
+            dfvf_dp=cache.dbg_dp,  # type: ignore[arg-type]
+            dfvf_drv=cache.dbg_drv,  # type: ignore[arg-type]
+            viscosity=cache.gas_viscosity,  # type: ignore[arg-type]
+            dviscosity_dp=cache.dμg_dp,  # type: ignore[arg-type]
+            dviscosity_drv=cache.dμg_drv,  # type: ignore[arg-type]
+            density=cache.gas_density,  # type: ignore[arg-type]
+            ddensity_dp=cache.dρg_dp,  # type: ignore[arg-type]
+            ddensity_drv=cache.dρg_drv,  # type: ignore[arg-type]
+            dfvf_drvw=cache.dbg_drvw,  # type: ignore[arg-type]
+            dviscosity_drvw=cache.dμg_drvw,  # type: ignore[arg-type]
+            ddensity_drvw=cache.dρg_drvw,  # type: ignore[arg-type]
+            saturated_ratio=cache.vaporized_water_gas_ratio,  # type: ignore[arg-type]
+            dsaturated_ratio_dp=cache.drvw_dp,  # type: ignore[arg-type]
+        ),
+    )
+
+
 def compute_pvt_cache(
     pressure: CellArray,
     temperature: CellArray,
@@ -703,6 +822,7 @@ def compute_pvt_cache(
     vaporized_oil_ratio_ceiling: CellArray | None = None,
     diagnostics: Boolean | None = None,
     switching_only: Boolean = False,
+    vaporized_water_ratio: CellArray | None = None,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -817,6 +937,10 @@ def compute_pvt_cache(
     :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
         it with `saturation_region=pvt_region`), built once per run. Without it the regions are
         searched for on every call.
+    :param vaporized_water_ratio: Optional shape `(n_cells,)` `Rvw`, the water the gas carries as
+        vapor, `NaN` where the gas is saturated with water. Read by the water vapor pass of a
+        region whose gas has `PVTGW` tables beside oil; every gas is saturated with water without
+        it.
     :return: The populated `PVTCache` - `out` itself if given, otherwise a
         newly allocated one. Always returned, never `None`.
     :raises ValueError: If `out` is given but sized for a different cell
@@ -848,9 +972,15 @@ def compute_pvt_cache(
                 if array is not None:
                     array.fill(np.nan)
             cache.is_saturated.fill(False)
+            for name in WATER_VAPOR_FIELDS:
+                getattr(cache, name).fill(np.nan)
     else:
         dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-        cache = make_new_cache(n_cells, dtype=dtype)
+        cache = make_new_cache(
+            n_cells,
+            dtype=dtype,
+            water_vapor=has_water_vapor(pvt=pvt, regions=np.unique(pvt_region)),
+        )
 
     # The fields for reporting are evaluated only if asked for, and the cache holds them
     holds_diagnostics = cache.oil_compressibility is not None
@@ -894,7 +1024,8 @@ def compute_pvt_cache(
     # diagnostic is asked for
     fuse = not freeze_saturation_pressure and not diagnostics
     water_pressure_all = gas_pressure_all = pressure
-    if fuse and has_capillary_pressure:
+    vapor_pass = run_gas and has_water_vapor(pvt=pvt, regions=(region for region, _ in groups))
+    if (fuse or vapor_pass) and has_capillary_pressure:
         water_pressure_all, _, gas_pressure_all = compute_phase_pressures(
             pressure=pressure,  # type: ignore[arg-type]
             reference_phase=typing.cast("FluidPhase", reference_phase),
@@ -932,6 +1063,15 @@ def compute_pvt_cache(
         evaluate_water = run_water and FluidPhase.WATER not in fused
         evaluate_gas = run_gas and FluidPhase.GAS not in fused
         if not (evaluate_oil or evaluate_water or evaluate_gas):
+            if vapor_pass:
+                apply_region_water_vapor(
+                    cache=cache,
+                    tables=tables,
+                    cells=mask,
+                    gas_pressure=gas_pressure_all,
+                    vaporized_water_ratio=vaporized_water_ratio,
+                    switching_only=switching_only,
+                )
             continue
 
         p = pressure[mask]
@@ -1372,6 +1512,16 @@ def compute_pvt_cache(
                     getattr(cache, name)[mask] = value
             if diagnostics:
                 cache.dew_point_pressure[mask] = p_gas  # type: ignore[index]
+
+        if vapor_pass:
+            apply_region_water_vapor(
+                cache=cache,
+                tables=tables,
+                cells=mask,
+                gas_pressure=gas_pressure_all,
+                vaporized_water_ratio=vaporized_water_ratio,
+                switching_only=switching_only,
+            )
 
     return cache
 

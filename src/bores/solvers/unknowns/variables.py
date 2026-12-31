@@ -48,6 +48,8 @@ UNDERSATURATED_OIL = 1
 UNDERSATURATED_GAS = 2
 UNDERSATURATED_WATER = 3
 DRY_GAS = 4
+DRY_SATURATED = 5
+DRY_UNDERSATURATED_GAS = 6
 """`VariableTag` values, as integers so that the kernels do not import an enum."""
 
 
@@ -69,8 +71,9 @@ def pack_variables(
 ) -> None:
     """
     Reads each active cell's state into its row of `x`: the pressure in column 0, the water
-    saturation in `water_column` if there is one, and in `switch_column` the quantity the row's tag
-    says (`Sg`, `Rs`, `Rv`, `Rsw` or `Rvw`).
+    saturation in `water_column` if there is one (the vaporized water ratio under the tags of a
+    gas with no liquid water beside oil), and in `switch_column` the quantity the row's tag says
+    (`Sg`, `Rs`, `Rv`, `Rsw` or `Rvw`).
 
     :param pressure: Shape `(n_cells,)` reference-phase pressure.
     :param water_saturation: Shape `(n_cells,)`.
@@ -90,12 +93,16 @@ def pack_variables(
         cell = row_to_cell[row]
         x[row, 0] = pressure[cell]
         if water_column >= 0:
-            x[row, water_column] = water_saturation[cell]
+            if tag[row] == DRY_SATURATED or tag[row] == DRY_UNDERSATURATED_GAS:
+                # No liquid water: the column holds the water the gas carries
+                x[row, water_column] = vaporized_water_ratio[cell]
+            else:
+                x[row, water_column] = water_saturation[cell]
 
         if switch_column >= 0:
             if tag[row] == UNDERSATURATED_OIL:
                 x[row, switch_column] = solution_gor[cell]
-            elif tag[row] == UNDERSATURATED_GAS:
+            elif tag[row] == UNDERSATURATED_GAS or tag[row] == DRY_UNDERSATURATED_GAS:
                 x[row, switch_column] = vaporized_oil_ratio[cell]
             elif tag[row] == UNDERSATURATED_WATER:
                 x[row, switch_column] = gas_solubility_in_water[cell]
@@ -112,6 +119,7 @@ def unpack_variables(
     tag: IntArray[OneDimension],
     row_to_cell: IntArray[OneDimension],
     has_oil: Boolean,
+    vaporizes_water: Boolean,
     water_column: Integer,
     switch_column: Integer,
     out_pressure: CellArray,
@@ -129,18 +137,21 @@ def unpack_variables(
     The saturations follow the tag. Under `SATURATED` the third unknown is `Sg`. Under
     `UNDERSATURATED_OIL` and `UNDERSATURATED_WATER` there is no free gas and the unknown is `Rs`
     or `Rsw`. Under `UNDERSATURATED_GAS` there is no mobile oil, `Sg = 1 - Sw` and the unknown is
-    `Rv`. Under `DRY_GAS` the gas fills the pore space, `Sg = 1`, and the unknown is `Rvw`.
+    `Rv`. Under `DRY_GAS` the gas fills the pore space, `Sg = 1`, and the unknown is `Rvw`. Under
+    `DRY_SATURATED` and `DRY_UNDERSATURATED_GAS` there is no liquid water, the column of `Sw` holds
+    `Rvw`, and the unknown is `Sg` or `Rv` (with `Sg = 1`).
 
     Oil takes what water and gas leave when the system has oil, and a system without oil has
     `Sw = 1 - Sg`. A ratio is written only where the tag makes it the unknown; elsewhere the PVT
-    evaluation reports it. The vaporized water ratio of a gas-water row that is not `DRY_GAS` is
-    written as `NaN`, which says that its gas is saturated with its vapor. A system with one phase
-    writes the pressure only.
+    evaluation reports it. The vaporized water ratio of a row that is not dry is written as `NaN`,
+    which says that its gas is saturated with its vapor (in a system with oil only where the model
+    vaporizes water). A system with one phase writes the pressure only.
 
     :param x: Shape `(n_rows, n_variables)`.
     :param tag: Shape `(n_rows,)` `VariableTag` of each row.
     :param row_to_cell: Shape `(n_rows,)` cell of each row.
     :param has_oil: Whether the system has an oil phase.
+    :param vaporizes_water: Whether the gas of the system carries water as vapor.
     :param water_column: Column of `Sw` in `x`, `-1` if it is not a variable.
     :param switch_column: Column of the third unknown in `x`, `-1` if there is none.
     :param out_pressure: Shape `(n_cells,)`, written at the cells that have a row.
@@ -150,7 +161,7 @@ def unpack_variables(
     :param out_solution_gor: Shape `(n_cells,)`, written under `UNDERSATURATED_OIL`.
     :param out_vaporized_oil_ratio: Shape `(n_cells,)`, written under `UNDERSATURATED_GAS`.
     :param out_gas_solubility_in_water: Shape `(n_cells,)`, written under `UNDERSATURATED_WATER`.
-    :param out_vaporized_water_ratio: Shape `(n_cells,)`, written under `DRY_GAS`.
+    :param out_vaporized_water_ratio: Shape `(n_cells,)`, written under the dry tags.
     """
     pressure = out_pressure
     water = out_water_saturation
@@ -172,11 +183,21 @@ def unpack_variables(
 
         unknown = x[row, switch_column]
         sg = unknown
+        if has_oil and vaporizes_water:
+            if tag[row] == DRY_SATURATED or tag[row] == DRY_UNDERSATURATED_GAS:
+                water_vapor[cell] = sw
+                sw = 0.0
+            else:
+                water_vapor[cell] = np.nan
+
         if tag[row] == UNDERSATURATED_OIL:
             sg = 0.0
             solution_gor[cell] = unknown
         elif tag[row] == UNDERSATURATED_GAS:
             sg = 1.0 - sw
+            vaporized[cell] = unknown
+        elif tag[row] == DRY_UNDERSATURATED_GAS:
+            sg = 1.0
             vaporized[cell] = unknown
         elif tag[row] == UNDERSATURATED_WATER:
             sg = 0.0
