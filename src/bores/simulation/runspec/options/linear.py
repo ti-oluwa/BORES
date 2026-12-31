@@ -191,7 +191,11 @@ def one_of(
 
 @attrs.frozen(kw_only=True, slots=True)
 class BiCGSTABOptions:
-    """Settings of the compiled BiCGSTAB solver."""
+    """
+    Settings of the compiled BiCGSTAB solver.
+
+    Little memory, and the first choice with `"cpr"`.
+    """
 
     breakdown_factor: Number = attrs.field(
         default=BREAKDOWN_FACTOR,
@@ -233,7 +237,11 @@ class BiCGSTABOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class GMRESOptions:
-    """Settings of the compiled restarted GMRES solver."""
+    """
+    Settings of the compiled restarted GMRES solver.
+
+    Its residual only falls. It holds a basis that grows with `restart`.
+    """
 
     restart: Integer = attrs.field(
         default=GMRES_RESTART,
@@ -275,7 +283,11 @@ class GMRESOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class FGMRESOptions:
-    """Settings of the compiled restarted flexible GMRES solver."""
+    """
+    Settings of the compiled restarted flexible GMRES solver.
+
+    Takes a preconditioner that changes between applications, such as a K-cycle.
+    """
 
     restart: Integer = attrs.field(
         default=FGMRES_RESTART,
@@ -317,7 +329,11 @@ class FGMRESOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class GCROTOptions:
-    """Settings of the compiled flexible GCROT(m,k) solver."""
+    """
+    Settings of the compiled flexible GCROT(m,k) solver.
+
+    Flexible, and the first choice of `"auto"` with `"block_ilu0"`.
+    """
 
     restart: Integer = attrs.field(
         default=GCROT_RESTART,
@@ -374,7 +390,11 @@ class GCROTOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class IDRSOptions:
-    """Settings of the compiled IDR(s) solver."""
+    """
+    Settings of the compiled IDR(s) solver.
+
+    A last resort that often converges where the others stall.
+    """
 
     shadows: Integer = attrs.field(
         default=IDR_SHADOWS, validator=bounded(minimum=1, maximum=32, whole=True)
@@ -427,7 +447,11 @@ class DirectOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class BlockJacobiOptions:
-    """Settings of the block Jacobi preconditioner."""
+    """
+    Settings of the block Jacobi preconditioner.
+
+    The weakest of the preconditioners. It suits only small or easy systems.
+    """
 
     damping: Number = attrs.field(
         default=DEFAULT_DAMPING,
@@ -447,7 +471,12 @@ class BlockJacobiOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class BlockILU0Options:
-    """Settings of the block ILU(0) preconditioner."""
+    """
+    Settings of the block ILU(0) preconditioner.
+
+    Enough for small or easy systems. Its iterations grow with the model, so large ones want
+    `"cpr"`.
+    """
 
     damping: Number = attrs.field(
         default=DEFAULT_DAMPING,
@@ -575,7 +604,12 @@ def convert_amg_options(value: typing.Any) -> AMGOptions:
 
 @attrs.frozen(kw_only=True, slots=True)
 class CPROptions:
-    """Settings of the constrained pressure residual preconditioner."""
+    """
+    Settings of the constrained pressure residual preconditioner.
+
+    For two and three phase systems, and the default. `second_stage="block_dilu"` takes as
+    many iterations or fewer and about a third less memory than the ILU(0) stage.
+    """
 
     second_stage: str = attrs.field(default="block_ilu0", validator=one_of(SECOND_STAGE_NAMES))
     """What follows the pressure solve: `"block_ilu0"`, a sweep with the block ILU(0) of the whole

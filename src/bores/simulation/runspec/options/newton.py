@@ -322,11 +322,23 @@ class NewtonOptions:
     )
     """
     The solver or solvers of the linear system of each Newton iteration, tried in order: a name, or
-    any ordered iterable of names (it is stored as a tuple). `"bicgstab"`, `"fgmres"` and
-    `"gmres"` are compiled Krylov solvers, right-preconditioned. `"auto"` stands for `("bicgstab", "gmres")` and
-    stands alone. `"direct"` alone is a sparse LU of any size, and sets up no preconditioner;
-    at the end of a sequence it runs once, after every preconditioner has been tried, whatever
-    `DirectOptions.maximum_rows` says.
+    any ordered iterable of names (it is stored as a tuple). All the iterative ones are compiled
+    and right-preconditioned, and each works with every preconditioner. The preconditioner decides
+    far more of the cost than the solver.
+
+    - `"auto"`, the default, stands alone: `("bicgstab", "fgmres", "idrs")` with `"cpr"`,
+      `("gcrot",)` with `"block_ilu0"` and `("bicgstab", "gmres")` with the others.
+    - `"bicgstab"`: little memory and the quickest with `"cpr"` on small and mid-sized models.
+    - `"fgmres"` and `"gmres"`: the residual only falls, so they suit a system on which
+      `"bicgstab"` breaks down. `"fgmres"` holds more vectors and also takes a preconditioner that
+      changes between applications.
+    - `"gcrot"`: flexible, restarted, and may keep directions from one cycle to the next.
+    - `"idrs"`: short recurrences, a last resort that often succeeds where the others stall. It
+      takes somewhat more iterations.
+    - `"direct"`: a sparse LU of any size, with no preconditioner. It is exact and suits a few
+      thousand unknowns; its time and memory grow much faster than the model. At the end of a
+      sequence it runs once, after every preconditioner has been tried, whatever
+      `DirectOptions.maximum_rows` says.
     """
 
     linear_preconditioner: PreconditionerStr | Sequence[PreconditionerStr] = attrs.field(  # type: ignore[assignment]
@@ -334,11 +346,21 @@ class NewtonOptions:
     )
     """
     The preconditioner or preconditioners of the iterative solvers, tried in order, each with each
-    solver. `"cpr"` solves the pressure equations by multigrid and then sweeps the whole system with
-    a block ILU(0); it is the first of the default chain, `"block_ilu0"` the second. `"amg"` is
-    multigrid on the coupled system, which may not converge when saturations dominate. `"block_ilu0"` and
-    `"block_jacobi"` are the block incomplete factorization and the block diagonal. A single name
-    means that one only. Ignored by `"direct"` alone.
+    solver. A single name means that one only. Ignored by `"direct"` alone.
+
+    - `"cpr"`, first of the default chain: solves the pressure equations by multigrid and then
+      sweeps the whole system with a block ILU(0). The one to use for two or three phases, from
+      mid-sized models upwards and for any strongly heterogeneous one. Its advantage grows with
+      the model and with a tighter `linear_tolerance`.
+    - `"block_ilu0"`, second of the default chain: the block incomplete factorization. Cheap to set
+      up, so it matches `"cpr"` on small or easy systems at the default tolerance, but its
+      iterations grow with the model and with a tighter tolerance.
+    - `"amg"`: multigrid on the coupled system. It takes several times as long as the two above on
+      large coupled systems and may not converge when saturations dominate.
+    - `"block_jacobi"`: the block diagonal. Cheapest to apply and weakest. It often fails to
+      converge on large or tightly solved systems.
+
+    Keep `"block_ilu0"` behind `"cpr"` in a chain, so that a failed CPR solve has somewhere to go.
     """
 
     linear_options: LinearOptionSet = attrs.field(
