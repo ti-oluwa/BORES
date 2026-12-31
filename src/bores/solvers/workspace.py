@@ -173,6 +173,9 @@ class StaticTerms(typing.NamedTuple):
     oil_presence_saturation: Number
     """Smallest oil saturation that counts as oil being present."""
 
+    gas_presence_saturation: Number
+    """Smallest gas saturation that counts as gas being present."""
+
     darcy_constant: Number
     """Turns a geometric transmissibility into a flow transmissibility."""
 
@@ -890,6 +893,11 @@ def build_solver_workspace(
             c.OIL_PRESENCE_SATURATION
             if runspec.phase_options.oil_presence_saturation is None
             else runspec.phase_options.oil_presence_saturation
+        ),
+        gas_presence_saturation=(
+            c.GAS_PRESENCE_SATURATION
+            if runspec.phase_options.gas_presence_saturation is None
+            else runspec.phase_options.gas_presence_saturation
         ),
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,

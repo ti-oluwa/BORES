@@ -25,6 +25,7 @@ from bores.solvers.unknowns.ratio_limits import effective_curves
 from bores.solvers.unknowns.variables import (
     apply_newton_update,
     apply_variable_switching,
+    apply_water_vapor_switching,
     fill_ratio_scale,
 )
 from bores.solvers.workspace import SolverWorkspace
@@ -80,6 +81,7 @@ def update_variables(
     )
 
     tag_before = state.tag.copy()
+    can_dry_with_oil = VariableTag.DRY_SATURATED in system.allowed_tags
     apply_newton_update(
         x=state.x,
         update=workspace.system.update,
@@ -104,14 +106,28 @@ def update_variables(
             else VariableTag.UNDERSATURATED_WATER in system.allowed_tags
         ),
         can_go_dry=VariableTag.DRY_GAS in system.allowed_tags,
+        row_to_cell=row_to_cell,
+        water_vapor_curve=pvt.vaporized_water_gas_ratio,  # type: ignore[arg-type]
+        gas_presence_saturation=workspace.static.gas_presence_saturation,
+        can_dry_with_oil=can_dry_with_oil,
         out_applied=state.applied_update,
     )
     applied = state.applied_update
     saturation_change = 0.0
     if system.water_column >= 0:
-        saturation_change = np.abs(applied[:, system.water_column]).max()
+        water_change = applied[:, system.water_column]
+        if can_dry_with_oil:
+            # The water column of a dry row holds a ratio, not a saturation
+            dry_rows = (tag_before == VariableTag.DRY_SATURATED) | (
+                tag_before == VariableTag.DRY_UNDERSATURATED_GAS
+            )
+            water_change = water_change[~dry_rows]
+        if water_change.size:
+            saturation_change = np.abs(water_change).max()
     if system.switch_column >= 0:
         gas_rows = state.tag == VariableTag.SATURATED
+        if can_dry_with_oil:
+            gas_rows = gas_rows | (state.tag == VariableTag.DRY_SATURATED)
         if gas_rows.any():
             saturation_change = max(
                 saturation_change, np.abs(applied[gas_rows, system.switch_column]).max()
@@ -131,6 +147,27 @@ def update_variables(
         # The curves at the pressure the update has just set
         rs_curve, rv_curve = effective_curves(workspace=workspace)
         x_before = state.x.copy()
+        if can_dry_with_oil:
+            apply_water_vapor_switching(
+                x=state.x,
+                tag=state.tag,
+                switch_count=state.switch_count,
+                row_to_cell=row_to_cell,
+                water_column=system.water_column,
+                switch_column=system.switch_column,
+                allow_dry_undersaturated_gas=VariableTag.DRY_UNDERSATURATED_GAS
+                in system.allowed_tags,
+                switch_tolerance=newton_options.switch_tolerance,
+                maximum_switches=newton_options.maximum_switches_per_step,
+                gas_presence_saturation=workspace.static.gas_presence_saturation,
+                stb_to_volume_factor=workspace.static.stb_to_volume_factor,
+                saturated_vaporized_oil_gas_ratio=rv_curve,
+                saturated_vaporized_water_gas_ratio=pvt.vaporized_water_gas_ratio,
+                oil_formation_volume_factor=pvt.oil_formation_volume_factor,
+                water_formation_volume_factor=pvt.water_formation_volume_factor,
+                gas_formation_volume_factor=pvt.gas_formation_volume_factor,
+            )
+
         apply_variable_switching(
             x=state.x,
             tag=state.tag,

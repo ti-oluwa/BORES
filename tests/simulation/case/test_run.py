@@ -1226,6 +1226,19 @@ class TestVaporizedWaterRun:
         assert max(abs(error) for error in ledger.relative_error_after_residual) < 1e-6
 
 
+class TestWaterVaporBesideOilRun:
+    """The gas of a model with oil carries water, and the ledgers close through the dry tags."""
+
+    @pytest.mark.parametrize("name", ["wet_gas_water_vapor", "live_oil_water_vapor"])
+    def test_what_the_newton_loop_leaves_at_the_end_of_each_step_is_carried(
+        self, name: str
+    ) -> None:
+        case, _, _ = make_fresh_case(name=name)
+        summary = list(case.run(yield_states=False))[-1]
+        assert summary.steps > 0
+        assert max(abs(error) for error in summary.ledger.relative_error_after_residual) < 1e-6
+
+
 class TestPVTGWDeckRun:
     """A gas and water deck with `PVTGW` carries water in its gas and dries the cells by a gas injector."""
 
