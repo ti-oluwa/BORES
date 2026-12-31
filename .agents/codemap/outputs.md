@@ -1,8 +1,8 @@
 # outputs (`src/bores/outputs/`)
 
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
-`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; the run hook, restart, grid and text
-reports are not). The package is written from the file-format facts of the plan, not from any
+`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built as the summary hook only: restart
+files, grid and text reports are not). The package is written from the file-format facts of the plan, not from any
 other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
 `bores.filesystem` and `bores.serde.limits` is imported by `outputs/records/`.
 
@@ -65,6 +65,31 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   times=, values=, time_steps=, dates=)` (in `schedule/summary.py`) is the bulk constructor it uses.
 - Not confirmed against a file: the rate at a report time (plan 5.1), and ESMRY written by BORES was
   checked against the layout of one OPM wrote, not opened by another tool.
+
+## The run hook (stage 3, summary only)
+
+- `run.py`: `OutputPlan(directory, name="CASE", formats=(OutputFormat.BINARY,), overwrite=False,
+  flush_interval=30.0)` (frozen; `files` gives the `CaseFiles`), `OutputFormat` (`BINARY`, `FORMATTED`),
+  `OutputError` (step, time, target, kind, message, count, last_step: one for each distinct failure),
+  `collect_summary_quantities(items)` (the vectors of every `RecordSummary` action of a schedule, by key)
+  and `RunOutputs(plan=)`: the constructor refuses existing files without `overwrite` (`FileExistsError`)
+  and makes the directory; `start(quantities=, unit_system=, dimensions=, start_date=)` builds the layout
+  and writes SMSPEC and opens UNSMRY for each format; `step(model=, context=, step=)` reads every vector
+  once (sharing values as `RecordSummary` does) and appends one row; `finish(step=, time=)` closes (never
+  raises, idempotent). Nothing after the constructor raises: a failure is an `OutputError`, logged once
+  as a warning, and the open or write is tried again at the next step. A vector that raises is written as
+  0 (NaN), and recorded as an error except at step 0, where wells have no rates yet.
+- The run loop (`simulation/case/run.py`) takes `outputs: OutputPlan | None`: `run_case` makes the
+  `RunOutputs` (so the refusal comes before any step), `_run` calls `start` after the workspaces are
+  built, `write_outputs(0.0)` after the first `advance_schedule`, and `write_outputs(time)` after every
+  accepted step's `advance_schedule` (the same point where the schedule records, so the row holds the
+  step's rates and the totals up to and including it); `run_case`'s `finally` calls `finish`, so a run
+  that breaks or is closed leaves readable files. `RunSummary.output_errors` is the live list. The time
+  goes to the `OUTPUT` phase. `outputs=None` costs one comparison a step. `outputs` with `restart` is
+  refused (`ValidationError`), and an ensemble refuses `outputs`.
+- The rows are written at every accepted step, which is not what the case records in `RunSummary.report`
+  (its schedule's report times): the hook reads the same vectors, and writes nothing into the report.
+- `SummaryWriter.add_step` drops a step that failed to add or commit, and its step number is reused.
 
 Support in other packages: `errors.OutputFormatError(StorageError)` (damaged file or not this format),
 `filesystem/files.py:open_regular_file(path) -> (descriptor, size)` (the opening part of

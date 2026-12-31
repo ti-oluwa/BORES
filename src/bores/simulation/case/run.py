@@ -34,6 +34,7 @@ from bores.errors import (
     TimingError,
     ValidationError,
 )
+from bores.outputs.run import OutputPlan, RunOutputs, collect_summary_quantities
 from bores.profiling import (
     CONTROL,
     LINEAR_ITERATIONS,
@@ -145,6 +146,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: OutputPlan | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -161,6 +163,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: OutputPlan | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -177,6 +180,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: OutputPlan | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -193,6 +197,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: OutputPlan | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -209,6 +214,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: OutputPlan | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -226,6 +232,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: OutputPlan | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs one case to the end of its timer with the fully implicit solver, yielding progress.
@@ -273,6 +280,12 @@ def run_case(
         to continue from. The run goes on from its time, step count and timer, with the schedule
         not replayed and the initial state not yielded again. It gives the results the
         uninterrupted run would have given.
+    :param outputs: The summary files to write while the run goes: one row for each accepted step,
+        with the vectors the case's schedule records, in the unit labels the files use. `None`
+        (the default) writes no files and costs the run nothing. A write that fails does not stop
+        the run: it is listed in `RunSummary.output_errors` and tried again at the next step.
+        The files are closed when the run ends, however it ends, so a run that is cut short leaves
+        files that read.
     :returns: A generator that runs the case as it is iterated over. What it yields follows from
         `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for a
         collection or a predicate, and one or the other for a `bool` known only at run time. The
@@ -283,8 +296,10 @@ def run_case(
     :raises CaseValidationError: If `validate` is set and the case is not valid, if it has no timer,
         or if it was run before.
     :raises ValidationError: If an observer has none of the hooks of a `RunObserver`, `display` is
-        not one of the names above, two metrics share a name, `handle` was used already, or a run
-        with its id is going.
+        not one of the names above, two metrics share a name, `handle` was used already, a run
+        with its id is going, or `outputs` is given with `restart`.
+    :raises FileExistsError: If `outputs` would write a file that is there and does not allow
+        replacing it.
     """
     if isinstance(yield_states, np.bool_):
         # The run tells a switch from the other choices by identity
@@ -305,6 +320,13 @@ def run_case(
     check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
+    if outputs is not None and restart is not None:
+        raise ValidationError(
+            "`outputs` does not continue the files of an earlier run, so it cannot be given with "
+            "`restart`."
+        )
+
+    run_outputs = RunOutputs(plan=outputs) if outputs is not None else None
     handle = handle if handle is not None else RunHandle()
     all_observers = list(observers)
     display_observer = build_display_observer(display, every=every)
@@ -318,6 +340,8 @@ def run_case(
         else Timer.load_state(restart.timer, time_targets=case.runspec.timer.time_targets)
     )
     summary = RunSummary()
+    if run_outputs is not None:
+        summary.output_errors = run_outputs.errors
     handle.start(summary=summary)
     constants = ConstantsContext(case.runspec.constants)
     # What every log record of the run carries, kept up to date by the loop
@@ -336,6 +360,7 @@ def run_case(
         validate=validate,
         profile=profile,
         restart=restart,
+        outputs=run_outputs,
     )
     failure: BaseException | None = None
     warned = logs.new_warn_once_scope()
@@ -375,6 +400,9 @@ def run_case(
         raise
     finally:
         stepper.close()
+        if run_outputs is not None:
+            run_outputs.finish(step=summary.steps, time=summary.time)
+
         leave_current(handle)
         failed = failure is not None and not isinstance(failure, GeneratorExit)
         ended_early = not timer.done()
@@ -447,6 +475,7 @@ def _run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     restart: RunCheckpoint | None = None,
+    outputs: RunOutputs | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Main simulation run loop. `run_case` drives it one item at a time and holds the constants and
@@ -466,6 +495,8 @@ def _run(
     :param validate: Whether to validate the case first.
     :param profile: Whether to profile the run, `None` for what the run spec says.
     :param restart: The checkpoint to continue from, or `None` to start at the beginning.
+    :param outputs: The files to write a row to after each accepted step, `None` for none. The
+        caller closes them.
     :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
@@ -514,6 +545,18 @@ def _run(
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
+    if outputs is not None:
+        grid_dimensions = case.model.reservoir.grid.dimensions  # type: ignore[attr-defined]
+        outputs.start(
+            quantities=collect_summary_quantities(case.schedule.items),
+            unit_system=case.model.unit_system,
+            dimensions=(
+                (grid_dimensions.nx, grid_dimensions.ny, grid_dimensions.nz)
+                if grid_dimensions is not None
+                else (case.model.reservoir.n_cells, 1, 1)
+            ),
+            start_date=runspec.start_date,
+        )
     firings = Firings()
     compute_quiescent_source(workspace=workspace)
     initial_volumes = compute_in_place_volumes(workspace=workspace)
@@ -626,6 +669,15 @@ def _run(
         finally:
             accepted_totals[OUTPUT] += tick() - building
 
+    # What the schedule's actions and the summary vectors read of the run
+    schedule_extra: dict[str, object] = {
+        "timer": timer,
+        "summary_report": case.summary,
+        "workspace": simulation_workspace,
+        "solver_workspace": workspace,
+        "runspec": runspec,
+    }
+
     def advance_schedule(at: Number) -> Boolean:
         nonlocal previous_time, previous_time_step, end_reason
         applied_before = firings.applied
@@ -640,13 +692,7 @@ def _run(
                 previous_time_step=previous_time_step,
                 step_size=timer.step_size,
                 start_date=runspec.start_date,
-                extra={
-                    "timer": timer,
-                    "summary_report": case.summary,
-                    "workspace": simulation_workspace,
-                    "solver_workspace": workspace,
-                    "runspec": runspec,
-                },
+                extra=schedule_extra,
                 firings=firings,
             )
         except StopSimulation as ending:
@@ -679,6 +725,27 @@ def _run(
                 cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
             )
         return stop
+
+    def write_outputs(at: Number) -> None:
+        """Appends a row to the summary files, after the schedule has advanced to `at`."""
+        assert outputs is not None
+        writing = tick()
+        outputs.step(
+            model=case.model,
+            context=ScheduleContext(
+                time=at,
+                previous_time=previous_time,
+                unit_system=case.model.unit_system,
+                time_step=timer.step,
+                previous_time_step=previous_time_step,
+                step_size=timer.step_size,
+                start_date=runspec.start_date,
+                extra=schedule_extra,
+                firings=firings,
+            ),
+            step=summary.steps,
+        )
+        accepted_totals[OUTPUT] += tick() - writing
 
     recorder = MetricRecorder(metrics)
     run_info = RunInfo(
@@ -752,6 +819,8 @@ def _run(
         stopped = False
     else:
         stopped = advance_schedule(0.0)
+        if outputs is not None:
+            write_outputs(0.0)
 
     scheduled_stop = stopped
     interrupted = False
@@ -946,6 +1015,9 @@ def _run(
         stopped = advance_schedule(timer.elapsed_time)
         loop_mark = tick()
         accepted_totals[SCHEDULE] += loop_mark - scheduling
+        if outputs is not None:
+            write_outputs(timer.elapsed_time)
+            loop_mark = tick()
         scheduled_stop = stopped
         stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop

@@ -299,6 +299,7 @@ class SummaryWriter:
         keep_until: Integer | None = None,
         overwrite: Boolean = False,
         first_step: Integer = 0,
+        sync_interval: Number = 30.0,
     ) -> None:
         """
         :param layout: The vectors of the file, which the SMSPEC of the case holds too.
@@ -309,6 +310,8 @@ class SummaryWriter:
         :param keep_until: With `append`, a byte offset at the end of a record to cut back to.
         :param overwrite: Without `append`, replace a file that is there.
         :param first_step: The number of the first `MINISTEP` written.
+        :param sync_interval: Seconds between the times the file is forced to disk, besides on
+            close.
         """
         self.layout = layout
         """The vectors of the file."""
@@ -329,6 +332,7 @@ class SummaryWriter:
             keep_until=keep_until,
             group_end="PARAMS",
             overwrite=overwrite,
+            sync_interval=sync_interval,
         )
         """The writer of the records."""
 
@@ -356,16 +360,34 @@ class SummaryWriter:
         row *= self.factors
         row[1] = row[0] * self.years_per_time
         row[np.isnan(row)] = 0.0
-        self.writer.add(name="SEQHDR", values=[self.step + 1], element_type=ElementType.INTEGER)
-        self.writer.add(name="MINISTEP", values=[self.step], element_type=ElementType.INTEGER)
-        self.writer.add(name="PARAMS", values=row, element_type=ElementType.REAL)
+        queued = len(self.writer.pending)
+        try:
+            self.writer.add(
+                name="SEQHDR", values=[self.step + 1], element_type=ElementType.INTEGER
+            )
+            self.writer.add(name="MINISTEP", values=[self.step], element_type=ElementType.INTEGER)
+            self.writer.add(name="PARAMS", values=row, element_type=ElementType.REAL)
+        except BaseException:
+            # Nothing of a step that failed stays, so the next step starts a clean group
+            del self.writer.pending[queued:]
+            raise
         self.step += 1
         if commit:
             self.commit()
 
     def commit(self) -> None:
-        """Writes the steps added so far and flushes them."""
-        self.writer.commit()
+        """
+        Writes the steps added so far and flushes them.
+
+        :raises OSError: If the disk refuses the write. The file is cut back to the last whole
+            step, and the steps that were waiting are dropped.
+        """
+        queued = len(self.writer.pending) // 3
+        try:
+            self.writer.commit()
+        except BaseException:
+            self.step -= queued
+            raise
 
     def close(self) -> None:
         """Writes nothing more, forces the file to disk and closes it."""

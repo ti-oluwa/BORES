@@ -48,6 +48,7 @@ from bores.validation import ValidationReport, validator
 from bores.wells.model import TubingPerformance, WellSystem
 
 if typing.TYPE_CHECKING:
+    from bores.outputs.run import OutputPlan
     from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
     from bores.simulation.control import RunHandle
     from bores.simulation.monitoring.displays import Display
@@ -260,6 +261,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        outputs: "OutputPlan | None" = None,
     ) -> "typing.Generator[RunSummary, None, None]": ...
 
     @typing.overload
@@ -275,6 +277,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        outputs: "OutputPlan | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
 
     @typing.overload
@@ -290,6 +293,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        outputs: "OutputPlan | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
 
     @typing.overload
@@ -305,6 +309,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        outputs: "OutputPlan | None" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
     def run(
@@ -319,6 +324,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        outputs: "OutputPlan | None" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
@@ -354,6 +360,9 @@ class SimulationCase:
         :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
             serves one run, and its id must differ from that of every run going. `None` (the
             default) makes one.
+        :param outputs: The summary files to write while the run goes, a row for each accepted
+            step (`OutputPlan`). `None` (the default) writes none. A write that fails does not
+            stop the run: it is listed in `RunSummary.output_errors`.
         :returns: A generator that runs the case as it is iterated over. What it yields follows
             from `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for
             a collection or a predicate, and one or the other for a `bool` known only at run time.
@@ -381,6 +390,7 @@ class SimulationCase:
             validate=validate,
             profile=profile,
             handle=handle,
+            outputs=outputs,
         )
 
     def update(

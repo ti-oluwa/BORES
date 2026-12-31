@@ -12,6 +12,8 @@ from .constants import c as c
 from .deck import DeckFile as DeckFile
 from .errors import BORESError as BORESError
 from .logs import configure_logging as configure_logging
+from .outputs.run import OutputFormat as OutputFormat
+from .outputs.run import OutputPlan as OutputPlan
 from .precision import with_precision as with_precision
 from .simulation.case.base import SimulationCase as SimulationCase
 from .simulation.case.deck import load_case as load_case
@@ -75,6 +77,8 @@ __all__ = [
     "MemberStates",
     "Metric",
     "NewtonOptions",
+    "OutputFormat",
+    "OutputPlan",
     "RunGroup",
     "RunHandle",
     "RunObserver",

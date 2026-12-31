@@ -10,6 +10,7 @@ import typing
 import attrs
 
 from bores.blackoil.state import BlackOilModelState
+from bores.outputs.run import OutputError
 from bores.profiling import RunProfile
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.checkpoint import RunCheckpoint
@@ -87,6 +88,14 @@ class RunSummary:
     """Where the run's time went and how much work it did, summed over its attempts: the time of
     each phase and the counters, for the accepted steps and for the attempts that were cut. `None`
     for a run that was not profiled."""
+
+    output_errors: list[OutputError] = attrs.field(factory=list)
+    """
+    The failures to write the files the run was asked for (`outputs=`): what was being written,
+    the step and time it first failed at, the error, and how many times it came again. Empty for
+    a run that wrote everything, and for one that wrote no files. A failed write does not stop
+    the run, so this is where it can be seen.
+    """
 
     capture_checkpoint: typing.Callable[[], RunCheckpoint] | None = attrs.field(
         default=None, repr=False, eq=False
