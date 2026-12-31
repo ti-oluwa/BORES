@@ -1,8 +1,7 @@
 # outputs (`src/bores/outputs/`)
 
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
-`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built: the run hook, restart files, column summary, lock and resume; grid and
-text reports are not). The package is written from the file-format facts of the plan, not from any
+`.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built: the run hook, restart files, column summary, lock and resume; stage 4 built: grid and static properties files; text reports are not). The package is written from the file-format facts of the plan, not from any
 other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
 `bores.filesystem` and `bores.serde.limits` is imported by `outputs/records/`.
 
@@ -78,6 +77,18 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   forced to rise), and `RunOutputs(plan=, resume=)`: a lock `.NAME.outputs.writer` in the directory (`FileLockError`), `write_restart`, `is_restart_due`, ESMRY written in `finish` from the UNSMRY read back.
   With `restart=` a run checks the SMSPEC against its vectors (`ValidationError`), cuts UNSMRY and UNRST back to the checkpoint's time and appends; files that are not there start new (the summary
   with what the checkpoint recorded). A killed and continued run writes the same bytes as a whole one.
+
+## Grid and static properties files (stage 4)
+
+- `connections.py`: `sort_connections(rows=, transmissibility=, row_to_cell=, dimensions=)` splits the solver's connections into `TRANX/Y/Z` (the flow transmissibility to the next cell along each
+  axis, summed over faces) and the list of other pairs (faults, deck NNCs) with their summed transmissibility, ascending by the cell numbers.
+- `grid.py`: `write_grid_file`, `build_grid_records` (FILEHEAD, MAPUNITS/MAPAXES if the grid has them, GRIDUNIT, GRIDHEAD, COORD, ZCORN, ACTNUM from the solver's active cells, ENDGRID, then NNCHEAD/NNC1/NNC2 for the
+  pairs), `get_corner_point_arrays` (the `COORD`/`ZCORN` the grid keeps in `grid.metadata`; boxes of a Cartesian grid are rebuilt; any other grid raises `GridExportError`), `get_cell_thickness` (`DZ`: the mean of the four corner
+  distances, not the bounding box).
+- `initial.py`: `write_initial_file`, `build_initial_records` (the three headers, PORV over all cells in RB, then over the active cells DEPTH DX DY DZ PORO PERMX/Y/Z NTG TRANX/Y/Z MULTX/Y/Z EQLNUM FIPNUM PVTNUM SATNUM, then TRANNNC in
+  the order of NNC1; the tables are not written).
+- `OutputPlan.grid` and `.initial` (both on) write the files in `RunOutputs.start`, once, atomically; a failure goes to `output_errors`. Checked with the OPM tools on SPE3, SPE9_CP_SHORT and NNC_AND_EDITNNC: dimensions, active cells,
+  coordinates and every property array agree; only the order of the NNC list differs from a reference run (ours is by cell numbers, theirs by the deck).
 
 ## The run hook (stage 3, summary only)
 

@@ -220,6 +220,19 @@ for state in stream.replay(indices=[0, 10, 20]):  # a few states, not all of the
 
 A store can have only one writer at a time, but any number of readers. And if a write gets interrupted, the earlier entries stay intact.
 
+### Write result files other tools can open
+
+If you'd like the usual result files next to a run, give it an `OutputPlan`. BORES then writes the summary files, a restart file with the pressures, saturations and wells at each report step, the grid file and the file with the static cell properties. Viewers and other tools can open them. Nothing is written unless you ask, and a run refuses to replace files that are already there until you say `overwrite=True`.
+
+```python
+plan = bores.OutputPlan(directory="results/spe1", name="SPE1", overwrite=True)
+for update in bores.run(case, outputs=plan):
+    pass
+print(update.output_errors)  # a write that failed is listed here, the run goes on
+```
+
+If you stop a run and pick it up from a checkpoint with the same plan, the files are cut back to where the checkpoint was and the run goes on writing to them. The files end up the same as if the run had never stopped.
+
 ### Run many cases at once
 
 To study uncertainty or to pick a design, you often need to run the same model many times with different inputs. That's what an **ensemble** is for. You give it members, each with its own parameters. It then runs them one after another, or several at a time in worker processes, and it shares out the cores and memory for you. If a member fails, the others keep going.
@@ -339,7 +352,7 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 
 **Planned**, in no fixed order:
 
-- **Eclipse output files.** Writing and reading the usual result files (summary, restart, grid and initial-state files, plus a run report), so other tools can open what BORES produces.
+- **The run report.** A text report of the run next to the result files, and the well-by-well files (RFT).
 - **A standard visualization suite.** Time series, maps and 3D views of a run, with the same look everywhere.
 - **A results analysis suite.** Recovery factor, sweep efficiency, material balance checks and comparisons between runs and ensemble members.
 - **A command-line interface.** `bores` on the command line for most of what the Python API does, such as validating a deck, running it, and looking at the results.

@@ -599,6 +599,8 @@ def _run(
                 for name in ("oil", "water", "gas")
             ),  # type: ignore[arg-type]
             wells=case.model.wells,
+            reservoir=case.model.reservoir,  # type: ignore[arg-type]
+            connections=workspace.topology.connections,
             resume_at=(
                 ResumePoint(time=restart.time, summary=restart.summary)
                 if restart is not None
@@ -840,8 +842,10 @@ def _run(
             report_steps = count_report_steps(
                 targets=case.time_targets, time=at, tolerance=tolerance
             )
-            if is_start or final or outputs.is_restart_due(
-                time=at, is_report=is_report, report_steps=report_steps
+            if (
+                is_start
+                or final
+                or outputs.is_restart_due(time=at, is_report=is_report, report_steps=report_steps)
             ):
                 with_wells = not is_start
                 outputs.write_restart(

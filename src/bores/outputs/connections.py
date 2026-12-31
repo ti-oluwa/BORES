@@ -1,0 +1,94 @@
+"""
+Sorting the connections the solver uses into what a grid file and a static properties file hold.
+
+The solver joins every pair of cells it connects in one list. A file wants them in two: the
+transmissibility of a cell towards its next cell along `i`, `j` and `k` (`TRANX`, `TRANY`,
+`TRANZ`), and, for every other pair (a fault, or a connection the deck made), a list of the
+pairs in the grid file and their transmissibilities in the properties file, in the same order.
+"""
+
+import attrs
+import numpy as np
+
+from bores.types import (
+    IntArray,
+    Integer,
+    NumberArray,
+    OneDimension,
+)
+
+__all__ = ["SortedConnections", "sort_connections"]
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SortedConnections:
+    """The connections of a run, as a grid file and a static properties file hold them."""
+
+    transmissibility_x: NumberArray[OneDimension]
+    """For every cell of the grid, the flow transmissibility to the next cell along `i`, `0` where
+    there is none."""
+
+    transmissibility_y: NumberArray[OneDimension]
+    """For every cell of the grid, the flow transmissibility to the next cell along `j`."""
+
+    transmissibility_z: NumberArray[OneDimension]
+    """For every cell of the grid, the flow transmissibility to the next cell along `k`."""
+
+    first_cells: IntArray[OneDimension]
+    """The lower natural index of each pair that is not of neighbours in the index, ascending."""
+
+    second_cells: IntArray[OneDimension]
+    """The higher natural index of each of those pairs."""
+
+    pair_transmissibility: NumberArray[OneDimension]
+    """The flow transmissibility of each of those pairs, the sum of what joins them."""
+
+
+def sort_connections(
+    *,
+    rows: IntArray[OneDimension],
+    transmissibility: NumberArray[OneDimension],
+    row_to_cell: IntArray[OneDimension],
+    dimensions: tuple[Integer, Integer, Integer],
+) -> SortedConnections:
+    """
+    Sorts connections into the transmissibilities of neighbours and the list of other pairs.
+
+    Several connections between the same two cells (a face cut by a fault into pieces) are added.
+
+    :param rows: Shape `(connections, 2)`: the two rows of each connection.
+    :param transmissibility: The flow transmissibility of each connection.
+    :param row_to_cell: The natural index of the cell of each row.
+    :param dimensions: The cells of the grid along `i`, `j` and `k`.
+    :returns: The sorted connections.
+    """
+    nx, ny, nz = dimensions
+    n_cells = nx * ny * nz
+    first = row_to_cell[rows[:, 0]].astype(np.int64)
+    second = row_to_cell[rows[:, 1]].astype(np.int64)
+    low = np.minimum(first, second)
+    high = np.maximum(first, second)
+    step = high - low
+
+    along_i = (step == 1) & (low % nx != nx - 1)
+    along_j = (step == nx) & ((low // nx) % ny != ny - 1)
+    along_k = (step == nx * ny) & ~along_j
+
+    def accumulate(selected: IntArray[OneDimension]) -> NumberArray[OneDimension]:
+        return np.bincount(  # type: ignore[return-value]
+            low[selected], weights=transmissibility[selected], minlength=n_cells
+        )
+
+    neighbours = along_i | along_j | along_k
+    others = np.flatnonzero(~neighbours)
+    pairs = low[others] * n_cells + high[others]
+    unique, inverse = np.unique(pairs, return_inverse=True)
+    sums = np.bincount(inverse, weights=transmissibility[others], minlength=unique.shape[0])
+    return SortedConnections(
+        transmissibility_x=accumulate(np.flatnonzero(along_i)),  # type: ignore[arg-type]
+        transmissibility_y=accumulate(np.flatnonzero(along_j)),  # type: ignore[arg-type]
+        transmissibility_z=accumulate(np.flatnonzero(along_k)),  # type: ignore[arg-type]
+        first_cells=unique // n_cells,  # type: ignore[arg-type]
+        second_cells=unique % n_cells,  # type: ignore[arg-type]
+        pair_transmissibility=sums,  # type: ignore[arg-type]
+    )

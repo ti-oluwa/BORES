@@ -34,6 +34,7 @@ from bores.outputs.units import (
 )
 from bores.types import (
     Boolean,
+    BooleanArray,
     IntArray,
     Integer,
     Number,
@@ -48,6 +49,7 @@ __all__ = [
     "RestartLayout",
     "RestartMode",
     "RestartWriter",
+    "build_headers",
     "build_restart_layout",
     "day_number",
 ]
@@ -260,6 +262,7 @@ def build_restart_layout(
             FileQuantity.LIQUID_RATE,
             FileQuantity.GAS_RATE,
             FileQuantity.RESERVOIR_RATE,
+            FileQuantity.RESERVOIR_VOLUME,
             FileQuantity.LIQUID_VOLUME,
             FileQuantity.GAS_VOLUME,
             FileQuantity.GAS_OIL_RATIO,
@@ -280,6 +283,63 @@ def build_restart_layout(
         most_connections=most,
         factors=factors,
     )
+
+
+def build_headers(
+    *,
+    layout: RestartLayout,
+    sequence: Integer,
+    time: Number,
+    time_steps: Integer,
+    with_wells: Boolean,
+) -> tuple[IntArray[OneDimension], BooleanArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Fills the three header records every restart group and the static properties file start with.
+
+    :param layout: What the groups share.
+    :param sequence: The number of the report step, `0` for the start.
+    :param time: The elapsed time, in the unit of the model.
+    :param time_steps: The accepted steps so far.
+    :param with_wells: Whether the file holds the records of the wells.
+    :returns: The integer, logical and double header records.
+    """
+    factors = layout.factors
+    file_time = time * factors[FileQuantity.TIME]
+    days = file_time if layout.unit_system is not UnitSystem.LAB else file_time / HOURS_PER_DAY
+    date = layout.start_date + datetime.timedelta(days=float(days))
+    nx, ny, nz = layout.dimensions
+    n_wells = layout.n_wells if with_wells else 0
+
+    integers = np.zeros(HEADER_ITEMS[0], dtype=np.int32)
+    integers[1] = FILE_VERSION
+    integers[2] = unit_code(layout.unit_system)
+    integers[8:11] = (nx, ny, nz)
+    integers[11] = layout.active_cells.shape[0]
+    oil, water, gas = layout.phases
+    integers[14] = (1 if oil else 0) + (2 if water else 0) + (4 if gas else 0)
+    integers[16] = n_wells
+    integers[17] = layout.most_connections if with_wells else 0
+    integers[24:28] = WELL_ITEMS
+    integers[32:35] = CONNECTION_ITEMS
+    integers[64:67] = (date.day, date.month, date.year)
+    integers[67] = time_steps
+    integers[68] = sequence
+    integers[94] = SIMULATOR_CODE
+    integers[102] = NOT_FOR_RESTART
+    integers[163] = n_wells
+    integers[206:208] = (date.hour, date.minute)
+    integers[410] = date.second * 1_000_000 + date.microsecond
+
+    logicals = np.zeros(HEADER_ITEMS[1], dtype=np.bool_)
+    logicals[0] = oil and gas
+    logicals[1] = oil and gas
+
+    doubles = np.zeros(HEADER_ITEMS[2], dtype=np.float64)
+    doubles[0] = file_time
+    start_days = day_number(layout.start_date)
+    doubles[160] = start_days
+    doubles[161] = start_days + float(days)
+    return integers, logicals, doubles
 
 
 class RestartWriter:
@@ -402,44 +462,13 @@ class RestartWriter:
         :param time_steps: The accepted steps so far.
         :param with_wells: Whether the group holds the records of the wells.
         """
-        layout = self.layout
-        factors = layout.factors
-        file_time = time * factors[FileQuantity.TIME]
-        days = file_time if layout.unit_system is not UnitSystem.LAB else file_time / HOURS_PER_DAY
-        date = layout.start_date + datetime.timedelta(days=float(days))
-        nx, ny, nz = layout.dimensions
-        n_wells = layout.n_wells if with_wells else 0
-
-        integers = np.zeros(HEADER_ITEMS[0], dtype=np.int32)
-        integers[1] = FILE_VERSION
-        integers[2] = unit_code(layout.unit_system)
-        integers[8:11] = (nx, ny, nz)
-        integers[11] = layout.active_cells.shape[0]
-        oil, water, gas = layout.phases
-        integers[14] = (1 if oil else 0) + (2 if water else 0) + (4 if gas else 0)
-        integers[16] = n_wells
-        integers[17] = layout.most_connections if with_wells else 0
-        integers[24:28] = WELL_ITEMS
-        integers[32:35] = CONNECTION_ITEMS
-        integers[64:67] = (date.day, date.month, date.year)
-        integers[67] = time_steps
-        integers[68] = sequence
-        integers[94] = SIMULATOR_CODE
-        integers[102] = NOT_FOR_RESTART
-        integers[163] = n_wells
-        integers[206:208] = (date.hour, date.minute)
-        integers[410] = date.second * 1_000_000 + date.microsecond
-
-        logicals = np.zeros(HEADER_ITEMS[1], dtype=np.bool_)
-        logicals[0] = oil and gas
-        logicals[1] = oil and gas
-
-        doubles = np.zeros(HEADER_ITEMS[2], dtype=np.float64)
-        doubles[0] = file_time
-        start_days = day_number(layout.start_date)
-        doubles[160] = start_days
-        doubles[161] = start_days + float(days)
-
+        integers, logicals, doubles = build_headers(
+            layout=self.layout,
+            sequence=sequence,
+            time=time,
+            time_steps=time_steps,
+            with_wells=with_wells,
+        )
         add = self.writer.add
         add(name="SEQNUM", values=[sequence], element_type=ElementType.INTEGER)
         add(name="INTEHEAD", values=integers, element_type=ElementType.INTEGER)

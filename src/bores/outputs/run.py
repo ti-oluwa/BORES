@@ -24,7 +24,10 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.filesystem.locks import FileLock
 from bores.filesystem.safety import check_name
+from bores.outputs.connections import sort_connections
 from bores.outputs.evaluation import RowReader
+from bores.outputs.grid import write_grid_file
+from bores.outputs.initial import write_initial_file
 from bores.outputs.naming import CaseFiles, OutputFile
 from bores.outputs.records import RecordFile, write_records
 from bores.outputs.restart import (
@@ -83,7 +86,9 @@ __all__ = [
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
+    from bores.reservoir.model import Reservoir
     from bores.reservoir.state import ReservoirState
+    from bores.solvers.assembly.topology import Connections
     from bores.timestep.targets import TimeTargets
     from bores.wells.runtime.compile import CompiledWellSystem
     from bores.wells.runtime.workspace import WellsWorkspace
@@ -128,6 +133,12 @@ class OutputPlan:
 
     column_summary: Boolean = False
     """Whether to write the summary by vector (`ESMRY`) too when the run ends."""
+
+    grid: Boolean = True
+    """Whether to write the grid file (`EGRID`) when the run starts."""
+
+    initial: Boolean = True
+    """Whether to write the static properties file (`INIT`) when the run starts."""
 
     overwrite: Boolean = False
     """Whether to replace files that are there. Without it a run whose files exist is refused
@@ -197,6 +208,12 @@ class FormatFiles:
 
     restart: Path | None = None
     """The path of the restart file, `None` if the plan writes none."""
+
+    grid: Path | None = None
+    """The path of the grid file, `None` if the plan writes none."""
+
+    initial: Path | None = None
+    """The path of the static properties file, `None` if the plan writes none."""
 
     writer: SummaryWriter | None = None
     """The writer of the summary file, `None` until it is open and after it failed to open."""
@@ -372,6 +389,10 @@ class RunOutputs:
                     restart=names.path(OutputFile.UNRST, formatted=formatted)
                     if plan.restart is not None
                     else None,
+                    grid=names.path(OutputFile.EGRID, formatted=formatted) if plan.grid else None,
+                    initial=names.path(OutputFile.INIT, formatted=formatted)
+                    if plan.initial
+                    else None,
                 )
             )
         self.column_path: Path | None = (
@@ -383,7 +404,13 @@ class RunOutputs:
             there = [
                 path
                 for files in self.files
-                for path in (files.specification, files.summary, files.restart)
+                for path in (
+                    files.specification,
+                    files.summary,
+                    files.restart,
+                    files.grid,
+                    files.initial,
+                )
                 if path is not None and path.exists()
             ]
             if self.column_path is not None and self.column_path.exists():
@@ -407,6 +434,8 @@ class RunOutputs:
         phases: tuple[Boolean, Boolean, Boolean] = (True, True, True),
         wells: "CompiledWellSystem | None" = None,
         resume_at: ResumePoint | None = None,
+        reservoir: "Reservoir | None" = None,
+        connections: "Connections | None" = None,
     ) -> None:
         """
         Works out the layout and opens the files. A file that cannot be opened is tried again at
@@ -422,6 +451,8 @@ class RunOutputs:
         :param phases: Whether oil, water and gas flow.
         :param wells: The compiled wells, `None` for a case without.
         :param resume_at: Where the checkpoint is, for a run that continues.
+        :param reservoir: The reservoir, for the grid and static properties files.
+        :param connections: The connections the solver uses, for the transmissibilities in them.
         :raises ValidationError: If the run continues and a file that is there does not hold the
             vectors of the run, or ends before the checkpoint.
         """
@@ -436,23 +467,65 @@ class RunOutputs:
         self.quantities = [quantities[key] for key in self.layout.keys[2:]]
         self.values = np.empty(len(self.quantities), dtype=np.float64)
         self.reader = RowReader(quantities=self.quantities)
-        if self.plan.restart is not None:
-            if active_cells is None:
-                active_cells = np.arange(
-                    dimensions[0] * dimensions[1] * dimensions[2], dtype=np.int64
-                )
-            self.restart_layout = build_restart_layout(
-                dimensions=dimensions,
-                active_cells=active_cells,
-                unit_system=unit_system,
-                start_date=self.layout.start_date,
-                phases=phases,
-                wells=wells,
-            )
+        if active_cells is None:
+            active_cells = np.arange(dimensions[0] * dimensions[1] * dimensions[2], dtype=np.int64)
+        self.restart_layout = build_restart_layout(
+            dimensions=dimensions,
+            active_cells=active_cells,
+            unit_system=unit_system,
+            start_date=self.layout.start_date,
+            phases=phases,
+            wells=wells,
+        )
         if self.resume and resume_at is not None:
             self.check_resumable(resume_at=resume_at)
         self.resume_point = resume_at
         self.open_files(step=0, time=0.0)
+        if reservoir is not None and connections is not None:
+            self.write_static(reservoir=reservoir, connections=connections)
+
+    def write_static(self, *, reservoir: "Reservoir", connections: "Connections") -> None:
+        """
+        Writes the grid file and the static properties file, which are whole when the run starts.
+        A failure is kept and the run goes on without the file.
+
+        :param reservoir: The reservoir.
+        :param connections: The connections the solver uses.
+        """
+        assert self.restart_layout is not None
+        layout = self.restart_layout
+        sorted_connections = sort_connections(
+            rows=connections.rows,
+            transmissibility=connections.transmissibility,
+            row_to_cell=layout.active_cells,
+            dimensions=layout.dimensions,
+        )
+        for files in self.files:
+            formatted = files.format is OutputFormat.FORMATTED
+            if files.grid is not None:
+                try:
+                    write_grid_file(
+                        path=files.grid,
+                        grid=reservoir.grid,  # type: ignore[arg-type]
+                        active_cells=layout.active_cells,
+                        first_cells=sorted_connections.first_cells,
+                        second_cells=sorted_connections.second_cells,
+                        formatted=formatted,
+                    )
+                except Exception as error:
+                    self.fail(target=str(files.grid), error=error, step=0, time=0.0)
+            if files.initial is not None:
+                try:
+                    write_initial_file(
+                        path=files.initial,
+                        reservoir=reservoir,
+                        layout=layout,
+                        pore_volumes=reservoir.pore_volumes,
+                        connections=sorted_connections,
+                        formatted=formatted,
+                    )
+                except Exception as error:
+                    self.fail(target=str(files.initial), error=error, step=0, time=0.0)
 
     def check_resumable(self, *, resume_at: ResumePoint) -> None:
         """

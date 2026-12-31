@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from bores.errors import FileLockError, SimulationCaseError
-from bores.outputs.records import writer
+from bores.outputs.records import RecordFile, writer
 from bores.outputs.run import OutputFormat, OutputPlan, RunOutputs, count_report_steps
 from bores.outputs.summary import SummaryFile
 from bores.reservoir.summary import BlockGasSaturation, BlockPressure
@@ -259,3 +259,48 @@ class TestReportStepCount:
         self, targets: TimeTargets, time: float, count: int
     ) -> None:
         assert count_report_steps(targets=targets, time=time, tolerance=1e-9) == count
+
+
+class TestStaticFiles:
+    @pytest.fixture(scope="class")
+    def written(self, tmp_path_factory: pytest.TempPathFactory) -> tuple[SimulationCase, Path]:
+        directory = tmp_path_factory.mktemp("static")
+        case = build_recording_case(days=3.0)
+        run_to_end(case=case, plan=OutputPlan(directory=directory))
+        return case, directory
+
+    def test_the_grid_file_holds_the_dimensions_and_the_active_cells(
+        self, written: tuple[SimulationCase, Path]
+    ) -> None:
+        case, directory = written
+        with RecordFile(directory / "CASE.EGRID") as file:
+            head = np.asarray(file["GRIDHEAD"].read())
+            assert head[1:4].tolist() == [10, 10, 3]
+            assert np.asarray(file["ACTNUM"].read()).sum() == case.model.reservoir.n_cells
+            assert len(file["COORD"]) == 11 * 11 * 6
+            assert len(file["ZCORN"]) == 8 * 10 * 10 * 3
+
+    def test_the_properties_file_holds_the_pore_volume_in_the_units_of_a_file(
+        self, written: tuple[SimulationCase, Path]
+    ) -> None:
+        case, directory = written
+        with RecordFile(directory / "CASE.INIT") as file:
+            pore_volume = np.asarray(file["PORV"].read(), dtype=np.float64)
+            cubic_feet_per_barrel = 5.614583333333333
+            assert pore_volume.sum() == pytest.approx(
+                case.model.reservoir.pore_volumes.sum() / cubic_feet_per_barrel, rel=1e-5
+            )
+            assert (np.asarray(file["TRANX"].read()) >= 0).all()
+            assert np.asarray(file["TRANX"].read()).any()
+
+    def test_a_plan_can_leave_them_out(self, tmp_path: Path) -> None:
+        run_to_end(
+            case=build_recording_case(days=3.0),
+            plan=OutputPlan(directory=tmp_path, grid=False, initial=False, restart=None),
+        )
+        assert sorted(
+            path.name for path in tmp_path.iterdir() if not path.name.startswith(".")
+        ) == [
+            "CASE.SMSPEC",
+            "CASE.UNSMRY",
+        ]
