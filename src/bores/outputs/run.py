@@ -32,6 +32,7 @@ from bores.outputs.summary import (
 from bores.schedule.base import ScheduleContext, ScheduleItem
 from bores.schedule.summary import SHARED_VALUES_KEY, RecordSummary, Summary, get_workspace
 from bores.types import Boolean, FloatArray, Integer, Number, OneDimension, UnitSystem
+from bores.wells.summary import WellBottomHolePressure
 
 __all__ = [
     "DEFAULT_CASE_NAME",
@@ -362,8 +363,6 @@ class RunOutputs:
         :param model: The model the vectors are read from.
         :param context: The context of the start, which carries the run's workspace.
         """
-        from bores.wells.summary import WellBottomHolePressure
-
         wells = model.wells
         if wells is None:
             return
