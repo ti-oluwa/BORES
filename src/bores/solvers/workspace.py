@@ -256,6 +256,16 @@ class VariableState(typing.NamedTuple):
     previous_x: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_variables)`. Scratch: the unknowns an update had before it switched."""
 
+    previous_saturations: FloatArray[TwoDimensions]
+    """Shape `(3, n_cells)`. Scratch: the clipped water, oil and gas saturations an update
+    evaluated, to find the cells that another evaluation would leave different."""
+
+    all_rows: IntArray[OneDimension]
+    """Shape `(n_rows,)`. Every row, the rows of a full evaluation."""
+
+    changed_rows: IntArray[OneDimension]
+    """Shape `(n_rows,)`. Scratch: the rows an update changed after it evaluated them."""
+
     ratio_scale: FloatArray[OneDimension]
     """Shape `(n_rows,)`. Scratch: the saturated value of each row's ratio, scaling its chop."""
 
@@ -1047,6 +1057,9 @@ def build_solver_workspace(
         applied_update=np.zeros_like(x),  # type: ignore[arg-type]
         previous_tag=np.zeros_like(tag),
         previous_x=np.zeros_like(x),  # type: ignore[arg-type]
+        previous_saturations=np.zeros((3, grid.n_cells), dtype=FLOAT),  # type: ignore[arg-type]
+        all_rows=np.arange(n_rows, dtype=np.int64),  # type: ignore[arg-type]
+        changed_rows=np.zeros(n_rows, dtype=np.int64),  # type: ignore[arg-type]
         ratio_scale=np.zeros(n_rows, dtype=FLOAT),
         step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),

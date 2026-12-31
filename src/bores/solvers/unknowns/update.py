@@ -21,7 +21,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly.properties import evaluate_properties
+from bores.solvers.assembly.properties import evaluate_properties, refresh_changed_rows
 from bores.solvers.unknowns.formulation import VariableTag
 from bores.solvers.unknowns.ratio_limits import effective_curves
 from bores.solvers.unknowns.variables import (
@@ -224,6 +224,14 @@ def update_variables(
         in_band = evaluate_properties(
             workspace=workspace, clip_saturations=True, curves_only=curves_only
         )
+        if not curves_only:
+            # What was evaluated, in case only some rows need it again after the switching
+            np.copyto(state.evaluated_x, state.x)
+            np.copyto(state.evaluated_tag, state.tag)
+            reservoir = workspace.inputs.reservoir
+            np.copyto(state.previous_saturations[0], reservoir.water_saturation)
+            np.copyto(state.previous_saturations[1], reservoir.oil_saturation)
+            np.copyto(state.previous_saturations[2], reservoir.gas_saturation)
 
         # The curves at the pressure the update has just set
         rs_curve, rv_curve = effective_curves(workspace=workspace)
@@ -287,6 +295,8 @@ def update_variables(
             np.copyto(state.evaluated_x, state.x)
             np.copyto(state.evaluated_tag, state.tag)
             state.evaluated[0] = True
+        elif not curves_only and refresh_changed_rows(workspace=workspace):
+            state.properties_current[0] = True
     return UpdateResult(
         maximum_pressure_change=pressure_change,
         maximum_saturation_change=saturation_change,

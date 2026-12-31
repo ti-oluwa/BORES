@@ -5,12 +5,17 @@ import pytest
 
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly.assembly import assemble_system, begin_step
+from bores.solvers.assembly.properties import evaluate_properties
 from bores.solvers.unknowns.formulation import VariableTag
 from bores.solvers.unknowns.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.scenarios import Scenario, prepare_workspace, restore_workspace
 
 OPTIONS = NewtonOptions()
+
+VAPORIZED_OIL_DERIVATIVES = ("pvt.dbg_drv", "pvt.dμg_drv", "pvt.dρg_drv")
+"""Derivatives in `Rv`, not a variable where the gas is saturated. Nothing writes them there, and
+with water vapor what they hold depends on the evaluations before."""
 
 
 @pytest.mark.integration
@@ -147,3 +152,66 @@ class TestUpdateAfterASwitchingUpdate:
         workspace.state.last_update_reusable[0] = False
         begin_step(workspace=workspace)
         assert not workspace.state.last_update_reusable[0]
+
+
+@pytest.mark.integration
+class TestPartialEvaluation:
+    """Evaluating only the rows an update switched gives what evaluating every row gives."""
+
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    def test_the_properties_are_the_same_bits_as_a_full_evaluation(
+        self, workspace: SolverWorkspace, seed: int
+    ) -> None:
+        if workspace.phase_system.switch_column < 0:
+            pytest.skip("No switching tests without a gas column to switch")
+        begin_step(workspace=workspace)
+        rng = np.random.default_rng(seed)
+        update = workspace.system.update
+        column = workspace.phase_system.switch_column
+        state = workspace.state
+        switches = 0
+        # Repeated, so that saturations walk out of their range a limited change at a time
+        for _ in range(6):
+            update[:] = 0.0
+            picked = rng.random(update.shape[0]) < 0.4
+            scale = 10.0 * np.maximum(np.abs(state.x[picked, column]), 1.0)
+            update[picked, column] = rng.choice([-1.0, 1.0], size=int(picked.sum())) * scale
+            state.last_update_reusable[0] = True
+            result = update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+            switches += result.switches
+            assert state.properties_current[0]
+
+            partial = copy_evaluation(workspace=workspace)
+            state.properties_current[0] = False
+            evaluate_properties(workspace=workspace)
+            full = copy_evaluation(workspace=workspace)
+            for name, values in full.items():
+                left = partial[name]
+                if name in VAPORIZED_OIL_DERIVATIVES:
+                    read = ~workspace.regime_buffers[1]
+                    left, values = left[read], values[read]
+                np.testing.assert_array_equal(left, values, err_msg=name)
+
+        if switches == 0:
+            pytest.skip("No row of this scenario switched")
+
+
+def copy_evaluation(*, workspace: SolverWorkspace) -> dict[str, np.ndarray]:
+    """Every array an evaluation leaves."""
+    kept = {}
+    for group, holder in (
+        ("properties", workspace.properties),
+        ("pvt", workspace.pvt_cache),
+        ("satfunc", workspace.satfunc_cache),
+    ):
+        for name, value in holder._asdict().items():
+            if isinstance(value, np.ndarray):
+                kept[f"{group}.{name}"] = value.copy()
+
+    state = workspace.inputs.reservoir
+    for name in ("water_saturation", "oil_saturation", "gas_saturation", "solution_gor"):
+        kept[f"state.{name}"] = getattr(state, name).copy()
+
+    if workspace.packed_rows is not None:
+        kept["packed"] = workspace.packed_rows.values.copy()
+    return kept

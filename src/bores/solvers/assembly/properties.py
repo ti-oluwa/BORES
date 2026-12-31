@@ -38,6 +38,7 @@ import numpy.typing as npt
 
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
+from bores.reservoir.regions import RegionGroups
 from bores.solvers.unknowns.formulation import PhaseSystem, VariableTag, regime_flags_from_tag
 from bores.solvers.unknowns.variables import unpack_variables
 from bores.solvers.workspace import PACKED_WIDTH, CellProperties, SolverWorkspace
@@ -81,7 +82,11 @@ ROUNDOFF_SATURATION = 1e-6
 
 
 def evaluate_properties(
-    *, workspace: SolverWorkspace, clip_saturations: Boolean = False, curves_only: Boolean = False
+    *,
+    workspace: SolverWorkspace,
+    clip_saturations: Boolean = False,
+    curves_only: Boolean = False,
+    rows: IntArray[OneDimension] | None = None,
 ) -> Boolean:
     """
     Refreshes the caches and every `CellProperties` array for the iterate `workspace.state.x`.
@@ -96,6 +101,9 @@ def evaluate_properties(
         at the iterate's pressure, which is what the variable switching reads, and nothing else of it). The saturation
         functions keep what the last full evaluation left, which only enter the PVT through
         capillary pressure.
+    :param rows: The only rows to evaluate again, for a caller that has unpacked the iterate and
+        knows the others still hold what a full evaluation would make of them
+        (`refresh_changed_rows`). The saturation functions are still evaluated at every cell.
     """
     inputs = workspace.inputs
     state = inputs.reservoir
@@ -110,27 +118,11 @@ def evaluate_properties(
 
     workspace.state.evaluated[0] = False
     in_band = True
-    unpack_variables(
-        x=workspace.state.x,
-        tag=workspace.state.tag,
-        row_to_cell=row_to_cell,
-        has_oil=system.component_row[OIL] >= 0,
-        vaporizes_water=has_water_vapor_pair(system=system),
-        water_column=system.water_column,
-        switch_column=system.switch_column,
-        out_pressure=state.pressure,
-        out_water_saturation=state.water_saturation,
-        out_oil_saturation=state.oil_saturation,
-        out_gas_saturation=state.gas_saturation,
-        out_solution_gor=state.solution_gor,
-        out_vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
-        out_gas_solubility_in_water=state.gas_solubility_in_water,
-        out_vaporized_water_ratio=state.vaporized_water_gas_ratio,
-    )
-
-    for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
-        within = bound_saturations(saturation=saturation, clip=clip_saturations)
-        in_band = in_band and within
+    if rows is None:
+        unpack_iterate(workspace=workspace)
+        for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
+            within = bound_saturations(saturation=saturation, clip=clip_saturations)
+            in_band = in_band and within
 
     oil_is_saturated, gas_is_saturated, water_is_saturated = workspace.regime_buffers
     regime_flags_from_tag(
@@ -199,6 +191,12 @@ def evaluate_properties(
     pvt_arguments["solution_gor_ceiling"], pvt_arguments["vaporized_oil_ratio_ceiling"] = (
         scatter_ratio_ceilings(workspace=workspace)
     )
+    if rows is not None:
+        pvt_arguments["pvt_region_groups"] = group_by_pvt_region(
+            cells=row_to_cell[rows],  # type: ignore[arg-type]
+            pvt_region=inputs.pvt_region,
+        )
+
     pvt = compute_pvt_cache(**pvt_arguments)  # type: ignore[arg-type]
     if curves_only:
         return in_band
@@ -234,6 +232,7 @@ def evaluate_properties(
         pack_places=(
             NO_PACK_PLACES if workspace.packed_rows is None else workspace.packed_rows.places
         ),
+        rows=workspace.state.all_rows if rows is None else rows,
         out=workspace.properties,
     )
     if not clip_saturations:
@@ -241,6 +240,145 @@ def evaluate_properties(
         np.copyto(workspace.state.evaluated_tag, workspace.state.tag)
         workspace.state.evaluated[0] = True
     return in_band
+
+
+def unpack_iterate(*, workspace: SolverWorkspace) -> None:
+    """
+    Writes the iterate `workspace.state.x` into the full-grid state, before any clipping.
+
+    :param workspace: The solver workspace.
+    """
+    state = workspace.inputs.reservoir
+    system = workspace.phase_system
+    unpack_variables(
+        x=workspace.state.x,
+        tag=workspace.state.tag,
+        row_to_cell=workspace.topology.active.row_to_cell,
+        has_oil=system.component_row[OIL] >= 0,
+        vaporizes_water=has_water_vapor_pair(system=system),
+        water_column=system.water_column,
+        switch_column=system.switch_column,
+        out_pressure=state.pressure,
+        out_water_saturation=state.water_saturation,
+        out_oil_saturation=state.oil_saturation,
+        out_gas_saturation=state.gas_saturation,
+        out_solution_gor=state.solution_gor,
+        out_vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
+        out_gas_solubility_in_water=state.gas_solubility_in_water,
+        out_vaporized_water_ratio=state.vaporized_water_gas_ratio,
+    )
+
+
+def group_by_pvt_region(
+    *, cells: IntArray[OneDimension], pvt_region: IntArray[OneDimension]
+) -> RegionGroups:
+    """
+    Groups some cells by their PVT region.
+
+    :param cells: The cells, ascending.
+    :param pvt_region: The PVT region of every cell.
+    :returns: The groups.
+    """
+    regions = pvt_region[cells]
+    numbers = (regions[0],) if (regions == regions[0]).all() else tuple(np.unique(regions))
+    return RegionGroups(
+        saturation_regions=tuple(int(number) for number in numbers),
+        imbibition_regions=(0,) * len(numbers),
+        cell_indices=(cells,)  # type: ignore[arg-type]
+        if len(numbers) == 1
+        else tuple(cells[regions == number] for number in numbers),
+    )
+
+
+def refresh_changed_rows(*, workspace: SolverWorkspace) -> Boolean:
+    """
+    Makes the properties those of the iterate after an update evaluated it (with its saturations
+    clipped) and then switched some rows, evaluating again only the rows that another full
+    evaluation would leave different: the rows switched, and those of the cells whose clipped
+    saturations are not the ones the iterate has.
+
+    The caller has put the unknowns and tags it evaluated in `state.evaluated_x` and
+    `state.evaluated_tag`, and the saturations in `state.previous_saturations`.
+
+    :param workspace: The solver workspace.
+    :returns: Whether the properties are now those of the iterate. `False` if a saturation is
+        beyond round-off of `[0, 1]`, which is left for the assembly to refuse.
+    """
+    state = workspace.inputs.reservoir
+    unpack_iterate(workspace=workspace)
+    in_band = True
+    for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
+        within = bound_saturations(saturation=saturation, clip=False)
+        in_band = in_band and within
+
+    if not in_band:
+        return False
+
+    count = find_changed_rows(
+        x=workspace.state.x,
+        tag=workspace.state.tag,
+        evaluated_x=workspace.state.evaluated_x,
+        evaluated_tag=workspace.state.evaluated_tag,
+        row_to_cell=workspace.topology.active.row_to_cell,
+        water_saturation=state.water_saturation,
+        oil_saturation=state.oil_saturation,
+        gas_saturation=state.gas_saturation,
+        evaluated_saturations=workspace.state.previous_saturations,
+        out=workspace.state.changed_rows,
+    )
+    if count > 0:
+        evaluate_properties(workspace=workspace, rows=workspace.state.changed_rows[:count])  # type: ignore[arg-type]
+    else:
+        np.copyto(workspace.state.evaluated_x, workspace.state.x)
+        np.copyto(workspace.state.evaluated_tag, workspace.state.tag)
+        workspace.state.evaluated[0] = True
+    return True
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def find_changed_rows(
+    x: npt.NDArray,
+    tag: npt.NDArray,
+    evaluated_x: npt.NDArray,
+    evaluated_tag: npt.NDArray,
+    row_to_cell: npt.NDArray,
+    water_saturation: npt.NDArray,
+    oil_saturation: npt.NDArray,
+    gas_saturation: npt.NDArray,
+    evaluated_saturations: npt.NDArray,
+    out: npt.NDArray,
+) -> Integer:
+    """
+    Finds the rows whose unknowns, tag or cell saturations are not the ones that were evaluated.
+
+    :param x: The unknowns.
+    :param tag: The tags.
+    :param evaluated_x: The unknowns evaluated.
+    :param evaluated_tag: The tags evaluated.
+    :param row_to_cell: The cell of each row.
+    :param water_saturation: The water saturation of each cell now.
+    :param oil_saturation: The oil saturation of each cell now.
+    :param gas_saturation: The gas saturation of each cell now.
+    :param evaluated_saturations: Shape `(3, n_cells)`, water, oil and gas, as evaluated.
+    :param out: The rows found, ascending, written from the front.
+    :returns: How many.
+    """
+    count = 0
+    for row in range(tag.shape[0]):
+        cell = row_to_cell[row]
+        changed = (
+            tag[row] != evaluated_tag[row]
+            or water_saturation[cell] != evaluated_saturations[0, cell]
+            or oil_saturation[cell] != evaluated_saturations[1, cell]
+            or gas_saturation[cell] != evaluated_saturations[2, cell]
+        )
+        for column in range(x.shape[1]):
+            changed = changed or x[row, column] != evaluated_x[row, column]
+
+        if changed:
+            out[count] = row
+            count += 1
+    return count
 
 
 def has_water_vapor_pair(*, system: PhaseSystem) -> Boolean:
@@ -471,10 +609,11 @@ def build_cell_properties(
     detailed: BooleanArray[OneDimension],
     packed: FloatArray[TwoDimensions],
     pack_places: IntArray[OneDimension],
+    rows: IntArray[OneDimension],
     out: CellProperties,
 ) -> None:
     """
-    Fills `out` for every row from the caches: saturations, phase pressures, relative
+    Fills `out` for each of `rows` from the caches: saturations, phase pressures, relative
     permeabilities, volume factors, viscosities, densities, ratios, partial densities, mobilities
     and accumulations, each with its derivatives with respect to the row's unknowns.
 
@@ -509,6 +648,7 @@ def build_cell_properties(
         model whose gas carries water, what `assemble_packed_rows` reads of each row, written
         alongside, or shape `(0, PACKED_WIDTH)` to write nothing.
     :param pack_places: Shape `(n_pairs,)` where the mobility of each pair goes in a packed row.
+    :param rows: The rows to fill, every row for a full evaluation.
     :param out: The arrays to fill.
     """
     saturations = out.saturations
@@ -552,7 +692,7 @@ def build_cell_properties(
     # Rows with no liquid water hold `Rvw` in the column of `Sw`
     water_vapor_with_oil = has_vaporized_water and has_oil
 
-    n_rows = row_to_cell.shape[0]
+    n_rows = rows.shape[0]
     chunk_size = ROWS_PER_CHUNK
     for chunk in numba.prange((n_rows + chunk_size - 1) // chunk_size):
         scratch_saturation_derivatives = np.empty((1, 3, n_variables))
@@ -564,7 +704,8 @@ def build_cell_properties(
         scratch_viscosities = np.empty((1, 3))
         scratch_partial_densities = np.empty((1, n_pairs))
         scratch_partial_density_derivatives = np.empty((1, n_pairs, n_variables))
-        for row in range(chunk * chunk_size, min(n_rows, (chunk + 1) * chunk_size)):
+        for index in range(chunk * chunk_size, min(n_rows, (chunk + 1) * chunk_size)):
+            row = rows[index]
             cell = row_to_cell[row]
             row_tag = tag[row]
             pressure = x[row, 0]
