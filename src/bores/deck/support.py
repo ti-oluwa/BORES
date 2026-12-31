@@ -262,7 +262,7 @@ SUPPORTED_KEYWORDS: str = (
 
 SUPPORTED_NOTES: Mapping[str, str] = {
     "EDITNNC": "The multiplier of the diffusivity is outside the model and is not used.",
-    "EDITNNCR": "The diffusivity is outside the model and is not used.",
+    "EDITNNCR": "The diffusivity is outside the model and is not used. The region multiplier applies once to the replaced value, where the reference applies it twice.",
     "FLUXNUM": "It is used only as the region array of `MULTREGT` records that name `F`; no flow between regions is reported.",
     "AQUCT": "The initial salt concentration is outside the model and is not used.",
     "EQUIL": "The compositional items and the option for initializing the gas phase are outside the model and are not used.",

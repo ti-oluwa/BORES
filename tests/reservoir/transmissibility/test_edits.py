@@ -8,6 +8,7 @@ import pytest
 from bores.constants import c
 from bores.deck import DeckFile
 from bores.grids.base import Grid
+from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Rock
 from bores.reservoir.transmissibility import (
     ConnectionTransmissibilities,
@@ -108,3 +109,22 @@ class TestEditsToNonNeighbourConnections:
             edited = compute_connection_transmissibilities(grid, rock)
         np.testing.assert_array_equal(edited.interior, plain.interior)
         np.testing.assert_array_equal(edited.nnc, plain.nnc)
+
+
+class TestEditsAndRegionMultipliers:
+    """The region multiplier applies once to a connection whose value the deck replaces."""
+
+    def test_the_multiplier_between_the_regions_scales_the_replaced_value_once(self) -> None:
+        deck_file = DeckFile(
+            HEAD
+            + "MULTNUM\n 4*1 4*2 /\nMULTREGT\n 1 2 0.5 XYZ ALL M /\n/\n"
+            + "NNC\n 1 1 1 4 1 2 4.0 /\n/\nEDIT\nEDITNNCR\n 1 1 1 4 1 2 9.0 /\n/\n"
+        )
+        grid = Grid.from_deck(deck_file)
+        rock = Rock.from_deck(deck_file, grid=grid)
+        regions = Regions.from_deck(deck_file, n_cells=8)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = compute_connection_transmissibilities(grid, rock, regions=regions)
+        assert result.nnc is not None
+        np.testing.assert_allclose(result.nnc, [9.0 * 0.5 * c.BARRELS_TO_CUBIC_FEET])

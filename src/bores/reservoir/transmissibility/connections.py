@@ -142,12 +142,13 @@ def compute_connection_transmissibilities(
       applied only to regular face-based connections (interior, boundary, and fault).
       NNCs are not directional and are not affected.
     - `MULTFLT` is applied to face-based fault connections only.
+    - `EDITNNC` multiplies and `EDITNNCR` replaces the NNCs and the interior faces between cells
+      that are not neighbours in the grid's indices, before `MULTREGT`, so that the region
+      multiplier applies once to the edited value.
     - `MULTREGT` (from `regions`) is applied to interior faces and NNCs, never to boundary
-      faces, after the directional and fault multipliers.
-    - The deck's own transmissibilities (`rock.transmissibility_edits`) come last. `TRANX`,
-      `TRANY` and `TRANZ` replace an interior face's value and no multiplier is applied to it.
-      `EDITNNC` multiplies and `EDITNNCR` replaces the NNCs and the interior faces between cells
-      that are not neighbours in the grid's indices.
+      faces, after the directional and fault multipliers and the edits.
+    - `TRANX`, `TRANY` and `TRANZ` (`rock.transmissibility_edits`) come last. They replace an
+      interior face's value and no multiplier is applied to it.
 
     Note: On construction the transmissibilities are normalised to the
         declared `unit_system` (defaults to the grid's own unit system).
@@ -272,6 +273,29 @@ def compute_connection_transmissibilities(
             fault_transmissibility_multipliers=grid.fault_transmissibility_multipliers,
         )
 
+    edits = rock.transmissibility_edits
+    darcy_constant = get_darcy_flow_constant(target_unit_system)
+    face_cells = grid.face_cell_indices[interior_face_indices]
+    if edits is not None and (edits.has_cell_transmissibilities or edits.n_edits > 0):
+        if n_columns == 0:
+            raise ValueError(
+                "`TRANX`, `TRANY`, `TRANZ`, `EDITNNC` and `EDITNNCR` need a grid whose cell index "
+                "is `i + j * nx + k * nx * ny`, and this grid's dimensions do not say so."
+            )
+        interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
+        # `EDITNNC` and `EDITNNCR` come before `MULTREGT`, which then multiplies the edited
+        # value once, as it multiplies any connection.
+        edit_connections(
+            edits,
+            interior_transmissibilities=interior_transmissibilities,
+            face_cells=face_cells,  # type: ignore[arg-type]
+            nnc_transmissibilities=nnc_transmissibilities,
+            nnc_cells=grid.nnc_cell_indices if nnc_transmissibilities is not None else None,
+            n_columns=n_columns,
+            n_rows=n_rows,
+            darcy_constant=darcy_constant,
+        )
+
     if regions is not None and regions.transmissibility_multipliers:
         interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
         apply_region_multipliers(
@@ -291,31 +315,12 @@ def compute_connection_transmissibilities(
             ),
         )
 
-    edits = rock.transmissibility_edits
-    if edits is not None and (edits.has_cell_transmissibilities or edits.n_edits > 0):
-        if n_columns == 0:
-            raise ValueError(
-                "`TRANX`, `TRANY`, `TRANZ`, `EDITNNC` and `EDITNNCR` need a grid whose cell index "
-                "is `i + j * nx + k * nx * ny`, and this grid's dimensions do not say so."
-            )
-        darcy_constant = get_darcy_flow_constant(target_unit_system)
-        interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
-        face_cells = grid.face_cell_indices[interior_face_indices]
-        # The deck's transmissibility is the connection's own: no multiplier is applied to it
+    if edits is not None and edits.has_cell_transmissibilities:
+        # The deck's transmissibility of a face is the face's own: no multiplier is applied to it
         replace_face_transmissibilities(
             edits,
             interior_transmissibilities=interior_transmissibilities,
             face_cells=face_cells,  # type: ignore[arg-type]
-            n_columns=n_columns,
-            n_rows=n_rows,
-            darcy_constant=darcy_constant,
-        )
-        edit_connections(
-            edits,
-            interior_transmissibilities=interior_transmissibilities,
-            face_cells=face_cells,  # type: ignore[arg-type]
-            nnc_transmissibilities=nnc_transmissibilities,
-            nnc_cells=grid.nnc_cell_indices if nnc_transmissibilities is not None else None,
             n_columns=n_columns,
             n_rows=n_rows,
             darcy_constant=darcy_constant,

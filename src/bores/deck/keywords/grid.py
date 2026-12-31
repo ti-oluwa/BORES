@@ -949,8 +949,9 @@ EDITNNCR = RepeatedRecordKeyword[int | float](
 non-neighbour connection between two cells, in the deck's flow transmissibility unit. See
 `EDITNNC` for what is a non-neighbour connection. The records are applied in order, after every
 `EDITNNC` record, wherever they are written, so a connection that has both ends up with the value
-of its last `EDITNNCR` record. The value is the transmissibility of the connection: the region
-multipliers are not applied to it.
+of its last `EDITNNCR` record. The value replaces the connection's computed transmissibility,
+and the `MULTREGT` multiplier between the regions of its two cells then applies to it once, as it
+applies to any connection.
 
 Fields:
 
