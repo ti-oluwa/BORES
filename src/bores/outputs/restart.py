@@ -179,6 +179,11 @@ class RestartLayout:
     connection_ijk: IntArray[OneDimension]
     """Shape `(connections, 3)` flattened: the `i`, `j` and `k` of each connection's cell, from 1."""
 
+    connection_directions: IntArray[OneDimension]
+    """The direction of each connection: 1 along `i`, 2 along `j`, 3 along `k`. The compiled wells
+    keep none, so it is the axis along which the cells of the connection's well are spread the
+    most, and 3 for a well that spans one cell."""
+
     most_connections: Integer
     """The most connections any well has, which sizes the connection records."""
 
@@ -230,6 +235,7 @@ def build_restart_layout(
     connections: list[IntArray[OneDimension]] = []
     heads = np.zeros((0, 4), dtype=np.int32)
     ijk = np.zeros(0, dtype=np.int32)
+    directions = np.zeros(0, dtype=np.int32)
     most = 0
     if wells is not None:
         names = tuple(wells.names)
@@ -241,11 +247,16 @@ def build_restart_layout(
         ijk[:, 2] = cells // (nx * ny) + 1
         offsets = perforations.well_offsets
         heads = np.zeros((len(names), 4), dtype=np.int32)
+        directions = np.full(cells.shape[0], 3, dtype=np.int32)
         for row in range(len(names)):
             rows = np.arange(int(offsets[row]), int(offsets[row + 1]), dtype=np.int64)
             connections.append(rows)
             most = max(most, rows.shape[0])
             if rows.shape[0]:
+                spread = ijk[rows].max(axis=0) - ijk[rows].min(axis=0)
+                if spread.any():
+                    # `k` wins a tie, as a vertical well is the common one
+                    directions[rows] = 3 - int(np.argmax(spread[::-1]))
                 heads[row] = (
                     ijk[rows[0], 0],
                     ijk[rows[0], 1],
@@ -280,6 +291,7 @@ def build_restart_layout(
         well_connections=tuple(connections),
         well_heads=heads,  # type: ignore[arg-type]
         connection_ijk=ijk,
+        connection_directions=directions,
         most_connections=most,
         factors=factors,
     )
@@ -639,8 +651,7 @@ class RestartWriter:
                     and int(perforations.row_statuses[position]) == 1
                 )
                 icon[at + 5] = 1 if is_open else 0
-                # The compiled connections keep no direction, so a connection reads as vertical
-                icon[at + 13] = 3
+                icon[at + 13] = layout.connection_directions[position]
                 shift = (row * most + number) * CONNECTION_ITEMS[1]
                 scon[shift] = finite(perforations.well_indices[position])
                 scon[shift + 1] = finite(perforations.representative_depths[position])

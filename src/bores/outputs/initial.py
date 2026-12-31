@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from bores.outputs.connections import SortedConnections
-from bores.outputs.grid import get_cell_thickness
+from bores.outputs.grid import get_cell_sizes
 from bores.outputs.records import ElementType, Record, write_records
 from bores.outputs.restart import RestartLayout, build_headers
 from bores.outputs.units import FileQuantity
@@ -76,10 +76,11 @@ def build_initial_records(
     everywhere = np.zeros(n_cells, dtype=np.float64)
     everywhere[active] = np.asarray(pore_volumes, dtype=np.float64)[active] * volume_factor
     records.append(Record(name="PORV", element_type=ElementType.REAL, values=everywhere))
-    real("DEPTH", grid.cell_center_depths)
-    real("DX", grid.cell_length_x)
-    real("DY", grid.cell_length_y)
-    real("DZ", get_cell_thickness(grid))  # type: ignore[arg-type]
+    sizes_x, sizes_y, sizes_z, depths = get_cell_sizes(grid)  # type: ignore[arg-type]
+    real("DEPTH", depths)
+    real("DX", sizes_x)
+    real("DY", sizes_y)
+    real("DZ", sizes_z)
     real("PORO", rock.porosity)
     real("PERMX", rock.absolute_permeability.x)
     real("PERMY", rock.absolute_permeability.y)

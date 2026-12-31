@@ -265,7 +265,10 @@ def count_report_steps(*, targets: "TimeTargets", time: Number, tolerance: Numbe
         the occurrences of a recurring target counted each.
     """
     reached = time + tolerance
-    count = bisect.bisect_right(targets.times, reached)
+    # The start is not a report step, so a target at time 0 is not counted
+    count = bisect.bisect_right(targets.times, reached) - bisect.bisect_right(
+        targets.times, tolerance
+    )
     for target in targets.periodic:
         if reached < target.start:
             continue

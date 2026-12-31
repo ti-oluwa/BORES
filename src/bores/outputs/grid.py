@@ -24,12 +24,13 @@ from bores.types import (
     Integer,
     NumberArray,
     OneDimension,
+    ThreeDimensions,
     UnitSystem,
 )
 
 __all__ = [
     "build_grid_records",
-    "get_cell_thickness",
+    "get_cell_sizes",
     "get_corner_point_arrays",
     "write_grid_file",
 ]
@@ -83,19 +84,55 @@ def get_corner_point_arrays(
     return coord.reshape(-1), zcorn.reshape(-1), int(nx), int(ny), int(nz)
 
 
-def get_cell_thickness(grid: Grid) -> NumberArray[OneDimension]:
+def get_cell_sizes(
+    grid: Grid,
+) -> tuple[
+    NumberArray[OneDimension],
+    NumberArray[OneDimension],
+    NumberArray[OneDimension],
+    NumberArray[OneDimension],
+]:
     """
-    Gives the thickness of every cell as the mean of the four vertical distances between the
-    corners of its top and bottom, which is what a deck's `DZ` is. The height of the cell's
-    bounding box would add the dip.
+    Gives the size and depth of every cell from its corners, as a deck's `DX`, `DY`, `DZ` and
+    `DEPTH` are: the mean horizontal length of the four edges along each axis, the mean vertical distance
+    between the corners of the top and the bottom, and the mean depth of the eight corners. The
+    bounding box of a cell would add the dip and the slope of its pillars.
 
     :param grid: The grid.
-    :returns: The thickness of each cell in natural order, in the unit of the grid.
+    :returns: `DX`, `DY`, `DZ` and the depth of each cell in natural order, in the unit of the grid.
     :raises GridExportError: If the grid cannot be written.
     """
-    _, zcorn, nx, ny, nz = get_corner_point_arrays(grid)
-    corners = zcorn.reshape(nz, 2, ny, 2, nx, 2)
-    return np.abs((corners[:, 1] - corners[:, 0]).mean(axis=(2, 4))).reshape(-1)  # type: ignore[return-value]
+    coord, zcorn, nx, ny, nz = get_corner_point_arrays(grid)
+    pillars = coord.reshape(ny + 1, nx + 1, 6)
+    depths = zcorn.reshape(nz, 2, ny, 2, nx, 2)
+    corners: dict[tuple[int, int, int], NumberArray[ThreeDimensions]] = {}
+    for layer_side in (0, 1):
+        for row_side in (0, 1):
+            for column_side in (0, 1):
+                pillar = pillars[row_side : ny + row_side, column_side : nx + column_side]
+                z = depths[:, layer_side, :, row_side, :, column_side]
+                top, bottom = pillar[..., 2], pillar[..., 5]
+                span = bottom - top
+                fraction = np.divide(z - top, span, out=np.zeros_like(z), where=np.abs(span) > 0)
+                x = pillar[..., 0] + (pillar[..., 3] - pillar[..., 0]) * fraction
+                y = pillar[..., 1] + (pillar[..., 4] - pillar[..., 1]) * fraction
+                corners[layer_side, row_side, column_side] = np.stack((x, y, z), axis=-1)
+
+    def mean_length(pairs: list[tuple[tuple[int, int, int], tuple[int, int, int]]]) -> typing.Any:
+        total = sum(
+            np.linalg.norm((corners[end] - corners[start])[..., :2], axis=-1)
+            for start, end in pairs
+        )
+        return (total / len(pairs)).reshape(-1)
+
+    dx = mean_length([((a, b, 0), (a, b, 1)) for a in (0, 1) for b in (0, 1)])
+    dy = mean_length([((a, 0, c), (a, 1, c)) for a in (0, 1) for c in (0, 1)])
+    dz = np.abs(
+        sum(corners[1, b, c][..., 2] - corners[0, b, c][..., 2] for b in (0, 1) for c in (0, 1))
+        / 4
+    ).reshape(-1)
+    depth = (sum(corner[..., 2] for corner in corners.values()) / 8).reshape(-1)
+    return dx, dy, dz, depth
 
 
 def build_grid_records(
