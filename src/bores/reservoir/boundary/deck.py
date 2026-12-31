@@ -178,10 +178,14 @@ def resolve_aquancon_connections(
     if not matching:
         return None
 
-    coefficients: dict[int, float] = {}
-    face_areas: dict[int, float] = {}
-    interior_coefficients: dict[tuple[int, int], float] = {}
-    interior_areas: dict[tuple[int, int], float] = {}
+    # What each record attaches, in the order of the records, summed per face further down
+    attached_positions: list[IntArray[OneDimension]] = []
+    attached_coefficients: list[NumberArray[OneDimension]] = []
+    attached_areas: list[NumberArray[OneDimension]] = []
+    attached_faces: list[IntArray[OneDimension]] = []
+    attached_owners: list[IntArray[OneDimension]] = []
+    attached_interior_coefficients: list[NumberArray[OneDimension]] = []
+    attached_interior_areas: list[NumberArray[OneDimension]] = []
     for record in matching:
         explicit = record["influx_coefficient"]
         multiplier = record["connection_multiplier"]
@@ -203,12 +207,13 @@ def resolve_aquancon_connections(
             label=f"AQUANCON aquifer {aquifer_id}",
             include_interior=record["connect_adjoining_active_cell"] == "YES",
         )
-        positions = [int(position) for position in box.boundary_positions]
-        pairs = list(zip(box.interior_faces.tolist(), box.interior_owners.tolist(), strict=True))
+        positions = np.asarray(box.boundary_positions, dtype=np.int64)
+        interior_faces = np.asarray(box.interior_faces, dtype=np.int64)
+        interior_owners = np.asarray(box.interior_owners, dtype=np.int64)
 
         owner_cells = [
             *grid.face_cell_indices[grid.boundary_face_indices[positions], 0].tolist(),
-            *box.interior_owners.tolist(),
+            *interior_owners.tolist(),
         ]
         holders = {
             cell: claimed_cells[cell]
@@ -223,18 +228,23 @@ def resolve_aquancon_connections(
             )
 
         areas = grid.face_areas[grid.boundary_face_indices[positions]] * length_factor**2
-        for position, area in zip(positions, areas.tolist(), strict=True):
-            base = explicit if explicit is not None else area
-            coefficients[position] = coefficients.get(position, 0.0) + base * multiplier
-            face_areas[position] = area
-        for pair, area in zip(
-            pairs, (grid.face_areas[box.interior_faces] * length_factor**2).tolist(), strict=True
-        ):
-            base = explicit if explicit is not None else area
-            interior_coefficients[pair] = interior_coefficients.get(pair, 0.0) + base * multiplier
-            interior_areas[pair] = area
+        attached_positions.append(positions)
+        attached_areas.append(areas)
+        attached_coefficients.append(
+            (areas if explicit is None else np.full(len(areas), explicit)) * multiplier
+        )
+        interior_areas = grid.face_areas[interior_faces] * length_factor**2
+        attached_faces.append(interior_faces)
+        attached_owners.append(interior_owners)
+        attached_interior_areas.append(interior_areas)
+        attached_interior_coefficients.append(
+            (interior_areas if explicit is None else np.full(len(interior_areas), explicit))
+            * multiplier
+        )
 
-    if not coefficients and not interior_coefficients:
+    if not any(len(positions) for positions in attached_positions) and not any(
+        len(faces) for faces in attached_faces
+    ):
         warnings.warn(
             f"`AQUANCON` aquifer {aquifer_id!r}: every record resolved to no "
             "boundary faces. Not attaching this aquifer.",
@@ -242,41 +252,36 @@ def resolve_aquancon_connections(
         )
         return None
 
-    ordered = sorted(coefficients)
-    ordered_pairs = sorted(interior_coefficients)
+    # One entry per face, in the order of the face positions, and per pair of face and owner, in
+    # the order of the faces and then the owners
+    all_positions = np.concatenate(attached_positions)
+    positions, position_group = np.unique(all_positions, return_inverse=True)
+    coefficients = np.bincount(
+        position_group, weights=np.concatenate(attached_coefficients), minlength=len(positions)
+    )
+    face_areas = np.zeros(len(positions))
+    face_areas[position_group] = np.concatenate(attached_areas)
+
+    all_faces = np.concatenate(attached_faces)
+    all_owners = np.concatenate(attached_owners)
+    owner_span = int(all_owners.max()) + 1 if len(all_owners) else 1
+    pair_keys, pair_group = np.unique(all_faces * owner_span + all_owners, return_inverse=True)
+    interior_coefficients = np.bincount(
+        pair_group,
+        weights=np.concatenate(attached_interior_coefficients),
+        minlength=len(pair_keys),
+    )
+    interior_areas = np.zeros(len(pair_keys))
+    interior_areas[pair_group] = np.concatenate(attached_interior_areas)
     return AquiferConnections(
-        face_positions=typing.cast("IntArray[OneDimension]", np.asarray(ordered, dtype=np.int32)),
-        interior_faces=typing.cast(
-            "IntArray[OneDimension]",
-            np.asarray([face for face, _ in ordered_pairs], dtype=np.int64),
-        ),
-        interior_owners=typing.cast(
-            "IntArray[OneDimension]",
-            np.asarray([owner for _, owner in ordered_pairs], dtype=np.int64),
-        ),
-        influx_coefficients=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(
-                [
-                    *(coefficients[position] for position in ordered),
-                    *(interior_coefficients[pair] for pair in ordered_pairs),
-                ],
-                dtype=np.float64,
-            ),
-        ),
-        area_ratios=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(
-                [
-                    *(coefficients[position] / face_areas[position] for position in ordered),
-                    *(
-                        interior_coefficients[pair] / interior_areas[pair]
-                        for pair in ordered_pairs
-                    ),
-                ],
-                dtype=np.float64,
-            ),
-        ),
+        face_positions=positions.astype(np.int32),  # type: ignore[arg-type]
+        interior_faces=pair_keys // owner_span,  # type: ignore[arg-type]
+        interior_owners=pair_keys % owner_span,  # type: ignore[arg-type]
+        influx_coefficients=np.concatenate([coefficients, interior_coefficients]),  # type: ignore[arg-type]
+        area_ratios=np.concatenate([
+            coefficients / face_areas,
+            interior_coefficients / interior_areas,
+        ]),  # type: ignore[arg-type]
     )
 
 

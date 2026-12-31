@@ -390,7 +390,8 @@ def compile_boundary_conditions(
     n_boundary_faces = len(reservoir.grid.boundary_face_indices)
     # An interior face is attached on one of its cells, so a face and a cell make one slot. The
     # slots come after the boundary faces, in the order the regions first name them.
-    slot_of_interior: dict[tuple[int, int], int] = {}
+    attached_faces: list[IntArray[OneDimension]] = []
+    attached_owners: list[IntArray[OneDimension]] = []
     for region in boundary_conditions.regions:
         if region.interior_faces is None or region.interior_owners is None:
             continue
@@ -401,14 +402,26 @@ def compile_boundary_conditions(
                 f"Boundary region {region.name!r} is attached to interior faces, which only an "
                 "aquifer or a constant flux can be."
             )
-        for face, owner in zip(
-            region.interior_faces.tolist(), region.interior_owners.tolist(), strict=True
-        ):
-            slot_of_interior.setdefault((face, owner), n_boundary_faces + len(slot_of_interior))
-    interior_faces = np.array([face for face, _ in slot_of_interior], dtype=np.int64)
-    interior_owners = np.array([owner for _, owner in slot_of_interior], dtype=np.int64)
+        attached_faces.append(np.asarray(region.interior_faces, dtype=np.int64))  # type: ignore[arg-type]
+        attached_owners.append(np.asarray(region.interior_owners, dtype=np.int64))  # type: ignore[arg-type]
+
+    # One slot per pair of face and owner, numbered in the order the regions first name the pairs
+    all_faces = np.concatenate(attached_faces) if attached_faces else np.empty(0, dtype=np.int64)
+    all_owners = (
+        np.concatenate(attached_owners) if attached_owners else np.empty(0, dtype=np.int64)
+    )
+    owner_span = int(all_owners.max()) + 1 if len(all_owners) else 1
+    pair_keys, first_naming, pair_inverse = np.unique(
+        all_faces * owner_span + all_owners, return_index=True, return_inverse=True
+    )
+    naming_order = np.argsort(first_naming, kind="stable")
+    slot_of_pair = np.empty(len(pair_keys), dtype=np.int64)
+    slot_of_pair[naming_order] = n_boundary_faces + np.arange(len(pair_keys))
+    slots_named = slot_of_pair[pair_inverse]
+    interior_faces = all_faces[first_naming[naming_order]]
+    interior_owners = all_owners[first_naming[naming_order]]
     face_indices = np.concatenate([reservoir.grid.boundary_face_indices, interior_faces])
-    n_faces = n_boundary_faces + len(slot_of_interior)
+    n_faces = n_boundary_faces + len(pair_keys)
     static_pressure_values = np.zeros(n_faces, dtype=resolved_dtype)
     static_flux_values = np.zeros(n_faces, dtype=resolved_dtype)
     static_is_dirichlet = np.zeros(n_faces, dtype=np.bool_)
@@ -433,25 +446,18 @@ def compile_boundary_conditions(
         "length"
     ]
 
+    named_before = 0
     for region in boundary_conditions.regions:
         face_positions = typing.cast(
             "IntArray[OneDimension]", np.asarray(region.face_positions, dtype=np.int64)
         )
         if region.interior_faces is not None and region.interior_owners is not None:
-            face_positions = typing.cast(
-                "IntArray[OneDimension]",
-                np.concatenate([
-                    face_positions,
-                    [
-                        slot_of_interior[face, owner]
-                        for face, owner in zip(
-                            region.interior_faces.tolist(),
-                            region.interior_owners.tolist(),
-                            strict=True,
-                        )
-                    ],
-                ]).astype(np.int64),
-            )
+            named = len(region.interior_faces)
+            face_positions = np.concatenate([
+                face_positions,
+                slots_named[named_before : named_before + named],
+            ]).astype(np.int64)
+            named_before += named
         if face_positions.shape[0] == 0:
             continue
 
