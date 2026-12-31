@@ -228,16 +228,25 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
     """
     Reads the keywords that decide what a run writes and reports.
 
-    These are `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `INIT`, `GRIDFILE`, `RUNSUM`,
-    `MESSAGES` and the report requests `RPTPROPS`, `RPTSOL`, `RPTRST` and `RPTSCHED`. They are
-    carried, and nothing reads them yet. The other output settings have no deck keyword and keep
+    These are `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `MULTOUT`, `INIT`, `GRIDFILE`,
+    `RUNSUM`, `RPTONLY`, `RPTONLYO`, `MESSAGES` and the report requests `RPTPROPS`, `RPTSOL`,
+    `RPTRST` and `RPTSCHED`. They are carried, and the outputs API reads them. The other output settings have no deck keyword and keep
     their defaults.
 
     :param deck_file: The deck to read.
     :returns: The output options.
     """
     present = deck_file.has_many(
-        "NOECHO", "FMTIN", "FMTOUT", "UNIFIN", "UNIFOUT", "INIT", "RUNSUM"
+        "NOECHO",
+        "FMTIN",
+        "FMTOUT",
+        "UNIFIN",
+        "UNIFOUT",
+        "MULTOUT",
+        "INIT",
+        "RUNSUM",
+        "RPTONLY",
+        "RPTONLYO",
     )
     settings: dict[str, typing.Any] = {
         "echo_input": not present["NOECHO"],
@@ -245,6 +254,8 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
         "formatted_output": present["FMTOUT"],
         "unified_input": present["UNIFIN"],
         "unified_output": present["UNIFOUT"],
+        "multiple_restart_files": present["MULTOUT"],
+        "summary_at_reports_only": present["RPTONLY"] and not present["RPTONLYO"],
         "write_initial_file": present["INIT"],
         "write_run_summary": present["RUNSUM"],
     }

@@ -116,11 +116,15 @@ VECTOR_QUANTITIES: dict[str, FileQuantity] = {
             "RGIPG",
         ),
     ),
+    # The influx of an analytic aquifer is a volume at reservoir conditions (`AAQT`, `AAQR`),
+    # and that of a numerical aquifer a stock-tank volume of water, which a `FIELD` model holds
+    # in cubic feet (`ANQT`, `ANQR`)
     **group_quantities(
-        quantity=FileQuantity.RESERVOIR_VOLUME,
-        mnemonics=("FPORV", "RPORV", "BPORV", "AAQT", "ANQT"),
+        quantity=FileQuantity.RESERVOIR_VOLUME, mnemonics=("FPORV", "RPORV", "BPORV", "AAQT")
     ),
+    **group_quantities(quantity=FileQuantity.IN_PLACE_LIQUID_VOLUME, mnemonics=("ANQT",)),
     **group_quantities(quantity=FileQuantity.RESERVOIR_RATE, mnemonics=("AAQR",)),
+    **group_quantities(quantity=FileQuantity.IN_PLACE_LIQUID_RATE, mnemonics=("ANQR",)),
     **group_quantities(
         quantity=FileQuantity.PRESSURE,
         mnemonics=(
@@ -135,6 +139,7 @@ VECTOR_QUANTITIES: dict[str, FileQuantity] = {
             "BPR",
             "BPRESSUR",
             "AAQP",
+            "ANQP",
         ),
     ),
     **group_quantities(quantity=FileQuantity.GAS_OIL_RATIO, mnemonics=("FGOR", "WGOR")),

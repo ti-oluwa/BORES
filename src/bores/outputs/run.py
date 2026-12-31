@@ -150,6 +150,10 @@ class OutputPlan:
     column_summary: Boolean = False
     """Whether to write the summary by vector (`ESMRY`) too when the run ends."""
 
+    report_steps_only: Boolean = False
+    """Whether the summary gets a row at the start, at every report step and at the end of the run
+    only, and not at every accepted step (`RPTONLY`)."""
+
     grid: Boolean = True
     """Whether to write the grid file (`EGRID`) when the run starts."""
 
@@ -478,6 +482,10 @@ class RunOutputs:
 
         self.previous_row_time: Number = 0.0
         """The elapsed time of the row before it, which is when the last step began."""
+
+        self.held_row: tuple[Number, Integer, Integer] | None = None
+        """The time, step and report step number of a row left out because only report steps are
+        written, which the run's end writes if the run ends there."""
 
         self.last_row_step: Integer = -1
         """The accepted steps of the run at the last row given to `step`."""
@@ -958,6 +966,7 @@ class RunOutputs:
         step: Integer,
         is_report: Boolean,
         report_steps: Integer,
+        final: Boolean = False,
     ) -> None:
         """
         Reads the vectors and appends their values as one row of each summary file. The row has
@@ -972,6 +981,9 @@ class RunOutputs:
         :param step: The number of accepted steps, 0 for the start.
         :param is_report: Whether the step ended at a time the case lands on.
         :param report_steps: How many such times are reached, this one included.
+        :param final: Whether the run ends at this step. With `OutputPlan.report_steps_only`, a
+            row of a step that is not a report step is left out unless it is the start or the end
+            of the run. One that was not known to be the end is written when the run finishes.
         """
         if self.closed or self.layout is None:
             return
@@ -996,6 +1008,23 @@ class RunOutputs:
             self.fill_initial_well_pressures(model=model, context=context)
 
         self.shared.clear()
+        if self.plan.report_steps_only and step > 0 and not is_report and not final:
+            # The vectors have been read, so those that keep a running value are up to date. The
+            # row is kept in case the run ends here
+            self.held_row = (time, step, report)
+            return
+
+        self.held_row = None
+        self.write_row(time=time, step=step, report=report)
+
+    def write_row(self, *, time: Number, step: Integer, report: Integer) -> None:
+        """
+        Appends the values the vectors were last read at as a row of each summary file.
+
+        :param time: The elapsed time of the row.
+        :param step: The number of accepted steps, to name in a failure.
+        :param report: The number of the report step the row belongs to.
+        """
         if any(files.writer is None for files in self.files):
             self.open_files(step=step, time=time)
 
@@ -1202,6 +1231,10 @@ class RunOutputs:
         """
         if self.closed:
             return
+
+        held, self.held_row = self.held_row, None
+        if held is not None:
+            self.write_row(time=held[0], step=held[1], report=held[2])
 
         self.closed = True
         for files in self.files:

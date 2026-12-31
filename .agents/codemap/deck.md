@@ -29,7 +29,7 @@ Per-section files:
 - `solution.py`: SWAT SOIL SGAS PRESSURE RS RSW RV RVW EQUIL RTEMP TEMPVD RSVD RVVD RVW RVWVD PBVD PDVD AQUCT AQUFETP AQUANCON AQUFLUX RESTART
 - `schedule.py` (1814L): DATES TSTEP WELSPECS COMPDAT WELSEGS COMPSEGS WCONPROD WCONINJE WELOPEN WELTARG DRSDT DRVDT WPIMULT GRUPTREE GCONPROD GCONINJE WECON GECON WTEST WGRUPCON WELPI WPAVE WCONHIST WCONINJH WDFAC WLIFT WLIST WTMULT FBHPDEF VFPPROD VFPINJ TUNING (+ZIPPY2)
 - Well name patterns and well lists: a `ScheduledRecordKeyword` made with `expands_well_patterns` turns each record whose well is a pattern (`P*`) or a `WLIST` list (`*PRODS`) into one record per well, as of the record's place in the deck (`base.expand_well_patterns`, `get_well_list_edits`, `get_well_list`: `NEW` makes, `ADD` appends, `DEL` removes, `MOV` appends and takes the wells out of the other lists; a name that is not a list is still a pattern). `WLIST` itself parses to `{name, action, wells, schedule_time}` records.
-- `summary.py`: field/well/region/block mnemonics (FOPR…, WBHP, BPR, ROIP, …), report requests RPTRST/RPTSCHED/RPTPROPS/RPTSOL, NEWTON, TIMESTEP, MLINEARS, RUNSUM
+- `summary.py`: field/well/region/block mnemonics (FOPR…, WBHP, BPR, ROIP, …), report requests RPTRST/RPTSCHED/RPTPROPS/RPTSOL, NEWTON, TIMESTEP, MLINEARS, RUNSUM, RPTONLY/RPTONLYO
 
 ## Who reads what
 

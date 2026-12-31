@@ -25,10 +25,12 @@ TSTEP
 
 
 def make_plan(
-    *, tmp_path: Path, runspec: str = "", grid: str = "", schedule: str = ""
+    *, tmp_path: Path, runspec: str = "", grid: str = "", summary: str = "", schedule: str = ""
 ) -> OutputPlan:
-    deck = DeckFile(DECK.format(runspec=runspec, grid=grid, schedule=schedule))
-    return OutputPlan.from_deck(deck, directory=tmp_path)
+    text = DECK.format(runspec=runspec, grid=grid, schedule=schedule)
+    if summary:
+        text = text.replace("SCHEDULE\n", f"SUMMARY\n{summary}\nSCHEDULE\n", 1)
+    return OutputPlan.from_deck(DeckFile(text), directory=tmp_path)
 
 
 class TestRestartFromRPTRST:
@@ -158,6 +160,33 @@ class TestFilesFromKeywords:
         plan = OutputPlan.from_deck(deck, directory=tmp_path, restart=None, overwrite=True)
         assert plan.restart is None
         assert plan.overwrite
+
+
+class TestKeywordsThatChangeWhatIsWritten:
+    @pytest.mark.parametrize(
+        ("summary", "expected"),
+        [("", False), ("RPTONLY", True), ("RPTONLY\nRPTONLYO", False)],
+    )
+    def test_rptonly_asks_for_rows_at_report_steps_only_and_rptonlyo_turns_it_off(
+        self, tmp_path: Path, summary: str, expected: bool
+    ) -> None:
+        assert make_plan(tmp_path=tmp_path, summary=summary).report_steps_only is expected
+
+    def test_multout_is_said_to_write_the_one_file_all_the_same(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="bores.outputs.deck"):
+            make_plan(tmp_path=tmp_path, runspec="MULTOUT")
+        said = [record for record in caplog.records if "MULTOUT" in record.getMessage()]
+        assert len(said) == 1
+
+    def test_runsum_is_said_to_leave_the_table_to_the_summary_report(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.INFO, logger="bores.outputs.deck"):
+            make_plan(tmp_path=tmp_path, summary="RUNSUM")
+        said = [record for record in caplog.records if "RUNSUM" in record.getMessage()]
+        assert len(said) == 1
 
 
 class TestNameOfTheFiles:

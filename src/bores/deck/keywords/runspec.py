@@ -36,6 +36,7 @@ __all__ = [
     "LAB",
     "MESSAGES",
     "METRIC",
+    "MULTOUT",
     "NOECHO",
     "NOSIM",
     "NSTACK",
@@ -170,6 +171,14 @@ UNIFIN = FlagKeyword("UNIFIN")
 
 When present, restart data is read from a single `.UNRST`
 file rather than individual step files.
+"""
+
+MULTOUT = FlagKeyword("MULTOUT")
+"""
+`MULTOUT` - write the restart output as one file for each report step.
+
+Bare/nullary keyword. `parse` returns `True` if present. The files this framework writes are
+unified, so it only changes what a run says when the deck asks for it.
 """
 
 UNIFOUT = FlagKeyword("UNIFOUT")

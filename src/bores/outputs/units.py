@@ -60,6 +60,9 @@ class FileQuantity(enum.Enum):
     IN_PLACE_LIQUID_VOLUME = "IN_PLACE_LIQUID_VOLUME"
     """A volume of oil or water in place, as a stock-tank volume held in cubic feet in `FIELD`."""
 
+    IN_PLACE_LIQUID_RATE = "IN_PLACE_LIQUID_RATE"
+    """A rate of oil or water as a stock-tank volume held in cubic feet a day in `FIELD`."""
+
     GAS_VOLUME = "GAS_VOLUME"
     """A volume of gas at surface conditions."""
 
@@ -226,6 +229,11 @@ def build_quantities() -> dict[FileQuantity, QuantityUnits]:
             labels=labelled(metric="SM3", field="STB", lab="SCC"),
             file_si=file_liquid_volume,
             model_si=model_in_place_volume,
+        ),
+        FileQuantity.IN_PLACE_LIQUID_RATE: QuantityUnits(
+            labels=labelled(metric="SM3/DAY", field="STB/DAY", lab="SCC/HR"),
+            file_si=per(top=file_liquid_volume, bottom=file_time),
+            model_si=per(top=model_in_place_volume, bottom=model_time),
         ),
         FileQuantity.GAS_VOLUME: QuantityUnits(
             labels=labelled(metric="SM3", field="MSCF", lab="SCC"),

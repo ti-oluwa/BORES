@@ -853,6 +853,7 @@ def _run(
             step=summary.steps,
             is_report=is_report,
             report_steps=report_steps,
+            final=final,
         )
         write_restart_group(at, final=final, is_report=is_report, report_steps=report_steps)
         accepted_totals[OUTPUT] += tick() - writing

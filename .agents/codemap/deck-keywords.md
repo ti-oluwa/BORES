@@ -2,7 +2,7 @@
 
 What the loaders do with each keyword, from `KEYWORD_SUPPORT` (the source of truth; `describe_keyword_support(table=True)` prints it). `check_keyword_support(deck_file, strictness=)` runs from `load_case(keyword_strictness='high')`: critical keywords stop the load (`UnsupportedKeywordError`), `'low'` warns; partial and unknown keywords are one `KeywordSupportWarning` each; harmless ones one debug log. Unknown keywords inside `SUMMARY` count as harmless (vector not recorded). A `SKIP`/`SKIP100` block is dropped by `core.strip_skipped`, so it does not count. Findings carry section, line and file.
 
-Counts: supported 282, partial 25, harmless 85, critical 257
+Counts: supported 282, partial 25, harmless 88, critical 257
 
 ## CRITICAL (effort to support in brackets)
 
@@ -78,7 +78,7 @@ Counts: supported 282, partial 25, harmless 85, critical 257
 
 ## HARMLESS
 
-- It selects output files or their format, which does not change the results. `ALLNNC DATUM DEBUG ECHO FILLEPS FIPABC FIPABCDE FIPRE2 FIPZON FMTIN FMTOUT GRIDFILE INIT MESSAGES MLINEARS MSGFILE NOECHO NOINSPEC NORSSPEC PERFORMA RPTGRID RPTGRIDL RPTPROPS RPTRST RPTSCHED RPTSOL RUNSUM SAVE UNIFIN UNIFOUT WRFTPLT`
+- It selects output files or their format, which does not change the results. `ALLNNC DATUM DEBUG ECHO FILLEPS FIPABC FIPABCDE FIPRE2 FIPZON FMTIN FMTOUT GRIDFILE INIT MESSAGES MLINEARS MSGFILE MULTOUT NOECHO NOINSPEC NORSSPEC PERFORMA RPTGRID RPTGRIDL RPTONLY RPTONLYO RPTPROPS RPTRST RPTSCHED RPTSOL RUNSUM SAVE UNIFIN UNIFOUT WRFTPLT`
 - It only sets how much space the deck's tables and lists take, which does not change the results. `ACTDIMS AQUDIMS DTABDIMS EQLDIMS FAULTDIM GRIDOPTS PIMTDIMS REGDIMS SMRYDIMS TABDIMS UDADIMS UDQDIMS UDTDIMS VFPIDIMS VFPPDIMS WELLDIMS WSEGDIMS`
 - It tunes numerical methods, so the run's own settings apply. `AIM CPR EXTRAPMS FULLIMP NEXTSTEP NSTACK NUPCOL PARALLEL TUNINGDP WSEGITER ZIPPY2`
 - It selects the transmissibility calculation that is used anyway. `NEWTRAN`

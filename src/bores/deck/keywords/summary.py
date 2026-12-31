@@ -135,6 +135,8 @@ __all__ = [
     "RPR",
     "RPRH",
     "RPRP",
+    "RPTONLY",
+    "RPTONLYO",
     "RPTPROPS",
     "RPTRST",
     "RPTSCHED",
@@ -664,6 +666,20 @@ MLINEARS = SummaryVectorKeyword("MLINEARS")
 list (whole run).
 """
 
+
+RPTONLY = FlagKeyword("RPTONLY")
+"""
+`RPTONLY` - write the summary only at report steps and not at every time step.
+
+Bare/nullary keyword. `parse` returns `True` if present in the deck, `False` otherwise.
+"""
+
+RPTONLYO = FlagKeyword("RPTONLYO")
+"""
+`RPTONLYO` - turn `RPTONLY` off, so the summary is written at every time step again.
+
+Bare/nullary keyword. `parse` returns `True` if present in the deck, `False` otherwise.
+"""
 
 RUNSUM = FlagKeyword("RUNSUM")
 """

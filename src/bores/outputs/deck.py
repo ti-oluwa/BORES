@@ -209,6 +209,18 @@ def build_output_plan(
             "is not followed. `RPTRST` decides when the restart file is written."
         )
 
+    if options.multiple_restart_files:
+        logger.warning(
+            "`MULTOUT` asks for a restart file for each report step. One file holds them all, "
+            "as `UNIFOUT` asks for."
+        )
+
+    if options.write_run_summary:
+        logger.info(
+            "`RUNSUM` asks for a table of the summary at the end of the run, which is not "
+            "written. `SummaryReport.as_dataframe()` gives the table."
+        )
+
     settings: dict[str, typing.Any] = {
         "directory": directory,
         "name": name,
@@ -216,6 +228,7 @@ def build_output_plan(
         "restart": restart,
         "grid": not grid_off,
         "initial": options.write_initial_file,
+        "report_steps_only": options.summary_at_reports_only,
         "reports": (*DEFAULT_REPORTS, WellTable()) if wants_wells else DEFAULT_REPORTS,
     }
     return OutputPlan(**{**settings, **changes})

@@ -286,6 +286,46 @@ class TestReportStepNumbers:
         assert times[ended > 0] == pytest.approx([3.0, 6.0, 10.0], rel=1e-6)
 
 
+class TestSummaryAtReportStepsOnly:
+    def test_rows_are_written_at_the_start_the_report_steps_and_the_end(
+        self, tmp_path: Path
+    ) -> None:
+        run_to_end(
+            case=build_stepped_case(),
+            plan=OutputPlan(directory=tmp_path, report_steps_only=True, restart=None),
+        )
+        times, _ = SummaryFile(tmp_path / "CASE.UNSMRY").read("FOPR")
+        assert times == pytest.approx([0.0, 3.0, 6.0, 10.0], rel=1e-6)
+
+    def test_a_vector_that_keeps_a_running_total_reads_the_steps_left_out(
+        self, tmp_path: Path
+    ) -> None:
+        whole = tmp_path / "whole"
+        part = tmp_path / "part"
+        run_to_end(case=build_stepped_case(), plan=OutputPlan(directory=whole, restart=None))
+        run_to_end(
+            case=build_stepped_case(),
+            plan=OutputPlan(directory=part, report_steps_only=True, restart=None),
+        )
+        times, total = SummaryFile(whole / "CASE.UNSMRY").read("FOPT")
+        kept_times, kept_total = SummaryFile(part / "CASE.UNSMRY").read("FOPT")
+        for time, value in zip(kept_times, kept_total, strict=True):
+            assert value == pytest.approx(total[np.argmin(np.abs(times - time))])
+
+    def test_a_run_stopped_between_report_steps_ends_with_its_last_row(
+        self, tmp_path: Path
+    ) -> None:
+        handle = RunHandle()
+        plan = OutputPlan(directory=tmp_path, report_steps_only=True, restart=None)
+        last = None
+        for last in run(build_stepped_case(), outputs=plan, yield_states=False, handle=handle):
+            if last.steps == 1:
+                handle.stop("the user")
+        assert last is not None
+        times, _ = SummaryFile(tmp_path / "CASE.UNSMRY").read("FOPR")
+        assert times[-1] == pytest.approx(last.time, rel=1e-6)
+
+
 class TestReportStepCountOfARun:
     def test_a_run_counts_each_time_once_and_the_count_does_not_depend_on_how_it_asks(
         self, tmp_path: Path

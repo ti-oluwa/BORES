@@ -147,6 +147,43 @@ class TestFileContent:
             write(directory=tmp_path, report=make_report(), keys=["FOPR", "WOPR:NOPE"])
 
 
+class TestAquiferVectors:
+    """The numerical aquifer vectors are written, in the units a file gives them."""
+
+    @pytest.mark.parametrize(
+        ("unit_system", "units", "factors"),
+        [
+            (
+                UnitSystem.FIELD,
+                ("STB", "STB/DAY", "PSIA"),
+                (1 / 5.614583333333333, 1 / 5.614583333333333, 1.0),
+            ),
+            (UnitSystem.METRIC, ("SM3", "SM3/DAY", "BARSA"), (1.0, 1.0, 1.0)),
+        ],
+    )
+    def test_the_influx_its_rate_and_the_pressure_are_in_the_units_of_the_file(
+        self,
+        tmp_path: Path,
+        unit_system: UnitSystem,
+        units: tuple[str, str, str],
+        factors: tuple[float, float, float],
+    ) -> None:
+        report = SummaryReport()
+        report.record_all(
+            keys=["ANQT:1", "ANQR:1", "ANQP:1"],
+            values=[1000.0, 50.0, 3000.0],
+            time=1.0,
+            date=START + datetime.timedelta(days=1.0),
+        )
+        write(directory=tmp_path, report=report, unit_system=unit_system)
+        with SummaryFile(tmp_path / "CASE") as summary:
+            assert [summary.units[key] for key in ("ANQT:1", "ANQR:1", "ANQP:1")] == list(units)
+            read = [summary.read(key)[1][0] for key in ("ANQT:1", "ANQR:1", "ANQP:1")]
+        assert read == pytest.approx(
+            [1000.0 * factors[0], 50.0 * factors[1], 3000.0 * factors[2]], rel=1e-6
+        )
+
+
 class TestRoundTrip:
     """A report written and read back is the same to the precision of a 32-bit float."""
 

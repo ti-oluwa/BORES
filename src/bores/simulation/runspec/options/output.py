@@ -162,6 +162,12 @@ class OutputOptions:
     unified_output: Boolean = False
     """Whether restart output goes to one unified file (`UNIFOUT`)."""
 
+    multiple_restart_files: Boolean = False
+    """Whether the deck asks for one restart file for each report step (`MULTOUT`)."""
+
+    summary_at_reports_only: Boolean = False
+    """Whether the summary is written only at report steps (`RPTONLY`, which `RPTONLYO` turns off)."""
+
     write_initial_file: Boolean = False
     """Whether the initial file of static properties is written (`INIT`)."""
 

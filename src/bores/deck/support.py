@@ -302,8 +302,8 @@ HARMLESS_GROUPS: tuple[tuple[str, str], ...] = (
     (
         "It selects output files or their format, which does not change the results.",
         "ALLNNC DATUM DEBUG ECHO FILLEPS FIPABC FIPABCDE FIPRE2 FIPZON FMTIN FMTOUT GRIDFILE INIT "
-        "MESSAGES MLINEARS MSGFILE NOECHO NOINSPEC NORSSPEC PERFORMA RPTGRID RPTGRIDL RPTPROPS "
-        "RPTRST RPTSCHED RPTSOL RUNSUM SAVE UNIFIN UNIFOUT WRFTPLT",
+        "MESSAGES MLINEARS MSGFILE MULTOUT NOECHO NOINSPEC NORSSPEC PERFORMA RPTGRID RPTGRIDL "
+        "RPTONLY RPTONLYO RPTPROPS RPTRST RPTSCHED RPTSOL RUNSUM SAVE UNIFIN UNIFOUT WRFTPLT",
     ),
     (
         "It only sets how much space the deck's tables and lists take, which does not change the results.",

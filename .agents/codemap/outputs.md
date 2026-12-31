@@ -170,7 +170,7 @@ as metric with a warning.
   `RPTRST` that leaves them out; a cadence that changes is a `RestartSchedule(entries=((time, cadence-or-None), ...))` in `OutputPlan.restart`
   (`OutputPlan.get_restart_cadence(time=)`, `writes_restart`), and the cadence in force when a step began decides whether it is written, `FMTOUT` the text form, `INIT` the static file, `GRIDFILE` item 2 off
   turns the grid file off, `RPTSCHED WELLS` adds `WellTable`, the file name is the case name. Mnemonics that ask for more arrays,
-  `GRIDFILE` item 1 are warned about, not applied. `MULTOUT`, `RPTONLY` and `RUNSUM` have no effect.
+  `GRIDFILE` item 1 are warned about, not applied. `RPTONLY` (not turned off by `RPTONLYO`) sets `OutputPlan.report_steps_only`: rows only at the start, at report steps and at the end, the vectors still read at every step (`RunOutputs.held_row`). `MULTOUT` is warned about once (the file is unified) and `RUNSUM` logged once (`SummaryReport.as_dataframe()` gives the table).
 - `EnsembleOutput(case_files=OutputPlan)`: each member runs with that plan's files in its own `members/<id>` directory
   (`MemberJob.case_files`, `attrs.evolve(plan, directory=..., overwrite=True)` in `executors/attempts.py`); needs a `directory`.
 - `records/shapes.py`: `as_number_vector`, `as_whole_vector`, `as_logical_vector`, `as_matrix` give an array the shape NumPy lost, so a
