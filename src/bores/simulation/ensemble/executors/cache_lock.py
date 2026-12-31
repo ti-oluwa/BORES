@@ -44,7 +44,7 @@ from pathlib import Path
 import numba
 
 from bores.errors import UnsafePathError
-from bores.filesystem.locks import FileLock, open_lock_file
+from bores.files.locks import FileLock, open_lock_file
 from bores.types import Boolean, Integer
 
 __all__ = [

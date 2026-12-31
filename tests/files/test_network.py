@@ -22,8 +22,8 @@ from pathlib import Path
 import pytest
 
 from bores.errors import FileLockError, ValidationError
-from bores.filesystem.locks import FileLock
-from bores.filesystem.mounts import has_local_locks_only
+from bores.files.locks import FileLock
+from bores.files.mounts import has_local_locks_only
 from bores.serde.stores.factory import open_store
 from bores.simulation.ensemble.results.files import EnsembleOutput
 from tests.serde.factories import Sample, make_sample
@@ -52,7 +52,7 @@ HOLDER = textwrap.dedent(
     """
     import sys
     from pathlib import Path
-    from bores.filesystem.locks import FileLock
+    from bores.files.locks import FileLock
 
     lock = FileLock(path=Path(sys.argv[1])).acquire()
     print("ready", flush=True)

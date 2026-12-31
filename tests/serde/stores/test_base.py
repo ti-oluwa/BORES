@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from bores.errors import DeserializationError, StorageError, ValidationError
-from bores.filesystem.files import atomic_write
+from bores.files.operations import atomic_write
 from bores.serde import Serializable
 from bores.serde.stores.base import (
     DataStore,
@@ -137,7 +137,7 @@ class TestAtomicWrite:
     def test_a_replace_refused_while_a_reader_has_the_file_open_is_tried_again_on_windows(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0,))
+        monkeypatch.setattr("bores.files.operations.OPEN_FILE_DELAYS", (0.0,))
         real_replace = os.replace
         refusals: list[int] = []
 
@@ -775,8 +775,6 @@ class TestValidatePathOnWindows:
     def test_a_path_too_long_for_windows_is_refused_with_its_length(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(
-            "bores.filesystem.names.are_long_paths_enabled", lambda *, platform: False
-        )
+        monkeypatch.setattr("bores.files.names.are_long_paths_enabled", lambda *, platform: False)
         with pytest.raises(StorageError, match="characters, and Windows allows 259"):
             validate_path("/" + "a" * 250 + "/data.h5", platform="win32")

@@ -25,7 +25,7 @@ import typing
 from pathlib import Path
 
 from bores.errors import FileLockError, LocalLocksError, UnsafePathError
-from bores.filesystem.mounts import get_local_locks_reason
+from bores.files.mounts import get_local_locks_reason
 from bores.types import Boolean, Integer, Number
 
 __all__ = ["FileLock", "open_lock_file"]
@@ -148,7 +148,7 @@ class FileLock:
         :param wait: Seconds `acquire` waits for the holder when it is not told otherwise.
         :param platform: `sys.platform` of the machine.
         :param refuse_local_locks: What to do on a file system whose locks keep out only this
-            machine (see `bores.filesystem.mounts`). `False` logs a warning, once for each
+            machine (see `bores.files.mounts`). `False` logs a warning, once for each
             directory. `True` refuses with `LocalLocksError`.
         """
         self.path = path

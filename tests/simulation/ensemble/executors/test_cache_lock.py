@@ -17,7 +17,7 @@ import numba
 import pytest
 from numba.core import caching
 
-from bores.filesystem.locks import FileLock
+from bores.files.locks import FileLock
 from bores.simulation.ensemble.executors import cache_lock
 from bores.simulation.ensemble.executors.cache_lock import (
     find_cache_directory_problem,

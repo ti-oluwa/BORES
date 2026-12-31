@@ -10,7 +10,7 @@ import numpy.typing as npt
 import yaml
 
 from bores.errors import StorageError, UnsafeDataError
-from bores.filesystem.files import atomic_write, exists_now
+from bores.files.operations import atomic_write, exists_now
 from bores.serde.base import SerializableT
 from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.serde.stores._listfile import EntryRecord, ListFileStore

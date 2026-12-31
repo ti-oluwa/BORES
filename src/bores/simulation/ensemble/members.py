@@ -19,7 +19,7 @@ import numpy as np
 from bores.deck.file import DEFAULT_KEYWORDS, DeckFile
 from bores.deck.keywords.solution import tvdpf_tracer
 from bores.errors import ValidationError
-from bores.filesystem.names import is_reserved_name
+from bores.files.names import is_reserved_name
 from bores.grids.base import CellStatus
 from bores.reservoir.temperature import Temperature
 from bores.schedule.summary import SummaryReport

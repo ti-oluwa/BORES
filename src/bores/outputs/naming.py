@@ -8,7 +8,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import ValidationError
-from bores.filesystem.safety import check_name
+from bores.files.safety import check_name
 from bores.types import Boolean, Integer
 
 __all__ = ["CaseFiles", "OutputFile", "SeparateFile", "to_file_text"]

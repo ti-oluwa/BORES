@@ -45,7 +45,7 @@ from bores.deck.core import DeckParseError, check_deck_name
 from bores.deck.file import DeckFile
 from bores.deck.precheck import find_missing
 from bores.errors import GridExportError, GridImportError
-from bores.filesystem.files import atomic_write
+from bores.files.operations import atomic_write
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import (

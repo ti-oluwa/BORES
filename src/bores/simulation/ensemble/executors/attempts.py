@@ -17,9 +17,9 @@ from pathlib import Path
 import attrs
 
 from bores.errors import SimulationCaseError, UnsafePathError
-from bores.filesystem.files import retry_while_open
-from bores.filesystem.locks import FileLock
-from bores.filesystem.safety import join_below
+from bores.files.locks import FileLock
+from bores.files.operations import retry_while_open
+from bores.files.safety import join_below
 from bores.simulation.case.results import RunSummary, RunUpdate
 from bores.simulation.case.run import run_case
 from bores.simulation.control import RunHandle, RunStatus

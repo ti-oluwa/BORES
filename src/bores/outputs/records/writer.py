@@ -18,8 +18,8 @@ from pathlib import Path
 import attrs
 
 from bores.errors import OutputFormatError, ValidationError
-from bores.filesystem.files import atomic_write
-from bores.filesystem.safety import open_binary_file_for_update, open_new_binary_file
+from bores.files.operations import atomic_write
+from bores.files.safety import open_binary_file_for_update, open_new_binary_file
 from bores.outputs.records.binary import (
     BIG_ENDIAN,
     encode_header,

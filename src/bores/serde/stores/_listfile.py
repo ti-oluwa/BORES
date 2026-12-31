@@ -7,7 +7,7 @@ from os import PathLike
 from pathlib import Path
 
 from bores.errors import StorageError
-from bores.filesystem.files import read_regular_file, retry_while_open
+from bores.files.operations import read_regular_file, retry_while_open
 from bores.serde.base import SerializableT
 from bores.serde.limits import get_entry_limit
 from bores.serde.stores.base import (

@@ -1,11 +1,11 @@
-"""Tests for `bores.filesystem.mounts`."""
+"""Tests for `bores.files.mounts`."""
 
 from pathlib import Path
 
 import pytest
 
-from bores.filesystem import mounts
-from bores.filesystem.mounts import (
+from bores.files import mounts
+from bores.files.mounts import (
     Mount,
     find_mount,
     get_local_locks_reason,

@@ -9,7 +9,7 @@ from pathlib import Path, PureWindowsPath
 import numpy as np
 
 from bores.errors import UnsafeDataError, ValidationError
-from bores.filesystem.files import read_regular_file
+from bores.files.operations import read_regular_file
 from bores.types import FloatArray, Integer, OneDimension, TextOrPath
 
 __all__ = [

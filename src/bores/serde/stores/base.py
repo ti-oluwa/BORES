@@ -13,15 +13,15 @@ from pathlib import Path
 from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, FileLockError, StorageError
-from bores.filesystem.files import (
+from bores.files.locks import FileLock
+from bores.files.names import get_path_length_problem, is_reserved_name
+from bores.files.operations import (
     exists_now,
     keep_mode,
     retry_while_open,
     sync_directory,
     sync_file,
 )
-from bores.filesystem.locks import FileLock
-from bores.filesystem.names import get_path_length_problem, is_reserved_name
 from bores.serde.base import Serializable, SerializableT
 from bores.serde.utils import close_iterator
 from bores.types import Boolean, Number

@@ -27,13 +27,13 @@ from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
 from bores.errors import StorageError, UnsafeDataError, ValidationError
-from bores.filesystem.files import (
+from bores.files.mounts import is_on_smb
+from bores.files.operations import (
     OPEN_FILE_DELAYS,
     refresh_directory,
     retry_while_open,
     sync_directory,
 )
-from bores.filesystem.mounts import is_on_smb
 from bores.serde.base import SerializableT
 from bores.serde.limits import EntryBudget
 from bores.serde.stores._zarr_metadata import (

@@ -30,7 +30,7 @@ import numpy as np
 
 from bores.constants import c
 from bores.errors import GridImportError, UnsupportedGridFormatError
-from bores.filesystem.files import read_regular_file
+from bores.files.operations import read_regular_file
 from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.types import TextOrPath, UnitSystem

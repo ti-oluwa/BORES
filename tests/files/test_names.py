@@ -1,11 +1,11 @@
-"""Tests for `bores.filesystem.names`."""
+"""Tests for `bores.files.names`."""
 
 from pathlib import Path
 
 import pytest
 
-from bores.filesystem import names
-from bores.filesystem.names import get_path_length_problem, is_reserved_name
+from bores.files import names
+from bores.files.names import get_path_length_problem, is_reserved_name
 
 
 class TestIsReservedName:

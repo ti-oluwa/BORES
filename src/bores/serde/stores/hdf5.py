@@ -15,7 +15,7 @@ import numpy as np
 import orjson
 
 from bores.errors import StorageError, UnsafeDataError, ValidationError
-from bores.filesystem.files import OPEN_FILE_DELAYS, exists_now
+from bores.files.operations import OPEN_FILE_DELAYS, exists_now
 from bores.serde.base import SerializableT
 from bores.serde.limits import EntryBudget, check_array_size
 from bores.serde.stores.base import (

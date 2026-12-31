@@ -1,4 +1,4 @@
-"""Tests for `bores.filesystem.locks`."""
+"""Tests for `bores.files.locks`."""
 
 import errno
 import importlib
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from bores.errors import FileLockError, LocalLocksError, UnsafePathError
-from bores.filesystem.locks import FileLock
+from bores.files.locks import FileLock
 
 ROOT = Path(__file__).parents[1]
 
@@ -22,7 +22,7 @@ HOLDER = textwrap.dedent(
     """
     import sys
     from pathlib import Path
-    from bores.filesystem.locks import FileLock
+    from bores.files.locks import FileLock
 
     lock = FileLock(path=Path(sys.argv[1])).acquire()
     print("ready", flush=True)
@@ -323,7 +323,7 @@ class TestFileSystemWhereLocksStayOnOneMachine:
 
     @staticmethod
     def make_local_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        from bores.filesystem import mounts
+        from bores.files import mounts
 
         point = mounts.Mount(mountpoint=str(tmp_path), fstype="nfs", options=("nolock",))
         monkeypatch.setattr(mounts, "list_mounts", lambda: [point])

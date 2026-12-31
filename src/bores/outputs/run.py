@@ -21,8 +21,8 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.filesystem.locks import FileLock
-from bores.filesystem.safety import check_name
+from bores.files.locks import FileLock
+from bores.files.safety import check_name
 from bores.outputs.connections import MINIMUM_PAIR_TRANSMISSIBILITY, sort_connections
 from bores.outputs.evaluation import RowReader
 from bores.outputs.grid import write_grid_file

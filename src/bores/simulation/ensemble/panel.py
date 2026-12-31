@@ -14,7 +14,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import ValidationError
-from bores.filesystem.files import atomic_write
+from bores.files.operations import atomic_write
 from bores.logs.utils import warn_once
 from bores.simulation.ensemble.displays import describe_counts
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress

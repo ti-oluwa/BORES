@@ -16,9 +16,9 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.filesystem.files import read_file_bytes, retry_while_open, sync_directory
-from bores.filesystem.names import is_reserved_name
-from bores.filesystem.safety import check_name, open_new_binary_file
+from bores.files.names import is_reserved_name
+from bores.files.operations import read_file_bytes, retry_while_open, sync_directory
+from bores.files.safety import check_name, open_new_binary_file
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.ensemble.results.formats import (
     check_format,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import attrs
 
-from bores.filesystem.safety import open_new_text_file
+from bores.files.safety import open_new_text_file
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.results.files import (
     MAXIMUM_HISTORY_LINE_BYTES,

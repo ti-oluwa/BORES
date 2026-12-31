@@ -6,7 +6,7 @@ from os import PathLike
 import orjson
 
 from bores.errors import StorageError
-from bores.filesystem.files import atomic_write, exists_now
+from bores.files.operations import atomic_write, exists_now
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT

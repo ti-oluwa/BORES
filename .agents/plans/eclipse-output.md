@@ -248,7 +248,7 @@ whole plan. Labels from [OPM], field ones also from [file]:
         tables.py       the text formats
       run.py            OutputPlan, CaseOutputs (what run_case calls)
 
-`outputs/records` imports only `errors`, `types`, `filesystem` and `serde/limits`. `outputs/run.py` is the
+`outputs/records` imports only `errors`, `types`, `files` and `serde/limits`. `outputs/run.py` is the
 only module that knows `simulation`. It is not called `results`, a name the ensemble already has.
 
 ### 4.3 Signatures
@@ -427,8 +427,8 @@ Same stance as serde. Refusals are `UnsafeDataError`, and a new `OutputFormatErr
 `bores/errors.py` is for a file that is damaged or not of this format.
 
 - Open regular files only, through the checks of `read_regular_file` (split its opening part out as
-  `open_regular_file` in `filesystem/files.py`). Writers do not follow links: share the opening code of
-  `FileSink._open_without_following_links` in `filesystem/safety.py`.
+  `open_regular_file` in `files/operations.py`). Writers do not follow links: share the opening code of
+  `FileSink._open_without_following_links` in `files/safety.py`.
 - A header must have length 16 at both ends, a known type and a count that is not negative (except `X231`).
   Its size is compared with the bytes the file still has **before** anything is allocated, and with
   `get_array_limit()`. So a file can never ask for more memory than its own size.

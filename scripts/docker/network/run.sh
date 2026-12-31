@@ -41,4 +41,4 @@ DIRECTORIES="/mnt/nfs4:shared,/mnt/nfs3:shared,/mnt/nfs3-nolock:local,/mnt/smb:s
 $COMPOSE exec -T client1 env \
   BORES_NETWORK_DIRECTORIES="$DIRECTORIES" \
   BORES_NETWORK_PEER="ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR client2" \
-  bash -euc 'cd /repo && uv run --frozen pytest -m network tests/filesystem "$@"' -- "$@"
+  bash -euc 'cd /repo && uv run --frozen pytest -m network tests/files "$@"' -- "$@"

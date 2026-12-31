@@ -11,7 +11,7 @@ import numpy as np
 
 from bores.dataframes import AnyDataFrame, Backend, Column, build_dataframe
 from bores.errors import EnsembleError, SimulationError, ValidationError
-from bores.filesystem.safety import join_below
+from bores.files.safety import join_below
 from bores.logs.utils import escape_control_characters
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.results import RunSummary

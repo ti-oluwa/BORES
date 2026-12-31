@@ -36,7 +36,7 @@ except ImportError as exc:
 
 
 from bores.errors import GridExportError, GridImportError, UnsafeDataError
-from bores.filesystem.files import atomic_write, read_regular_file
+from bores.files.operations import atomic_write, read_regular_file
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.io.vtu import (

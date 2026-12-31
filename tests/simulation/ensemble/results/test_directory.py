@@ -12,7 +12,7 @@ import attrs
 import pytest
 
 from bores.errors import UnsafePathError, ValidationError
-from bores.filesystem.locks import FileLock
+from bores.files.locks import FileLock
 from bores.outputs.run import OutputError
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
@@ -708,7 +708,7 @@ class TestResultsDirectoryOnAMountWithLocalLocks:
     def test_a_directory_on_nfs_with_nolock_is_refused_and_names_the_mount(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bores.filesystem import mounts
+        from bores.files import mounts
 
         point = mounts.Mount(mountpoint=str(tmp_path), fstype="nfs", options=("nolock",))
         monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
@@ -722,9 +722,7 @@ class TestResultsDirectoryPathLength:
     def test_a_directory_too_long_for_the_longest_member_id_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(
-            "bores.filesystem.names.are_long_paths_enabled", lambda *, platform: False
-        )
+        monkeypatch.setattr("bores.files.names.are_long_paths_enabled", lambda *, platform: False)
         directory = ResultsDirectory.__new__(ResultsDirectory)
         directory.path = tmp_path / ("d" * (259 - len(str(tmp_path)) - 60))
         directory.files = EnsembleOutput().files

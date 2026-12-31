@@ -1,4 +1,4 @@
-"""Tests for `bores.filesystem.safety`."""
+"""Tests for `bores.files.safety`."""
 
 import os
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from bores.errors import UnsafePathError, ValidationError
-from bores.filesystem.safety import (
+from bores.files.safety import (
     check_name,
     join_below,
     open_binary_file_for_update,

@@ -58,7 +58,7 @@ Add by hand:
   packages, outside `tests/integration/`. Put it on the test or class, or use
   `pytestmark = pytest.mark.integration` for a module.
 - `slow` for a test that takes more than a few seconds. It is skipped unless `--run-slow` is given.
-- `network` for a test that needs real NFS or SMB mounts and a second machine (`tests/filesystem/test_network.py`).
+- `network` for a test that needs real NFS or SMB mounts and a second machine (`tests/files/test_network.py`).
   It is skipped unless `BORES_NETWORK_DIRECTORIES` is set. Everything that can be faked (a list of mounts, a
   `platform="win32"` argument, a `PermissionError` that is raised twice) is a plain unit test instead.
 
@@ -79,9 +79,9 @@ or combine markers directly: `uv run pytest tests -m "wells and integration"`.
 
 ## Network file systems and Windows
 
-`bores.filesystem.mounts`, the retries on Windows and the checks of Windows paths are tested in
-`tests/filesystem` and `tests/serde/stores` with made-up mounts and `platform="win32"` arguments, and
-run everywhere. What only a real file system shows is in `tests/filesystem/test_network.py`, marked `network`.
+`bores.files.mounts`, the retries on Windows and the checks of Windows paths are tested in
+`tests/files` and `tests/serde/stores` with made-up mounts and `platform="win32"` arguments, and
+run everywhere. What only a real file system shows is in `tests/files/test_network.py`, marked `network`.
 `scripts/docker/network/run.sh` starts a server and two privileged clients in Docker, mounts NFS 4, NFS 3,
 NFS 3 with `nolock`, SMB and SMB with `nobrl`, and runs `pytest -m network` on the first client, which
 starts the processes of "the other machine" on the second over ssh. It loads the `nfsd` and `cifs`

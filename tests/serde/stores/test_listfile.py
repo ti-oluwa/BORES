@@ -8,7 +8,7 @@ import attrs
 import pytest
 
 from bores.errors import StorageError, UnsafeDataError
-from bores.filesystem.files import atomic_write
+from bores.files.operations import atomic_write
 from bores.serde import Serializable
 from bores.serde.limits import load_limits
 from bores.serde.stores._listfile import ListFileStore

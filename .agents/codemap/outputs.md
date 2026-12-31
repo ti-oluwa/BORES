@@ -3,7 +3,7 @@
 Result files of a run in the formats that reservoir simulators and their viewers exchange. Plan:
 `.agents/plans/eclipse-output.md` (stages 1 and 2 built: records and summary files; stage 3 built: the run hook, restart files, column summary, lock and resume; stage 4 built: grid and static properties files; text reports are not). The package is written from the file-format facts of the plan, not from any
 other implementation (BORES is Apache-2.0), and nothing outside `bores.types`, `bores.errors`,
-`bores.filesystem` and `bores.serde.limits` is imported by `outputs/records/`.
+`bores.files` and `bores.serde.limits` is imported by `outputs/records/`.
 
 ## records/ (stage 1)
 
@@ -136,8 +136,8 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
 - `SummaryWriter.add_step` drops a step that failed to add or commit, and its step number is reused.
 
 Support in other packages: `errors.OutputFormatError(StorageError)` (damaged file or not this format),
-`filesystem/files.py:open_regular_file(path) -> (descriptor, size)` (the opening part of
-`read_regular_file`), `filesystem/safety.py:open_binary_file_for_update` (`O_RDWR|O_CREAT|O_NOFOLLOW`).
+`files/operations.py:open_regular_file(path) -> (descriptor, size)` (the opening part of
+`read_regular_file`), `files/safety.py:open_binary_file_for_update` (`O_RDWR|O_CREAT|O_NOFOLLOW`).
 
 Tests: `tests/outputs/` (marker `outputs`, `make test-outputs`). Round trips are exact by bits; files
 other simulators wrote (`/home/tioluwa/Projects/opm-tests/spe3`) read and write back to the same

@@ -1,4 +1,4 @@
-"""Tests for `bores.filesystem.files`."""
+"""Tests for `bores.files.operations`."""
 
 import os
 import typing
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from bores.errors import UnsafeDataError
-from bores.filesystem.files import (
+from bores.files.operations import (
     exists_now,
     read_file_bytes,
     read_regular_file,
@@ -39,7 +39,7 @@ class TestRetryWhileOpen:
         assert len(calls) == 3
 
     def test_a_file_that_stays_open_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0,))
+        monkeypatch.setattr("bores.files.operations.OPEN_FILE_DELAYS", (0.0,))
         act, calls = self.make_action(refusals=100)
         with pytest.raises(PermissionError):
             retry_while_open(act, platform="win32")
@@ -70,7 +70,7 @@ class TestReadFileBytes:
     ) -> None:
         path = tmp_path / "a.json"
         path.write_bytes(b"[1]")
-        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0, 0.0, 0.0))
+        monkeypatch.setattr("bores.files.operations.OPEN_FILE_DELAYS", (0.0, 0.0, 0.0))
         real_read = Path.read_bytes
         refusals = [1, 2]
 

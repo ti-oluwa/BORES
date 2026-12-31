@@ -22,10 +22,10 @@ from pathlib import Path
 import attrs
 
 from bores.errors import LocalLocksError, UnsafePathError, ValidationError
-from bores.filesystem.files import refresh_directory
-from bores.filesystem.locks import FileLock
-from bores.filesystem.names import get_path_length_problem
-from bores.filesystem.safety import join_below
+from bores.files.locks import FileLock
+from bores.files.names import get_path_length_problem
+from bores.files.operations import refresh_directory
+from bores.files.safety import join_below
 from bores.outputs.run import OutputError
 from bores.profiling import RunProfile
 from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH

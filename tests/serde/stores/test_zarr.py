@@ -460,11 +460,11 @@ class TestDumpAfterAnOpenFile:
     def test_a_rename_refused_on_smb_is_tried_again(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from bores.filesystem import mounts
+        from bores.files import mounts
 
         point = mounts.Mount(mountpoint=str(tmp_path), fstype="cifs", options=("rw",))
         monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
-        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0, 0.0))
+        monkeypatch.setattr("bores.files.operations.OPEN_FILE_DELAYS", (0.0, 0.0))
         store = ZarrStore(tmp_path / "data.zarr")
         store.dump([make_sample(step=1)])
         real_replace = os.replace

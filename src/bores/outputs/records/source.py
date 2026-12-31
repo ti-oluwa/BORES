@@ -4,7 +4,7 @@ import os
 import typing
 from pathlib import Path
 
-from bores.filesystem.files import open_regular_file
+from bores.files.operations import open_regular_file
 from bores.types import Integer
 
 __all__ = ["PositionalFile", "positioned_read"]
