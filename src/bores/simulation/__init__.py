@@ -18,6 +18,9 @@ if typing.TYPE_CHECKING:
     from bores.simulation.case.deck import (
         load_case as load_case,
     )
+    from bores.simulation.case.factories import (
+        build_case as build_case,
+    )
     from bores.simulation.case.memory import (
         MemoryEstimate as MemoryEstimate,
     )

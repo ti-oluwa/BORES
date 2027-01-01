@@ -240,6 +240,9 @@ if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc import (
         TwoPhaseRelPermTable as TwoPhaseRelPermTable,
     )
+    from bores.blackoil.satfunc.factories import (
+        build_satfunc_from_tables as build_satfunc_from_tables,
+    )
     from bores.deck.support import (
         KeywordStrictness as KeywordStrictness,
     )
@@ -320,6 +323,12 @@ if typing.TYPE_CHECKING:
     )
     from bores.reservoir import (
         make_boundary_region as make_boundary_region,
+    )
+    from bores.reservoir.equilibrium.factories import (
+        build_equilibrium as build_equilibrium,
+    )
+    from bores.reservoir.factories import (
+        build_reservoir as build_reservoir,
     )
     from bores.reservoir.schedule import (
         SetCellSources as SetCellSources,
@@ -405,6 +414,9 @@ if typing.TYPE_CHECKING:
     from bores.simulation.case.checkpoint import (
         RunCheckpoint as RunCheckpoint,
     )
+    from bores.simulation.case.factories import (
+        build_case as build_case,
+    )
     from bores.simulation.case.memory import (
         estimate_memory as estimate_memory,
     )
@@ -466,6 +478,9 @@ if typing.TYPE_CHECKING:
         WellSystem as WellSystem,
     )
     from bores.wells.factories import (
+        get_vertical_placement as get_vertical_placement,
+    )
+    from bores.wells.factories import (
         make_group_control as make_group_control,
     )
     from bores.wells.factories import (
@@ -479,6 +494,9 @@ if typing.TYPE_CHECKING:
     )
     from bores.wells.factories import (
         make_well_controls as make_well_controls,
+    )
+    from bores.wells.factories import (
+        make_well_system as make_well_system,
     )
     from bores.wells.factories import (
         make_wells as make_wells,

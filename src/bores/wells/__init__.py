@@ -163,6 +163,9 @@ from bores.wells.state import (
 # Imported on first use (see `bores.exports`)
 if typing.TYPE_CHECKING:
     from bores.wells.factories import (
+        get_vertical_placement as get_vertical_placement,
+    )
+    from bores.wells.factories import (
         make_group_control as make_group_control,
     )
     from bores.wells.factories import (
@@ -176,6 +179,9 @@ if typing.TYPE_CHECKING:
     )
     from bores.wells.factories import (
         make_well_controls as make_well_controls,
+    )
+    from bores.wells.factories import (
+        make_well_system as make_well_system,
     )
     from bores.wells.factories import (
         make_wells as make_wells,

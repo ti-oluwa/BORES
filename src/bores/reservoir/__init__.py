@@ -101,6 +101,12 @@ if typing.TYPE_CHECKING:
     from bores.initialization import (
         initialize_reservoir_state as initialize_reservoir_state,
     )
+    from bores.reservoir.equilibrium.factories import (
+        build_equilibrium as build_equilibrium,
+    )
+    from bores.reservoir.factories import (
+        build_reservoir as build_reservoir,
+    )
     from bores.reservoir.summary import (
         BlockGasSaturation as BlockGasSaturation,
     )

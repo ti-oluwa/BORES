@@ -2,8 +2,11 @@
 
 import typing
 
+import numpy as np
+
 from bores.constants import c
 from bores.errors import ValidationError
+from bores.grids.base import Grid
 from bores.types import Boolean, FluidPhase, Integer, Number, Orientation, UnitSystem
 from bores.wells.base import (
     CompletionStatus,
@@ -27,8 +30,16 @@ from bores.wells.controls import (
     WellControls,
 )
 from bores.wells.geometry.trajectory import WellTrajectory
-from bores.wells.groups import GroupControl, GroupInjectorControlMode
+from bores.wells.groups import (
+    GroupControl,
+    GroupControls,
+    GroupInjectorControlMode,
+    WellGroups,
+)
+from bores.wells.hydraulics.base import WellBoreModel
+from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.mappings import QUANTITY_GROUP_CONTROL_MODES
+from bores.wells.model import WellSystem
 
 __all__ = [
     "make_group_control",
@@ -578,3 +589,88 @@ def make_well_controls(**controls: WellControl) -> WellControls:
     :returns: `WellControls`, keyed by the given names.
     """
     return WellControls(controls=dict(controls))
+
+
+class VerticalPlacement(typing.TypedDict):
+    """Where a vertical well stands: the keyword arguments `make_producer` and `make_injector` take."""
+
+    surface_location: tuple[Number, Number]
+    perforation_depths: tuple[Number, Number]
+    reference_depth: Number
+
+
+def get_vertical_placement(
+    grid: Grid,
+    *,
+    i: Integer,
+    j: Integer,
+    k: Integer | tuple[Integer, Integer],
+    reference_depth: Number | None = None,
+) -> VerticalPlacement:
+    """
+    Places a vertical well by cell, on a grid with `(i, j, k)` dimensions. Indices count from 0,
+    so a deck's cell `(10, 10, 3)` is `i=9, j=9, k=2`.
+
+    ```python
+    placement = get_vertical_placement(grid, i=9, j=9, k=2)
+    producer, control = make_producer("PROD", target_rate=20_000.0, min_bhp=1000.0, **placement)
+    ```
+
+    :param grid: The grid.
+    :param i: Column index.
+    :param j: Row index.
+    :param k: The layer to complete in, or the first and last layer, both included.
+    :param reference_depth: The depth bottom-hole pressure is given at. The middle of the top
+        completed cell if not given.
+    :returns: The surface location (the top cell's centre), the depths of the top and bottom of
+        the completion, and the reference depth.
+    :raises ValidationError: If the layers are given upside down.
+    """
+    first, last = k if isinstance(k, tuple) else (k, k)
+    if last < first:
+        raise ValidationError(f"The first layer, {first}, is below the last, {last}.")
+
+    x, y, _ = grid.get_cell_center_at(i, j, first)
+    columns = np.array([first, last])
+    faces = grid.get_cell_top_bottom_faces(
+        grid.flat_indices(np.full(2, i), np.full(2, j), columns)
+    )
+    top, bottom = float(faces.top_depth[0]), float(faces.bottom_depth[1])
+    if reference_depth is None:
+        reference_depth = (top + float(faces.bottom_depth[0])) / 2.0
+    return VerticalPlacement(
+        surface_location=(float(x), float(y)),
+        perforation_depths=(top, bottom),
+        reference_depth=reference_depth,
+    )
+
+
+def make_well_system(
+    *wells: tuple[Well, WellControl],
+    tubing_performance: WellBoreModel | VFPTables | None = None,
+    groups: WellGroups | None = None,
+    group_controls: GroupControls | None = None,
+) -> WellSystem:
+    """
+    Puts wells and their controls together, as the model takes them.
+
+    ```python
+    system = make_well_system(
+        make_producer("PROD", ...),
+        make_injector("INJ", ...),
+    )
+    ```
+
+    :param wells: Each well with its control, as `make_producer` and `make_injector` give them.
+    :param tubing_performance: The tubing model of the wells, if they have one.
+    :param groups: The well groups.
+    :param group_controls: The controls of the groups.
+    :returns: The well system.
+    """
+    return WellSystem(
+        wells=make_wells(*(well for well, _ in wells)),
+        well_controls=make_well_controls(**{well.name: control for well, control in wells}),
+        tubing_performance=tubing_performance,
+        groups=groups,
+        group_controls=group_controls,
+    )

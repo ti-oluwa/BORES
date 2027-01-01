@@ -84,5 +84,8 @@ if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc import (
         TwoPhaseRelPermTable as TwoPhaseRelPermTable,
     )
+    from bores.blackoil.satfunc.factories import (
+        build_satfunc_from_tables as build_satfunc_from_tables,
+    )
 else:
     __getattr__, __dir__, __all__ = export_lazily(__name__)
