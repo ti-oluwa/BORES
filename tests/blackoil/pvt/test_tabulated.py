@@ -11,7 +11,7 @@ from bores.blackoil.pvt.tabulated import (
     DryGas,
     LiveOil,
     SurfaceDensities,
-    Water,
+    WaterPVT,
     WetGas,
     build_pvt,
 )
@@ -22,7 +22,7 @@ from tests.factories import SPE1_DECK
 
 TEMPERATURE = 200.0
 DENSITIES = SurfaceDensities(oil=53.0, water=64.0, gas=0.05)
-WATER = Water(reference_pressure=4000.0, fvf=1.03, compressibility=3e-6, viscosity=0.3)
+WATER = WaterPVT(reference_pressure=4000.0, fvf=1.03, compressibility=3e-6, viscosity=0.3)
 SOLUTION_GOR = [0.2, 0.5, 0.9, 0.9]
 """`Rs` in Mscf/STB."""
 
@@ -92,7 +92,7 @@ class TestAgainstADeck:
             gas=DryGas(
                 **{name: [row[name] for row in pvdg] for name in columns[1:]}, fvf_unit="rb/Mscf"
             ),
-            water=Water(
+            water=WaterPVT(
                 reference_pressure=pvtw["reference_pressure"],
                 fvf=pvtw["fvf"],
                 compressibility=pvtw["compressibility"],

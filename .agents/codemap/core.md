@@ -1,6 +1,8 @@
 # core — top-level foundation modules (`src/bores/*.py`)
 
-`bores/__init__.py` is **almost empty** (docstring only; every old re-export is commented out, `__version__` not set).
+`bores/__init__.py` offers the names a case is built and run with (`from bores import *` works): a few are imported with the package, most on first use. The other public packages (`blackoil`, `deck`, `logs`, `outputs`, `reservoir`, `schedule`, `serde`, `simulation`, `timestep`, `wells`) offer theirs the same way.
+
+`exports.py` is the mechanism: each name is declared once, as `from x import y as y` in an `__init__.py` (under `if typing.TYPE_CHECKING:` for one imported on first use), and `export_lazily(__name__, private=())` in the `else:` branch makes `__getattr__`, `__dir__` and `__all__` from those lines. `__all__` is not written by hand. `tests/test_exports.py` checks every listed name resolves and that `import bores` loads no optional heavy module.
 Import from submodules: `from bores.deck import DeckFile`, `from bores.simulation.case import SimulationCase`.
 
 ## files/ (`operations.py`, `locks.py` and `mounts.py`, shared by serde and simulation, which may not import each other)

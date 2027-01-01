@@ -59,7 +59,7 @@ __all__ = [
     "LiveOil",
     "OilGasRatioUnit",
     "SurfaceDensities",
-    "Water",
+    "WaterPVT",
     "WetGas",
     "build_pvt",
     "build_pvt_region",
@@ -342,7 +342,7 @@ class WetGas:
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class Water:
+class WaterPVT:
     """Water as `PVTW` describes it: its properties at one pressure, and how they change."""
 
     reference_pressure: Number
@@ -400,7 +400,7 @@ def build_pvt_region(
     temperature: TemperatureSpec,
     oil: LiveOil | DeadOil | None = None,
     gas: DryGas | WetGas | None = None,
-    water: Water | None = None,
+    water: WaterPVT | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     interpolation_method: InterpolationMethod = "linear",
     validate: Boolean = True,
@@ -497,7 +497,7 @@ def build_pvt(
     temperature: TemperatureSpec,
     oil: LiveOil | DeadOil | None = None,
     gas: DryGas | WetGas | None = None,
-    water: Water | None = None,
+    water: WaterPVT | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     interpolation_method: InterpolationMethod = "linear",
     validate: Boolean = True,
