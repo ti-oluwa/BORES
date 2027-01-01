@@ -8,6 +8,7 @@ it as part of the reservoir and it has no compiled form (see `aquifers.numerical
 
 import enum
 import math
+import types
 import typing
 import warnings
 
@@ -37,12 +38,13 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
-from bores.units import get_conversion_factors
+from bores.units import get_conversion_factors, get_hydrostatic_gradient_factor
 
 __all__ = [
     "CARTER_TRACY_AQUIFER_KIND",
     "FETKOVICH_AQUIFER_KIND",
     "AquiferKind",
+    "AquiferSource",
     "CompiledAquifers",
     "CompiledBoundaryConditions",
     "CompiledProductivityIndices",
@@ -199,6 +201,23 @@ class CompiledAquifers(typing.NamedTuple):
         return range(self.region_offsets[row], self.region_offsets[row + 1])
 
 
+class AquiferSource(typing.NamedTuple):
+    """What an analytic aquifer was compiled from, which the result files state."""
+
+    condition: "CarterTracyAquifer | FetkovichAquifer"
+    """The aquifer as the model gave it, in the reservoir's unit system."""
+
+    directions: dict[int, int]
+    """The side of its owner cell each face position is on: 1 to 6 for `I-`, `I+`, `J-`, `J+`,
+    `K-` and `K+`."""
+
+    areas: dict[int, float]
+    """The area of each face position, in the reservoir's length unit squared."""
+
+    water_density: float
+    """The water density the aquifer's gradient stands for, 0 if it has none."""
+
+
 class CompiledBoundaryConditions(typing.NamedTuple):
     """
     Every boundary condition in a model, compiled to flat arrays.
@@ -295,6 +314,9 @@ class CompiledBoundaryConditions(typing.NamedTuple):
     its faces share, and `NaN` for a region that has another basis.
     """
 
+    aquifer_sources: typing.Mapping[str, AquiferSource] = types.MappingProxyType({})
+    """What each analytic aquifer was compiled from, by its name. Reporting only."""
+
 
 def compute_constant_flux_values(
     *,
@@ -335,6 +357,47 @@ def compute_constant_flux_values(
         )
     return typing.cast(
         "NumberArray[OneDimension]", np.asarray(condition.flux * shares / total_share)
+    )
+
+
+def build_aquifer_source(
+    *,
+    reservoir: Reservoir,
+    condition: "CarterTracyAquifer | FetkovichAquifer",
+    face_positions: IntArray[OneDimension],
+    owner_cells: IntArray[OneDimension],
+    face_indices: IntArray[OneDimension],
+) -> AquiferSource:
+    """
+    Gathers what the result files state of one aquifer.
+
+    :param reservoir: Supplies `.grid`.
+    :param condition: The aquifer.
+    :param face_positions: The positions of the faces it keeps.
+    :param owner_cells: The cell of each of those faces.
+    :param face_indices: The grid face of every position.
+    :returns: The aquifer's source.
+    """
+    grid = reservoir.grid
+    faces = face_indices[face_positions]
+    normals = np.asarray(grid.face_unit_normals, dtype=np.float64)[faces]
+    # A normal points away from the first cell of its face
+    normals = np.where(
+        (np.asarray(grid.face_cell_indices)[faces, 0] == owner_cells)[:, None], normals, -normals
+    )
+    axes = np.abs(normals).argmax(axis=1)
+    sides = 2 * axes + 1 + (normals[np.arange(axes.shape[0]), axes] > 0.0)
+    positions = face_positions.tolist()
+    density = (
+        float(condition.water_gradient) / get_hydrostatic_gradient_factor(condition.unit_system)
+        if condition.datum_depth is not None
+        else 0.0
+    )
+    return AquiferSource(
+        condition=condition,
+        directions=dict(zip(positions, sides.tolist(), strict=True)),
+        areas=dict(zip(positions, np.asarray(grid.face_areas)[faces].tolist(), strict=True)),
+        water_density=density,
     )
 
 
@@ -589,6 +652,7 @@ def compile_boundary_conditions(
     aquifer_encroachable_waters: list[Number] = []
     aquifer_owner_depths: list[Number] = []
     aquifer_water_gradients: list[Number] = []
+    aquifer_sources: dict[str, AquiferSource] = {}
 
     for original_row, (name, face_positions, region_weights, condition) in enumerate(
         aquifer_regions
@@ -636,6 +700,13 @@ def compile_boundary_conditions(
         aquifer_region_offsets.append(len(aquifer_owner_cells))
         aquifer_names.append(name)
         aquifer_initial_pressures.append(pressure_at_connections)
+        aquifer_sources[name] = build_aquifer_source(
+            reservoir=reservoir,
+            condition=condition,  # type: ignore[arg-type]
+            face_positions=kept_positions,
+            owner_cells=owner_cells,
+            face_indices=face_indices,
+        )
 
         if isinstance(condition, CarterTracyAquifer):
             aquifer_kinds.append(AquiferKind.CARTER_TRACY)
@@ -747,6 +818,7 @@ def compile_boundary_conditions(
         productivity_index_names=tuple(pi_names),
         aquifers=aquifers,
         aquifer_names=tuple(aquifer_names),
+        aquifer_sources=aquifer_sources,
         aquifer_owner_depths=np.asarray(aquifer_owner_depths, dtype=np.float64),  # type: ignore[arg-type]
         aquifer_water_gradients=np.asarray(aquifer_water_gradients, dtype=np.float64),  # type: ignore[arg-type]
         static_flux_regions=typing.cast("IntArray[OneDimension]", static_flux_regions),

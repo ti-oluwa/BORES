@@ -5,13 +5,18 @@ or a comparison needs.
 One group is written for each step the cadence asks for: the number of the report step
 (`SEQNUM`), three header records that say what the file holds (`INTEHEAD`, `LOGIHEAD`,
 `DOUBHEAD`), the wells (`IWEL`, `SWEL`, `XWEL`, `ZWEL` for each well and `ICON`, `SCON`,
-`XCON` for each connection), and the solution between `STARTSOL` and `ENDSOL`: the pressure,
-the dissolved gas, the vaporized oil and the saturations of the active cells in their natural
-order. The oil saturation is the rest and is not written.
+`XCON` for each connection), and the solution between `STARTSOL` and `ENDSOL`: the pressure, the
+dissolved gases, the vaporized fluids and the saturations of the active cells in their natural
+order (the oil saturation is the rest and is not written). Where the model has them, a group also
+holds the saturation history (`SOMAX`, `SGMAX`, `SWMAX`, `SWMIN`, `SGMIN` and for the scanning
+curves `SWHYREV`, `SGHYREV`, `SWHYIMB`, `SGHYIMB`), the relative permeabilities (`WATKR`,
+`OILKR`, `GASKR`), the capillary pressure `SWATINIT` scaled (`PPCW`), the thresholds between
+equilibration regions (`THRESHPR`) and the analytic aquifers (`restart_records`). It holds no
+records of the well groups.
 
-The file is for viewing and comparing. It does not hold what a run needs to continue from it
-(masses, saturation pressures, hysteresis, controls and limits), and it says so: the header
-marks it as written for graphics, so that nothing continues from it by mistake. A run continues
+The file is for viewing and comparing. It does not hold all that a run needs to continue from it
+(masses, frozen saturation pressures, controls and limits), and it says so: the header marks it as
+written for graphics, so that nothing continues from it by mistake. A run continues
 from a `RunCheckpoint`, and the files of that run are then cut back to the checkpoint and
 appended to.
 """
@@ -33,6 +38,11 @@ from bores.logs.utils import warn_once
 from bores.outputs.naming import to_file_text
 from bores.outputs.records import ElementType, RecordFile, RecordWriter
 from bores.outputs.records.shapes import as_whole_vector
+from bores.outputs.restart_records import (
+    AQUIFER_ITEMS,
+    RestartDetails,
+    write_aquifers,
+)
 from bores.outputs.units import (
     FileQuantity,
     to_file_factor,
@@ -143,7 +153,28 @@ PRODUCER_TARGET_ITEMS: dict[int, int] = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4}
 """The item of `SWEL` that holds a producer's target, by the tag of its control mode: the oil,
 water, gas, liquid and reservoir volume rates."""
 
-CELL_RECORDS: tuple[str, ...] = ("PRESSURE", "RS", "RV", "SGAS", "SWAT")
+CELL_RECORDS: tuple[str, ...] = (
+    "GASKR",
+    "OILKR",
+    "PPCW",
+    "PRESSURE",
+    "RS",
+    "RSW",
+    "RV",
+    "RVW",
+    "SGAS",
+    "SGMAX",
+    "SGMIN",
+    "SGHYIMB",
+    "SGHYREV",
+    "SOMAX",
+    "SWAT",
+    "SWHYIMB",
+    "SWHYREV",
+    "SWMAX",
+    "SWMIN",
+    "WATKR",
+)
 """The solution arrays a group can hold, in the order they are written."""
 
 
@@ -552,9 +583,7 @@ class RestartWriter:
         )
         """The writer of the records."""
 
-        self.solution: dict[str, NumberArray[OneDimension]] = {
-            name: np.empty(layout.active_cells.shape[0], dtype=np.float64) for name in CELL_RECORDS
-        }
+        self.solution: dict[str, NumberArray[OneDimension]] = {}
         """Where each solution array is gathered and converted before it is written, reused by
         every group."""
 
@@ -630,6 +659,7 @@ class RestartWriter:
         wells: "CompiledWellSystem | None" = None,
         well_workspace: "WellsWorkspace | None" = None,
         connection_rates: NumberArray[TwoDimensions] | None = None,
+        details: RestartDetails | None = None,
     ) -> None:
         """
         Writes one group: the state of the reservoir and of the wells at one time.
@@ -643,6 +673,7 @@ class RestartWriter:
         :param well_workspace: The rates and totals of the wells.
         :param connection_rates: The surface oil, water and gas rates of each compiled
             connection, one row each.
+        :param details: What the run knows beyond the state, `None` to write none of it.
         :raises ValidationError: If a value does not fit its type in the file.
         :raises OSError: If the disk refuses the write. The file is cut back to the last group.
         """
@@ -661,8 +692,11 @@ class RestartWriter:
                     wells=wells, workspace=well_workspace, surface_rates=connection_rates
                 )
 
+            if details is not None and details.aquifers is not None:
+                self.write_aquifer_records(details=details)
+
             self.writer.add(name="STARTSOL", element_type=ElementType.MESSAGE)
-            self.write_solution(reservoir=reservoir)
+            self.write_solution(reservoir=reservoir, details=details)
             self.writer.add(name="ENDSOL", element_type=ElementType.MESSAGE)
             self.writer.commit()
         except BaseException:
@@ -694,11 +728,35 @@ class RestartWriter:
         add(name="LOGIHEAD", values=logicals, element_type=ElementType.LOGICAL)
         add(name="DOUBHEAD", values=doubles, element_type=ElementType.DOUBLE)
 
-    def write_solution(self, *, reservoir: "ReservoirState") -> None:
+    def write_aquifer_records(self, *, details: RestartDetails) -> None:
+        """
+        Adds the records of the analytic aquifers, and notes their sizes in `INTEHEAD`.
+
+        :param details: What the run knows beyond the state, with its aquifers.
+        """
+        assert details.aquifers is not None
+        headers = next(
+            record for record in reversed(self.writer.pending) if record.name == "INTEHEAD"
+        )
+        count, most = write_aquifers(
+            writer=self.writer,
+            aquifers=details.aquifers,
+            dimensions=self.layout.dimensions,
+            factors=self.layout.factors,
+        )
+        if count:
+            # The writer reads the values when the group is committed
+            integers = typing.cast("IntArray[OneDimension]", headers.values)
+            integers[40:47] = (count, most, *AQUIFER_ITEMS)
+
+    def write_solution(
+        self, *, reservoir: "ReservoirState", details: RestartDetails | None = None
+    ) -> None:
         """
         Adds the solution arrays between `STARTSOL` and `ENDSOL` for the phases that flow.
 
         :param reservoir: The state of every cell.
+        :param details: What the run knows beyond the state.
         """
         layout = self.layout
         phases = layout.phases
@@ -723,11 +781,64 @@ class RestartWriter:
             arrays.append(("SGAS", reservoir.gas_saturation, 1.0))
         if phases.water:
             arrays.append(("SWAT", reservoir.water_saturation, 1.0))
+        if phases.dissolved_gas_in_water:
+            arrays.append((
+                "RSW",
+                reservoir.gas_solubility_in_water,
+                factors[FileQuantity.SOLUTION_GAS_OIL_RATIO],
+            ))
+        if phases.vaporized_water:
+            arrays.append((
+                "RVW",
+                reservoir.vaporized_water_gas_ratio,
+                factors[FileQuantity.OIL_GAS_RATIO],
+            ))
 
+        history = reservoir.hysteresis
+        if history is not None:
+            if phases.water:
+                if phases.oil:
+                    # The highest oil saturation of the oil-water system is what the lowest
+                    # water saturation leaves
+                    arrays.append(("SOMAX", 1.0 - history.min_water_saturation, 1.0))
+                arrays.extend((
+                    ("SWMAX", history.max_water_saturation, 1.0),
+                    ("SWMIN", history.min_water_saturation, 1.0),
+                    ("SWHYREV", history.water_reversal_saturation, 1.0),
+                    ("SWHYIMB", history.water_imbibition_flag, 1.0),
+                ))
+            if phases.gas:
+                arrays.extend((
+                    ("SGMAX", history.max_gas_saturation, 1.0),
+                    ("SGMIN", history.min_gas_saturation, 1.0),
+                    ("SGHYREV", history.gas_reversal_saturation, 1.0),
+                    ("SGHYIMB", history.gas_imbibition_flag, 1.0),
+                ))
+
+        if details is not None:
+            for name, present, values in (
+                ("WATKR", phases.water, details.water_relative_permeability),
+                ("OILKR", phases.oil, details.oil_relative_permeability),
+                ("GASKR", phases.gas, details.gas_relative_permeability),
+            ):
+                if present and values is not None:
+                    arrays.append((name, values, 1.0))
+            if details.maximum_water_capillary_pressure is not None:
+                arrays.append((
+                    "PPCW",
+                    details.maximum_water_capillary_pressure,
+                    factors[FileQuantity.PRESSURE],
+                ))
+
+        arrays.sort(key=lambda item: CELL_RECORDS.index(item[0]))
         for name, array, factor in arrays:
             # The writer reads the values when the group is committed, so each array has its own
-            values = self.solution[name]
-            np.take(array, layout.active_cells, out=values, mode="clip")
+            values = self.solution.get(name)
+            if values is None:
+                values = self.solution[name] = np.empty(layout.active_cells.shape[0])
+            np.take(
+                np.asarray(array, dtype=np.float64), layout.active_cells, out=values, mode="clip"
+            )
             if factor != 1.0:
                 np.multiply(values, factor, out=values)
             # A viewer shows these as real values
@@ -739,6 +850,13 @@ class RestartWriter:
                     name,
                 )
             self.writer.add(name=name, values=values, element_type=ElementType.REAL)
+
+        if details is not None and details.threshold_pressures is not None:
+            self.writer.add(
+                name="THRESHPR",
+                values=details.threshold_pressures.reshape(-1) * factors[FileQuantity.PRESSURE],
+                element_type=ElementType.REAL,
+            )
 
     def write_wells(
         self,

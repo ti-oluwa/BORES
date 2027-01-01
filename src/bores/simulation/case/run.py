@@ -74,6 +74,7 @@ from bores.simulation.case.checkpoint import (
 from bores.simulation.case.disable import describe_disabled, strip_disabled
 from bores.simulation.case.hints import make_hints
 from bores.simulation.case.memory import start_memory_guard
+from bores.simulation.case.restart import RestartGatherer
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
@@ -1030,6 +1031,9 @@ def _run(
         ):
             with_wells = not is_start
             terms = solver_workspace.wells
+            nonlocal restart_gatherer
+            if restart_gatherer is None:
+                restart_gatherer = RestartGatherer(case=case, workspace=solver_workspace)
             outputs.write_restart(
                 reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
                 wells=case.model.wells if with_wells else None,
@@ -1042,8 +1046,10 @@ def _run(
                     if with_wells and terms is not None
                     else None
                 ),
+                details=restart_gatherer.gather(),
             )
 
+    restart_gatherer: RestartGatherer | None = None
     recorder = MetricRecorder(metrics)
     run_info = RunInfo(
         simulation_time=timer.simulation_time * days_per_unit,

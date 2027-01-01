@@ -53,6 +53,7 @@ from bores.outputs.restart import (
     date_after,
     get_period_index,
 )
+from bores.outputs.restart_records import RestartDetails
 from bores.outputs.resume import SummaryCut, find_summary_cut
 from bores.outputs.rft import RFTSchedule, RFTWriter, find_rft_cut
 from bores.outputs.separate import (
@@ -1597,6 +1598,7 @@ class RunOutputs:
         step: Integer,
         report_steps: Integer,
         connection_rates: NumberArray[TwoDimensions] | None = None,
+        details: RestartDetails | None = None,
     ) -> None:
         """
         Appends a group to the restart files, with the state at an accepted step.
@@ -1631,6 +1633,7 @@ class RunOutputs:
                     wells=wells,
                     well_workspace=well_workspace,
                     connection_rates=connection_rates,
+                    details=details,
                 )
                 wrote = True
             except Exception as error:

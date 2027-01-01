@@ -214,6 +214,7 @@ class TestSolutionArrays:
             vaporized_oil_gas_ratio=np.full(2, 0.001),
             gas_saturation=np.full(2, 0.1),
             water_saturation=np.full(2, 0.2),
+            hysteresis=None,
         )
         path = tmp_path / "CASE.UNRST"
         writer = RestartWriter(layout=layout, path=path)
