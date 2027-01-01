@@ -53,7 +53,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   a cell is `i + nx*(j-1) + nx*ny*(k-1)`; the flow between two regions is `ROFR:1-2`, numbered `first + 32768*(second+10)` as the reference numbers it, `REGION_FLOW_MNEMONICS`; the rates are `LIQUID_RATE`/`GAS_RATE` and the totals `LIQUID_VOLUME`/`GAS_VOLUME`, in the units of the wells).
 - `naming.py`: `to_file_text` (a name as printable ASCII: marks dropped, the rest `?`; used for the vector names of the specification and the keys of the ESMRY, and the well names of the restart file), `OutputFile` (extension and text twin), `SeparateFile` (`.S0001`/`.A0001`, `.X0001`/`.F0001`),
   `CaseFiles(directory, name)` with `path`, `step_path`, `separate_steps`, `from_path`.
-- `summary.py`: `write_summary_files(report=, directory=, name=, unit_system=, dimensions=, start_date=, ...)`
+- `summary/` (a package; public names are imported from `bores.outputs.summary`: `layout.py` the specification, `writer.py`, `reader.py`): `write_summary_files(report=, directory=, name=, unit_system=, dimensions=, start_date=, ...)`
   writes SMSPEC and UNSMRY (and ESMRY with `column_summary=True`); every time of the report is a report step;
   an unknown vector is left out with a warning; NaN and a vector not recorded at a time are written as 0.
   `SummaryWriter` appends steps to an UNSMRY for a live run (`add_step`, `commit`, `append=True` cuts a
