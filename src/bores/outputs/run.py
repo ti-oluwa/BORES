@@ -44,6 +44,7 @@ from bores.outputs.reports.sinks import (
 )
 from bores.outputs.restart import (
     RestartCadence,
+    RestartDetails,
     RestartFile,
     RestartLayout,
     RestartMode,
@@ -53,7 +54,6 @@ from bores.outputs.restart import (
     date_after,
     get_period_index,
 )
-from bores.outputs.restart_records import RestartDetails
 from bores.outputs.resume import SummaryCut, find_summary_cut
 from bores.outputs.rft import RFTSchedule, RFTWriter, find_rft_cut
 from bores.outputs.separate import (

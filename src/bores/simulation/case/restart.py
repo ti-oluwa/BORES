@@ -7,7 +7,7 @@ import typing
 import numpy as np
 
 from bores.blackoil.caches.satfunc import compute_satfunc_cache
-from bores.outputs.restart_records import (
+from bores.outputs.restart import (
     RestartAquifers,
     RestartDetails,
     build_threshold_pressure_matrix,

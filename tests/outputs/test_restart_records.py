@@ -1,4 +1,4 @@
-"""Tests for `bores.outputs.restart_records` and the arrays a group holds beyond the solution."""
+"""Tests for `bores.outputs.restart`: the arrays a group holds beyond the solution."""
 
 import datetime
 import types
@@ -11,10 +11,11 @@ import pytest
 
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.outputs.records import RecordFile
-from bores.outputs.restart import RestartWriter, build_restart_layout
-from bores.outputs.restart_records import (
+from bores.outputs.restart import (
     RestartAquifers,
     RestartDetails,
+    RestartWriter,
+    build_restart_layout,
     build_threshold_pressure_matrix,
 )
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
