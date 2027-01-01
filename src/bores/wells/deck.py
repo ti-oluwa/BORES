@@ -11,6 +11,7 @@ import warnings
 import attrs
 import numpy as np
 
+from bores.blackoil.pvt.data import get_stb_to_volume_factor
 from bores.constants import c
 from bores.datastructures import GridDimensions
 from bores.deck.core import DeckParseError
@@ -1047,6 +1048,22 @@ def from_deck_gas_rate(value: Number | None, unit_system: UnitSystem) -> Number 
     return value * c.MSCF_TO_SCF if unit_system is UnitSystem.FIELD else value
 
 
+def from_deck_reservoir_rate(value: Number | None, unit_system: UnitSystem) -> Number | None:
+    """
+    Converts a reservoir volume rate as written in the deck to the unit of the model.
+
+    A FIELD deck gives it in reservoir barrels per day, and a FIELD model holds reservoir volumes
+    in cubic feet. The other unit systems use one unit for both.
+
+    :param value: Reservoir volume rate as written in the deck, or `None`.
+    :param unit_system: The deck's unit system.
+    :returns: The rate in the unit of the model.
+    """
+    if value is None:
+        return None
+    return value * get_stb_to_volume_factor(unit_system)
+
+
 def select_current_records(
     records: typing.Sequence[typing.Mapping[str, typing.Any]],
     *,
@@ -1141,7 +1158,9 @@ def load_producer_control_from_record(
         RateQuantity.WATER: record.get("water_rate"),
         RateQuantity.GAS: from_deck_gas_rate(record.get("gas_rate"), unit_system),
         RateQuantity.LIQUID: record.get("liquid_rate"),
-        RateQuantity.RESERVOIR: record.get("reservoir_volume_rate"),
+        RateQuantity.RESERVOIR: from_deck_reservoir_rate(
+            record.get("reservoir_volume_rate"), unit_system
+        ),
     }
     controlling = PRODUCER_MODE_RATE_QUANTITY.get(mode)
     target_rate = None if controlling is None else rates[controlling]
@@ -1331,9 +1350,12 @@ def load_injector_control_from_record(
     if thp is not None and mode is not InjectorControlMode.THP:
         limits.append(THPLimit(max_value=thp, unit_system=unit_system))
 
-    rate = record.get("rate")
-    if phase is FluidPhase.GAS:
-        rate = from_deck_gas_rate(rate, unit_system)
+    if mode is InjectorControlMode.RESERVOIR_VOLUME_RATE:
+        rate = from_deck_reservoir_rate(record.get("reservoir_volume_rate"), unit_system)
+    else:
+        rate = record.get("rate")
+        if phase is FluidPhase.GAS:
+            rate = from_deck_gas_rate(rate, unit_system)
 
     vfp_table = record.get("vfp_table")
     return InjectorControl(
@@ -1566,6 +1588,8 @@ def apply_weltarg(
     )
     if sets_gas_rate:
         value = from_deck_gas_rate(value, unit_system)
+    elif control_mode == "RESV":
+        value = from_deck_reservoir_rate(value, unit_system)
 
     as_limit = (
         None
@@ -1768,9 +1792,14 @@ def load_group_control_from_record(
         injected_phase = (
             FluidPhase(record["injector_type"].lower()) if record.get("injector_type") else None
         )
-        target_rate = record.get("rate")
-        if injected_phase is FluidPhase.GAS:
-            target_rate = from_deck_gas_rate(target_rate, unit_system)
+        if record["control_mode"] == "RESV":
+            target_rate = from_deck_reservoir_rate(
+                record.get("reservoir_volume_rate"), unit_system
+            )
+        else:
+            target_rate = record.get("rate")
+            if injected_phase is FluidPhase.GAS:
+                target_rate = from_deck_gas_rate(target_rate, unit_system)
         return GroupControl(
             mode=GROUP_INJECTOR_CONTROL_MODE_MAP[record["control_mode"]],
             target_rate=target_rate,
@@ -1788,7 +1817,7 @@ def load_group_control_from_record(
     elif control_mode == "LRAT":
         target_rate = record.get("liquid_rate")
     elif control_mode == "RESV":
-        target_rate = record.get("reservoir_volume_rate")
+        target_rate = from_deck_reservoir_rate(record.get("reservoir_volume_rate"), unit_system)
     else:
         target_rate = None
 
@@ -3024,6 +3053,8 @@ def load_well_schedule(
             )
         ):
             value = from_deck_gas_rate(value, deck_unit_system)
+        elif record["control_mode"] == "RESV":
+            value = from_deck_reservoir_rate(value, deck_unit_system)
         action = SetWellTargets(
             well_names=(record["well"],),
             control_mode=WellTargetMode(record["control_mode"]),
