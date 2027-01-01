@@ -440,6 +440,7 @@ class RestartWriter:
                     ("SWHYREV", history.water_reversal_saturation, 1.0),
                     ("SWHYIMB", history.water_imbibition_flag, 1.0),
                 ))
+
             if phases.gas:
                 arrays.extend((
                     ("SGMAX", history.max_gas_saturation, 1.0),
@@ -456,6 +457,7 @@ class RestartWriter:
             ):
                 if present and values is not None:
                     arrays.append((name, values, 1.0))
+
             if details.maximum_water_capillary_pressure is not None:
                 arrays.append((
                     "PPCW",
@@ -469,6 +471,7 @@ class RestartWriter:
             values = self.solution.get(name)
             if values is None:
                 values = self.solution[name] = np.empty(layout.active_cells.shape[0])
+
             np.take(
                 np.asarray(array, dtype=np.float64), layout.active_cells, out=values, mode="clip"
             )
@@ -476,6 +479,7 @@ class RestartWriter:
                 np.multiply(values, factor, out=values)
             if name == "SOMAX":
                 np.subtract(1.0, values, out=values)
+
             # A viewer shows these as real values
             if not (np.isfinite(values.min(initial=0.0)) and np.isfinite(values.max(initial=0.0))):
                 warn_once(

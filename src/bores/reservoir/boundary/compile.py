@@ -211,10 +211,10 @@ class AquiferSource(typing.NamedTuple):
     """The side of its owner cell each face position is on: 1 to 6 for `I-`, `I+`, `J-`, `J+`,
     `K-` and `K+`."""
 
-    areas: dict[int, float]
+    areas: dict[int, Number]
     """The area of each face position, in the reservoir's length unit squared."""
 
-    water_density: float
+    water_density: Number
     """The water density the aquifer's gradient stands for, 0 if it has none."""
 
 
@@ -705,7 +705,7 @@ def compile_boundary_conditions(
             condition=condition,  # type: ignore[arg-type]
             face_positions=kept_positions,
             owner_cells=owner_cells,
-            face_indices=face_indices,
+            face_indices=face_indices,  # type: ignore[arg-type]
         )
 
         if isinstance(condition, CarterTracyAquifer):
