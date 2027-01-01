@@ -256,7 +256,7 @@ def fill_fetkovich(
     """
     condition = typing.cast("FetkovichAquifer", source.condition)
     pressure = factors[FileQuantity.PRESSURE]
-    water = condition.initial_aquifer_water_volume * factors[FileQuantity.RESERVOIR_VOLUME]
+    water = condition.initial_aquifer_water_volume * factors[FileQuantity.RESERVOIR_VOLUME]  # type: ignore[operator]
     index = condition.aquifer_productivity_index * factors[FileQuantity.RESERVOIR_RATE] / pressure  # type: ignore[operator]
     out_constants[AquiferConstantItem.WATER_VOLUME] = water
     out_constants[AquiferConstantItem.PRODUCTIVITY_INDEX] = index
@@ -329,6 +329,7 @@ def write_aquifers(
             values[at, AquiferValueItem.RATE] = (
                 aquifers.flux_values[positions].sum() * factors[FileQuantity.RESERVOIR_RATE]
             )
+
         values[at, AquiferValueItem.CUMULATIVE_INFLUX] = (
             workspace.previous_cumulative_influx[row] * factors[FileQuantity.RESERVOIR_VOLUME]
         )

@@ -40,17 +40,28 @@ from bores.outputs.restart.layout import (
     day_number,
     get_period_index,
 )
+from bores.outputs.restart.reader import (
+    RestartAquiferRecord,
+    RestartPoint,
+    RestartStep,
+    RestartWellRecord,
+    read_restart,
+)
 from bores.outputs.restart.writer import RestartWriter, get_control_code
 
 __all__ = [
     "AQUIFER_ITEMS",
+    "RestartAquiferRecord",
     "RestartAquifers",
     "RestartCadence",
     "RestartDetails",
     "RestartFile",
     "RestartLayout",
     "RestartMode",
+    "RestartPoint",
     "RestartSchedule",
+    "RestartStep",
+    "RestartWellRecord",
     "RestartWriter",
     "build_headers",
     "build_restart_layout",
@@ -59,5 +70,6 @@ __all__ = [
     "day_number",
     "get_control_code",
     "get_period_index",
+    "read_restart",
     "write_aquifers",
 ]

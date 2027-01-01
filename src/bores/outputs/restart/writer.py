@@ -21,6 +21,8 @@ from bores.outputs.restart.layout import (
     WELL_ITEMS,
     HeaderItem,
     RestartLayout,
+    WellIntegerItem,
+    WellValueItem,
     build_headers,
 )
 from bores.outputs.units import FileQuantity
@@ -538,7 +540,7 @@ class RestartWriter:
             self.signs[row] = sign
 
             iwel[first : first + 5] = (head[0], head[1], head[2], head[3], rows.shape[0])
-            iwel[first + 6] = (
+            iwel[first + WellIntegerItem.TYPE] = (
                 WELL_TYPE_INJECTORS.get(phase, 4) if is_injector else WELL_TYPE_PRODUCER
             )
             code = get_control_code(
@@ -550,7 +552,7 @@ class RestartWriter:
             )
             iwel[first + 7] = code
             iwel[first + 8] = code
-            iwel[first + 10] = 1 if open_well else 0
+            iwel[first + WellIntegerItem.OPEN] = 1 if open_well else 0
 
             target = controls.target_rates[row]
             if np.isfinite(target):
@@ -591,7 +593,9 @@ class RestartWriter:
                     abs(gas) / abs(oil) * factors[FileQuantity.GAS_OIL_RATIO] if oil else 0.0
                 )
 
-            first_total = 22 if is_injector else 18
+            first_total = (
+                WellValueItem.INJECTION_TOTALS if is_injector else WellValueItem.PRODUCTION_TOTALS
+            )
             xwel[offset + first_total] = (
                 finite(workspace.cumulative_oil_volumes[row]) * liquid_volume
             )

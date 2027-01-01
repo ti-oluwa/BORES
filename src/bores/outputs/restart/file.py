@@ -120,10 +120,20 @@ class RestartFile:
         :param group: The position of the group in the file, from 0.
         :returns: The position of the record among the records, `None` if the group has none.
         """
+        inside = self.find_all(name, group=group)
+        return inside[0] if inside.shape[0] else None
+
+    def find_all(self, name: str, *, group: Integer) -> IntArray[OneDimension]:
+        """
+        Finds every record of a name in one group.
+
+        :param name: The name of the record.
+        :param group: The position of the group in the file, from 0.
+        :returns: The positions of the records among the records, in the order of the file.
+        """
         positions = self.file.entries.positions(name)
-        low, high = (self.starts[group]), (self.ends[group])
-        inside = positions[(positions >= low) & (positions <= high)]
-        return (inside[0]) if inside.shape[0] else None
+        low, high = self.starts[group], self.ends[group]
+        return positions[(positions >= low) & (positions <= high)]
 
     def read(self, name: str, *, group: Integer) -> typing.Any:
         """

@@ -42,6 +42,8 @@ __all__ = [
     "RestartLayout",
     "RestartMode",
     "RestartSchedule",
+    "WellIntegerItem",
+    "WellValueItem",
     "build_headers",
     "build_restart_layout",
     "date_after",
@@ -161,6 +163,22 @@ class AquiferValueItem(enum.IntEnum):
     INFLUX_CONSTANT = 5
     DIMENSIONLESS_TIME = 8
     DIMENSIONLESS_PRESSURE = 9
+
+
+class WellIntegerItem(enum.IntEnum):
+    """The items of `IWEL` that are read back."""
+
+    TYPE = 6
+    """1 for a producer, 2 to 4 for an injector of oil, water or gas."""
+
+    OPEN = 10
+
+
+class WellValueItem(enum.IntEnum):
+    """Where `XWEL` holds the totals: oil, then water, then gas."""
+
+    PRODUCTION_TOTALS = 18
+    INJECTION_TOTALS = 22
 
 
 class RestartMode(enum.Enum):
