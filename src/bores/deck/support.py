@@ -284,7 +284,6 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "GCONPROD": "The exceed actions, subordinate application and reservoir fluid, calorific and linear combined targets are not used.",
     "GECON": "The maximum number of open wells is not used.",
     "NNC": "The cells and transmissibility are used. The saturation and pressure table numbers, diffusivity, vertical equilibrium faces and velocity dependent flow items are not.",
-    "NONNC": "Connections across faults are still created from the grid.",
     "PINCH": "Only the thickness threshold is used. The gap mode, the largest empty gap, the pinch-out option and the `MULTZ` option are not.",
     "ROCKCOMP": "Tabulated rock compaction is read as reversible. The other compaction options are not used.",
     "ROCKOPTS": "The region array that selects the rock tables is used. The stress, storage and equilibration options are not.",

@@ -29,6 +29,7 @@ import typing
 import warnings
 from pathlib import Path
 
+import attrs
 import numba
 import numpy as np
 import numpy.typing as npt
@@ -808,6 +809,8 @@ def assemble_grid(
         ) from exc
     if orientation is not None:
         check_declared_orientation(orientation, grid=grid)
+    if deck_file.has("NONNC"):
+        grid = attrs.evolve(grid, neighboring_connections_only=True)
     return grid
 
 

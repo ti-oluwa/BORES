@@ -34,6 +34,7 @@ from bores.errors import (
 )
 from bores.types import (
     AnyDimension,
+    Boolean,
     BooleanArray,
     Float,
     IntArray,
@@ -794,6 +795,14 @@ class Grid:
     `None` when absent.
     """
 
+    neighboring_connections_only: Boolean = attrs.field(default=False)
+    """
+    Whether cells are connected only where their `(i, j, k)` indices differ by one in one
+    direction (deck `NONNC`). The connections across a fault or a pinched-out cell are then not
+    among `interior_face_indices`, and the `NNC` pairs of other cells are left out. Needs the
+    grid's `dimensions`.
+    """
+
     positive_x_transmissibility_multipliers: NumberArray[OneDimension] | None = attrs.field(
         default=None
     )
@@ -1295,6 +1304,21 @@ class Grid:
         neighbour_cells = self.face_cell_indices[:, 1]
         boundary_mask = (owner_cells < 0) | (neighbour_cells < 0)
         interior_mask = ~boundary_mask
+        if self.neighboring_connections_only:
+            interior_mask &= self._are_neighbors(owner_cells, neighbour_cells)
+            if self.nnc_cell_indices is not None and len(self.nnc_cell_indices):
+                kept = self._are_neighbors(
+                    self.nnc_cell_indices[:, 0], self.nnc_cell_indices[:, 1]
+                )
+                left = bool(kept.any())
+                object.__setattr__(
+                    self, "nnc_cell_indices", self.nnc_cell_indices[kept] if left else None
+                )
+                object.__setattr__(
+                    self,
+                    "nnc_transmissibilities",
+                    self.nnc_transmissibilities[kept] if left else None,  # type: ignore[index]
+                )
         object.__setattr__(
             self,
             "boundary_face_indices",
@@ -1305,6 +1329,30 @@ class Grid:
             "interior_face_indices",
             np.where(interior_mask)[0].astype(np.int32),
         )
+
+    def _are_neighbors(
+        self, first: IntArray[OneDimension], second: IntArray[OneDimension]
+    ) -> BooleanArray[OneDimension]:
+        """
+        Says which pairs of cells are next to each other in `(i, j, k)`.
+
+        :param first: One cell of each pair, as flat indices. Negative entries are no cell.
+        :param second: The other cell of each pair.
+        :returns: Whether the indices of each pair differ by one in exactly one direction.
+        :raises ValidationError: If the grid has no dimensions along all three directions.
+        """
+        if self.dimensions is None or not all(self.dimensions):
+            raise ValidationError(
+                "`neighboring_connections_only` needs a grid with `dimensions` (nx, ny, nz)."
+            )
+        nx, ny, _ = self.dimensions
+        layer = nx * ny
+        distance = (
+            np.abs(first % nx - second % nx)
+            + np.abs(first // nx % ny - second // nx % ny)
+            + np.abs(first // layer - second // layer)
+        )
+        return distance == 1
 
     def _populate_defaults(self) -> None:
         n_faces = self.face_cell_indices.shape[0]

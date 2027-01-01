@@ -14,6 +14,7 @@ from bores.datastructures import (
     Handedness,
     IndexDirection,
 )
+from bores.deck import DeckFile
 from bores.errors import GridExportError, ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
@@ -606,3 +607,64 @@ class TestAddCornerDepths:
     def test_a_flag_that_is_not_next_to_the_box_is_refused(self) -> None:
         with pytest.raises(GridImportError, match="continuity flag"):
             self.load_depths(" 20 2 2 1 1 1 1 3 3 1 1 /")
+
+
+def build_faulted_pinched_text(*, extra: str = "") -> str:
+    """
+    A `3 x 1 x 3` corner-point deck: the middle column is 10 ft lower than the others, the middle
+    layer of the third column has no thickness, and `NNC` joins the first cell to the last.
+
+    :param extra: Keywords to put in `RUNSPEC`.
+    :returns: The deck text.
+    """
+    offsets = (0, 10, 0)
+    thicknesses = ((10, 10, 10), (10, 10, 10), (10, 0, 10))
+    depths = []
+    for layer in range(3):
+        for face in (0, 1):
+            for _ in range(2):
+                for column in range(3):
+                    depth = 8000 + offsets[column] + sum(thicknesses[column][: layer + face])
+                    depths += [depth, depth]
+    pillars = [
+        value
+        for j in range(2)
+        for i in range(4)
+        for value in (i * 100, j * 100, 7000, i * 100, j * 100, 9000)
+    ]
+    return (
+        f"RUNSPEC\nDIMENS\n 3 1 3 /\nFIELD\n{extra}GRID\nPINCH\n /\n"
+        f"COORD\n {' '.join(map(str, pillars))} /\nZCORN\n {' '.join(map(str, depths))} /\n"
+        "NNC\n 1 1 1 3 1 3 0.5 /\n 1 1 1 1 1 2 0.25 /\n/\n"
+    )
+
+
+class TestNoNonNeighborConnections:
+    """`NONNC` leaves only the connections between cells that are next to each other."""
+
+    @pytest.mark.parametrize(
+        ("extra", "faces", "nnc"),
+        [
+            (
+                "",
+                [(1, 4), (2, 4), (2, 5), (2, 9), (3, 9), (4, 7), (5, 7), (5, 8)],
+                [[1, 9], [1, 4]],
+            ),
+            ("NONNC\n", [(1, 4), (2, 5), (4, 7), (5, 8)], [[1, 4]]),
+        ],
+        ids=["every-connection", "neighbors-only"],
+    )
+    def test_the_connections_of_other_cells_are_left_out(
+        self, extra: str, faces: list[tuple[int, int]], nnc: list[list[int]]
+    ) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            grid = Grid.from_deck(
+                DeckFile(build_faulted_pinched_text(extra=extra), encoding="utf-8")
+            )
+        pairs = np.sort(grid.face_cell_indices[grid.interior_face_indices], axis=1) + 1
+        assert sorted(map(tuple, pairs.tolist())) == faces
+        assert grid.nnc_cell_indices is not None
+        assert (grid.nnc_cell_indices + 1).tolist() == nnc
+        assert grid.nnc_transmissibilities is not None
+        assert len(grid.nnc_transmissibilities) == len(nnc)

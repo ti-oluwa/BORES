@@ -9,7 +9,7 @@ Cells are defined by faces; faces by vertex loops. TPFA works on `face_cell_indi
   `face_cell_indices (nf,2)`, `unit_system`, optional `dimensions: GridDimensions` (structured i,j,k), `metadata`, `cell_statuses` (`CellStatus` IntEnum),
   `face_connection_types` (`ConnectionType` IntEnum), `cell_volumes`, `cell_centroids`.
 - `face_side_offsets` `(n_faces, 2, 3)`: per face and cell, the vector from the cell's 8-corner centre to the centre of its own side that holds the face. Built by the corner-point factory (`compute_face_side_offsets`, jitted) only; `None` for Cartesian, Voronoi and imported meshes. Used by `reservoir/transmissibility/connections.py`.
-- **Non-neighbour connections / faults**: `nnc_cell_indices`, `nnc_transmissibilities`, `fault_face_indices{name: faces}`, `fault_transmissibility_multipliers{name: m}`,
+- **Non-neighbour connections / faults**: `neighboring_connections_only` (deck `NONNC`, set by `load_grdecl`) keeps only connections between cells one apart in `(i, j, k)`, so fault, pinch-out and `NNC` pairs of other cells go; `nnc_cell_indices`, `nnc_transmissibilities`, `fault_face_indices{name: faces}`, `fault_transmissibility_multipliers{name: m}`,
   and six directional MULT arrays `positive/negative_{x,y,z}_transmissibility_multipliers` (per cell; from MULTX/MULTX-… keywords).
 - **Derived (computed in init, numba)**: `cell_face_indices/offsets`, `cell_neighbor_indices/offsets` (CSR), `boundary_face_indices`, `interior_face_indices`,
   `face_centroids/areas/unit_normals`, `cell_min_xyz/max_xyz`, `bounding_box`, `cell_length_x/y/z`, `cell_thickness` (volume over the larger of the upward and downward projected areas, so a removed face on one side does not halve the divisor), `cell_center_depths`, `cell_center_elevations`.
