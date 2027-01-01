@@ -393,9 +393,10 @@ def refresh_well_layout(
         compiled_system=terms.compiled,
         cell_center_depths=cell_center_depths,
     )
-    for name in FLOWED_RATE_ARRAYS:
-        rates = getattr(terms.workspace, name)
-        np.copyto(rates, 0.0, where=np.isnan(rates))
+    # A zero rate is added to the system, so what goes with it must be a number as well
+    for name in (*FLOWED_RATE_ARRAYS, *DERIVATIVE_ARRAYS):
+        values = getattr(terms.workspace, name)
+        np.copyto(values, 0.0, where=np.isnan(values))
 
 
 def has_economic_limits(*, terms: WellTerms) -> Boolean:
@@ -438,6 +439,18 @@ FLOWED_ARRAYS = (
 
 FLOWED_RATE_ARRAYS = tuple(name for name in FLOWED_ARRAYS if name.endswith("rates"))
 """The rates among `FLOWED_ARRAYS`."""
+
+DERIVATIVE_ARRAYS = (
+    "dq_dx_connection",
+    "dqs_dx_connection",
+    "dq_dbhp_connection",
+    "dqs_dbhp_connection",
+    "dq_dx_well",
+    "dqs_dx_well",
+    "dq_dbhp_well",
+    "dqs_dbhp_well",
+)
+"""The derivatives of the wells' rates, which a well that has never been solved has none of."""
 
 
 def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:

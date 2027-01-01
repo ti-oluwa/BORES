@@ -854,6 +854,19 @@ class TestFrozenConnectionHeads:
         assert rates[0] == 0.0
         assert np.all(rates[1:] == 5.0)
 
+    def test_a_well_that_was_never_solved_has_zero_derivatives(self) -> None:
+        # Its zero rates are added to the system, and `0 * nan` made the whole diagonal block nan
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        derivatives = (terms.workspace.dq_dx_connection, terms.workspace.dq_dbhp_connection)
+        for values in derivatives:
+            values[:] = np.nan
+
+        refresh_well_layout(workspace=workspace, cell_center_depths=terms.cell_center_depths)
+
+        assert all(np.all(values == 0.0) for values in derivatives)
+
     @pytest.mark.parametrize("has_model", [True, False], ids=["with_model", "without_model"])
     def test_a_stopped_well_takes_part_in_the_decision_as_an_open_one_does(
         self, has_model: bool
