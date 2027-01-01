@@ -341,6 +341,9 @@ def run_newton(
                 exc,
                 iteration=iteration,
             )
+            # The time went to the linear solve, which counted it, not to the convergence check
+            if profile is not None:
+                mark = clock.perf_counter_ns()
             return finish(False, NewtonFailure.LINEAR_SOLVE)
 
         if logger.isEnabledFor(logging.DEBUG):
