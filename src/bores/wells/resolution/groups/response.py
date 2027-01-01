@@ -132,7 +132,7 @@ def build_response_inputs(
     """
     controls = compiled_system.controls
     return ResponseInputs(
-        groups=build_group_inputs(compiled_system=compiled_system),
+        groups=build_group_inputs(compiled_system=compiled_system, workspace=workspace),
         surface_rate_weights=controls.surface_rate_weights,
         limit_kinds=controls.limits.kinds,
         limit_quantities=controls.limits.quantities,
@@ -367,8 +367,7 @@ def classify_members(
             # asks, so what the others make up for does not reach it
             roles[position] = ROLE_HEADROOM
             headroom += 1
-            weight = groups.guide_rates[member]
-            total_weight += 1.0 if math.isnan(weight) else weight
+            total_weight += groups.weights[member]
     return held, headroom, total_weight  # type: ignore[return-value]
 
 
@@ -407,8 +406,7 @@ def emit_group_entries(
             continue
 
         member = groups.member_wells[position]
-        weight = groups.guide_rates[member]
-        weight = (1.0 if math.isnan(weight) else weight) / total_weight
+        weight = groups.weights[member] / total_weight
         quantity, oil, water, gas = get_well_quantity(well_row=member, inputs=inputs)
         slope = get_rate_slope_by_bhp(
             well_row=member, quantity=quantity, oil=oil, water=water, gas=gas, inputs=inputs

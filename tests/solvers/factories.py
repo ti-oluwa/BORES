@@ -188,7 +188,8 @@ def with_group_shortfall(text: str, *, group: str, oil_rate: float) -> str:
     """
     A deck whose group `group` is held to an oil rate by two producers under group control, one
     of which, `PROD`, sits at a bottom-hole pressure limit too high to deliver its share, so that
-    the other, `PROD2`, makes up what it leaves short.
+    the other, `PROD2`, makes up what it leaves short. Both have the same guide rate, so their
+    shares are equal.
 
     :param text: A deck with the SPE1 well records.
     :param group: The group the producers belong to.
@@ -216,7 +217,8 @@ def with_group_shortfall(text: str, *, group: str, oil_rate: float) -> str:
     )
     return text.replace(
         "\nWCONINJE",
-        f"\nGCONPROD\n '{group}' 'ORAT' {oil_rate} 3* 'NONE' 'YES' /\n/\n\nWCONINJE",
+        f"\nGCONPROD\n '{group}' 'ORAT' {oil_rate} 3* 'NONE' 'YES' /\n/\n"
+        "\nWGRUPCON\n 'PROD' 'YES' 1.0 /\n 'PROD2' 'YES' 1.0 /\n/\n\nWCONINJE",
         1,
     )
 

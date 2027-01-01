@@ -551,6 +551,19 @@ class WellsWorkspace(typing.NamedTuple):
     `group_control_modes` is `UNSET_INT`.
     """
 
+    potentials: NumberArray[TwoDimensions]
+    """
+    Shape `(n_wells, 4)`. Each well's potential surface oil, water and gas rates and reservoir
+    volume rate at its bottom-hole pressure limit, which a group weighs a member without a guide
+    rate by. `NaN` before the well has been solved.
+    """
+
+    group_weights: NumberArray[OneDimension]
+    """
+    Shape `(n_wells,)`. The weight the well's group shares its target by, as the last allocation
+    wrote it.
+    """
+
     cumulative_oil_volumes: NumberArray[OneDimension]
     """
     Shape `(n_wells,)`. Surface-condition oil volume each well has produced
@@ -670,6 +683,10 @@ def build_wells_workspace(
         ),
         group_control_modes=np.full(n_wells, UNSET_INT, dtype=np.int32),
         group_target_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        potentials=typing.cast(
+            "NumberArray[TwoDimensions]", np.full((n_wells, 4), np.nan, dtype=COMPUTE_DTYPE)
+        ),
+        group_weights=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
         cumulative_oil_volumes=np.zeros(n_wells, dtype=np.float64),
         cumulative_water_volumes=np.zeros(n_wells, dtype=np.float64),
         cumulative_gas_volumes=np.zeros(n_wells, dtype=np.float64),

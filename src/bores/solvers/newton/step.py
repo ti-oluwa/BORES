@@ -23,6 +23,7 @@ from bores.solvers.assembly.wells import (
     judge_connection_limits,
     judge_economic_limits,
     restore_wells_step_start,
+    update_well_potentials,
 )
 from bores.solvers.newton.measures import largest_pressure_change, largest_saturation_change
 from bores.solvers.newton.newton import NewtonFailure, NewtonResult, run_newton
@@ -204,8 +205,14 @@ def _finish_step(
     carry_closure_residual(workspace=workspace, time_step_size=time_step_size)
     if workspace.flow_regions is not None:
         accumulate_flow_between_regions(workspace=workspace, time_step_size=time_step_size)
+
     if workspace.wells is not None:
         accumulate_well_volumes(workspace=workspace.wells.workspace, step_size=time_step_size)
+        # The potentials of the converged step are what the groups of the next one weigh their
+        # members by
+        if workspace.wells.compiled.group_controls is not None:
+            update_well_potentials(terms=workspace.wells)
+
         # The limits are judged on the converged state only: inside an iteration an unconverged
         # pressure could shut a well for good. A well they shut is shut as a workover would, until
         # a schedule opens it again.

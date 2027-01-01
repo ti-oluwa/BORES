@@ -2420,10 +2420,11 @@ def load_group_controls(deck_file: DeckFile, current_time: Number = 0.0) -> Grou
     """
     gconprod = deck_file.get_shared("GCONPROD") or []
     gconinje = deck_file.get_shared("GCONINJE") or []
-    if not gconprod and not gconinje:
+    gecon = deck_file.get_shared("GECON") or []
+    if not gconprod and not gconinje and not gecon:
         raise DeckParseError(
-            "Cannot load well group controls from deck. `GCONPROD` and `GCONINJE` are both missing. "
-            "At least one should be present."
+            "Cannot load well group controls from deck. `GCONPROD`, `GCONINJE` and `GECON` are "
+            "all missing. At least one should be present."
         )
     controls = load_group_controls_from_records(
         gconprod_records=gconprod,
@@ -2431,8 +2432,16 @@ def load_group_controls(deck_file: DeckFile, current_time: Number = 0.0) -> Grou
         unit_system=deck_file.unit_system,
         current_time=current_time,
     )
-    gecon = deck_file.get_shared("GECON") or []
     if gecon:
+        # A group may have economic limits and no target of its own
+        for record in gecon:
+            if controls.get(record["group"]) is None:
+                controls.set(
+                    record["group"],
+                    GroupControl(
+                        mode=GroupProducerControlMode.NONE, unit_system=deck_file.unit_system
+                    ),
+                )
         apply_group_economic_limits(
             group_controls=controls,
             gecon_records=gecon,
@@ -2442,9 +2451,7 @@ def load_group_controls(deck_file: DeckFile, current_time: Number = 0.0) -> Grou
         # Limits a later `GECON` sets get their rows now
         for record in gecon:
             group_name = record["group"]
-            control = controls.get(group_name)
-            if control is None:
-                continue
+            control = controls[group_name]
             quantities = {
                 limit.quantity
                 for limit in load_group_economic_limits_from_record(

@@ -181,7 +181,7 @@ class WellSystem:
         groups = WellGroups.from_deck(deck_file) if deck_file.has("GRUPTREE") else None
         group_controls = (
             GroupControls.from_deck(deck_file)
-            if (deck_file.has("GCONPROD") or deck_file.has("GCONINJE"))
+            if any(deck_file.has(keyword) for keyword in ("GCONPROD", "GCONINJE", "GECON"))
             else None
         )
         return cls(

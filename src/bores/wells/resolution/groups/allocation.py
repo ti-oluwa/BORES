@@ -27,6 +27,7 @@ from bores.errors import ValidationError
 from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension
 from bores.utils import parallel_chunks
+from bores.wells.resolution.groups.potentials import fill_group_weights
 from bores.wells.resolution.groups.rounds import (
     INJECTOR_GROUP_MODE,
     INJECTOR_KIND,
@@ -150,13 +151,15 @@ def allocate_group(
         ):
             rows[count] = well_row
             count += 1
+
     if count == 0:
         return 0, 0
 
+    fill_group_weights(group_row=group_row, target_mode=target_mode, groups=groups)  # type: ignore[arg-type]
     code = assign_group_shares(
         target_rates=group_target_rates,
         control_modes=group_control_modes,
-        guide_rates=groups.guide_rates,
+        guide_rates=groups.weights,
         members=rows[:count],
         group_target_rate=target_rate,
         target_mode_tag=target_mode,  # type: ignore[arg-type]
@@ -389,7 +392,7 @@ def redistribute_group(
 
         code = boost_headroom_targets(
             target_rates=group_pass.group_target_rates,
-            guide_rates=groups.guide_rates,
+            guide_rates=groups.weights,
             headroom_members=headroom_rows,
             n_headroom=n_headroom,
             total_shortfall=total_shortfall,
@@ -480,7 +483,7 @@ def allocate_groups(
         its target by.
     """
     allocate_groups_kernel(
-        groups=build_group_inputs(compiled_system=compiled_system),
+        groups=build_group_inputs(compiled_system=compiled_system, workspace=workspace),
         economic_shutins=workspace.economic_shutins,
         group_control_modes=workspace.group_control_modes,
         group_target_rates=workspace.group_target_rates,
@@ -490,7 +493,7 @@ def allocate_groups(
         group_controls = typing.cast("typing.Any", compiled_system.group_controls)
         name = group_controls.names[scratch.state[STATE_GROUP]]
         raise ValidationError(f"Group {name!r}: " + format_failure(code=INVALID_GUIDE_RATES))
-    return bool(scratch.state[STATE_ALLOCATED_GROUPS] > 0)
+    return scratch.state[STATE_ALLOCATED_GROUPS] > 0
 
 
 def redistribute_groups(

@@ -33,6 +33,7 @@ Each connection's rate comes from the well index and the pressure difference bet
 the wellbore, as `bores.wells.indices` documents.
 """
 
+import functools
 import logging
 import math
 import typing
@@ -66,6 +67,7 @@ from bores.wells.hydraulics.hydrostatic import (
     get_pressure_per_density_and_depth,
 )
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, get_stb_to_volume_factor
+from bores.wells.resolution.groups.potentials import compute_well_potentials
 from bores.wells.resolution.groups.response import fill_group_partners
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
 from bores.wells.resolution.sweep.inputs import (
@@ -128,6 +130,7 @@ __all__ = [
     "scatter_well_rates",
     "set_history_targets",
     "shut_economically_limited_wells",
+    "update_well_potentials",
 ]
 
 OIL, WATER, GAS = 0, 1, 2
@@ -1313,7 +1316,8 @@ def couple_wells(
         terms.plan_cache["response_done"] = response_done
 
     response_done.fill(False)
-    resolve_wells(
+    resolve = functools.partial(
+        resolve_wells,
         compiled_system=terms.compiled,
         workspace=terms.workspace,
         options=options,
@@ -1329,6 +1333,15 @@ def couple_wells(
         response_done=response_done,
         plan_cache=terms.plan_cache,
     )
+    resolve()
+    # A group weighs a member without a guide rate by its potential, which a well that has just
+    # entered its group has only once it is solved
+    if terms.compiled.group_controls is not None and update_well_potentials(
+        terms=terms, only_missing=True
+    ):
+        response_done.fill(False)
+        resolve()
+
     wells = terms.workspace
     if holding_heads:
         # The wells reported the reference pressure at every connection, and the pressure a
@@ -1369,6 +1382,37 @@ def couple_wells(
         out_cross_rows=terms.cross_rows,
         out_cross_columns=terms.cross_columns,
         out_cross_values=terms.cross_values,
+    )
+
+
+def update_well_potentials(*, terms: WellTerms, only_missing: Boolean = False) -> Integer:
+    """
+    Works out the potential of every solved well from its rates and their slopes against its
+    bottom-hole pressure, for the groups to share their targets by.
+
+    :param terms: The well terms, with the wells solved and their derivatives computed.
+    :param only_missing: Whether a well that has a potential keeps it.
+    :returns: How many wells had no potential before and have one now.
+    """
+    wells = terms.workspace
+    limits = terms.compiled.controls.limits
+    return compute_well_potentials(
+        well_kinds=terms.compiled.well_kinds,
+        limit_offsets=limits.well_offsets,
+        limit_kinds=limits.kinds,
+        minimum_values=limits.min_values,
+        maximum_values=limits.max_values,
+        bhps=wells.bhps,
+        surface_oil_rates=wells.surface_oil_rates,
+        surface_water_rates=wells.surface_water_rates,
+        surface_gas_rates=wells.surface_gas_rates,
+        oil_rates=wells.oil_rates,
+        water_rates=wells.water_rates,
+        gas_rates=wells.gas_rates,
+        surface_slopes=wells.dqs_dbhp_well,
+        reservoir_slopes=wells.dq_dbhp_well,
+        potentials=wells.potentials,
+        only_missing=only_missing,
     )
 
 

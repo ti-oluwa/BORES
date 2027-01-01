@@ -42,7 +42,12 @@ from bores.wells.resolution.groups.rounds import (
 )
 from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
 from bores.wells.resolution.sweep.plan import WellPass
-from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem, WorkoverActionTag
+from bores.wells.runtime.compile import (
+    UNSET_INT,
+    CompiledWellSystem,
+    EconomicQuantityTag,
+    WorkoverActionTag,
+)
 from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = [
@@ -429,8 +434,10 @@ def enforce_group(
     Checks one group's own limits against its members' resolved rates and drives it to a
     satisfied state.
 
-    A violated limit whose workover action is to shut a well (`WELL`, `PLUG`, `CON`, `PLUS_CON`)
-    shuts in the open member with the lowest guide rate. A `RATE` action cuts the group's own
+    A group below a minimum oil or gas rate has every well in it shut, producers and injectors,
+    unless its action is `RATE` or `NONE`. Another violated limit whose workover action is to shut
+    a well (`WELL`, `PLUG`, `CON`, `PLUS_CON`) shuts in the open member with the lowest guide
+    rate. A `RATE` action cuts the group's own
     target by `cutback_factor`. Either is followed by a reallocation of the group's target across
     its remaining members and a solve of the ones affected, before the limits are checked again,
     so a shut-in or cutback is never left half applied. A limit whose action is `NONE` is tracked
@@ -504,6 +511,23 @@ def enforce_group(
                 return True
             groups.group_targets[group_row] *= cutback_factor
             limit_scratch.cutbacks[group_row] = 1
+        elif open_count > 0 and (
+            limits.quantities[violated] == EconomicQuantityTag.OIL_RATE
+            or limits.quantities[violated] == EconomicQuantityTag.GAS_RATE
+        ):
+            for position in range(start, end):
+                member = groups.member_wells[position]
+                if outputs.economic_shutins[member] != 0:
+                    continue
+                shut_in_member_well(well_row=member, group_pass=group_pass)
+                limit_scratch.shut_rows[start + limit_scratch.shut_counts[group_row]] = member
+                limit_scratch.shut_counts[group_row] += 1
+            if end_run:
+                limit_scratch.state[LIMIT_STATE_STOP] = STOP_SHUT_MEMBER
+                limit_scratch.state[LIMIT_STATE_GROUP] = group_row
+                return True
+            limit_scratch.satisfied[group_row] = 0
+            return False
         else:
             if open_count == 0:
                 if end_run:

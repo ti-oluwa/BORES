@@ -261,6 +261,16 @@ class TestEconomicLimits:
         rates = {well.name: well.oil_rate for well in last.wells}
         assert rates["P"] > 0.0
 
+    def test_a_group_below_its_minimum_rate_with_no_target_has_every_well_shut(
+        self, tmp_path: Path
+    ) -> None:
+        schedule = (
+            PRODUCER_AND_INJECTOR + PRODUCTION + INJECTION + "GECON\n 'G1' 5000 /\n/\n" + STEPS
+        )
+        last = run(load(tmp_path, schedule)).steps[-1]
+        rates = {well.name: (well.oil_rate, well.water_rate) for well in last.wells}
+        assert rates == {"P": (0.0, 0.0), "I": (0.0, 0.0)}
+
     def test_a_group_below_its_minimum_oil_rate_has_its_wells_shut(self, tmp_path: Path) -> None:
         group = "GCONPROD\n 'G1' 'NONE' /\n/\nGECON\n 'G1' 5000 /\n/\n"
         schedule = PRODUCER_AND_INJECTOR + PRODUCTION + group + STEPS
@@ -270,6 +280,18 @@ class TestEconomicLimits:
 
 
 class TestGroupControls:
+    def test_a_group_shares_by_potential_without_guide_rates(self, tmp_path: Path) -> None:
+        schedule = (
+            "WELSPECS\n 'A' 'G1' 5 5 8335 'OIL' /\n 'B' 'G1' 5 1 8335 'OIL' /\n/\n"
+            "COMPDAT\n 'A' 5 5 1 3 'OPEN' 1* 1* 0.5 /\n 'B' 5 1 3 3 'OPEN' 1* 1* 0.5 /\n/\n"
+            "WCONPROD\n 'A' 'OPEN' 'GRUP' 8000 4* 1000 /\n 'B' 'OPEN' 'GRUP' 8000 4* 1000 /\n/\n"
+            "GCONPROD\n 'G1' 'ORAT' 2000 /\n/\n" + STEPS
+        )
+        last = run(load(tmp_path, schedule)).steps[-1]
+        rates = {well.name: abs(well.oil_rate) for well in last.wells}
+        assert sum(rates.values()) == pytest.approx(2000.0, rel=1e-3)
+        assert rates["A"] > 1.5 * rates["B"]
+
     def test_a_group_with_production_and_injection_targets_runs(self, tmp_path: Path) -> None:
         schedule = (
             PRODUCER_AND_INJECTOR

@@ -21,6 +21,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    TwoDimensions,
 )
 from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.resolution.solve.wells import resolve_wells_kernel
@@ -176,6 +177,13 @@ class GroupInputs(typing.NamedTuple):
     injected_phases: IntArray[OneDimension]
     """Per well, the `FluidPhaseTag` it injects."""
 
+    potentials: NumberArray[TwoDimensions]
+    """Per well, its potential surface oil, water and gas rates and reservoir volume rate, `NaN`
+    before it has been solved."""
+
+    weights: NumberArray[OneDimension]
+    """Per well, the weight the group that allocates it gives it."""
+
     schedule_statuses: IntArray[OneDimension]
     """Per well, whether the schedule has put it in effect."""
 
@@ -287,12 +295,15 @@ class GroupPass(typing.NamedTuple):
     """Per well, the rate target its group allocated it, `NaN` for none."""
 
 
-def build_group_inputs(*, compiled_system: CompiledWellSystem) -> GroupInputs:
+def build_group_inputs(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace
+) -> GroupInputs:
     """
     Collects the arrays of a system's groups and wells that the group loops use, without copying.
 
     :param compiled_system: The compiled well system, with group controls.
-    :returns: The inputs, which share memory with the system.
+    :param workspace: This run's `WellsWorkspace`, which holds the potentials and the weights.
+    :returns: The inputs, which share memory with both.
     """
     group_controls = typing.cast("typing.Any", compiled_system.group_controls)
     controls = compiled_system.controls
@@ -309,6 +320,8 @@ def build_group_inputs(*, compiled_system: CompiledWellSystem) -> GroupInputs:
         target_rates=controls.target_rates,
         guide_rates=controls.guide_rates,
         injected_phases=controls.injected_phases,
+        potentials=workspace.potentials,
+        weights=workspace.group_weights,
         schedule_statuses=compiled_system.schedule_statuses,
         open_statuses=compiled_system.open_statuses,
         crossflow_flags=compiled_system.crossflow_flags,
@@ -388,7 +401,7 @@ def build_group_pass(
     :returns: The group pass, which shares memory with both.
     """
     return GroupPass(
-        groups=build_group_inputs(compiled_system=compiled_system),
+        groups=build_group_inputs(compiled_system=compiled_system, workspace=workspace),
         inputs=wells_pass.inputs,
         wellbores=wells_pass.wellbores,
         surface_samples=wells_pass.surface_samples,

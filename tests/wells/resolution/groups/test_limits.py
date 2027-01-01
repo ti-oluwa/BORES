@@ -110,7 +110,7 @@ class TestGroupLimitActions:
         ("limit", "message"),
         [
             (oil_floor(WorkoverAction.RATE, end_run=True), "workover action RATE"),
-            (oil_floor(WorkoverAction.WELL, end_run=True), "shut in well 'W0'"),
+            (oil_floor(WorkoverAction.WELL, end_run=True), "shut in well 'W6'"),
         ],
         ids=["rate_cut", "shut_member"],
     )
