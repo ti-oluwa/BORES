@@ -3,12 +3,25 @@
 import logging
 
 from bores.logs.sinks import FileSink
+from bores.outputs.naming import OutputFile
 from bores.types import Boolean, Integer, PathOrStr
 
 __all__ = ["CappedFileSink"]
 
 DEFAULT_MAXIMUM_BYTES = 256 * 1024 * 1024
 """The size at which a report file stops growing, or is rotated."""
+
+ROTATED_FILES = (OutputFile.DBG, OutputFile.MSG)
+"""The reports that keep the newest lines at their limit. The others stop at it."""
+
+LOG_MAXIMUM_BYTES: Integer = 64 * 1024 * 1024
+"""The size of a report that is a log."""
+
+TABLE_MAXIMUM_BYTES: Integer = 256 * 1024 * 1024
+"""The size of a report that is a table."""
+
+FLUSH_EVERY: Integer = 25
+"""Steps between the times the report files are flushed to the system."""
 
 logger = logging.getLogger(__name__)
 

@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from bores.errors import FileLockError
+from bores.errors import FileLockError, ValidationError
 from bores.logs import MemorySink, attach_sinks
+from bores.outputs.naming import OutputFile
 from bores.outputs.reports import (
     BalanceReport,
     CappedFileSink,
     ConvergenceLog,
     MessageLog,
+    ReportObserver,
     RunReport,
     StepTable,
     WellTable,
@@ -291,6 +293,49 @@ class TestColumnsOfTheWellTable:
     def test_the_heading_of_the_step_table_gives_the_unit_of_the_pressures(self) -> None:
         assert "(psi)" in format_step_header(pressure_unit="psi")
         assert "(psi)" not in format_step_header()
+
+
+class TestReportLimits:
+    """The plan, or the observer that writes for it, says when a report rotates and flushes."""
+
+    def test_a_table_stops_at_the_limit_of_the_plan(self, tmp_path: Path) -> None:
+        plan = OutputPlan(directory=tmp_path, table_maximum_bytes=200, reports=(StepTable(),))
+        list(run(build_case(days=10.0), outputs=plan))
+        assert "reached its limit of 200 bytes" in (tmp_path / "CASE.PRT").read_text()
+
+    def test_a_report_named_as_rotated_keeps_the_newest_lines(self, tmp_path: Path) -> None:
+        plan = OutputPlan(
+            directory=tmp_path,
+            rotated_reports=(OutputFile.PRT,),
+            log_maximum_bytes=500,
+            reports=(StepTable(),),
+        )
+        list(run(build_case(days=10.0), outputs=plan))
+        assert (tmp_path / "CASE.PRT.1").exists()
+
+    @pytest.mark.parametrize("keyword", [False, True], ids=["plan", "observer"])
+    def test_the_files_are_flushed_after_the_steps_asked_for(
+        self, tmp_path: Path, keyword: bool
+    ) -> None:
+        plan = OutputPlan(
+            directory=tmp_path, flush_interval=1e9, report_flush_every=1 if keyword else 2
+        )
+        outputs = RunOutputs(plan=plan)
+        observer = ReportObserver(outputs=outputs, flush_every=2 if keyword else None)
+        observer.writer(OutputFile.PRT)("a line")
+        observer.flush_if_due()
+        assert (tmp_path / "CASE.PRT").read_text() == ""
+        observer.flush_if_due()
+        assert (tmp_path / "CASE.PRT").read_text() == "a line\n"
+        observer.on_run_end(None, None)
+        outputs.release()
+
+    @pytest.mark.parametrize(
+        "limit", ["log_maximum_bytes", "table_maximum_bytes", "report_flush_every"]
+    )
+    def test_a_limit_below_one_is_refused(self, tmp_path: Path, limit: str) -> None:
+        with pytest.raises(ValidationError, match=limit):
+            OutputPlan(directory=tmp_path, **{limit: 0})
 
 
 class TestAReportOnAFullDisk:

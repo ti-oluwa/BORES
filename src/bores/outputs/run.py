@@ -38,6 +38,12 @@ from bores.outputs.reports.formats import (
     RunReport,
     StepTable,
 )
+from bores.outputs.reports.sinks import (
+    FLUSH_EVERY,
+    LOG_MAXIMUM_BYTES,
+    ROTATED_FILES,
+    TABLE_MAXIMUM_BYTES,
+)
 from bores.outputs.restart import (
     RestartCadence,
     RestartFile,
@@ -223,6 +229,20 @@ class OutputPlan:
     """The text reports to write, each into the file of its extension (`.PRT`, `.DBG`, `.MSG`),
     several in one file in the order given. Empty for none."""
 
+    rotated_reports: tuple[OutputFile, ...] = attrs.field(default=ROTATED_FILES, converter=tuple)
+    """The report files that are rotated at `log_maximum_bytes`, keeping the newest lines. The
+    others stop taking lines at `table_maximum_bytes`."""
+
+    log_maximum_bytes: Integer = LOG_MAXIMUM_BYTES
+    """The size of a rotated report."""
+
+    table_maximum_bytes: Integer = TABLE_MAXIMUM_BYTES
+    """The size of a report that is not rotated."""
+
+    report_flush_every: Integer = FLUSH_EVERY
+    """Accepted steps between the times the report files are flushed to the system, besides every
+    `flush_interval` seconds."""
+
     unified: Boolean = True
     """
     Whether one summary file and one restart file hold the whole run. Without it there is a
@@ -246,6 +266,9 @@ class OutputPlan:
             raise ValidationError("An output plan needs at least one format to write.")
         if len(set(self.formats)) != len(self.formats):
             raise ValidationError(f"The formats {self.formats} repeat one.")
+        for name in ("log_maximum_bytes", "table_maximum_bytes", "report_flush_every"):
+            if not getattr(self, name) >= 1:
+                raise ValidationError(f"`{name}` is at least 1, not {getattr(self, name)}.")
         if not self.flush_interval >= 0:
             raise ValidationError(
                 f"`flush_interval` is seconds and cannot be negative, not {self.flush_interval}."

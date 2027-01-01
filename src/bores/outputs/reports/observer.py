@@ -23,15 +23,6 @@ if typing.TYPE_CHECKING:
 
 __all__ = ["LogDispatcher", "ReportObserver"]
 
-ROTATED_FILES = (OutputFile.DBG, OutputFile.MSG)
-"""The reports that keep the newest lines at their limit. The others stop at it."""
-
-LOG_MAXIMUM_BYTES = 64 * 1024 * 1024
-"""The size of a report that is a log."""
-
-TABLE_MAXIMUM_BYTES = 256 * 1024 * 1024
-"""The size of a report that is a table."""
-
 
 class LogDispatcher:
     """A log sink that hands each record of the run to the formats that listen to its level."""
@@ -56,12 +47,46 @@ class ReportObserver:
     reports. A write that fails is kept as an output error of the run, and does not stop it.
     """
 
-    def __init__(self, *, outputs: RunOutputs) -> None:
+    def __init__(
+        self,
+        *,
+        outputs: RunOutputs,
+        rotated_files: typing.Iterable[OutputFile] | None = None,
+        log_maximum_bytes: Integer | None = None,
+        table_maximum_bytes: Integer | None = None,
+        flush_every: Integer | None = None,
+    ) -> None:
         """
         :param outputs: The files of the run, which holds the plan and takes the failures.
+        :param rotated_files: The reports that keep the newest lines at their limit, which is
+            `log_maximum_bytes`. The others stop at theirs. `None` is the plan's
+            `rotated_reports`.
+        :param log_maximum_bytes: The size of a rotated report. `None` is the plan's.
+        :param table_maximum_bytes: The size of the other reports. `None` is the plan's.
+        :param flush_every: Steps between the times the files are flushed to the system. `None`
+            is the plan's `report_flush_every`.
         """
         self.outputs = outputs
         """The files of the run."""
+
+        plan = outputs.plan
+        self.rotated_files = tuple(
+            plan.rotated_reports if rotated_files is None else rotated_files
+        )
+        """The reports that keep the newest lines at their limit."""
+
+        self.log_maximum_bytes = (
+            plan.log_maximum_bytes if log_maximum_bytes is None else log_maximum_bytes
+        )
+        """The size of a rotated report."""
+
+        self.table_maximum_bytes = (
+            plan.table_maximum_bytes if table_maximum_bytes is None else table_maximum_bytes
+        )
+        """The size of a report that is not rotated."""
+
+        self.flush_every = plan.report_flush_every if flush_every is None else flush_every
+        """Steps between the times the files are flushed."""
 
         self.formats: tuple[ReportFormat, ...] = tuple(
             copy.deepcopy(report) for report in outputs.plan.reports
@@ -99,10 +124,10 @@ class ReportObserver:
         """
         sink = self.sinks.get(extension)
         if sink is None:
-            rotate = extension in ROTATED_FILES
+            rotate = extension in self.rotated_files
             sink = CappedFileSink(
                 self.outputs.plan.files.path(extension),
-                maximum_bytes=LOG_MAXIMUM_BYTES if rotate else TABLE_MAXIMUM_BYTES,
+                maximum_bytes=self.log_maximum_bytes if rotate else self.table_maximum_bytes,
                 rotate=rotate,
                 append=self.outputs.resume,
             )
@@ -202,10 +227,10 @@ class ReportObserver:
                 )
 
     def flush_if_due(self) -> None:
-        """Flushes the files after `FLUSH_EVERY` steps or the plan's `flush_interval` seconds."""
+        """Flushes the files after `flush_every` steps or the plan's `flush_interval` seconds."""
         self.steps_since_flush += 1
         if (
-            self.steps_since_flush >= FLUSH_EVERY
+            self.steps_since_flush >= self.flush_every
             or clock.monotonic() - self.last_flush >= self.outputs.plan.flush_interval
         ):
             self.flush_sinks()
@@ -279,7 +304,3 @@ class ReportObserver:
                 self.outputs.fail(
                     target=str(sink.path), error=failure, step=self.step, time=self.time
                 )
-
-
-FLUSH_EVERY: Integer = 25
-"""Steps between the times the report files are flushed to the system."""
