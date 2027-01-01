@@ -397,7 +397,7 @@ def count_from_restart(deck_file: DeckFile, *, restart: RestartPoint) -> DeckFil
     return deck_file.count_from_restart(time=time / factor, report_step=step)  # type: ignore[arg-type]
 
 
-def keeps_messages(load: typing.Callable[P, R]) -> typing.Callable[P, R]:
+def keeps_load_messages(load: typing.Callable[P, R]) -> typing.Callable[P, R]:
     """Keeps the warnings of loading a case on the case, for the reports of its runs."""
 
     @functools.wraps(load)
@@ -409,7 +409,7 @@ def keeps_messages(load: typing.Callable[P, R]) -> typing.Callable[P, R]:
     return load_and_keep
 
 
-@keeps_messages
+@keeps_load_messages
 def load_case(
     deck_file: DeckFile | TextOrPath,
     *,
