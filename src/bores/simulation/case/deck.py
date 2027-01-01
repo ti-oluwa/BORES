@@ -72,6 +72,7 @@ from bores.types import (
     Integer,
     InterpolationMethod,
     Number,
+    P,
     PathOrStr,
     Phases,
     PVTExtrapolation,
@@ -94,6 +95,8 @@ from bores.wells.schedule import check_thp_references, check_vfp_references
 __all__ = ["check_cell_counts", "check_deck_requirements", "load_case", "load_summary_schedule"]
 
 logger = logging.getLogger(__name__)
+
+R = typing.TypeVar("R", bound=SimulationCase)
 
 
 def load_summary_schedule(
@@ -394,13 +397,11 @@ def count_from_restart(deck_file: DeckFile, *, restart: RestartPoint) -> DeckFil
     return deck_file.count_from_restart(time=time / factor, report_step=step)  # type: ignore[arg-type]
 
 
-def keeps_load_messages(
-    load: typing.Callable[..., SimulationCase],
-) -> typing.Callable[..., SimulationCase]:
+def keeps_messages(load: typing.Callable[P, R]) -> typing.Callable[P, R]:
     """Keeps the warnings of loading a case on the case, for the reports of its runs."""
 
     @functools.wraps(load)
-    def load_and_keep(*args: typing.Any, **kwargs: typing.Any) -> SimulationCase:
+    def load_and_keep(*args: P.args, **kwargs: P.kwargs) -> R:
         with capture_messages() as messages:
             case = load(*args, **kwargs)
         return attrs.evolve(case, load_messages=tuple(messages))
@@ -408,7 +409,7 @@ def keeps_load_messages(
     return load_and_keep
 
 
-@keeps_load_messages
+@keeps_messages
 def load_case(
     deck_file: DeckFile | TextOrPath,
     *,
