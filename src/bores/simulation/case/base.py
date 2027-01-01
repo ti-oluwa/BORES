@@ -487,6 +487,8 @@ class SimulationCase:
         source_model: Change[BlackOilModel | None] | Unset = UNSET,
         output_precision: Change[Precision | npt.DTypeLike] | Unset = UNSET,
         deck_path: Change[Path | None] | Unset = UNSET,
+        load_messages: Change[tuple[str, ...]] | Unset = UNSET,
+        restart: Change["RestartStart | None"] | Unset = UNSET,
     ) -> Self:
         """
         Returns a copy of the case with the fields given changed. Each is a new value, or a function
