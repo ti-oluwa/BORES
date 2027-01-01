@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable, TwoPhaseRelPermTable
+from bores.deck import DeckFile
 from bores.types import FluidPhase
 
 
@@ -324,3 +325,54 @@ class TestEclipseRule:
                 residual_gas_saturation=0.05,
                 mixing_rule="eclipse_rule",
             )
+
+
+class TestTablesOfTwoKeywordsJoined:
+    """A curve keeps the points it turns at when the other keyword does not have them."""
+
+    @pytest.mark.parametrize(
+        "system, properties, saturation",
+        [
+            pytest.param(
+                "gas_water",
+                "SGFN\n 0 0 0\n 0.2 0 0\n 0.8 1 0 /\nSWFN\n 0.2 0 0\n 0.3 0 0\n 1 1 0 /\n",
+                0.7,
+                id="water-in-gas",
+            ),
+            pytest.param(
+                "gas_oil",
+                "SGFN\n 0 0 0\n 0.8 1 0 /\nSOF3\n 0 0 0\n 0.3 0 0\n 0.8 1 1 /\n"
+                "SWFN\n 0.2 0 0\n 1 1 0 /\n",
+                0.5,
+                id="oil-in-gas",
+            ),
+            pytest.param(
+                "oil_water",
+                "SWFN\n 0.2 0 0\n 1 1 0 /\nSOF2\n 0 0\n 0.3 0\n 0.8 1 /\n",
+                0.7,
+                id="oil-in-water",
+            ),
+        ],
+    )
+    def test_the_second_curve_is_zero_at_its_critical_saturation(
+        self, system: str, properties: str, saturation: float
+    ) -> None:
+        phases = {
+            "gas_water": "GAS\nWATER",
+            "gas_oil": "GAS\nOIL\nWATER",
+            "oil_water": "OIL\nWATER",
+        }
+        deck_file = DeckFile.from_text(
+            f"RUNSPEC\nDIMENS\n 1 1 1 /\n{phases[system]}\nMETRIC\nPROPS\n{properties}"
+        )
+
+        table = TwoPhaseRelPermTable.from_deck(deck_file, system=system, keyword_family="second")
+
+        # The water curve of a gas-water table and the oil curve of the others is the wetting
+        # one, except for oil in water
+        read = (
+            table.get_non_wetting_phase_relative_permeability
+            if system == "oil_water"
+            else table.get_wetting_phase_relative_permeability
+        )
+        assert float(read(saturation)) == pytest.approx(0.0, abs=1e-12)

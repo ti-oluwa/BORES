@@ -55,6 +55,9 @@ from bores.validation import ValidationReport, validator
 
 __all__ = ["RelPermEndpoints", "ThreePhaseRelPermTable", "TwoPhaseRelPermTable"]
 
+SATURATION_MATCH_TOLERANCE = 1e-6
+"""How close two saturations of two tables are to be the same point when the tables are joined."""
+
 RELPERM_ZERO_TOLERANCE = 1e-12
 """Largest relative permeability that counts as zero when finding a table's critical saturations."""
 
@@ -539,6 +542,36 @@ class RelativePermeabilityTable:
         :raises ValidationError: If no report is given and any error is found.
         """
         return
+
+
+def merge_table_axes(
+    *,
+    axis: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    other_axis: NumberArray[OneDimension],
+    other_values: NumberArray[OneDimension],
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Puts the curves of two tables on one saturation axis that has the points of both, so neither
+    curve loses a point it turns at, such as its critical saturation.
+
+    :param axis: The saturations of the first table, ascending. The result spans what this spans.
+    :param values: The curve of the first table.
+    :param other_axis: The saturations of the second table in the terms of the first, ascending.
+    :param other_values: The curve of the second table.
+    :returns: The saturations and the two curves on them, each linear between its own points and
+        level beyond them.
+    """
+    inside = (other_axis > axis[0]) & (other_axis < axis[-1])
+    extra = other_axis[inside]
+    # A point of one table that is a rounding error from a point of the other is the same point
+    extra = extra[np.abs(extra[:, None] - axis[None, :]).min(axis=1) > SATURATION_MATCH_TOLERANCE]
+    merged = np.union1d(axis, extra).astype(COMPUTE_DTYPE, copy=False)
+    return (
+        merged,
+        np.interp(merged, axis, values).astype(COMPUTE_DTYPE, copy=False),
+        np.interp(merged, other_axis, other_values).astype(COMPUTE_DTYPE, copy=False),
+    )
 
 
 @attrs.frozen(slots=True)
@@ -1822,9 +1855,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 sw_from_so = (COMPUTE_DTYPE.type(1) - so)[::-1]  # type: ignore[attr-defined]
                 krow_on_sw = krow[::-1]
 
-                # Interpolate krow onto the SWFN Sw axis
-                krow_interp = np.interp(sw, sw_from_so, krow_on_sw).astype(
-                    COMPUTE_DTYPE, copy=False
+                sw, krw, krow_interp = merge_table_axes(
+                    axis=sw, values=krw, other_axis=sw_from_so, other_values=krow_on_sw
                 )
                 return cls(
                     wetting_phase=FluidPhase.WATER,
@@ -1910,8 +1942,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 sg_from_so = (COMPUTE_DTYPE.type(1) - swco - so)[::-1]  # type: ignore[attr-defined]
                 krog_on_sg = krog[::-1]
 
-                krog_interp = np.interp(sg, sg_from_so, krog_on_sg).astype(
-                    COMPUTE_DTYPE, copy=False
+                sg, krg, krog_interp = merge_table_axes(
+                    axis=sg, values=krg, other_axis=sg_from_so, other_values=krog_on_sg
                 )
                 return cls(
                     wetting_phase=FluidPhase.OIL,
@@ -1956,8 +1988,9 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     krg = np.array([row["krg"] for row in sgfn_rows], dtype=COMPUTE_DTYPE)
                     sw = np.array([row["sw"] for row in swfn_rows], dtype=COMPUTE_DTYPE)
                     krw_on_sw = np.array([row["krw"] for row in swfn_rows], dtype=COMPUTE_DTYPE)
-                    krw = np.interp(COMPUTE_DTYPE.type(1) - sg, sw, krw_on_sw).astype(  # type: ignore[attr-defined]
-                        COMPUTE_DTYPE, copy=False
+                    sg_from_sw = (COMPUTE_DTYPE.type(1) - sw)[::-1]  # type: ignore[attr-defined]
+                    sg, krg, krw = merge_table_axes(
+                        axis=sg, values=krg, other_axis=sg_from_sw, other_values=krw_on_sw[::-1]
                     )
             return cls(
                 wetting_phase=FluidPhase.WATER,
