@@ -986,9 +986,8 @@ class TestTubingHeadPressureLimit:
 
     def test_a_limit_with_no_tubing_performance_is_refused_with_its_reason(self) -> None:
         case = make_case_with_tubing_limit(thp=1500.0, with_tubing=False)
-        with pytest.raises(SimulationCaseError, match="THP limit") as raised:
+        with pytest.raises(CaseValidationError, match="THP limit"):
             list(case.run())
-        assert isinstance(raised.value.__cause__, ValidationError)
 
 
 @pytest.mark.integration
