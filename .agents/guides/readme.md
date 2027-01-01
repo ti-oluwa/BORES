@@ -41,7 +41,7 @@ Call them *functionality* ("what can be done with it"), not "features".
 
 ## Rules
 
-- At most 5000 words (`wc -w README.md`). Aim well below. Cut detail before adding a section.
+- At most 7000 words (`wc -w README.md`). Aim well below. Cut detail before adding a section.
 - Never mention the `examples/` directory.
 - Examples are **valid and copy-and-run**. Use the SPE1 deck `data/SPE1CASE1.DATA` unless the example
   needs something else. Keep them short and keyword-called.
