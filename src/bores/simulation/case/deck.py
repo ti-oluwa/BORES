@@ -25,7 +25,7 @@ from bores.deck.keywords.runspec import START
 from bores.deck.phases import declares_phases, read_deck_phases
 from bores.deck.precheck import find_missing
 from bores.deck.support import KeywordStrictness, check_keyword_support
-from bores.errors import CaseLoadError, ValidationError
+from bores.errors import BORESError, CaseLoadError, ValidationError
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.corner_point import InvertedCellPolicy
 from bores.grids.io.grdecl import grid_geometry_requirements
@@ -37,7 +37,8 @@ from bores.initialization import (
     missing_initial_state_arrays,
 )
 from bores.logs.capture import capture_messages
-from bores.outputs.restart import RestartPoint
+from bores.outputs.restart import RestartFile, RestartPoint
+from bores.outputs.units import FileQuantity, to_file_factor
 from bores.precision import Precision, get_output_precision
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
@@ -333,8 +334,7 @@ def find_deck_restart(deck_file: DeckFile) -> RestartPoint | None:
 
     :param deck_file: The deck.
     :returns: The step, `None` for a deck without `RESTART`.
-    :raises CaseLoadError: If there is no such file, the deck was not read from a file, or it
-        writes `TSTEP` without `SKIPREST`, whose steps would count from the restart.
+    :raises CaseLoadError: If there is no such file, or the deck was not read from a file.
     """
     if not deck_file.has("RESTART"):
         return None
@@ -346,13 +346,6 @@ def find_deck_restart(deck_file: DeckFile) -> RestartPoint | None:
         raise CaseLoadError(
             f"The deck restarts from {root!r}, which is looked for beside the deck, but the deck "
             "was not read from a file. Pass `restart=` to `load_case`."
-        )
-
-    if deck_file.has("TSTEP") and not deck_file.has("SKIPREST"):
-        raise CaseLoadError(
-            "A deck with `RESTART` and `TSTEP` but no `SKIPREST` counts its steps from the date "
-            "of the restart, which is not supported. Write the schedule from `START` with "
-            "`SKIPREST`, or give the report times as `DATES`."
         )
 
     base = deck_file.path.parent / root
@@ -369,6 +362,36 @@ def find_deck_restart(deck_file: DeckFile) -> RestartPoint | None:
         f"The deck restarts from {root!r}, but none of {', '.join(names)} is in "
         f"{str(base.parent)!r}."
     )
+
+
+def count_from_restart(deck_file: DeckFile, *, restart: RestartPoint) -> DeckFile:
+    """
+    Gives a deck that restarts without `SKIPREST` with its `TSTEP` counting from the date of the
+    restart, which is read from the restart file.
+
+    :param deck_file: The deck.
+    :param restart: The step the deck restarts from.
+    :returns: The deck with those times. The deck itself if the file has no such step, which the
+        read of the state then reports.
+    :raises CaseLoadError: If the file cannot be read.
+    """
+    try:
+        with RestartFile(restart.path) as file:
+            groups = (
+                np.arange(len(file))
+                if restart.step is None
+                else np.flatnonzero(file.sequences == restart.step)
+            )
+            if not groups.shape[0]:
+                return deck_file
+
+            time = file.times[groups[-1]]
+            step = file.sequences[groups[-1]]
+    except (OSError, BORESError) as exc:
+        raise CaseLoadError(f"Failed to read the restart file: {exc}") from exc
+
+    factor = to_file_factor(quantity=FileQuantity.TIME, unit_system=deck_file.unit_system)
+    return deck_file.count_from_restart(time=time / factor, report_step=step)  # type: ignore[arg-type]
 
 
 def keeps_load_messages(
@@ -619,6 +642,13 @@ def load_case(
         )
     if restart is None and initial_state is None:
         restart = find_deck_restart(deck_file)
+
+    # Without `SKIPREST` the schedule of a restart deck is written from the restart on
+    if restart is not None and deck_file.has("RESTART") and not deck_file.has("SKIPREST"):
+        if not isinstance(restart, RestartPoint):
+            restart = RestartPoint(restart)
+
+        deck_file = count_from_restart(deck_file, restart=restart)
     if initial_state is not None and hysteresis_enabled is not None:
         raise CaseLoadError(
             "`hysteresis_enabled` only applies to an initial state computed from the deck. "

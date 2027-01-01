@@ -1391,7 +1391,11 @@ def timedelta_to_timeunit(delta: datetime.timedelta, time_unit: TimeUnit) -> flo
 
 
 def get_schedule_clock(
-    deck: Deck, time_unit: TimeUnit = "days"
+    deck: Deck,
+    time_unit: TimeUnit = "days",
+    *,
+    restart_time: Number = 0.0,
+    restart_report_step: Integer = 0,
 ) -> tuple[dict[int, float], list[float]]:
     """
     Takes one linear pass over `deck.records` (already in file order), tracking the elapsed-time
@@ -1412,6 +1416,12 @@ def get_schedule_clock(
     :param deck: Scanned deck.
     :param time_unit: Time unit for elapsed time values (`"days"`, `"hours"`, or `"seconds"`).
         `TSTEP` entries are read in the deck's own time unit, which this must match.
+    :param restart_time: For a deck that restarts without `SKIPREST`, the elapsed time of the
+        restart, from which the `TSTEP` entries count. Records before the first `TSTEP` or
+        `DATES` keep `0.0`, as they are in effect at the restart.
+    :param restart_report_step: The report step of the restart. That many report times, evenly
+        spaced up to `restart_time`, stand for the steps before it, so that the report steps
+        after it are numbered from there.
     :returns: `({record.start: elapsed_time}, report_times)`. `report_times` is sorted, has no
         repeats, and always starts with `0.0`.
     :raises DeckParseError: If a `TSTEP` entry is not a number, or (when `deck.strict`) for any of
@@ -1438,9 +1448,13 @@ def get_schedule_clock(
     times: dict[int, float] = {}
     report_times: set[float] = {0.0}
     current_time = 0.0
+    if restart_time > 0:
+        steps = max(int(restart_report_step), 1)
+        report_times.update(float(restart_time) * step / steps for step in range(1, steps + 1))
 
     for record in deck.records:
         if record.keyword == "TSTEP":
+            current_time = max(current_time, float(restart_time))
             body = first_segment(record.body)
             for token in tokenize(body, expand_repeats=True):
                 if token:
@@ -1606,13 +1620,16 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
                 parsed["schedule_time"] = schedule_time
                 if self.keeps_position:
                     parsed["deck_position"] = record.start
+
                 for field, (source, item) in self.defaults_from.items():
                     if parsed.get(field) is None:
                         given = get_given_default(deck, source, item=item, before=record.start)
                         if given is not None:
-                            parsed[field] = given
+                            parsed[field] = given  # type: ignore[arg-type]
+
                 results.append(parsed)
                 positions.append(record.start)
+
         if self.expands_well_patterns:
             defined_wells = get_defined_wells(deck, times)
             results = expand_well_patterns(

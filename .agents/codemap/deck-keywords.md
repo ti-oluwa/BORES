@@ -42,7 +42,6 @@ Counts: supported 288, partial 28, harmless 88, critical 250
 - [medium] Segment devices (inflow control and valves) are not applied. `WSEGAICD WSEGHEAT WSEGSICD WSEGVALV`
 - [medium] Well trajectories are not applied. `COMPTRAJ WELTRAJ`
 - [large] Satellite production and injection are not applied. `GSATINJE GSATPROD GSATPTAB`
-- [large] The state is not read from a restart file, so a deck that restarts is refused when its initial state is made, unless the case gives its own. `RESTART SKIPREST`
 - [medium] Hysteresis of water alternating gas injection is not supported. `WAGHYSTR`
 
 ## PARTIAL

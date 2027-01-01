@@ -1,6 +1,5 @@
 """Tests for starting a case from a step of a restart file."""
 
-import re
 from pathlib import Path
 
 import numpy as np
@@ -200,15 +199,29 @@ class TestStartFromRestart:
         assert first.time == pytest.approx(full["times"][MIDDLE])
         assert_close(last.reservoir, full["states"][max(full["states"])])
 
-    def test_deck_restart_with_tstep_and_no_skiprest_is_refused(self, full: dict) -> None:
+    def test_deck_restart_without_skiprest_counts_tstep_from_the_restart(self, full: dict) -> None:
         text = read_deck_text()
-        deck = full["directory"] / "NOSKIP.DATA"
+        solution, summary = text.index("\nSOLUTION"), text.index("\nSUMMARY")
+        root = full["path"].stem
+        (full["directory"] / full["path"].name).write_bytes(full["path"].read_bytes())
+        deck = full["directory"] / "ONWARD.DATA"
+        # Only the three months that follow the restart
         deck.write_text(
-            re.sub(r"\nSOLUTION", "\nSOLUTION\nRESTART\n 'CASE' 3 /", text), encoding="utf-8"
+            f"{text[:solution]}\nSOLUTION\nRESTART\n '{root}' {MIDDLE} /\n{text[summary:]}".replace(
+                "31 28 31 30 31 30 /", "30 31 30 /"
+            ),
+            encoding="utf-8",
         )
+        case = load(deck)
+        directory = full["directory"] / "onward"
 
-        with pytest.raises(CaseLoadError, match="SKIPREST"):
-            load(deck)
+        states = [u.state for u in case.run(yield_states=True, outputs=plan(directory))]
+
+        assert states[0].time == pytest.approx(full["times"][MIDDLE])
+        assert states[-1].time == pytest.approx(max(full["states"]))
+        assert_close(states[-1].reservoir, full["states"][max(full["states"])])
+        with RestartFile(directory / "CASE.UNRST") as file:
+            assert file.sequences[-1] == 2 * MIDDLE
 
     def test_missing_step_is_refused(self, full: dict) -> None:
         with pytest.raises(ValidationError, match="no report step 40"):

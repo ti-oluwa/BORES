@@ -12,7 +12,7 @@ from typing_extensions import Self, TypeVar
 
 from bores.datastructures import GridDimensions
 from bores.deck.core import MAXIMUM_GRID_CELLS, Deck, DeckParseError, report, resolve_source
-from bores.deck.keywords.base import ArrayKeyword, Keyword, get_schedule_clock
+from bores.deck.keywords.base import ArrayKeyword, Keyword, TimeUnit, get_schedule_clock
 from bores.deck.keywords.grid import (
     ACTNUM,
     ADDZCORN,
@@ -985,14 +985,37 @@ class DeckFile:
         self._operation_targets: frozenset[str] = frozenset()
         self._resolve_operations()
 
-        time_unit = "days"
-        if deck_unit_system == UnitSystem.LAB:
-            time_unit = "hours"
-        elif deck_unit_system == UnitSystem.SI:
-            time_unit = "seconds"
         self._schedule_times, self._report_times = get_schedule_clock(
-            self._deck, time_unit=time_unit
+            self._deck, time_unit=self.time_unit
         )
+
+    @property
+    def time_unit(self) -> TimeUnit:
+        """The unit the deck counts elapsed time in."""
+        if self.unit_system == UnitSystem.LAB:
+            return "hours"
+        if self.unit_system == UnitSystem.SI:
+            return "seconds"
+        return "days"
+
+    def count_from_restart(self, *, time: Number, report_step: Integer) -> Self:
+        """
+        Gives the deck as a restart without `SKIPREST` reads it: `TSTEP` counts from the date of
+        the restart. See `get_schedule_clock`.
+
+        :param time: The elapsed time of the restart, in the deck's time unit.
+        :param report_step: The report step of the restart.
+        :returns: A copy with those times. It shares the parsed records with this deck.
+        """
+        deck_file = copy.copy(self)
+        deck_file._cache = {}
+        deck_file._schedule_times, deck_file._report_times = get_schedule_clock(
+            self._deck,
+            time_unit=self.time_unit,
+            restart_time=time,
+            restart_report_step=report_step,
+        )
+        return deck_file
 
     @classmethod
     def from_text(
