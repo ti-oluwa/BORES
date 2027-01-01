@@ -254,6 +254,14 @@ class TestWater:
             1.0 / (1.0 + x + 0.5 * x * x), rel=1e-4
         )
 
+    def test_a_pressure_far_below_the_reference_still_reads_the_series(self, pvt: PVT) -> None:
+        water = pvt.region(1).tables.water
+        assert water is not None
+        x = 3e-6 * (c.STANDARD_PRESSURE_PSI - 4000.0)
+        assert water.formation_volume_factor(at(c.STANDARD_PRESSURE_PSI), T) == pytest.approx(
+            1.03 / (1.0 + x + 0.5 * x * x), rel=1e-6
+        )
+
     def test_the_density_is_the_stock_tank_density_over_the_formation_volume_factor(
         self, pvt: PVT
     ) -> None:

@@ -876,7 +876,9 @@ def build_analytic_pressure_axis(
 
     The grid runs from `lower_fraction` of the reference pressure up to the larger of
     `upper_multiple` times it and `c.ANALYTIC_PVT_MAX_PRESSURE`, so it covers the pressures a
-    reservoir reaches however low the record's reference pressure is.
+    reservoir reaches however low the record's reference pressure is. Where that starts above
+    standard pressure, one more point at standard pressure comes first, so a well or a cell
+    drawn far down still reads the formula and not a held end value.
 
     :param reference_pressure: Reference pressure of the record.
     :param unit_system: Unit system of the record.
@@ -885,15 +887,18 @@ def build_analytic_pressure_axis(
     :param upper_multiple: Highest pressure as a multiple of the reference pressure, when that
         is higher than the fixed ceiling.
     :param dtype: Data type of the grid. Double precision if not given.
-    :returns: Strictly increasing pressures.
+    :returns: Strictly increasing pressures, `n_points` of them and one more where standard
+        pressure is added below.
     """
-    ceiling = (
-        c.ANALYTIC_PVT_MAX_PRESSURE
-        * get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
-    )
+    to_unit_system = get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
+    ceiling = c.ANALYTIC_PVT_MAX_PRESSURE * to_unit_system
+    standard = c.STANDARD_PRESSURE_PSI * to_unit_system
     lowest = max(0.0, lower_fraction * reference_pressure)
     highest = max(upper_multiple * reference_pressure, ceiling)
-    return np.linspace(lowest, highest, n_points, dtype=dtype or np.float64)  # type: ignore[return-value]
+    axis = np.linspace(lowest, highest, n_points, dtype=dtype or np.float64)
+    if lowest > standard:
+        axis = np.concatenate((np.asarray([standard], dtype=axis.dtype), axis))
+    return axis  # type: ignore[return-value]
 
 
 def build_oil_data_from_pvcdo(
