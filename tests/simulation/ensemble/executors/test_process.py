@@ -22,6 +22,7 @@ import pytest
 
 import bores
 import bores.simulation.ensemble.executors.process as process_executor
+from bores.constants import Constants, ConstantsContext
 from bores.errors import EnsembleError, ValidationError
 from bores.precision import with_precision
 from bores.simulation.control import RunGroup
@@ -39,11 +40,13 @@ from bores.simulation.ensemble.results.base import EnsembleEvent, EnsembleSummar
 from bores.simulation.ensemble.results.files import EnsembleOutput
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.metrics import Metric
-from bores.types import Integer
+from bores.types import Integer, UnitSystem
+from bores.units import UnitSystemContext
 from tests.simulation.ensemble.executors.factories import PLENTY, posix_only, windows_only
 from tests.simulation.ensemble.factories import failure_of, summary_of
 from tests.simulation.factories import (
     build_case,
+    build_case_in_the_parents_context,
     build_failing_case,
     crash_the_first_time,
     drain,
@@ -384,6 +387,14 @@ class TestWorkers:
         with with_precision(np.float32):
             values = self.run_and_read(ensemble, Metric(name="bytes", compute=read_storage_bytes))
         assert values == {"0": 4}
+
+    def test_a_member_built_in_a_worker_sees_the_parents_constants_and_units(self) -> None:
+        constants = Constants()
+        constants.SATURATION_EPSILON = 3e-7
+        ensemble = make_ensemble(build_case_in_the_parents_context, worker_count=1)
+        with ConstantsContext(constants), UnitSystemContext(UnitSystem.SI):
+            values = self.run_and_read(ensemble, Metric(name="bytes", compute=read_storage_bytes))
+        assert values == {"0": 8}
 
     @pytest.mark.skipif(numba.get_num_threads() < 2, reason="needs two threads")
     def test_the_kernels_of_a_worker_get_its_threads_and_the_parent_keeps_its_own(self) -> None:

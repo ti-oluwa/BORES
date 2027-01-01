@@ -82,6 +82,7 @@ from pathlib import Path
 import attrs
 import numpy as np
 
+from bores.constants import Constant, get_constant_overrides
 from bores.errors import EnsembleError, ValidationError
 from bores.precision import get_dtype
 from bores.simulation.case.base import SimulationCase
@@ -121,10 +122,34 @@ from bores.simulation.ensemble.resources.system import available_memory, detect_
 from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import PILOT_MEMORY, FailureKind, MemberState
 from bores.types import Boolean, Integer, Number
+from bores.units import get_unit_system
 
 __all__ = ["ProcessExecutor"]
 
 logger = logging.getLogger(__name__)
+
+
+def get_picklable_overrides() -> dict[str, Constant]:
+    """
+    The constants that differ from the defaults and can be sent to a worker. One that cannot is
+    left out with a warning, as the ensemble can still run.
+
+    :returns: The constants by name.
+    """
+    overrides: dict[str, Constant] = {}
+    for name, constant in get_constant_overrides().items():
+        try:
+            pickle.dumps(constant)
+        except Exception as error:
+            logger.warning(
+                "The constant %r cannot be sent to the worker processes, which use its default: %s",
+                name,
+                error,
+            )
+        else:
+            overrides[name] = constant
+    return overrides
+
 
 BROKEN_PIPE_ERRORS = (errno.EPIPE, errno.EINVAL)
 """What writing to a process that is gone gives: `EPIPE`, or on Windows also `EINVAL`."""
@@ -179,6 +204,10 @@ class ProcessExecutor:
         self.ensemble_name = ensemble.name
         self.precision = np.dtype(get_dtype()).name
         """The storage precision of the process that made the executor."""
+        self.constants = get_picklable_overrides()
+        """The constants that differ from the defaults where the executor was made."""
+        self.unit_system = get_unit_system()
+        """The unit system active where the executor was made."""
         self.plan_for(members=ensemble.members)
 
         self._jobs: typing.Mapping[str, MemberJob] = {}
@@ -253,7 +282,11 @@ class ProcessExecutor:
         self.thread_count: Integer | None = self.plan.thread_count
         self.memory_budget: Integer | None = self.plan.memory_budget
         self.settings = WorkerSettings(
-            thread_count=self.plan.thread_count, grace=self.grace, precision=self.precision
+            thread_count=self.plan.thread_count,
+            grace=self.grace,
+            precision=self.precision,
+            constants=self.constants,
+            unit_system=self.unit_system,
         )
         """What the workers have in common. Each gets a name besides."""
 

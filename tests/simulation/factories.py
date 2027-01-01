@@ -22,6 +22,7 @@ import psutil
 
 import bores
 from bores.blackoil.compile import CompiledBlackOilModel
+from bores.constants import c
 from bores.precision import get_dtype
 from bores.schedule.base import Schedule, ScheduleContext
 from bores.schedule.utils import at
@@ -34,7 +35,8 @@ from bores.simulation.monitoring.metrics import MetricContext
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import StepReport
 from bores.timestep.control import Timer
-from bores.types import Integer, Number
+from bores.types import Integer, Number, UnitSystem
+from bores.units import UnitSystemContext, get_unit_system
 from tests.solvers.factories import make_aquifer, make_bounded_case, make_tiny_case
 
 DAYS = 35.0
@@ -63,6 +65,15 @@ def with_action(*, case: SimulationCase, action: typing.Any) -> SimulationCase:
     return case.update(
         schedule=Schedule(items=(*case.schedule.items, at(time=5.0, action=action)))
     )
+
+
+def build_case_in_the_parents_context() -> SimulationCase:
+    """A case that is only built where the parent's constant and unit system are in force."""
+    seen = (c.SATURATION_EPSILON, get_unit_system())
+    if seen != (3e-7, UnitSystem.SI):
+        raise RuntimeError(f"the factory saw {seen}")
+    with UnitSystemContext(UnitSystem.FIELD):
+        return build_case()
 
 
 def fail_to_build() -> SimulationCase:

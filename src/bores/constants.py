@@ -21,6 +21,8 @@ from uuid import uuid4
 import attrs
 from typing_extensions import Self
 
+import numpy as np
+
 from bores.errors import ValidationError
 from bores.precision import get_floating_point_info
 
@@ -31,6 +33,7 @@ __all__ = [
     "ConstantsContext",
     "c",
     "get_constant",
+    "get_constant_overrides",
     "get_constants",
     "set_constants",
 ]
@@ -1965,6 +1968,35 @@ CONSTANTS = c = __ConstantsProxy()
 def get_constants() -> Constants:
     """Returns the `Constants` instance active in the current context."""
     return _constants_context.get()[0]
+
+
+def get_constant_overrides() -> dict[str, Constant]:
+    """
+    The constants of the current context that differ from the defaults, each as a plain
+    `Constant` holding its value now, so that they can be given to another process.
+
+    :returns: The constants by name, empty if every one is at its default.
+    """
+    defaults = Constants()
+    overrides: dict[str, Constant] = {}
+    for name, constant in get_constants().items():
+        default = defaults.get_constant(name)
+        if constant is default:
+            continue
+
+        value = constant.value
+        if default is not None:
+            expected = default.value
+            if type(value) is type(expected) and bool(np.all(value == expected)):
+                continue
+
+        overrides[name] = Constant(
+            value=value,
+            description=constant.description,
+            unit=constant.unit,
+            aliases=constant.aliases,
+        )
+    return overrides
 
 
 def get_constant(name: str) -> Constant | None:

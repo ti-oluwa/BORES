@@ -47,6 +47,7 @@ from pathlib import Path
 import attrs
 import psutil
 
+from bores.constants import Constant, Constants, set_constants
 from bores.precision import set_dtype
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY
@@ -71,7 +72,8 @@ from bores.simulation.ensemble.resources.threads import (
 )
 from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
-from bores.types import Boolean, Integer, Number
+from bores.types import Boolean, Integer, Number, UnitSystem
+from bores.units import set_unit_system
 
 __all__ = [
     "AssignmentReceiver",
@@ -163,6 +165,13 @@ class WorkerSettings:
     """Name of the storage precision the parent had when the ensemble started, see
     `bores.get_dtype`. A worker is a new process, so it would not have the one that
     `with_precision` set in the parent."""
+
+    constants: typing.Mapping[str, Constant] = attrs.field(factory=dict)
+    """The constants that differed from the defaults where the ensemble was run, so that a member
+    built in the worker reads the values the parent would."""
+
+    unit_system: UnitSystem | None = None
+    """The unit system that was active where the ensemble was run, `None` to keep the default."""
 
 
 @attrs.frozen(kw_only=True)
@@ -581,6 +590,7 @@ def run_assignment(
             # member's failure, and must not end the worker, which would count as a crash
             if handle.summary is not None:
                 summary = attrs.evolve(handle.summary, report=None)
+
             failure = describe_error(
                 error=error,
                 kind=FailureKind.BUILD if summary is None else FailureKind.SIMULATION,
@@ -608,6 +618,12 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
     disable_core_dumps()
     os.environ.pop(WORKER_MARKER, None)
     set_dtype(settings.precision)
+    # A member's factory runs here and reads these as it would have in the parent
+    if settings.constants:
+        set_constants(Constants(defaults=dict(settings.constants)))
+    if settings.unit_system is not None:
+        set_unit_system(settings.unit_system)
+
     receiver = AssignmentReceiver(
         connection=inbox, grace=settings.grace, name=f"{settings.name}-receiver"
     )
@@ -637,6 +653,7 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
         memory = release_memory()
         sender.post(MemberReport(ended=ended, memory=memory, is_last=receiver.is_leaving))
         del ended
+
     sys.stdout.flush()
     sys.stderr.flush()
     sender.close()
