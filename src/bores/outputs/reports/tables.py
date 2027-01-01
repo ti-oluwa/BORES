@@ -26,18 +26,18 @@ STEP_TABLE_COLUMNS = (
     ("STEP", 6),
     ("TIME(DAYS)", 12),
     ("DATE", 12),
-    ("DT(DAYS)", 11),
+    ("STEP SIZE(DAYS)", 17),
     ("CUTS", 5),
     ("NEWTON", 7),
-    ("PRESSURE MIN", 20),
-    ("AVERAGE", 15),
-    ("MAX", 12),
+    ("MIN PRESSURE", 22),
+    ("AVG PRESSURE", 22),
+    ("MAX PRESSURE", 22),
     ("MASS BALANCE", 13),
 )
 """The columns of the step table: heading and width. The three pressure headings get the unit of
 the pressures after them."""
 
-PRESSURE_COLUMNS = ("PRESSURE MIN", "AVERAGE", "MAX")
+PRESSURE_COLUMNS = ("MIN PRESSURE", "AVG PRESSURE", "MAX PRESSURE")
 """The headings of the step table that hold a pressure."""
 
 WELL_NAME_WIDTH = 24
