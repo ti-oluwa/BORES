@@ -2494,4 +2494,15 @@ def load_pvt_regions(
             "`PVTW`" if pvtw_records and region_idx < len(pvtw_records) else "none",
             salinity,
         )
+
+    if phases.dissolved_gas_in_water and not any(
+        region.tables.gas is not None and region.tables.gas.has_solubility_in_water
+        for region in regions.values()
+    ):
+        warnings.warn(
+            "The deck dissolves gas in water (`DISGASW`), but BORES only computes that for CO2 "
+            "storage (`CO2STORE`). The run has no gas dissolving in water.",
+            UserWarning,
+            stacklevel=2,
+        )
     return regions
