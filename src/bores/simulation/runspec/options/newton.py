@@ -31,6 +31,7 @@ from bores.validation import ValidationReport, validator
 __all__ = [
     "AUTOMATIC_SOLVERS",
     "LINEAR_TOLERANCE",
+    "LINEAR_TOLERANCE_THREE_DIMENSIONS",
     "MASS_BALANCE_TOLERANCE",
     "MINIMUM_NEWTON_TOLERANCE",
     "NEWTON_TOLERANCE",
@@ -60,6 +61,13 @@ MASS_BALANCE_TOLERANCE = 1e-7
 
 LINEAR_TOLERANCE = 1e-3
 """The default `NewtonOptions.linear_tolerance`, the relative residual of a linear solve."""
+
+LINEAR_TOLERANCE_THREE_DIMENSIONS = 1e-2
+"""
+The `linear_tolerance` of a deck whose grid has more than one cell along every axis. A looser solve
+takes a few more Newton iterations and much less linear work there. A cross-section can fail to
+take its first step at it, so it keeps `LINEAR_TOLERANCE`.
+"""
 
 STRICT_WELL_NEWTON_ITERATIONS = 6
 """

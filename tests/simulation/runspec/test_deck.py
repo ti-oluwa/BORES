@@ -700,3 +700,16 @@ class TestRunSpecLoading:
             case = load_case(DeckFile(SPE1, encoding="utf-8"), temperature=200.0)
         assert case.runspec.phases is not None and case.runspec.phases.is_three_phase
         assert case.runspec.timer is not None
+
+
+class TestLinearTolerance:
+    @pytest.mark.parametrize(
+        ("dimensions", "expected"),
+        [("10 10 3", 1e-2), ("100 1 20", 1e-3), ("300 1 1", 1e-3)],
+    )
+    def test_only_a_three_dimensional_grid_is_solved_more_loosely(
+        self, dimensions: str, expected: float
+    ) -> None:
+        spec = load_run_spec(DeckFile(f"RUNSPEC\nFIELD\nOIL\nWATER\nDIMENS\n {dimensions} /\n"))
+
+        assert spec.newton_options.linear_tolerance == expected

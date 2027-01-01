@@ -18,6 +18,7 @@ from bores.simulation.runspec.options.model import (
     SaturationOptions,
 )
 from bores.simulation.runspec.options.newton import (
+    LINEAR_TOLERANCE_THREE_DIMENSIONS,
     MINIMUM_NEWTON_TOLERANCE,
     NewtonOptions,
     StepLimitOptions,
@@ -464,7 +465,8 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       something other than its default and set to a valid value (see `read_tuning_settings`):
       `maximum_newton_iterations` (`NEWTMX`, taken at its default of 12 too when the deck has a `TUNING`), `minimum_newton_iterations` (`NEWTMN`), `maximum_linear_iterations` (`LITMAX`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
       `relaxed_newton_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
-      1e-7) too when the deck has a `TUNING`.
+      1e-7) too when the deck has a `TUNING`. `linear_tolerance` is 1e-2 when `DIMENS` has more
+      than one cell along every axis.
 
     Everything else (solvers, tolerances, capillary and gravity switches, ...) has no deck
     equivalent, or none that means the same thing here, and keeps its `RunSpec` default.
@@ -489,6 +491,10 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
         options["step_limit_options"] = attrs.evolve(
             get_default_step_limits(deck_file.unit_system), **step_limit_settings
         )
+
+    grid_size = deck_file.get("DIMENS")
+    if grid_size is not None and min(grid_size["nx"], grid_size["ny"], grid_size["nz"]) > 1:
+        newton_settings["linear_tolerance"] = LINEAR_TOLERANCE_THREE_DIMENSIONS
 
     physics_settings: dict[str, typing.Any] = load_dissolution_limits(deck_file)
     # A deck's well index has no regime constant, so a deck's index is the steady state one
