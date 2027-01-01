@@ -246,286 +246,160 @@ deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 from_deck = bores.load_case(deck, temperature=200.0)
 ```
 
-Now let's build the same case by hand, piece by piece. The blocks below are one script, so run them in order. Everything is in field units.
+Now let's build the same case by hand, piece by piece. The blocks below are one script, so run them in order. Everything is in field units, and you can give your numbers as plain lists. The helpers you'll see do the steps that are the same for every case and hand you back ordinary objects, so when you need something they don't offer, you can build that piece yourself and keep the rest.
 
 #### The grid
 
 SPE1 is a box of 10 × 10 × 3 cells, each 1,000 ft on a side. The three layers are 20, 30 and 50 ft thick, and the top is at 8,325 ft. Cells are numbered with `x` fastest and the layer slowest, so the first 100 values of any cell array belong to the top layer.
 
 ```python
-import numpy as np
-
-from bores.grids.factories.cartesian import make_cartesian_grid
-
-grid = make_cartesian_grid(
+grid = bores.make_cartesian_grid(
     nx=10,
     ny=10,
     nz=3,
     dx=1000.0,
     dy=1000.0,
-    dz=np.array([20.0, 30.0, 50.0]),
+    dz=[20.0, 30.0, 50.0],
     origin=(0.0, 0.0, 8325.0),
 )
-n_cells = grid.n_cells
 ```
 
 #### Saturation functions and rock
 
-Relative permeability comes as two tables, water with oil (against water saturation) and gas with oil (against gas saturation). A mixing rule fills in the oil when all three flow. SPE1 has no capillary pressure, so we give none.
+Relative permeability comes as two sets of curves, water with oil (against water saturation) and gas with oil (against gas saturation). A mixing rule fills in the oil when all three flow. SPE1 has no capillary pressure, so we give none.
 
 ```python
-from bores.blackoil.satfunc.regions import SatFunc
-from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable, TwoPhaseRelPermTable
-from bores.blackoil.satfunc.tables import SatFuncTables
-from bores.types import FluidPhase
+# Oil relative permeability is the same against water and against gas in SPE1
+kro = [1, 1, 0.997, 0.98, 0.7, 0.35, 0.2, 0.09, 0.021, 0.01, 0.001, 0.0001, 0, 0, 0]
 
-sw = np.array([0.12, 0.18, 0.24, 0.3, 0.36, 0.42, 0.48, 0.54, 0.6, 0.66, 0.72, 0.78, 0.84, 0.91, 1.0])
-krw = np.array([
-    0, 4.64876033057851e-8, 1.86e-7, 4.18388429752066e-7, 7.43801652892562e-7,
-    1.16219008264463e-6, 1.67355371900826e-6, 2.27789256198347e-6, 2.97520661157025e-6,
-    3.7654958677686e-6, 4.64876033057851e-6, 5.625e-6, 6.69421487603306e-6,
-    8.05914256198347e-6, 1e-5,
-])
-krow = np.array([1, 1, 0.997, 0.98, 0.7, 0.35, 0.2, 0.09, 0.021, 0.01, 0.001, 0.0001, 0, 0, 0])
-sg = np.array([0, 0.001, 0.02, 0.05, 0.12, 0.2, 0.25, 0.3, 0.4, 0.45, 0.5, 0.6, 0.7, 0.85, 0.88])
-krg = np.array([0, 0, 0, 0.005, 0.025, 0.075, 0.125, 0.19, 0.41, 0.6, 0.72, 0.87, 0.94, 0.98, 0.984])
-krog = np.array([1, 1, 0.997, 0.98, 0.7, 0.35, 0.2, 0.09, 0.021, 0.01, 0.001, 0.0001, 0, 0, 0])
-
-relperm = ThreePhaseRelPermTable(
-    oil_water_table=TwoPhaseRelPermTable(
-        wetting_phase=FluidPhase.WATER,
-        non_wetting_phase=FluidPhase.OIL,
-        reference_saturation=sw,
-        wetting_phase_relative_permeability=krw,
-        non_wetting_phase_relative_permeability=krow,
-    ),
-    gas_oil_table=TwoPhaseRelPermTable(
-        wetting_phase=FluidPhase.OIL,
-        non_wetting_phase=FluidPhase.GAS,
-        reference_saturation=sg,
-        reference_phase="non_wetting",  # this table is against gas saturation
-        wetting_phase_relative_permeability=krog,
-        non_wetting_phase_relative_permeability=krg,
-    ),
-    mixing_rule="eclipse_rule",
+satfunc = bores.build_satfunc_from_tables(
+    water_saturation=[0.12, 0.18, 0.24, 0.3, 0.36, 0.42, 0.48, 0.54, 0.6, 0.66, 0.72, 0.78, 0.84, 0.91, 1.0],
+    water_relperm=[
+        0, 4.64876033057851e-8, 1.86e-7, 4.18388429752066e-7, 7.43801652892562e-7,
+        1.16219008264463e-6, 1.67355371900826e-6, 2.27789256198347e-6, 2.97520661157025e-6,
+        3.7654958677686e-6, 4.64876033057851e-6, 5.625e-6, 6.69421487603306e-6,
+        8.05914256198347e-6, 1e-5,
+    ],
+    oil_water_relperm=kro,
+    gas_saturation=[0, 0.001, 0.02, 0.05, 0.12, 0.2, 0.25, 0.3, 0.4, 0.45, 0.5, 0.6, 0.7, 0.85, 0.88],
+    gas_relperm=[0, 0, 0, 0.005, 0.025, 0.075, 0.125, 0.19, 0.41, 0.6, 0.72, 0.87, 0.94, 0.98, 0.984],
+    oil_gas_relperm=kro,
 )
-satfunc = SatFunc({1: SatFuncTables(relative_permeability=relperm)})
 ```
 
-The rock has a porosity of 0.3 and a permeability per layer. It also needs each cell's saturation end points, which you can read off the curves you just made.
+The rock has a porosity of 0.3 and a permeability per layer. One number means every cell gets it, and `bores.layers` gives each layer its own. Each cell's saturation end points are read off the curves for you.
 
 ```python
-from bores.reservoir.model import Reservoir
-from bores.reservoir.regions import Regions
-from bores.reservoir.rock import Permeability, Rock, RockCompressibilityTable, RockCompressibilityTables
-
-saturation_region = np.ones(n_cells, dtype=np.int64)
-rock = Rock(
-    porosity=np.full(n_cells, 0.3),
-    net_to_gross=np.ones(n_cells),
-    absolute_permeability=Permeability(x=np.repeat([500.0, 50.0, 200.0], 100)),  # mD, y and z alike
-    compressibility=RockCompressibilityTables.from_one(
-        RockCompressibilityTable.from_rock_record(reference_pressure=14.7, rock_compressibility=3e-6)
-    ),
-    **Rock.get_saturation_endpoints(
-        satfunc=satfunc, saturation_region=saturation_region, n_cells=n_cells
-    ),
+reservoir = bores.build_reservoir(
+    grid,
+    porosity=0.3,
+    permeability=bores.layers(grid, [500.0, 50.0, 200.0]),  # mD, and the same along y and z
+    satfunc=satfunc,
+    rock_compressibility=3e-6,
+    reference_pressure=14.7,
 )
-reservoir = Reservoir(grid=grid, rock=rock, regions=Regions(saturation_region=saturation_region))
 ```
 
 #### The fluids (PVT)
 
-The oil holds dissolved gas, the gas is dry, and the water is described by a few numbers. These table builders take the values the way a field deck writes them, so `Rs` is in Mscf/STB and the gas formation volume factor in rb/Mscf.
+The oil holds dissolved gas, the gas is dry, and the water is described by a few numbers. You give the values as a field deck writes them, and you say which units the gas numbers are in, because both Mscf/STB and scf/STB are common.
 
 ```python
-from bores.blackoil.fluids.model import BlackOil
-from bores.blackoil.pvt.data import PVTDataSet
-from bores.blackoil.pvt.regions import (
-    PVT,
-    PVTRegion,
-    build_gas_data_from_pvdg,
-    build_oil_data_from_pvto,
-    build_water_data_from_pvtw,
-)
-from bores.blackoil.pvt.static import StaticPVT
-from bores.blackoil.pvt.tables import PVTTables
-
-FIELD = bores.UnitSystem.FIELD
-density = {"oil": 53.66, "water": 64.49, "gas": 0.0533}  # lbm/ft3 at surface conditions
-oil_rows = [  # Rs (Mscf/STB), pressure (psia), Bo (rb/STB), viscosity (cp)
-    (0.001, 14.7, 1.062, 1.04), (0.0905, 264.7, 1.15, 0.975), (0.18, 514.7, 1.207, 0.91),
-    (0.371, 1014.7, 1.295, 0.83), (0.636, 2014.7, 1.435, 0.695), (0.775, 2514.7, 1.5, 0.641),
-    (0.93, 3014.7, 1.565, 0.594), (1.27, 4014.7, 1.695, 0.51), (1.27, 9014.7, 1.579, 0.74),
-    (1.618, 5014.7, 1.827, 0.449), (1.618, 9014.7, 1.737, 0.631),
-]
-gas_rows = [  # pressure (psia), Bg (rb/Mscf), viscosity (cp)
-    (14.7, 166.666, 0.008), (264.7, 12.093, 0.0096), (514.7, 6.274, 0.0112),
-    (1014.7, 3.197, 0.014), (2014.7, 1.614, 0.0189), (2514.7, 1.294, 0.0208),
-    (3014.7, 1.08, 0.0228), (4014.7, 0.811, 0.0268), (5014.7, 0.649, 0.0309),
-    (9014.7, 0.386, 0.047),
-]
-water = {"reference_pressure": 4017.55, "fvf": 1.038, "compressibility": 3.22e-6, "viscosity": 0.318}
-
-options = dict(density_record=density, temperature=200.0, unit_system=FIELD)
-tables = PVTDataSet(
-    oil=build_oil_data_from_pvto(
-        [dict(zip(("solution_gor", "pressure", "fvf", "viscosity"), row)) for row in oil_rows],
-        **options,
+pvt = bores.build_pvt(
+    oil=bores.LiveOil(
+        solution_gor=[0.001, 0.0905, 0.18, 0.371, 0.636, 0.775, 0.93, 1.27, 1.27, 1.618, 1.618],
+        pressure=[14.7, 264.7, 514.7, 1014.7, 2014.7, 2514.7, 3014.7, 4014.7, 9014.7, 5014.7, 9014.7],
+        fvf=[1.062, 1.15, 1.207, 1.295, 1.435, 1.5, 1.565, 1.695, 1.579, 1.827, 1.737],
+        viscosity=[1.04, 0.975, 0.91, 0.83, 0.695, 0.641, 0.594, 0.51, 0.74, 0.449, 0.631],
+        solution_gor_unit="Mscf/STB",
     ),
-    gas=build_gas_data_from_pvdg(
-        [dict(zip(("pressure", "fvf", "viscosity"), row)) for row in gas_rows], **options
+    gas=bores.DryGas(
+        pressure=[14.7, 264.7, 514.7, 1014.7, 2014.7, 2514.7, 3014.7, 4014.7, 5014.7, 9014.7],
+        fvf=[166.666, 12.093, 6.274, 3.197, 1.614, 1.294, 1.08, 0.811, 0.649, 0.386],
+        viscosity=[0.008, 0.0096, 0.0112, 0.014, 0.0189, 0.0208, 0.0228, 0.0268, 0.0309, 0.047],
+        fvf_unit="rb/Mscf",
     ),
-    water=build_water_data_from_pvtw(water, **options),
+    water=bores.WaterPVT(
+        reference_pressure=4017.55, fvf=1.038, compressibility=3.22e-6, viscosity=0.318
+    ),
+    densities=bores.SurfaceDensities(oil=53.66, water=64.49, gas=0.0533),  # lbm/ft3
+    temperature=200.0,
 )
-static = StaticPVT(
-    stock_tank_oil_density=density["oil"],
-    stock_tank_water_density=density["water"],
-    stock_tank_gas_density=density["gas"],
-    water_reference_pressure=water["reference_pressure"],
-    water_reference_fvf=water["fvf"],
-    water_reference_compressibility=water["compressibility"],
-    water_reference_viscosity=water["viscosity"],
-    water_viscosibility=0.0,
-)
-region = PVTRegion(
-    static=static, tables=PVTTables.from_dataset(tables, pvt=static), unit_system=FIELD
-)
-pvt = PVT({1: region})
 ```
 
 #### The starting state
 
-The reservoir starts in equilibrium. It's at 4,800 psia at a datum of 8,400 ft, with 1,270 scf/STB of dissolved gas, and the water and gas contacts sit just outside the reservoir. Note that the dissolved gas table is in scf/STB here, not Mscf.
+The reservoir starts in equilibrium. It's at 4,800 psia at a datum of 8,400 ft, with 1,270 scf/STB of dissolved gas, and the water and gas contacts sit just outside the reservoir. Note that the dissolved gas is in scf/STB here, not Mscf.
 
 ```python
-from bores.initialization import initialize_reservoir_state
-from bores.reservoir.equilibrium.regions import DepthTable, Equilibrium, EquilibriumRegion
-
-equilibrium = Equilibrium(
-    regions={
-        1: EquilibriumRegion(
-            datum_depth=8400.0,
-            datum_pressure=4800.0,
-            woc_depth=8450.0,
-            goc_depth=8300.0,
-            rsvd_table=1,
-        )
-    },
-    rsvd_tables={
-        1: DepthTable(
-            depths=np.array([8300.0, 8450.0]),
-            values=np.array([1270.0, 1270.0]),  # scf/STB
-            quantity="gas_oil_ratio",
-        )
-    },
-)
-initial_state = initialize_reservoir_state(
-    reservoir=reservoir, pvt=pvt, equilibrium=equilibrium, satfunc=satfunc, temperature=200.0
+equilibrium = bores.build_equilibrium(
+    datum_depth=8400.0,
+    datum_pressure=4800.0,
+    woc_depth=8450.0,
+    goc_depth=8300.0,
+    solution_gor=1270.0,  # or (depths, values) if it changes with depth
 )
 ```
 
 #### The wells
 
-You place a well by where it is, not by cell numbers. Cell (10, 10) has its center at `x = y = 9500` ft, and layer 3 runs from 8,375 to 8,425 ft. The producer is held at 20,000 STB of oil a day until its pressure would fall below 1,000 psia. The injector puts in 100 MMscf of gas a day, and you give that in scf.
+You can place a vertical well by cell, counting from 0, so the deck's cell (10, 10) in layer 3 is `i=9, j=9, k=2`. The producer is held at 20,000 STB of oil a day until its pressure would fall below 1,000 psia. The injector puts in 100 MMscf of gas a day, and you give that in scf.
 
 ```python
-from bores.blackoil.model import BlackOilModel
-from bores.wells.factories import make_injector, make_producer, make_well_controls, make_wells
-from bores.wells.model import WellSystem
-
-producer, producer_control = make_producer(
+producer = bores.make_producer(
     name="PROD",
-    surface_location=(9500.0, 9500.0),
-    perforation_depths=(8375.0, 8425.0),
-    reference_depth=8400.0,
     wellbore_radius=0.25,
-    preferred_phase=FluidPhase.OIL,
+    preferred_phase=bores.FluidPhase.OIL,
     target_rate=20_000.0,  # STB/day of oil
     min_bhp=1000.0,
     group="G1",
+    **bores.get_vertical_placement(grid, i=9, j=9, k=2),
 )
-injector, injector_control = make_injector(
+injector = bores.make_injector(
     name="INJ",
-    injected_phase=FluidPhase.GAS,
-    surface_location=(500.0, 500.0),
-    perforation_depths=(8325.0, 8345.0),
-    reference_depth=8335.0,
+    injected_phase=bores.FluidPhase.GAS,
     wellbore_radius=0.25,
     target_rate=100_000_000.0,  # scf/day
     max_bhp=9014.0,
     group="G1",
+    **bores.get_vertical_placement(grid, i=0, j=0, k=0),
 )
-model = BlackOilModel(
-    reservoir=reservoir,
-    fluid=BlackOil(pvt=pvt, satfunc=satfunc),
-    wells=WellSystem(
-        wells=make_wells(producer, injector),
-        well_controls=make_well_controls(PROD=producer_control, INJ=injector_control),
-    ),
-)
+wells = bores.make_well_system(producer, injector)
 ```
 
-#### Run settings, schedule and run
+#### The case, and a run
 
-What's left is how to run it. Here you say which phases there are, how long to run and what to record. A deck sets a few things you'd otherwise miss, so they're spelled out. `DRSDT 0` stops free gas dissolving back into the oil, a deck's well index is Peaceman's, and a deck of a 3D grid gets a looser linear solve. Wells with no tubing model get a hydrostatic column of fluid.
+`build_case` puts it together. It equilibrates the reservoir, records what you ask for at each report time, and uses the settings a deck would have applied for you. There's one you have to say yourself. `DRSDT 0` stops free gas dissolving back into the oil, and it's part of SPE1.
 
-The schedule records the oil rate, gas-oil ratio, bottom-hole pressures and two cell pressures at the end of every month for ten years.
+Here we record the oil rate, gas-oil ratio, bottom-hole pressures and two cell pressures at the end of every month for ten years.
 
 ```python
 import datetime
 
-from bores.blackoil.compile import compile_model
-from bores.reservoir.summary import BlockPressure
-from bores.schedule.base import Schedule
-from bores.schedule.summary import record_at
-from bores.simulation.runspec.base import RunSpec
-from bores.simulation.runspec.options.physics import PhysicsOptions
-from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
-from bores.types import Phases
-from bores.wells.summary import FieldGasOilRatio, FieldOilProductionRate, WellBottomHolePressure
+import numpy as np
 
-report_times = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] * 10).tolist()
-recorded = [
-    FieldOilProductionRate(),
-    FieldGasOilRatio(),
-    WellBottomHolePressure(well_name="PROD"),
-    WellBottomHolePressure(well_name="INJ"),
-    BlockPressure(i=0, j=0, k=0),
-    BlockPressure(i=9, j=9, k=2),
-]
-by_hand = bores.SimulationCase(
+report_times = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] * 10)
+by_hand = bores.build_case(
     title="SPE1 by hand",
-    model=compile_model(model),
-    source_model=model,  # the run reads the wells from it for the states it gives you
-    initial_state=initial_state,
-    schedule=Schedule(items=[record_at(time=time, quantities=recorded) for time in report_times]),
-    runspec=RunSpec(
-        start_date=datetime.datetime(2015, 1, 1),
-        phases=Phases(
-            oil=True,
-            water=True,
-            gas=True,
-            dissolved_gas_in_oil=True,
-            vaporized_oil=False,
-            dissolved_gas_in_water=False,
-            vaporized_water=False,
-            co2_storage=False,
-        ),
-        timer=bores.Timer(
-            initial_step_size=1.0,
-            maximum_step_size=365.0,
-            minimum_step_size=0.01,
-            simulation_time=report_times[-1],  # days
-            unit_system=FIELD,
-        ),
-        physics_options=PhysicsOptions(
-            maximum_solution_gor_increase_rate=0.0,  # DRSDT 0
-            well_index_regime_constant=0.0,  # Peaceman's well index
-        ),
-        newton_options=bores.NewtonOptions(linear_tolerance=1e-2),
-        well_solve=WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC),
-    ),
+    reservoir=reservoir,
+    pvt=pvt,
+    satfunc=satfunc,
+    temperature=200.0,
+    wells=wells,
+    equilibrium=equilibrium,
+    report_times=report_times,
+    quantities=[
+        bores.FieldOilProductionRate(),
+        bores.FieldGasOilRatio(),
+        bores.WellBottomHolePressure(well_name="PROD"),
+        bores.WellBottomHolePressure(well_name="INJ"),
+        bores.BlockPressure(i=0, j=0, k=0),
+        bores.BlockPressure(i=9, j=9, k=2),
+    ],
+    runspec={
+        "start_date": datetime.datetime(2015, 1, 1),
+        "physics_options": {"maximum_solution_gor_increase_rate": 0.0},  # DRSDT 0
+    },
 )
 
 tables = {}
@@ -544,20 +418,20 @@ print(difference)  # zero in every column
 
 The two give the same numbers at all 120 report times.
 
-#### Mixing the two
+#### Taking over from the helpers
 
-You don't have to pick one. `load_case` takes a piece you built in place of the deck's (`grid=`, `rock=`, `pvt=`, `satfunc=`, `equilibrium=`, `wells=`, `schedule=`, `runspec=` and more), and you can start from what a deck loaded and change it. Say you want to know what happens if SPE1's tight middle layer were 200 mD instead of 50.
+Each helper returns the object you'd have built yourself, so you can change it with `.update(...)` or build it from its class. Give `build_case` an `initial_state=` in place of `equilibrium=` when you've worked out the state yourself, or a whole `RunSpec` as `runspec=` to set every run setting.
+
+You can also mix a deck with your own pieces. `load_case` takes a piece you built in place of the deck's (`grid=`, `rock=`, `pvt=`, `satfunc=`, `equilibrium=`, `wells=`, `schedule=`, `runspec=` and more), and you can start from what a deck loaded and change it. Say you want to know what happens if SPE1's tight middle layer were 200 mD instead of 50.
 
 ```python
-import attrs
-
 base_rock = from_deck.source_model.reservoir.rock
 permeability = base_rock.absolute_permeability.x.copy()
 permeability[100:200] = 200.0  # the middle layer
 looser = bores.load_case(
     deck,
     temperature=200.0,
-    rock=attrs.evolve(base_rock, absolute_permeability=Permeability(x=permeability)),
+    rock=bores.update(base_rock, absolute_permeability=bores.Permeability(x=permeability)),
 )
 
 for summary in looser.run():
