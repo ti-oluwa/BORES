@@ -1099,8 +1099,8 @@ def accumulate_rates(
         (`get_mixture_fractions`), so that oil, water and gas return in the proportion they came.
         Where the stream cannot be split there, the proportions are those of the forward
         reservoir-condition rates. An injector's reversed connection takes back the phase it
-        injects and no other, with the total mobility of its cell as that phase flows in with, and
-        carries no dissolved gas or vaporized oil or water. Both use the connection's own formation volume
+        injects and no other, with its cell's own mobility of that phase, and carries no dissolved
+        gas or vaporized oil or water. Both use the connection's own formation volume
         factors to find surface rates, and are negative in the connection and well rates. A producer with nothing flowing the normal way
         has no fluid to give a reversed connection, so those get no flow.
     :param out_connection_oil_rates: Written in place with each
@@ -1130,7 +1130,7 @@ def accumulate_rates(
     carries_water_vapor = relevant_water and not is_injector
     # What an injector pushes into a cell moves through the pore space of every fluid there, so
     # the injected phase flows with the total mobility, whichever phase it is. The cell's own
-    # mobilities are what a reversed connection produces with
+    # mobilities are what a reversed connection produces with, whether the well injects or not
     injects_with_total_mobility = is_injector and (
         int(relevant_oil) + int(relevant_water) + int(relevant_gas) == 1
     )
@@ -1211,42 +1211,15 @@ def accumulate_rates(
             reverse_drawdown = -signed_drawdown
             well_index = well_indices[idx]
             if is_injector:
-                # An injector takes back the phase it injected and no other, with the total
-                # mobility of the cell as the phase flows in with
+                # An injector takes back the phase it injected and no other, and only as much of
+                # it as the cell has: the cell's own mobility of that phase, so that nothing is
+                # drawn out of a cell that holds none
                 reverse_factor = radial_flow_constant * well_index * reverse_drawdown
-                reverse_total_mobility = (
-                    oil_mobilities[idx] + water_mobilities[idx] + gas_mobilities[idx]
-                )
-                reverse_oil_rate = (
-                    reverse_factor
-                    * (
-                        reverse_total_mobility
-                        if injects_with_total_mobility
-                        else oil_mobilities[idx]
-                    )
-                    if relevant_oil
-                    else 0.0
-                )
+                reverse_oil_rate = reverse_factor * oil_mobilities[idx] if relevant_oil else 0.0
                 reverse_water_rate = (
-                    reverse_factor
-                    * (
-                        reverse_total_mobility
-                        if injects_with_total_mobility
-                        else water_mobilities[idx]
-                    )
-                    if relevant_water
-                    else 0.0
+                    reverse_factor * water_mobilities[idx] if relevant_water else 0.0
                 )
-                reverse_gas_rate = (
-                    reverse_factor
-                    * (
-                        reverse_total_mobility
-                        if injects_with_total_mobility
-                        else gas_mobilities[idx]
-                    )
-                    if relevant_gas
-                    else 0.0
-                )
+                reverse_gas_rate = reverse_factor * gas_mobilities[idx] if relevant_gas else 0.0
             else:
                 if forward_total_rate <= 0.0:
                     continue

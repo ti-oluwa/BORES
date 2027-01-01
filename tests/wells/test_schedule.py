@@ -663,6 +663,32 @@ class TestScheduledDeckTargetsAndLimits:
         assert action.max_values == pytest.approx(600.0)
 
 
+class TestOpeningAndShuttingConnectionsOnOneDate:
+    """`COMPDAT` and `WELOPEN` of one date act in the order the deck writes them."""
+
+    COMPDAT = "COMPDAT\n 'P1' 2 2 1 1 OPEN /\n/\n"
+    WELOPEN = "WELOPEN\n 'P1' SHUT 0 0 0 /\n/\n"
+
+    @pytest.mark.parametrize(
+        ("keywords", "expected"),
+        [
+            ((WELOPEN, COMPDAT), ["welopen", "compdat"]),
+            ((COMPDAT, WELOPEN), ["compdat", "welopen"]),
+            ((WELOPEN, COMPDAT, WELOPEN), ["welopen", "compdat", "welopen"]),
+        ],
+    )
+    def test_the_items_are_in_deck_order(
+        self, tmp_path: Path, keywords: tuple[str, ...], expected: list[str]
+    ) -> None:
+        from bores.wells.deck import load_well_schedule
+
+        deck = deck_from(tmp_path, "TSTEP\n 30 /\n" + "".join(keywords) + "TSTEP\n 30 /\n")
+
+        schedule = load_well_schedule(deck, compiled_at=0.0)
+
+        assert [item.name.split(":")[0] for item in schedule] == expected
+
+
 class TestReissuedLimits:
     """A record that states a well's control or economic limits again replaces the older ones."""
 

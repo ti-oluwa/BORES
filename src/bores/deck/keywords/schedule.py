@@ -261,6 +261,7 @@ Fields:
 COMPDAT = ScheduledRecordKeyword[str | float](
     "COMPDAT",
     expands_well_patterns=True,
+    keeps_position=True,
     fields=[
         Field("well", str),
         Field("i", int, required=False, default=0),
@@ -624,6 +625,7 @@ Fields:
 WELOPEN = ScheduledRecordKeyword[str | int](
     "WELOPEN",
     expands_well_patterns=True,
+    keeps_position=True,
     fields=[
         Field("well", str),
         Field(

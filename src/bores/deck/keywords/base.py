@@ -1548,7 +1548,7 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
     wells `WELSPECS` had defined by the record's time.
     """
 
-    __slots__ = ("defaults_from", "expands_well_patterns")
+    __slots__ = ("defaults_from", "expands_well_patterns", "keeps_position")
 
     def __init__(
         self,
@@ -1557,6 +1557,7 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
         *,
         expands_well_patterns: bool = False,
         defaults_from: typing.Mapping[str, tuple[str, Integer]] | None = None,
+        keeps_position: bool = False,
     ) -> None:
         """
         :param name: The keyword's name.
@@ -1567,10 +1568,14 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
             name mapped to that keyword's name and the position of the item that holds the default
             (from 0). A record that leaves the field out takes the value the latest occurrence of
             that keyword before it gives, if it gives one.
+        :param keeps_position: Whether each record also has `deck_position`, where its keyword
+            starts in the deck, for a keyword whose records must be applied in deck order with
+            those of another.
         """
         super().__init__(name, fields)  # type: ignore[arg-type]
         self.expands_well_patterns = expands_well_patterns
         self.defaults_from = dict(defaults_from or {})
+        self.keeps_position = keeps_position
 
     def parse(
         self,
@@ -1599,6 +1604,8 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
 
                 parsed = self.parse_tokens(tokens)
                 parsed["schedule_time"] = schedule_time
+                if self.keeps_position:
+                    parsed["deck_position"] = record.start
                 for field, (source, item) in self.defaults_from.items():
                     if parsed.get(field) is None:
                         given = get_given_default(deck, source, item=item, before=record.start)

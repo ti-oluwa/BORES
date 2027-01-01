@@ -5,6 +5,7 @@ Utilities for building well model definition objects from parsed deck records.
 import bisect
 import functools
 import itertools
+import operator
 import typing
 import warnings
 
@@ -2700,13 +2701,13 @@ def load_well_schedule(
 
     Items that fall at the same time run in a fixed order, by the keyword they came from:
     `WELSPECS`, `WPIMULT`, `WLIFT`, `WCONPROD`, `WCONHIST`, `WCONINJE`, `WELTARG`, `WTMULT`, `WECON`, `GECON`,
-    `COMPDAT`, `WELOPEN`, `WELPI`. Records of the same keyword at the same
-    time run in deck order. A `WELTARG` therefore fine-tunes the control a `WCONPROD` or
+    `COMPDAT` and `WELOPEN` together, `WELPI`. Records of the same keyword at the same
+    time run in deck order, and so do those of `COMPDAT` and `WELOPEN` among each other. A `WELTARG` therefore fine-tunes the control a `WCONPROD` or
     `WCONINJE` at the same time sets, which is also how `load_controls_from_records` replays
-    them. A `WELOPEN` comes after the `WCONPROD`/`WCONINJE` status and after `COMPDAT`, so it
-    has the last word on whether a well is open, and can target connections that a `COMPDAT`
-    at the same time brings into effect. The order is not the order different keywords appear in
-    the deck.
+    them. A `WELOPEN` comes after the `WCONPROD`/`WCONINJE` status, so it has the last word on
+    whether a well is open. It acts on the connections a `COMPDAT` written above it brings into
+    effect, and a `COMPDAT` written below it opens new connections after it. Apart from these two,
+    the order is not the order different keywords appear in the deck.
 
     The schedule holds well changes only. Summary vectors are loaded separately, see
     `load_summary_quantities`.
@@ -3209,6 +3210,9 @@ def load_well_schedule(
                 )
             )
 
+    # `COMPDAT` and `WELOPEN` of one date act in the order the deck writes them: a `WELOPEN` shuts
+    # the connections there are, and a `COMPDAT` after it opens new ones
+    connection_items: list[tuple[Integer, ScheduleItem]] = []
     for record in get_compdat_records(deck_file) or empty:
         if not is_due(record):
             continue
@@ -3220,13 +3224,14 @@ def load_well_schedule(
             k1=record["k1"],
             k2=record["k2"],
         )
-        items.append(
+        connection_items.append((
+            record["deck_position"],
             make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"compdat:{record['well']}@{schedule_time}",
-            )
-        )
+            ),
+        ))
 
     for record in deck_file.get_shared("WELOPEN") or empty:
         if not is_due(record):
@@ -3245,13 +3250,16 @@ def load_well_schedule(
             k2=welopen_layers[1],
             connections_only=not whole_well,
         )
-        items.append(
+        connection_items.append((
+            record["deck_position"],
             make_item(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
                 name=f"welopen:{record['well']}@{schedule_time}",
-            )
-        )
+            ),
+        ))
+
+    items.extend(item for _, item in sorted(connection_items, key=operator.itemgetter(0)))
 
     for record in deck_file.get_shared("CSKIN") or empty:
         if not is_due(record):

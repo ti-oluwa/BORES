@@ -403,9 +403,11 @@ class TestGasDissolvedInWater:
 
 
 class TestInjectorMobility:
-    """An injector pushes its fluid with the total mobility, and produces the cell's own."""
+    """An injector pushes its fluid with the total mobility, and takes back with the cell's own."""
 
-    def rates(self, *, reservoir_pressures: tuple[float, float]) -> tuple[tuple, np.ndarray]:
+    def rates(
+        self, *, reservoir_pressures: tuple[float, float], gas_mobility: float = 0.0
+    ) -> tuple[tuple, np.ndarray]:
         from bores.wells.runtime.workspace import accumulate_rates
 
         n = 2
@@ -414,10 +416,10 @@ class TestInjectorMobility:
             connection_pressures=np.full(n, 3000.0),
             well_indices=np.full(n, 10.0),
             reservoir_pressures=np.array(reservoir_pressures),
-            # No free gas in either cell: a gas injector can only move by the other mobilities
+            # Without free gas in a cell a gas injector can only move by the other mobilities
             oil_mobilities=np.full(n, 0.2),
             water_mobilities=np.full(n, 0.1),
-            gas_mobilities=np.zeros(n),
+            gas_mobilities=np.full(n, gas_mobility),
             oil_formation_volume_factors=np.full(n, 1.2),
             water_formation_volume_factors=np.full(n, 1.0),
             gas_formation_volume_factors=np.full(n, 0.01),
@@ -446,11 +448,14 @@ class TestInjectorMobility:
         np.testing.assert_allclose(connection_rates[2], [expected, expected], rtol=1e-14)
         assert totals[2] == pytest.approx(2 * expected)
 
-    def test_a_reversed_connection_takes_back_only_the_injected_gas_with_the_total_mobility(
-        self,
+    @pytest.mark.parametrize("gas_mobility", [0.0, 0.3])
+    def test_a_reversed_connection_takes_back_the_gas_the_cell_has_and_no_more(
+        self, gas_mobility: float
     ) -> None:
         # The second cell sits above the connection pressure, so it flows into the wellbore
-        _, connection_rates = self.rates(reservoir_pressures=(2000.0, 4000.0))
-        assert connection_rates[2, 1] == pytest.approx(0.0063 * 10.0 * (0.2 + 0.1) * -1000.0)
+        _, connection_rates = self.rates(
+            reservoir_pressures=(2000.0, 4000.0), gas_mobility=gas_mobility
+        )
+        assert connection_rates[2, 1] == pytest.approx(0.0063 * 10.0 * gas_mobility * -1000.0)
         assert connection_rates[0, 1] == 0.0
         assert connection_rates[1, 1] == 0.0

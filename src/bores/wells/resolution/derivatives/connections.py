@@ -256,7 +256,7 @@ def compute_connection_partials(
 
     A connection that flows with the well has `rate = k * WI * mobility * drawdown`. One that flows
     against it, on a well that allows that, has the same with the drawdown reversed, for an
-    injector, which takes back its injected phase with the total mobility of its cell, and takes the fluid of the well's stream in its proportions, for a producer: the
+    injector, which takes back its injected phase with its cell's own mobility of it, and takes the fluid of the well's stream in its proportions, for a producer: the
     reservoir volume `R` it takes is split by the phases the stream makes at its own cell, so that
     its rate is `-R * phi(stream)` and it depends on the stream. One with no drawdown has no rate
     and no derivative. A well index that depends on the connection's own gas rate, through the
@@ -321,7 +321,8 @@ def compute_connection_partials(
     sign = -1.0 if is_injector else 1.0
     relevant = (relevant_oil > 0.0, relevant_water > 0.0, relevant_gas > 0.0)
     # The injected phase flows with the total mobility of the cell (as `accumulate_rates` has it),
-    # so its rate depends on every phase's mobility. A reversed connection takes it back the same way
+    # so its rate depends on every phase's mobility. A reversed connection takes it back with the
+    # cell's own mobility of it
     injects_with_total_mobility = is_injector and (
         int(relevant[0]) + int(relevant[1]) + int(relevant[2]) == 1
     )
@@ -483,24 +484,15 @@ def compute_connection_partials(
                 for phase in range(3):
                     if not relevant[phase]:
                         continue
-                    if injects_with_total_mobility:
-                        mobility = mobilities[0] + mobilities[1] + mobilities[2]
-                        dʎ_pressure = dʎ[0] + dʎ[3] + dʎ[6]
-                        dʎ_water = dʎ[1] + dʎ[4] + dʎ[7]
-                        dʎ_gas = dʎ[2] + dʎ[5] + dʎ[8]
-                    else:
-                        mobility = mobilities[phase]
-                        dʎ_pressure = dʎ[3 * phase + 0]
-                        dʎ_water = dʎ[3 * phase + 1]
-                        dʎ_gas = dʎ[3 * phase + 2]
+                    mobility = mobilities[phase]
                     dq_dpc[index, phase] = (
                         factor * mobility + factor * mobility * signed * pressure_slope
                     )
                     dq_dx_direct[index, phase, 0] = -factor * (
-                        dʎ_pressure * reverse_drawdown + mobility
+                        dʎ[3 * phase + 0] * reverse_drawdown + mobility
                     )
-                    dq_dx_direct[index, phase, 1] = -factor * dʎ_water * reverse_drawdown
-                    dq_dx_direct[index, phase, 2] = -factor * dʎ_gas * reverse_drawdown
+                    dq_dx_direct[index, phase, 1] = -factor * dʎ[3 * phase + 1] * reverse_drawdown
+                    dq_dx_direct[index, phase, 2] = -factor * dʎ[3 * phase + 2] * reverse_drawdown
                     dq_dqg[index, phase] = (
                         -radial_flow_constant * mobility * reverse_drawdown * dwi_dqg
                     )
