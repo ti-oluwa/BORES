@@ -100,8 +100,6 @@ its package.
 - `bores.correlations`: PVT correlations
 - `bores.solvers`: the Newton and linear solvers
 
-Importing `bores` is kept light. A name is imported when you first use it.
-
 @author - Daniel T. Afolayan (ti-oluwa)
 """
 

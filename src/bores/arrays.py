@@ -66,6 +66,7 @@ def array(
         raise ValidationError(f"{name} must hold numbers or switches; got {given.dtype} values.")
     if not np.all(np.isfinite(given)):
         raise ValidationError(f"{name} holds a value that is not a finite number.")
+
     if dtype is None:
         dtype = np.bool_ if given.dtype.kind == "b" else np.float64
 
@@ -74,6 +75,7 @@ def array(
         raise ValidationError(f"{name} must hold only `True` and `False`, or 1 and 0.")
     if kind in "iu" and not np.all(given == np.round(given)):
         raise ValidationError(f"{name} must hold whole numbers.")
+
     # A list or tuple was just converted, so that array is nobody else's. Anything else may be
     # the caller's own memory, which the result must not share
     result = given.astype(dtype, copy=not isinstance(values, (list, tuple)))
@@ -190,6 +192,7 @@ def regions(
             raise ValidationError(f"region has {numbers.size} values for {grid.n_cells} cells.")
     else:
         numbers = cells(grid, region, dtype=np.int64, name="region")
+
     keys = array(np.asarray(list(values)), dtype=np.int64, name="region numbers")
     table = array(np.asarray(list(values.values())), dtype=dtype, name=name)
     result = np.empty(numbers.size, dtype=table.dtype)
