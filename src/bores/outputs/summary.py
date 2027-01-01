@@ -77,6 +77,10 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+MAXIMUM_OPEN_FILES: Integer = 64
+"""The most values files a reader keeps open. A case may have one for each report step, thousands
+in all."""
+
 TEXT_TYPES = (ElementType.CHARACTER, ElementType.STRING)
 """The element types of a record of strings."""
 
@@ -781,7 +785,7 @@ class SummaryFile:
         if not sources:
             raise FileNotFoundError(f"There are no summary values for {self.files.name!r}.")
 
-        for source in sources:
+        for number, source in enumerate(sources):
             handle = self.open_file(source)
             positions = handle.entries.positions("PARAMS")
             if positions.shape[0] and (handle.entries.counts[positions] != count).any():
@@ -794,6 +798,8 @@ class SummaryFile:
                 raise OutputFormatError(f"A PARAMS record of {str(source)!r} is not `REAL`.")
 
             self.params.append((handle, positions))
+            if number >= MAXIMUM_OPEN_FILES:
+                handle.source.park()
 
     def open_columns(self) -> None:
         """
@@ -864,10 +870,11 @@ class SummaryFile:
         :param columns: The places in a `PARAMS` record, `TIME` being 0.
         :returns: The values shaped `(steps, columns)`, 32-bit floats made into doubles.
         """
-        parts = [
-            read_params(handle=handle, positions=found, columns=columns)
-            for handle, found in self.params
-        ]
+        parts = []
+        for number, (handle, found) in enumerate(self.params):
+            parts.append(read_params(handle=handle, positions=found, columns=columns))
+            if number >= MAXIMUM_OPEN_FILES:
+                handle.source.park()
         if not parts:
             return np.empty((0, columns.shape[0]), dtype=np.float64)
         return as_matrix(np.concatenate(parts, axis=0))
@@ -887,7 +894,7 @@ class SummaryFile:
             raise ValueError("An ESMRY holds its report step numbers already.")
 
         parts: list[IntArray[OneDimension]] = []
-        for handle, positions in self.params:
+        for number, (handle, positions) in enumerate(self.params):
             numbers = np.zeros(positions.shape[0], dtype=np.int32)
             if positions.shape[0]:
                 entries = handle.entries
@@ -906,6 +913,8 @@ class SummaryFile:
                 owner = np.searchsorted(headers, positions, side="right") - 1
                 report = np.where(owner >= 0, stated[np.maximum(owner, 0)], 0)
                 numbers = np.where(ends, report, 0).astype(np.int32)
+            if number >= MAXIMUM_OPEN_FILES:
+                handle.source.park()
             parts.append(as_whole_vector(numbers))
         if not parts:
             return as_whole_vector(np.zeros(0, dtype=np.int32))

@@ -15,7 +15,7 @@ from bores.outputs.reports.sinks import MAXIMUM_LINE_CHARACTERS, CappedFileSink
 from bores.outputs.restart import RestartFile
 from bores.outputs.resume import find_summary_cut
 from bores.outputs.run import MAXIMUM_FAILURES, OutputPlan, RunOutputs
-from bores.outputs.summary import SummaryFile
+from bores.outputs.summary import MAXIMUM_OPEN_FILES, SummaryFile
 from bores.serde.limits import load_limits
 from tests.outputs.test_summary import make_report, write
 
@@ -298,3 +298,21 @@ class TestPlanValues:
         outputs.release()
         assert not left.exists()
         assert other.exists()
+
+
+def test_a_case_of_many_step_files_keeps_only_some_of_them_open(tmp_path: Path) -> None:
+    write(directory=tmp_path, report=make_report())
+    values = (tmp_path / "CASE.UNSMRY").read_bytes()
+    (tmp_path / "CASE.UNSMRY").unlink()
+    count = MAXIMUM_OPEN_FILES + 20
+    for step in range(1, count + 1):
+        (tmp_path / f"CASE.S{step:04d}").write_bytes(values)
+
+    with SummaryFile(tmp_path / "CASE") as summary:
+        open_now = [handle for handle, _ in summary.params if handle.source.descriptor is not None]
+        assert len(open_now) == MAXIMUM_OPEN_FILES
+        times, _ = summary.read("FOPR")
+        assert times.shape[0] == count * 4
+        assert summary.read_report_numbers(last_ends_report=True).shape[0] == count * 4
+        open_now = [handle for handle, _ in summary.params if handle.source.descriptor is not None]
+        assert len(open_now) == MAXIMUM_OPEN_FILES

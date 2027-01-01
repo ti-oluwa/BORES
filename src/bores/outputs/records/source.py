@@ -52,6 +52,9 @@ class PositionalFile:
 
         self.descriptor, _ = open_regular_file(self.path)
 
+        self.parked = False
+        """Whether the descriptor was given up until the next read."""
+
     @property
     def size(self) -> Integer:
         """The size of the file now, in bytes."""
@@ -64,6 +67,9 @@ class PositionalFile:
         :returns: The descriptor.
         :raises ValueError: If the file is closed.
         """
+        if self.descriptor is None and self.parked:
+            self.descriptor, _ = open_regular_file(self.path)
+            self.parked = False
         if self.descriptor is None:
             raise ValueError(f"The file {str(self.path)!r} is closed.")
         return self.descriptor
@@ -117,8 +123,18 @@ class PositionalFile:
             done += got
         return done
 
+    def park(self) -> None:
+        """
+        Gives up the descriptor until the next read opens the file again, for a reader of more
+        files than the system lets be open at once.
+        """
+        if self.descriptor is not None:
+            self.close()
+            self.parked = True
+
     def close(self) -> None:
         """Closes the file. Closing it again does nothing."""
+        self.parked = False
         if self.descriptor is not None:
             descriptor, self.descriptor = self.descriptor, None
             os.close(descriptor)
