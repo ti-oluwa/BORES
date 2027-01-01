@@ -27,6 +27,7 @@ from bores.blackoil.pvt.static import StaticPVT, load_density_records
 from bores.blackoil.pvt.tables import PVTTables, clip_compressibility
 from bores.constants import c
 from bores.correlations import PropsSI
+from bores.correlations.water import DUAN_SUN_TEMPERATURE_RANGE
 from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
 from bores.deck.precheck import find_missing
@@ -456,7 +457,7 @@ def generate_temperature_axis(
                 dtype=COMPUTE_DTYPE,
             )
         temperatures = temperature.at_depth(depths).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[arg-type]
-        return ensure_strictly_increasing(temperatures, min_points)
+        return ensure_strictly_increasing(temperatures, min_points)  # type: ignore[arg-type]
 
     if isinstance(temperature, TemperatureTable):
         knots = np.unique(temperature.temperatures.astype(COMPUTE_DTYPE, copy=False))
@@ -1988,6 +1989,9 @@ def load_co2_storage_pvt_regions(
             unit_system=unit_system,
             interpolation_method=interpolation_method,
         )
+        if phases.dissolved_gas_in_water:
+            check_co2_solubility_temperature(temperatures, unit_system=unit_system)
+
         static, tables = build_co2_storage_tables(
             pressures=pressures,
             temperatures=typing.cast("FloatArray[OneDimension]", temperatures),
@@ -2003,6 +2007,35 @@ def load_co2_storage_pvt_regions(
             static=static, tables=tables, unit_system=UnitSystem.FIELD
         ).convert(unit_system)
     return regions
+
+
+def check_co2_solubility_temperature(
+    temperatures: NumberArray[OneDimension], *, unit_system: UnitSystem
+) -> None:
+    """
+    Checks that the solubility of CO2 in brine is modelled at the temperatures of a region.
+
+    :param temperatures: The temperature axis of the region, in F.
+    :param unit_system: The unit system of the deck, which the message is in.
+    :raises ValidationError: If a temperature is outside the range of the Duan and Sun model.
+    """
+    lower, upper = DUAN_SUN_TEMPERATURE_RANGE
+    lowest, highest = float(temperatures[0]), float(temperatures[-1])
+    # A deck's own rounding of a bound is within it
+    if lowest >= lower - 0.1 and highest <= upper + 0.1:
+        return
+
+    factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
+    lower, upper, lowest, highest = (
+        value * factors["temperature"] + factors["temperature_offset"]
+        for value in (lower, upper, lowest, highest)
+    )
+    unit = {UnitSystem.FIELD: "F", UnitSystem.SI: "K"}.get(unit_system, "C")
+    raise ValidationError(
+        f"CO2 dissolved in brine is modelled from {lower:.1f} to {upper:.1f} {unit}, and the "
+        f"reservoir temperature goes from {lowest:.1f} to {highest:.1f} {unit}. Take `DISGAS` "
+        "and `DISGASW` out of the deck to run without dissolution."
+    )
 
 
 def first_present(*record_lists: list | None) -> list | None:

@@ -305,6 +305,13 @@ def check_deck_requirements(
     for entry in find_missing(deck_file, all_of=all_of, any_of=any_of):
         problems.append(f"{stage_of[entry]}: {entry}")
 
+    unread = [f"`{name}`" for name in ("GSF", "WSF") if deck_file.has(name)]
+    if needs_satfunc and unread and not deck_file.has_any(*SATFUNC_KEYWORDS):
+        problems.append(
+            f"saturation functions: the deck gives them as {' and '.join(unread)}, which are not "
+            "read; write the same curves as `SGFN` with `SWFN`, or as `SGWFN`"
+        )
+
     if problems:
         raise CaseLoadError(
             f"The deck for case {title!r} is missing what is needed to load it: "

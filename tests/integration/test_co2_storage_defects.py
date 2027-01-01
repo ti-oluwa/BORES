@@ -1,5 +1,9 @@
 """CO2 storage decks, and the defects met while checking them against `flow`."""
 
+import re
+
+import pytest
+
 import bores
 from bores.deck import DeckFile
 
@@ -165,3 +169,23 @@ class TestLargeEarlyPressureChange:
 
         for _ in case.run(display="none"):
             pass
+
+
+class TestRefusalsNameWhatIsNotModelled:
+    def test_a_cold_co2_reservoir_is_refused_with_the_gas_and_the_unit(self, tmp_path) -> None:
+        cold = CO2_OIL_SLOT_DECK.format(goc=0.001, rsvd=0, rvvd=0).replace(
+            "RTEMPVD\n 0 50\n 100 50 /", "RTEMPVD\n 0 20\n 100 20 /"
+        )
+
+        with pytest.raises(bores.errors.CaseLoadError) as raised:
+            load(tmp_path, cold)
+
+        assert re.search(r"CO2 dissolved .* from 31\.1 to 260\.0 C", str(raised.value.__cause__))
+
+    def test_gsf_and_wsf_tables_are_named(self, tmp_path) -> None:
+        deck = CO2_OIL_SLOT_DECK.format(goc=0.001, rsvd=0, rvvd=0).replace(
+            "SGOF\n 0 0 1 0\n 1 1 0 0 /", "GSF\n 0 0 0\n 1 1 0 /\nWSF\n 0 0\n 1 1 /"
+        )
+
+        with pytest.raises(Exception, match="`GSF` and `WSF`"):
+            load(tmp_path, deck)
