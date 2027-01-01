@@ -76,10 +76,22 @@ if typing.TYPE_CHECKING:
         write_initial_file as write_initial_file,
     )
     from bores.outputs.reports import (
+        MessageLog as MessageLog,
+    )
+    from bores.outputs.reports import (
         ReportFormat as ReportFormat,
     )
     from bores.outputs.reports import (
         ReportObserver as ReportObserver,
+    )
+    from bores.outputs.reports import (
+        RunReport as RunReport,
+    )
+    from bores.outputs.reports import (
+        StepTable as StepTable,
+    )
+    from bores.outputs.reports import (
+        WellTable as WellTable,
     )
     from bores.outputs.restart import (
         RestartCadence as RestartCadence,

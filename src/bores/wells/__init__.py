@@ -186,6 +186,9 @@ from bores.wells.state import (
 
 # Imported on first use (see `bores.exports`)
 if typing.TYPE_CHECKING:
+    from bores.wells.controls import (
+        WellTargetMode as WellTargetMode,
+    )
     from bores.wells.factories import (
         get_vertical_placement as get_vertical_placement,
     )

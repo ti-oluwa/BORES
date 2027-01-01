@@ -12,6 +12,7 @@ PACKAGES = [
     "bores",
     "bores.blackoil",
     "bores.deck",
+    "bores.grids",
     "bores.logs",
     "bores.outputs",
     "bores.reservoir",

@@ -399,6 +399,9 @@ if typing.TYPE_CHECKING:
         Fault as Fault,
     )
     from bores.reservoir import (
+        FetkovichAquifer as FetkovichAquifer,
+    )
+    from bores.reservoir import (
         Permeability as Permeability,
     )
     from bores.reservoir import (
@@ -471,6 +474,9 @@ if typing.TYPE_CHECKING:
         AnyOf as AnyOf,
     )
     from bores.schedule import (
+        ComparisonOperator as ComparisonOperator,
+    )
+    from bores.schedule import (
         DateEvent as DateEvent,
     )
     from bores.schedule import (
@@ -511,6 +517,9 @@ if typing.TYPE_CHECKING:
     )
     from bores.schedule.summary import (
         TrackSummary as TrackSummary,
+    )
+    from bores.serde import (
+        DataStream as DataStream,
     )
     from bores.serde import (
         open_store as open_store,
@@ -581,6 +590,9 @@ if typing.TYPE_CHECKING:
     from bores.wells import (
         WellSystem as WellSystem,
     )
+    from bores.wells.controls import (
+        WellTargetMode as WellTargetMode,
+    )
     from bores.wells.factories import (
         get_vertical_placement as get_vertical_placement,
     )
@@ -604,6 +616,9 @@ if typing.TYPE_CHECKING:
     )
     from bores.wells.factories import (
         make_wells as make_wells,
+    )
+    from bores.wells.hydraulics.homogeneous import (
+        homogeneous_wellbore as homogeneous_wellbore,
     )
     from bores.wells.schedule import (
         ActivateCompletions as ActivateCompletions,
