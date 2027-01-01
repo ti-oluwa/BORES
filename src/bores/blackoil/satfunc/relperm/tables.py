@@ -2951,7 +2951,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
         stone_exponent: Number = 1.0,
-    ) -> "ThreePhaseRelPermTable":
+    ) -> Self:
         """
         Builds a `ThreePhaseRelPermTable` for one saturation region from a `DeckFile`.
 

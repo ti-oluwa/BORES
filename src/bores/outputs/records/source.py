@@ -3,6 +3,8 @@
 import os
 import typing
 
+from typing_extensions import Self
+
 from bores.files.names import to_path
 from bores.files.operations import open_regular_file
 from bores.types import Integer, PathOrStr
@@ -127,7 +129,7 @@ class PositionalFile:
         except OSError:
             pass
 
-    def __enter__(self) -> "PositionalFile":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: typing.Any) -> None:

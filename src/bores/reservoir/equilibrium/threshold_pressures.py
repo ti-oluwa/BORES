@@ -10,6 +10,7 @@ import warnings
 
 import attrs
 import numpy as np
+from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
@@ -62,9 +63,7 @@ class RegionThresholdPressures:
     unit_system: UnitSystem
     """The unit system of `pressures`."""
 
-    def convert(
-        self, target: UnitSystem, /, *, table: UnitConversionTable | None = None
-    ) -> "RegionThresholdPressures":
+    def convert(self, target: UnitSystem, /, *, table: UnitConversionTable | None = None) -> Self:
         """
         Returns the thresholds in another unit system.
 

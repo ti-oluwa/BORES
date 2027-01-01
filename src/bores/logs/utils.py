@@ -6,6 +6,8 @@ import re
 import time as clock
 import typing
 
+from typing_extensions import Self
+
 from bores.types import Boolean
 from bores.utils import format_duration
 
@@ -122,7 +124,7 @@ class _Timer:
         self.level = level
         self.start = 0.0
 
-    def __enter__(self) -> "_Timer":
+    def __enter__(self) -> Self:
         self.start = clock.perf_counter()
         return self
 
@@ -138,7 +140,7 @@ class _NoTimer:
 
     __slots__ = ()
 
-    def __enter__(self) -> "_NoTimer":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: typing.Any) -> None:

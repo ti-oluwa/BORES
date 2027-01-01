@@ -6,6 +6,7 @@ import unicodedata
 from pathlib import Path
 
 import attrs
+from typing_extensions import Self
 
 from bores.errors import ValidationError
 from bores.files.names import to_path
@@ -117,7 +118,7 @@ class CaseFiles:
         check_name(self.name, what="case name")
 
     @classmethod
-    def from_path(cls, path: PathOrStr) -> "CaseFiles":
+    def from_path(cls, path: PathOrStr) -> Self:
         """
         Takes the directory and the base name from the path of any file of the case.
 

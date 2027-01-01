@@ -581,7 +581,7 @@ class StepLimitOptions:
     step is cut. The timer also sizes the next step to stay within it. `0` sets no limit.
     """
 
-    def convert(self, *, pressure_factor: Number) -> "StepLimitOptions":
+    def convert(self, *, pressure_factor: Number) -> Self:
         """
         Returns the limits in another unit system.
 

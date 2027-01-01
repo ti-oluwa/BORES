@@ -10,6 +10,7 @@ import logging
 import typing
 
 import numpy as np
+from typing_extensions import Self
 
 from bores.errors import OutputFormatError, UnsafeDataError, ValidationError
 from bores.files.names import to_path
@@ -370,7 +371,7 @@ class RecordFile:
         """Closes the file. Closing it again does nothing."""
         self.source.close()
 
-    def __enter__(self) -> "RecordFile":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: typing.Any) -> None:

@@ -24,6 +24,8 @@ import time as clock
 import typing
 from pathlib import Path
 
+from typing_extensions import Self
+
 from bores.errors import FileLockError, LocalLocksError, UnsafePathError
 from bores.files.mounts import get_local_locks_reason
 from bores.types import Boolean, Integer, Number
@@ -197,7 +199,7 @@ class FileLock:
         host = HOST_CHARACTERS.sub("", host)[:255]
         return int(process_id), host or None
 
-    def acquire(self, *, wait: Number | None = None) -> "FileLock":
+    def acquire(self, *, wait: Number | None = None) -> Self:
         """
         Takes the lock, and records this process as its holder.
 
@@ -250,7 +252,7 @@ class FileLock:
             # Closing the file releases the lock on every platform
             file.close()
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self) -> Self:
         return self.acquire()
 
     def __exit__(self, *exception: object) -> None:

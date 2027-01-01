@@ -35,6 +35,8 @@ make format                 # ruff fix and format
   (`FloatArray[ThreeDimensions]`), `Number` for quantities that may be int or float, and the
   domain types (`UnitConversionFactors`, `TimerState`, ...). Use `typing.Any` only where a value
   really can be anything, not because the precise type is tedious.
+- A method that returns its own instance, or builds one from `cls`, returns
+  `typing_extensions.Self`, not the class's name.
 - Docstrings use `:param x:` and `:returns:` style.
 - Paths: public entry points take `PathOrStr` (a `str` or any path-like), or `TextOrPath` where a
   `str` or `bytes` may also be deck or mesh text. Cast once at the boundary with

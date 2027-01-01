@@ -1322,7 +1322,7 @@ class PVTTable(StoreSerializable):
         return dumped
 
     @classmethod
-    def __load__(cls, data: typing.Mapping[str, typing.Any]) -> "PVTTable":
+    def __load__(cls, data: typing.Mapping[str, typing.Any]) -> Self:
         pvt_data = PVTData.load(data["data"])
         static_pvt = StaticPVT.load(data["pvt"]) if data.get("pvt") is not None else None
         return cls(

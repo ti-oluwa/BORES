@@ -15,6 +15,7 @@ import time as clock
 import typing
 
 import attrs
+from typing_extensions import Self
 
 from bores.errors import OutputFormatError, ValidationError
 from bores.files.names import to_path
@@ -436,7 +437,7 @@ class RecordWriter:
         finally:
             file.close()
 
-    def __enter__(self) -> "RecordWriter":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: typing.Any) -> None:

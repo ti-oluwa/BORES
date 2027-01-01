@@ -120,7 +120,7 @@ class PhysicsOptions:
         gas_oil_ratio_factor: Number = 1.0,
         oil_gas_ratio_factor: Number = 1.0,
         time_factor: Number = 1.0,
-    ) -> "PhysicsOptions":
+    ) -> Self:
         """
         Returns the settings in another unit system.
 

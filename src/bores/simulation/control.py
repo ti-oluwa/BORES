@@ -23,6 +23,8 @@ import typing
 import weakref
 from uuid import uuid4
 
+from typing_extensions import Self
+
 from bores.errors import ValidationError
 from bores.types import Boolean, Integer
 
@@ -495,7 +497,7 @@ class RunGroup:
             self._closed = True
             self._handles.clear()
 
-    def __enter__(self) -> "RunGroup":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc_info: object) -> None:

@@ -6,6 +6,7 @@ import typing
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import Self
 
 from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
@@ -709,7 +710,7 @@ class CompiledPerforations(typing.NamedTuple):
             for region in self.saturation_regions[row]  # type: ignore[index]
         ]
 
-    def copy_mutable(self) -> "CompiledPerforations":
+    def copy_mutable(self) -> Self:
         """
         Copies the arrays a schedule action or a run writes: the connection factors, wellbore radii,
         skins and the completion and schedule statuses. The geometry (cells, depths, regions,
@@ -1012,7 +1013,7 @@ class CompiledLimits(typing.NamedTuple):
                 for one_end_run in end_run  # type: ignore[index]
             ]
 
-    def copy_mutable(self) -> "CompiledLimits":
+    def copy_mutable(self) -> Self:
         """
         Copies the arrays a schedule action can write: the limit bounds, workover actions and
         end-run flags. The kinds, quantities and offsets are read only and stay shared.
@@ -1411,7 +1412,7 @@ class CompiledWellControls(typing.NamedTuple):
         """
         self.artificial_lift_quantities[well_row] = value
 
-    def copy_mutable(self) -> "CompiledWellControls":
+    def copy_mutable(self) -> Self:
         """
         Copies every array a schedule action, a status action or an economic limit can write: the
         control modes, injected phases, targets, efficiency factors, guide rates, VFP table
@@ -1549,7 +1550,7 @@ class CompiledGroupLimits(typing.NamedTuple):
         else:
             self.end_run_flags[row] = [1 if one_end_run else 0 for one_end_run in end_run]  # type: ignore
 
-    def copy_mutable(self) -> "CompiledGroupLimits":
+    def copy_mutable(self) -> Self:
         """
         Copies the arrays a `GECON` action or an economic limit can write: the limit bounds,
         workover actions and end-run flags.
@@ -1637,7 +1638,7 @@ class CompiledGroupControls(typing.NamedTuple):
                 ) from None
         return [self.group_row(name=one_name) for one_name in name]
 
-    def copy_mutable(self) -> "CompiledGroupControls":
+    def copy_mutable(self) -> Self:
         """
         Copies the arrays a group cutback or a schedule action can write: the control modes, injected
         phases and target rates, and the group limits. Membership is read only and stays shared.
@@ -2020,7 +2021,7 @@ class CompiledWellSystem(typing.NamedTuple):
         """
         self.crossflow_flags[well_row] = np.asarray(value, dtype=self.crossflow_flags.dtype)
 
-    def copy_mutable(self) -> "CompiledWellSystem":
+    def copy_mutable(self) -> Self:
         """
         Copies exactly the arrays a run can change (the well and connection statuses, controls,
         targets, limits, connection factors and group targets) and shares the rest (names,

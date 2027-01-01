@@ -19,6 +19,7 @@ from pathlib import Path
 
 import attrs
 import numpy as np
+from typing_extensions import Self
 
 from bores.constants import c
 from bores.errors import OutputFormatError, ValidationError
@@ -432,7 +433,7 @@ class SummaryWriter:
         """Writes nothing more, forces the file to disk and closes it."""
         self.writer.close()
 
-    def __enter__(self) -> "SummaryWriter":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: typing.Any) -> None:
@@ -961,7 +962,7 @@ class SummaryFile:
             handle.close()
         self.handles = []
 
-    def __enter__(self) -> "SummaryFile":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: typing.Any) -> None:
