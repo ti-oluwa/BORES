@@ -189,6 +189,26 @@ for progress in bores.run(case):  # each item is the run summary so far
 
 Keep in mind that a case object runs only once, so `case_again` here is the same case built again, for example with `SimulationCase.from_deck`.
 
+You can also start from a **restart file**, the one a run writes (see below) or one another simulator wrote for the same grid. Pick a report step, and the case starts at that date with the wells and the schedule brought up to it.
+
+```python
+from bores.outputs.restart import RestartPoint
+
+for update in bores.run(case_again, outputs=bores.OutputPlan(directory="results/base", name="SPE1", overwrite=True)):
+    pass
+
+later = bores.load_case(
+    deck,
+    tubing_performance=tubing,
+    temperature=200.0,
+    restart=RestartPoint("results/base/SPE1.UNRST", step=10),
+)
+for update in bores.run(later):
+    pass
+```
+
+A deck with `RESTART` in it does the same, and `bores.run(case, restart="BASE.UNRST")` takes the last report step. Keep in mind that a restart file holds single precision numbers and not everything the solver knows, so the results are close but not exact. On SPE1 they end within 0.1 psi of the full run. Use a checkpoint when you need them exact.
+
 ### Save a long run to disk
 
 A big run shouldn't have to fit all yielded state in memory. With `DataStream`, each state is written to a store as it's produced. This can happen on a background thread, so the solver "mostly" never waits for the disk. The file extension picks the format. Use `.h5` if you want one file that most tools can open, `.zarr` if you want a directory you can read while the run is still writing, or `.json` and `.yaml` for small, readable, or config files. Arrays are compressed without any loss.
@@ -231,7 +251,7 @@ for update in bores.run(case, outputs=plan):
 print(update.output_errors)  # a write that failed is listed here, the run goes on
 ```
 
-A plan also writes text reports next to those files. By default you get a `.PRT` with what was run, a line for every step, the material balance and how the run ended. You can ask for more, such as a table of the wells, the solver's own events (`.DBG`) or the messages of the run (`.MSG`). The messages come from the log and don't touch how you've set logging up, so the console shows what it showed before. If a report can't be written, the run goes on and the failure is listed in `output_errors`.
+A plan also writes text reports next to those files. By default you get a `.PRT` with what was run, a line for every report step, the material balance and how the run ended. You can ask for more, such as a table of the wells, the solver's own events (`.DBG`) or the messages of the run (`.MSG`). The messages come from the log and don't touch how you've set logging up, so the console shows what it showed before. If a report can't be written, the run goes on and the failure is listed in `output_errors`.
 
 ```python
 from bores.outputs.reports import MessageLog, RunReport, StepTable, WellTable
@@ -245,6 +265,8 @@ plan = bores.OutputPlan(
 ```
 
 If you'd rather take the choices from the deck, `bores.OutputPlan.from_deck(deck, directory="results/spe1")` reads them from `RPTRST` (how often to write the restart file), `FMTOUT`, `INIT` and `RPTSCHED`, and names the files after the deck. For an ensemble, `bores.EnsembleOutput(directory=..., case_files=plan)` has each member write its own files into `members/<id>` under that directory (the plan's own `directory` isn't used there, and the plan names the files).
+
+If the deck asks for them with `WRFT` or `WRFTPLT`, you also get RFT files, with the pressure and saturation along each well.
 
 If you stop a run and pick it up from a checkpoint with the same plan, the files are cut back to where the checkpoint was and the run goes on writing to them. The files end up the same as if the run had never stopped.
 
@@ -360,17 +382,16 @@ Decks, meshes and stored results often come from someone else, so BORES treats t
 
 BORES is in the middle of a rewrite, moving from simple boxes to free-form grids. So the documentation site and the PyPI release may describe an older interface. This README describes `main`.
 
-**Works today:** deck parsing and `SimulationCase.from_deck` (including `THPRES` threshold pressures, `TRANX`/`TRANY`/`TRANZ`, `EDITNNC`, `MULTPV`, `MINPORV` and the Stone three-phase models), the fully implicit black-oil solver with wells and aquifers, grids, fluid and rock models, hysteresis, schedules, restart, result files, ensembles and storage.
+**Works today:** deck parsing and `SimulationCase.from_deck` (including `THPRES` threshold pressures, `TRANX`/`TRANY`/`TRANZ`, `EDITNNC`, `MULTPV`, `MINPORV` and the Stone three-phase models), the fully implicit black-oil solver with wells and aquifers, grids, fluid and rock models, hysteresis, schedules, restart from checkpoints and restart files, result files, ensembles and storage.
 
 **Not there yet:**
 
-- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). A deck that restarts from a restart file isn't read either, unless you give the case its own initial state. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.support.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
+- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). A run started from a restart file writes new result files rather than adding to the earlier ones, and our results on decks with analytic aquifers can differ from other simulators' by a lot, so check those. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.support.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results have been compared with another proven simulator on the SPE1, SPE3 and SPE9 comparison cases, the Egg model and many small decks, one keyword at a time. Pressures and rates mostly agree to a fraction of a percent, but that covers only those cases, and not every feature has a comparison. Use the results to learn, to explore, and to compare cases with each other, not as the final answer.
 
 **Planned**, in no fixed order:
 
-- **Well-by-well files.** The RFT files, with the state along each well at the report steps.
 - **A standard visualization suite.** Time series, maps and 3D views of a run, with the same look everywhere.
 - **A results analysis suite.** Recovery factor, sweep efficiency, material balance checks and comparisons between runs and ensemble members.
 - **A command-line interface.** `bores` on the command line for most of what the Python API does, such as validating a deck, running it, and looking at the results.
