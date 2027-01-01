@@ -432,6 +432,8 @@ class SummaryWriter:
         row *= self.factors
         row[1] = row[0] * self.years_per_time
         row[np.isnan(row)] = 0.0
+        if np.isinf(row).any():
+            warn_once(logger, "summary-infinite", "The summary holds values that are infinite.")
         number = self.step + 1 if report is None else int(report)
         queued = len(self.writer.pending)
         try:

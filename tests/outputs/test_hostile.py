@@ -1,13 +1,14 @@
 """Result files that are not what they say are refused, not read as something else."""
 
 import sys
+import typing
 from pathlib import Path
 
 import attrs
 import numpy as np
 import pytest
 
-from bores.errors import OutputFormatError, UnsafeDataError
+from bores.errors import OutputFormatError, UnsafeDataError, ValidationError
 from bores.outputs.records import ElementType, Record, RecordFile, write_records
 from bores.outputs.records.formatted import decode_values
 from bores.outputs.reports.sinks import MAXIMUM_LINE_CHARACTERS, CappedFileSink
@@ -267,3 +268,33 @@ class TestGrowthOverALongRun:
         sink.write_last("y" * 5_000_000)
         sink.close()
         assert (tmp_path / "CASE.PRT").stat().st_size < 3 * MAXIMUM_LINE_CHARACTERS
+
+
+class TestPlanValues:
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"formats": ("x",)},
+            {"reports": ("x",)},
+            {"restart": ("x",)},
+            {"rotated_reports": ("x",)},
+            {"flush_interval": True},
+            {"flush_interval": "3"},
+            {"name": "C" * 240},
+        ],
+    )
+    def test_a_value_that_would_fail_later_is_refused_at_once(
+        self, tmp_path: Path, changes: dict[str, typing.Any]
+    ) -> None:
+        with pytest.raises(ValidationError):
+            OutputPlan(directory=tmp_path, **changes)
+
+    def test_overwrite_removes_what_a_killed_write_left(self, tmp_path: Path) -> None:
+        left = tmp_path / ".CASE.EGRID.0123abcd.tmp"
+        other = tmp_path / ".CASE.X.EGRID.0123abcd.tmp"
+        left.write_bytes(b"")
+        other.write_bytes(b"")
+        outputs = RunOutputs(plan=OutputPlan(directory=tmp_path, name="CASE", overwrite=True))
+        outputs.release()
+        assert not left.exists()
+        assert other.exists()

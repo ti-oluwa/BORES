@@ -730,6 +730,14 @@ class RestartWriter:
             np.take(array, layout.active_cells, out=values, mode="clip")
             if factor != 1.0:
                 np.multiply(values, factor, out=values)
+            # A viewer shows these as real values
+            if not np.isfinite(values).all():
+                warn_once(
+                    logger,
+                    "restart-not-finite",
+                    "The array %s of a restart group holds values that are not finite.",
+                    name,
+                )
             self.writer.add(name=name, values=values, element_type=ElementType.REAL)
 
     def write_wells(

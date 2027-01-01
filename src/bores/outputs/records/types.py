@@ -65,7 +65,7 @@ MAXIMUM_ELEMENTS_PER_HEADER: Integer = 2**31 - 1
 MAXIMUM_STRING_WIDTH: Integer = 99
 """Most characters one element of a `C0nn` record may have."""
 
-MAXIMUM_RECORDS: Integer = 50_000_000
+MAXIMUM_RECORDS: Integer = 5_000_000
 """Most records an index takes, so that a file made of empty records cannot fill the memory."""
 
 

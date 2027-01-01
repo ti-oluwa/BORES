@@ -14,7 +14,9 @@ out of the file: the next step is written.
 import datetime
 import enum
 import logging
+import numbers
 import os
+import re
 import typing
 from pathlib import Path
 
@@ -24,7 +26,7 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.files.locks import FileLock
 from bores.files.names import to_path
-from bores.files.safety import check_name
+from bores.files.safety import MAXIMUM_NAME_BYTES, check_name
 from bores.outputs.connections import MINIMUM_PAIR_TRANSMISSIBILITY, sort_connections
 from bores.outputs.evaluation import RowReader
 from bores.outputs.grid import write_grid_file
@@ -142,6 +144,10 @@ class OutputFormat(enum.Enum):
     FORMATTED = "formatted"
     """The same records as text, which can be read and compared as it is."""
 
+
+MAXIMUM_CASE_NAME_BYTES: Integer = MAXIMUM_NAME_BYTES - 32
+"""The most bytes of a case name: an extension, the name of the lock file and that of a file being
+written add up to fewer than 32."""
 
 MAXIMUM_FAILURES: Integer = 200
 """The most distinct failures of a run that are kept one by one. The rest are counted together."""
@@ -272,6 +278,29 @@ class OutputPlan:
 
     def __attrs_post_init__(self) -> None:
         check_name(self.name, what="case name")
+        if len(self.name.encode("utf-8", errors="surrogatepass")) > MAXIMUM_CASE_NAME_BYTES:
+            raise ValidationError(
+                f"The case name must be at most {MAXIMUM_CASE_NAME_BYTES} bytes long, as the names "
+                "of its files add to it."
+            )
+        for name, values, kind in (
+            ("formats", self.formats, OutputFormat),
+            ("reports", self.reports, ReportFormat),
+            ("rotated_reports", self.rotated_reports, OutputFile),
+        ):
+            if not all(isinstance(value, kind) for value in values):
+                raise ValidationError(f"`{name}` holds `{kind.__name__}` values, not {values!r}.")
+        if not isinstance(self.restart, (RestartCadence, RestartSchedule, type(None))):
+            raise ValidationError(
+                f"`restart` is a `RestartCadence`, a `RestartSchedule` or `None`, not "
+                f"{self.restart!r}."
+            )
+        if isinstance(self.flush_interval, bool) or not isinstance(
+            self.flush_interval, numbers.Real
+        ):
+            raise ValidationError(
+                f"`flush_interval` is a number of seconds, not {self.flush_interval!r}."
+            )
         if not self.formats:
             raise ValidationError("An output plan needs at least one format to write.")
         if len(set(self.formats)) != len(self.formats):
@@ -759,6 +788,11 @@ class RunOutputs:
             for formatted in (False, True)
             for kind in SeparateFile
             for _, path in names.separate_steps(kind, formatted=formatted)
+        )
+        # A run killed inside a whole-file write leaves the file it was writing
+        unfinished = re.compile(rf"\.{re.escape(names.name)}\.[A-Z0-9]+\.[0-9a-f]{{8}}\.tmp")
+        stale.extend(
+            path for path in self.plan.directory.iterdir() if unfinished.fullmatch(path.name)
         )
         for path in stale:
             if not path.is_dir():
