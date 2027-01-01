@@ -27,7 +27,7 @@ import attrs
 import numpy as np
 from typing_extensions import Self
 
-from bores.errors import ValidationError
+from bores.errors import OutputFormatError, ValidationError
 from bores.files.names import to_path
 from bores.logs.utils import warn_once
 from bores.outputs.naming import to_file_text
@@ -978,43 +978,66 @@ class RestartFile:
             if not numbered:
                 self.starts = self.file.entries.positions("INTEHEAD")
 
-            heads = self.file.entries.positions("DOUBHEAD")
-            ends = self.file.entries.positions("ENDSOL")
-            if not (self.starts.shape[0] == heads.shape[0] == ends.shape[0]):
-                # A group cut off before its end is not served
-                complete = min(self.starts.shape[0], heads.shape[0], ends.shape[0])
-                self.starts = self.starts[:complete]
-                heads = heads[:complete]
-                ends = ends[:complete]
+            # Each group's records are those between its first and that of the next, so that a
+            # group that lacks one cannot be given that of another
+            following = np.append(self.starts[1:], len(self.file.entries))
+            head_places, complete = self.find_in_groups("DOUBHEAD", following=following)
+            end_places, ended = self.find_in_groups("ENDSOL", following=following)
+            complete &= ended
+            # The last group is not served if it was cut off before its end
+            if complete.shape[0] and not complete[-1]:
+                self.starts = self.starts[:-1]
+                head_places, end_places = head_places[:-1], end_places[:-1]
+                complete = complete[:-1]
 
-            self.ends = ends
+            if not complete.all():
+                raise OutputFormatError(
+                    f"A group of {str(path)!r} has no `DOUBHEAD` or no `ENDSOL`."
+                )
+
+            self.ends = self.file.entries.positions("ENDSOL")[end_places]
             """The position of the last record of each group."""
 
             suffix = to_path(path).suffix[2:]
-            self.sequences = np.array(
-                [
-                    int(self.file.read(self.file.entries[int(at)])[0])
-                    if numbered
-                    else int(suffix)
-                    if suffix.isdigit()
-                    else 0
-                    for at in self.starts
-                ],
-                dtype=np.int64,
-            )
+            if numbered:
+                found = [
+                    self.file.require("SEQNUM", types=(ElementType.INTEGER,), position=position)
+                    for position in self.starts
+                ]
+                numbers = [self.file.read(entry)[0] for entry in found]
+            else:
+                numbers = [int(suffix) if suffix.isdigit() else 0] * self.starts.shape[0]
+
+            self.sequences = np.array(numbers, dtype=np.int64)
             """The number of the report step of each group."""
 
+            heads = [
+                self.file.require("DOUBHEAD", types=(ElementType.DOUBLE,), position=position)
+                for position in self.file.entries.positions("DOUBHEAD")[head_places]
+            ]
             self.times = np.array(
-                [
-                    float(self.file.read(self.file.entries[int(at)], start=0, stop=1)[0])
-                    for at in heads
-                ],
-                dtype=np.float64,
+                [self.file.read(entry, start=0, stop=1)[0] for entry in heads], dtype=np.float64
             )
             """The elapsed time of each group, in the unit of the file."""
         except BaseException:
             self.file.close()
             raise
+
+    def find_in_groups(
+        self, name: str, *, following: IntArray[OneDimension]
+    ) -> tuple[IntArray[OneDimension], NumberArray[OneDimension]]:
+        """
+        Finds the first record of a name in each group.
+
+        :param name: The name.
+        :param following: The position of the first record after each group.
+        :returns: Which of the records of that name each group's is, and whether it has one.
+        """
+        positions = self.file.entries.positions(name)
+        places = np.searchsorted(positions, self.starts)
+        # A place past the last record is given one that is in no group
+        padded = np.append(positions, len(self.file.entries))
+        return places, padded[places] < following  # type: ignore[return-value]
 
     def __len__(self) -> int:
         return int(self.starts.shape[0])

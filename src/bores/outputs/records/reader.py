@@ -206,6 +206,40 @@ class RecordFile:
             raise KeyError(f"The file has no record {name!r} (occurrence {occurrence}).")
         return RecordView(file=self, entry=self.entries[int(positions[int(occurrence)])])
 
+    def require(
+        self,
+        name: str,
+        *,
+        types: typing.Collection[ElementType],
+        at_least: Integer = 1,
+        position: Integer | None = None,
+    ) -> RecordEntry:
+        """
+        Finds a record that a reader depends on, and checks that it is what the reader takes it
+        for, as the file may be damaged or not be what it claims.
+
+        :param name: The name.
+        :param types: The element types it may be of.
+        :param at_least: The fewest elements it may hold.
+        :param position: The position of the record among the records, if the caller knows it,
+            which saves the search for the first of the name.
+        :returns: The record.
+        :raises OutputFormatError: If it is not there, of another type or too short.
+        """
+        if position is None:
+            positions = self.entries.positions(name)
+            if not positions.shape[0]:
+                raise OutputFormatError(f"The file {str(self.path)!r} has no {name} record.")
+            position = positions[0]
+
+        entry = self.entries[int(position)]
+        if entry.element_type not in types or entry.count < at_least:
+            raise OutputFormatError(
+                f"The record {name} of {str(self.path)!r} is not what it should be: "
+                f"{entry.count} elements of type {entry.element_type.name}."
+            )
+        return entry
+
     def read(
         self,
         entry: RecordEntry,

@@ -2,12 +2,15 @@
 
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
 from bores.errors import OutputFormatError, UnsafeDataError
 from bores.outputs.records import ElementType, Record, RecordFile, write_records
 from bores.outputs.records.formatted import decode_values
+from bores.outputs.restart import RestartFile
+from bores.outputs.resume import find_summary_cut
 from bores.outputs.summary import SummaryFile
 from bores.serde.limits import load_limits
 from tests.outputs.test_summary import make_report, write
@@ -67,3 +70,156 @@ def test_a_wrong_block_marker_in_the_values_is_refused(tmp_path: Path) -> None:
     with pytest.raises(OutputFormatError):
         with SummaryFile(tmp_path / "CASE") as summary:
             summary.read("FOPR")
+
+
+def replace_record(path: Path, name: str, record: Record | None, *, occurrence: int = 0) -> None:
+    """Writes a file again with one record replaced, or left out for `None`."""
+    records: list[Record] = []
+    seen = 0
+    with RecordFile(path) as file:
+        for at in range(len(file.entries)):
+            entry = file.entries[at]
+            if entry.name == name:
+                seen += 1
+                if seen - 1 == occurrence:
+                    records.extend([] if record is None else [record])
+                    continue
+            message = entry.element_type is ElementType.MESSAGE
+            records.append(
+                Record(
+                    name=entry.name,
+                    element_type=entry.element_type,
+                    values=None if message else file.read(entry),
+                    element_size=entry.element_size
+                    if entry.element_type is ElementType.STRING
+                    else 0,
+                )
+            )
+    write_records(path=path, records=records)
+
+
+def write_restart(path: Path, *, without: tuple[str, int] | None = None) -> None:
+    """Writes three groups of a restart file, less one record."""
+    records = []
+    for group in range(3):
+        head = np.zeros(229)
+        head[0] = 10.0 * (group + 1)
+        for name, element_type, values in (
+            ("SEQNUM", ElementType.INTEGER, [group]),
+            ("DOUBHEAD", ElementType.DOUBLE, head),
+            ("ENDSOL", ElementType.MESSAGE, None),
+        ):
+            if without != (name, group):
+                records.append(Record(name=name, element_type=element_type, values=values))
+    write_records(path=path, records=records)
+
+
+class TestRestartGroups:
+    @pytest.mark.parametrize("name", ["DOUBHEAD", "ENDSOL"])
+    def test_a_group_in_the_middle_that_lacks_a_record_is_refused(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        write_restart(tmp_path / "CASE.UNRST", without=(name, 1))
+        with pytest.raises(OutputFormatError):
+            RestartFile(tmp_path / "CASE.UNRST")
+
+    def test_a_last_group_that_was_cut_off_is_left_out(self, tmp_path: Path) -> None:
+        write_restart(tmp_path / "CASE.UNRST", without=("ENDSOL", 2))
+        with RestartFile(tmp_path / "CASE.UNRST") as restart:
+            assert restart.times.tolist() == [10.0, 20.0]
+            assert restart.sequences.tolist() == [0, 1]
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            Record(name="SEQNUM", element_type=ElementType.INTEGER, values=np.empty(0, np.int32)),
+            Record(name="SEQNUM", element_type=ElementType.CHARACTER, values=["x"]),
+        ],
+        ids=["empty", "strings"],
+    )
+    def test_a_number_of_a_report_step_that_is_none_is_refused(
+        self, tmp_path: Path, record: Record
+    ) -> None:
+        write_restart(tmp_path / "CASE.UNRST")
+        replace_record(tmp_path / "CASE.UNRST", "SEQNUM", record)
+        with pytest.raises(OutputFormatError):
+            RestartFile(tmp_path / "CASE.UNRST")
+
+
+def words(name: str, *values: str) -> Record:
+    return Record(name=name, element_type=ElementType.CHARACTER, values=list(values))
+
+
+@pytest.mark.parametrize(
+    ("suffix", "name", "record"),
+    [
+        ("ESMRY", "V0", None),
+        ("ESMRY", "V1", Record(name="V1", element_type=ElementType.REAL, values=[1.0])),
+        ("ESMRY", "V1", words("V1", "x")),
+        ("ESMRY", "START", words("START", *"abcdefg")),
+        (
+            "ESMRY",
+            "START",
+            Record(name="START", element_type=ElementType.INTEGER, values=[2**31 - 1] * 7),
+        ),
+        ("SMSPEC", "DIMENS", words("DIMENS", "a", "b", "c", "d")),
+        ("SMSPEC", "NUMS", words("NUMS", "a")),
+        ("SMSPEC", "STARTDAT", words("STARTDAT", "a", "b", "c")),
+        (
+            "SMSPEC",
+            "NUMS",
+            Record(name="NUMS", element_type=ElementType.REAL, values=[np.nan] * 8),
+        ),
+        (
+            "UNSMRY",
+            "PARAMS",
+            Record(name="PARAMS", element_type=ElementType.REAL, values=[np.nan] * 8),
+        ),
+    ],
+)
+def test_a_summary_with_a_damaged_record_is_refused(
+    tmp_path: Path, suffix: str, name: str, record: Record | None
+) -> None:
+    write(directory=tmp_path, report=make_report(), column_summary=True)
+    if record is not None and record.name == "PARAMS":
+        with RecordFile(tmp_path / "CASE.UNSMRY") as file:
+            record = attrs.evolve(record, values=[np.nan] * file.find("PARAMS").entry.count)
+    replace_record(tmp_path / f"CASE.{suffix}", name, record)
+    path = tmp_path / ("CASE.ESMRY" if suffix == "ESMRY" else "CASE.SMSPEC")
+    with pytest.raises(OutputFormatError):
+        with SummaryFile(path) as summary:
+            summary.to_report()
+
+
+@pytest.mark.parametrize("times", [[2.0, 1.0], [1.0, np.nan]], ids=["falling", "no number"])
+def test_a_values_file_whose_times_do_not_rise_is_not_cut(
+    tmp_path: Path, times: list[float]
+) -> None:
+    records = [Record(name="PARAMS", element_type=ElementType.REAL, values=[at]) for at in times]
+    write_records(path=tmp_path / "CASE.UNSMRY", records=records)
+    with pytest.raises(OutputFormatError, match="do not rise"):
+        find_summary_cut(path=tmp_path / "CASE.UNSMRY", time=5.0)
+
+
+def test_random_damage_raises_only_the_errors_of_the_reader(tmp_path: Path) -> None:
+    write(directory=tmp_path, report=make_report(), column_summary=True)
+    write_restart(tmp_path / "CASE.UNRST")
+    generator = np.random.default_rng(seed=7)
+    whole = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    for _ in range(600):
+        name = str(generator.choice(sorted(whole)))
+        data = bytearray(whole[name])
+        for _ in range(int(generator.integers(1, 5))):
+            data[int(generator.integers(len(data)))] = int(generator.integers(256))
+        (tmp_path / name).write_bytes(bytes(data))
+        try:
+            if name.endswith("UNRST"):
+                RestartFile(tmp_path / name).close()
+            else:
+                target = "CASE.ESMRY" if name.endswith("ESMRY") else "CASE.SMSPEC"
+                with SummaryFile(tmp_path / target) as summary:
+                    summary.to_report()
+        except (OutputFormatError, UnsafeDataError, FileNotFoundError):
+            pass
+        for other, content in whole.items():
+            (tmp_path / other).write_bytes(content)

@@ -12,7 +12,8 @@ from pathlib import Path
 import attrs
 import numpy as np
 
-from bores.outputs.records import RecordFile
+from bores.errors import OutputFormatError
+from bores.outputs.records import ElementType, RecordFile
 from bores.types import Integer, Number
 
 __all__ = ["SummaryCut", "find_summary_cut"]
@@ -50,7 +51,12 @@ def find_summary_cut(*, path: Path, time: Number) -> SummaryCut:
         positions = entries.positions("PARAMS")
         times = np.empty(positions.shape[0], dtype=np.float64)
         for row, position in enumerate(positions.tolist()):
-            times[row] = float(file.read(entries[position], start=0, stop=1)[0])
+            entry = file.require("PARAMS", types=(ElementType.REAL,), position=position)
+            times[row] = file.read(entry, start=0, stop=1)[0]
+
+        # Where to cut is found by a search, which needs the times in order
+        if not np.isfinite(times).all() or (np.diff(times) < 0).any():
+            raise OutputFormatError(f"The times of {str(path)!r} do not rise.")
 
         # The times are 32-bit numbers in the file, so one is compared with the time as the file
         # would have held it, give or take the last bit
@@ -62,7 +68,10 @@ def find_summary_cut(*, path: Path, time: Number) -> SummaryCut:
         last = int(positions[kept - 1])
         headers = entries.positions("SEQHDR")
         before = headers[headers < last]
-        last_report = int(file.read(entries[int(before[-1])])[0]) if before.shape[0] else 0
+        last_report = 0
+        if before.shape[0]:
+            header = file.require("SEQHDR", types=(ElementType.INTEGER,), position=before[-1])
+            last_report = int(file.read(header)[0])
         return SummaryCut(
             rows=kept,
             keep_until=int(entries.ends[last]),

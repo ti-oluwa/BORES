@@ -38,6 +38,7 @@ from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_te
 from bores.outputs.records import ElementType, Record, RecordFile, RecordWriter, write_records
 from bores.outputs.records.index import TYPE_CODES
 from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
+from bores.outputs.restart import date_after
 from bores.outputs.units import (
     FileQuantity,
     file_unit_system,
@@ -74,6 +75,9 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+TEXT_TYPES = (ElementType.CHARACTER, ElementType.STRING)
+"""The element types of a record of strings."""
 
 SIMULATOR_CODE: Integer = 100
 """The simulator code a file states, which readers branch on."""
@@ -202,6 +206,32 @@ def start_date_record(date: datetime.datetime) -> list[int]:
         date.minute,
         date.second * 1_000_000 + date.microsecond,
     ]
+
+
+def check_columns(*, handle: RecordFile, count: Integer) -> None:
+    """
+    Checks that a column summary holds the vectors its keys name, `V0` on, all of `REAL` and of one
+    length. The index is searched once for all of them.
+
+    :param handle: The open `ESMRY`.
+    :param count: How many vectors there are.
+    :raises OutputFormatError: If one is missing, of another type or of another length.
+    """
+    names = handle.entries.names
+    wanted = np.array(
+        [f"V{number}".ljust(8).encode("ascii") for number in range(count)], dtype=names.dtype
+    )
+    order = np.argsort(names, kind="stable")
+    places = np.minimum(np.searchsorted(names, wanted, sorter=order), names.shape[0] - 1)
+    positions = order[places]
+    if (
+        (names[positions] != wanted).any()
+        or (handle.entries.codes[positions] != TYPE_CODES[ElementType.REAL]).any()
+        or (handle.entries.counts[positions] != handle.entries.counts[positions[0]]).any()
+    ):
+        raise OutputFormatError(
+            f"The vectors of {str(handle.path)!r} are not all there, `REAL` and of one length."
+        )
 
 
 def layout_records(layout: SummaryLayout, *, formatted: Boolean = False) -> list[Record]:
@@ -773,13 +803,12 @@ class SummaryFile:
         path = self.files.path(OutputFile.ESMRY)
         handle = self.open_file(path)
         self.column_file = handle
-        for needed in ("START", "KEYCHECK", "UNITS"):
-            if needed not in handle:
-                raise OutputFormatError(f"The file {str(path)!r} has no {needed} record.")
-
-        start = typing.cast("IntArray[OneDimension]", handle["START"].read()).tolist()
-        keys = [str(key) for key in handle["KEYCHECK"].read()]
-        units = [str(unit).strip() for unit in handle["UNITS"].read()]
+        start_record = handle.require("START", types=(ElementType.INTEGER,), at_least=7)
+        start = typing.cast("IntArray[OneDimension]", handle.read(start_record)).tolist()
+        keys_record = handle.require("KEYCHECK", types=TEXT_TYPES, at_least=2)
+        keys = [str(key) for key in handle.read(keys_record)]
+        units_record = handle.require("UNITS", types=TEXT_TYPES, at_least=2)
+        units = [str(unit).strip() for unit in handle.read(units_record)]
         if len(start) < 7 or len(units) != len(keys) or keys[:2] != [TIME_KEYWORD, YEARS_KEYWORD]:
             raise OutputFormatError("The `START`, keys and units of an `ESMRY` do not agree.")
 
@@ -787,8 +816,10 @@ class SummaryFile:
             date = datetime.datetime(
                 start[2], start[1], start[0], start[3], start[4], start[5], start[6] * 1000
             )
-        except ValueError as error:
+        except (ValueError, OverflowError) as error:
             raise OutputFormatError("The `START` date of an `ESMRY` is not a date.") from error
+
+        check_columns(handle=handle, count=len(keys))
 
         labelled = [
             (quantity, label)
@@ -859,7 +890,13 @@ class SummaryFile:
                 entries = handle.entries
                 headers = entries.positions("SEQHDR")
                 stated = np.array(
-                    [int(handle.read(entries[int(at)])[0]) for at in headers], dtype=np.int32
+                    [
+                        handle.read(
+                            handle.require("SEQHDR", types=(ElementType.INTEGER,), position=at)
+                        )[0]
+                        for at in headers
+                    ],
+                    dtype=np.int32,
                 )
                 ends = np.isin(positions + 1, headers)
                 ends[-1] = last_ends_report
@@ -935,6 +972,9 @@ class SummaryFile:
             )
 
         matrix = self.read_matrix(as_whole_vector(np.array(positions, dtype=np.int64)))
+        if not np.isfinite(matrix[:, 0]).all():
+            raise OutputFormatError(f"A time of the summary of {self.files.name!r} is no number.")
+
         times = matrix[:, 0] * from_file_factor(
             quantity=FileQuantity.TIME, file_system=file_system, unit_system=target
         )
@@ -959,7 +999,7 @@ class SummaryFile:
 
         seconds = get_units(FileQuantity.TIME).file_si[file_system]
         dates = [
-            self.layout.start_date + datetime.timedelta(seconds=float(value) * float(seconds))
+            date_after(start=self.layout.start_date, seconds=float(value) * float(seconds))
             for value in matrix[kept, 0]
         ]
         return SummaryReport.from_columns(
@@ -994,28 +1034,23 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
     :returns: The layout, and how many vectors each `PARAMS` record of the file must hold.
     :raises OutputFormatError: If a record is missing or the records disagree in length.
     """
-    for needed in ("DIMENS", "KEYWORDS", "STARTDAT", "UNITS"):
-        if needed not in spec:
-            raise OutputFormatError(f"The summary specification has no {needed} record.")
 
-    head = (
-        typing.cast("IntArray[OneDimension]", spec["INTEHEAD"].read())
-        if "INTEHEAD" in spec
-        else None
-    )
-    dimens = typing.cast("IntArray[OneDimension]", spec["DIMENS"].read())
-    keywords = [str(word) for word in spec["KEYWORDS"].read()]
+    def read(name: str, *, types: tuple[ElementType, ...], at_least: Integer = 0) -> typing.Any:
+        return spec.read(spec.require(name, types=types, at_least=at_least))
+
+    whole = (ElementType.INTEGER,)
+    head = read("INTEHEAD", types=whole, at_least=1) if "INTEHEAD" in spec else None
+    dimens = read("DIMENS", types=whole, at_least=4)
+    keywords = [str(word) for word in read("KEYWORDS", types=TEXT_TYPES)]
     names_record = "WGNAMES" if "WGNAMES" in spec else "NAMES"
-    names = [str(word) for word in spec[names_record].read()] if names_record in spec else None
-    numbers = (
-        typing.cast("IntArray[OneDimension]", spec["NUMS"].read()).tolist()
-        if "NUMS" in spec
+    names = (
+        [str(word) for word in read(names_record, types=TEXT_TYPES)]
+        if names_record in spec
         else None
     )
-    units = [str(word).strip() for word in spec["UNITS"].read()]
-    start = typing.cast("IntArray[OneDimension]", spec["STARTDAT"].read()).tolist()
-    if (head is not None and head.shape[0] < 1) or dimens.shape[0] < 4 or len(start) < 3:
-        raise OutputFormatError("A header record of the summary specification is too short.")
+    numbers = read("NUMS", types=whole).tolist() if "NUMS" in spec else None
+    units = [str(word).strip() for word in read("UNITS", types=TEXT_TYPES)]
+    start = read("STARTDAT", types=whole, at_least=3).tolist()
 
     # Some files hold only the day, month and year
     start += [0] * (6 - len(start))
