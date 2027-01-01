@@ -30,7 +30,7 @@ from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import Temperature
 from bores.schedule.base import Schedule
 from bores.schedule.summary import SummaryReport
-from bores.simulation.case.disable import check_disabled
+from bores.simulation.case.disable import check_disabled, strip_disabled
 from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.options.disable import DisabledComponents
@@ -51,6 +51,7 @@ from bores.types import (
 from bores.updates import UNSET, Change, Unset, collect_changes, rebuild, resolve_changes
 from bores.validation import ValidationReport, validator
 from bores.wells.model import TubingPerformance, WellSystem
+from bores.wells.resolution.validation import validate_well_resolution
 
 if typing.TYPE_CHECKING:
     from bores.outputs.restart import RestartPoint
@@ -64,6 +65,7 @@ if typing.TYPE_CHECKING:
     from bores.simulation.monitoring.observers import RunObserver
     from bores.simulation.monitoring.reports import StepReport
     from bores.simulation.runspec.options.newton import NewtonOptions
+    from bores.wells.runtime.compile import CompiledWellSystem
 
 __all__ = ["SimulationCase"]
 
@@ -226,8 +228,11 @@ class SimulationCase:
         self.runspec.validate(report=report)
         self.schedule.validate(report=report)
         self.initial_state.validate(report=report)
-        for problem in check_disabled(case=self):
+        problems = check_disabled(case=self)
+        for problem in problems:
             report.error(source=self, message=problem)
+        if not problems:
+            self._check_wells_resolve(report)
 
         n_cells = self.model.reservoir.n_cells
         if self.initial_state.pressure.shape == (n_cells,):
@@ -237,6 +242,37 @@ class SimulationCase:
             message=f"The initial state has {self.initial_state.pressure.shape[0]} cell(s) but the "
             f"reservoir has {n_cells}.",
         )
+
+    def _check_wells_resolve(self, report: ValidationReport) -> None:
+        """
+        Reports the first well the run could not solve, such as one with no tubing model while
+        `connection_pressure_mode` is `HYDRAULIC`, so that it is known before the run starts.
+
+        :param report: Report to add findings to.
+        """
+        case = self
+        wells = case.model.wells
+        if wells is None:
+            return
+        if not case.runspec.disabled.is_empty:
+            # Disabling writes the compiled wells, so it is given a copy
+            case = strip_disabled(
+                case=attrs.evolve(case, model=case.model._replace(wells=wells.copy_mutable()))
+            )
+            wells = typing.cast("CompiledWellSystem", case.model.wells)
+
+        source = case.source_model.wells if case.source_model is not None else None
+        names = tuple(wells.names)
+        try:
+            validate_well_resolution(
+                compiled_system=wells,
+                get_tubing_performance=lambda row: (
+                    None if source is None else source.get_tubing_performance(names[row])
+                ),
+                options=case.runspec.well_solve,
+            )
+        except ValidationError as exc:
+            report.error(source=self, message=str(exc))
 
     def sync_timer(self) -> Boolean:
         """

@@ -1,11 +1,13 @@
 """Run-level configuration, passed through `ScheduleContext.runspec`."""
 
 import datetime
+import typing
 
 import attrs
 from typing_extensions import Self
 
 from bores.constants import Constants
+from bores.errors import ValidationError
 from bores.simulation.runspec.options.disable import DisabledComponents
 from bores.simulation.runspec.options.memory import MemoryOptions
 from bores.simulation.runspec.options.model import (
@@ -13,17 +15,52 @@ from bores.simulation.runspec.options.model import (
     ModelDimensions,
     SaturationOptions,
 )
-from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.newton import (
+    LINEAR_TOLERANCE_THREE_DIMENSIONS,
+    NewtonOptions,
+    StepLimitOptions,
+)
 from bores.simulation.runspec.options.output import OutputOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
-from bores.simulation.runspec.options.wells import WellSolveOptions
+from bores.simulation.runspec.options.wells import (
+    DECK_CONNECTION_PRESSURE_MODE,
+    WellSolveOptions,
+)
 from bores.timestep.control import Timer
-from bores.types import Boolean, Phases, UnitConversionTable, UnitSystem
+from bores.types import Boolean, Integer, Phases, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.updates import UNSET, Change, Unset, collect_changes, update
 from bores.validation import ValidationReport, validator
 
 __all__ = ["RunSpec"]
+
+OptionsT = typing.TypeVar("OptionsT")
+
+
+def build_options(
+    cls: type[OptionsT],
+    *,
+    given: OptionsT | typing.Mapping[str, typing.Any] | None,
+    preset: typing.Mapping[str, typing.Any],
+) -> OptionsT:
+    """
+    Builds a group of options over the settings a preset has for it.
+
+    The group is built once, so a default that follows another setting follows the one given.
+
+    :param cls: The class of the group.
+    :param given: `None` for the preset's group, a mapping of the settings to change in it, or a
+        whole group to use in its place.
+    :param preset: The preset's settings of the group, by name.
+    :returns: The group.
+    :raises ValidationError: If a mapping names a setting the group does not have.
+    """
+    if given is not None and not isinstance(given, typing.Mapping):
+        return given
+    try:
+        return cls(**{**preset, **(given or {})})
+    except TypeError as exc:
+        raise ValidationError(f"Invalid settings for `{cls.__name__}`: {exc}") from exc
 
 
 @attrs.frozen(kw_only=True, slots=True, frozen=True)
@@ -108,6 +145,69 @@ class RunSpec:
 
     A run in this mode stops after the model, schedule and settings have been built and validated.
     """
+
+    @classmethod
+    def deck_defaults(
+        cls,
+        *,
+        unit_system: UnitSystem = UnitSystem.FIELD,
+        grid_dimensions: tuple[Integer, Integer, Integer] | None = None,
+        newton_options: NewtonOptions | typing.Mapping[str, typing.Any] | None = None,
+        physics_options: PhysicsOptions | typing.Mapping[str, typing.Any] | None = None,
+        well_solve: WellSolveOptions | typing.Mapping[str, typing.Any] | None = None,
+        **settings: typing.Any,
+    ) -> Self:
+        """
+        Builds a run spec with the settings a deck's run gets, for a case built by hand. A case
+        loaded from a deck starts from it too.
+
+        It differs from `RunSpec()` in these:
+
+        - `physics_options.well_index_regime_constant` is 0, the steady state well index of a
+          deck, in place of the `WELL_INDEX_REGIME_CONSTANT` constant.
+        - `well_solve.connection_pressure_mode` is `HYDROSTATIC`, so wells need no tubing model.
+        - `newton_options.linear_tolerance` is `LINEAR_TOLERANCE_THREE_DIMENSIONS` when
+          `grid_dimensions` has more than one cell along every axis.
+
+        What a deck states itself, such as `DRSDT` or `TUNING`, is not part of it: give it here.
+
+        Each group of options can be `None` for the preset's, a mapping of settings to change in
+        the preset's (`physics_options={"maximum_solution_gor_increase_rate": 0.0}`), or a whole
+        group, which replaces the preset's.
+
+        :param unit_system: Unit system of the run.
+        :param grid_dimensions: The cells of the grid along each axis (`grid.dimensions`).
+            `None` for a grid without them, which keeps the default linear tolerance.
+        :param newton_options: Newton settings.
+        :param physics_options: Physics settings.
+        :param well_solve: Well solve settings.
+        :param settings: Any other field of `RunSpec`, such as `timer`, `phases` or `start_date`.
+        :returns: The run spec.
+        :raises ValidationError: If a mapping names a setting its group does not have.
+        """
+        newton_preset: dict[str, typing.Any] = {}
+        if grid_dimensions is not None and min(grid_dimensions) > 1:
+            newton_preset["linear_tolerance"] = LINEAR_TOLERANCE_THREE_DIMENSIONS
+        return cls(
+            unit_system=unit_system,
+            newton_options=build_options(
+                NewtonOptions, given=newton_options, preset=newton_preset
+            ),
+            physics_options=build_options(
+                PhysicsOptions,
+                given=physics_options,
+                preset={"well_index_regime_constant": 0.0},
+            ),
+            well_solve=build_options(
+                WellSolveOptions,
+                given=well_solve,
+                preset={
+                    "unit_system": unit_system,
+                    "connection_pressure_mode": DECK_CONNECTION_PRESSURE_MODE,
+                },
+            ),
+            **settings,
+        )
 
     @validator
     def validate(self, report: ValidationReport) -> None:

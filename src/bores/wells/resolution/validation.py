@@ -137,7 +137,8 @@ def validate_well_resolution(
                     "THP only and can't distribute pressure across connections. Assign a "
                     "`WellBoreModel` to this well, or set `connection_pressure_mode` to "
                     "`ConnectionPressureMode.HYDROSTATIC` or "
-                    "`ConnectionPressureMode.UNIFORM_BHP`."
+                    "`ConnectionPressureMode.UNIFORM_BHP`, as "
+                    "`RunSpec.deck_defaults()` does."
                 )
             continue
 

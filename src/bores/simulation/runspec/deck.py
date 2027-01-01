@@ -18,9 +18,7 @@ from bores.simulation.runspec.options.model import (
     SaturationOptions,
 )
 from bores.simulation.runspec.options.newton import (
-    LINEAR_TOLERANCE_THREE_DIMENSIONS,
     MINIMUM_NEWTON_TOLERANCE,
-    NewtonOptions,
     StepLimitOptions,
 )
 from bores.simulation.runspec.options.output import (
@@ -29,7 +27,6 @@ from bores.simulation.runspec.options.output import (
     ReportRequest,
     RFTRequest,
 )
-from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
 from bores.types import Number, NumberArray, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
@@ -441,7 +438,8 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     """
     Builds the run configuration a deck describes.
 
-    A deck only speaks to some of what a `RunSpec` holds. These come from it:
+    The run spec starts from `RunSpec.deck_defaults`, which has the settings every deck's run
+    gets. A deck only speaks to some of what a `RunSpec` holds. These come from it:
 
     - `unit_system`: the deck's unit keyword (`FIELD`, `METRIC` or `LAB`).
     - `start_date`: `START`, if the deck has one.
@@ -456,7 +454,6 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       and `VFPIDIMS`.
     - `data_check_only`: whether the deck has `NOSIM`.
     - `physics_options.minimum_pore_volume`: `MINPORV`, `MINPV` or `MINPVV`, in pore volume units.
-    - `physics_options.well_index_regime_constant`: 0, since a deck's well index has none.
     - `physics_options` limits on how fast gas dissolves and oil vaporizes: `DRSDT` and `DRVDT`
       (the ones at the start).
     - `output_options`: `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `INIT`, `GRIDFILE`,
@@ -465,8 +462,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       something other than its default and set to a valid value (see `read_tuning_settings`):
       `maximum_newton_iterations` (`NEWTMX`, taken at its default of 12 too when the deck has a `TUNING`), `minimum_newton_iterations` (`NEWTMN`), `maximum_linear_iterations` (`LITMAX`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
       `relaxed_newton_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
-      1e-7) too when the deck has a `TUNING`. `linear_tolerance` is 1e-2 when `DIMENS` has more
-      than one cell along every axis.
+      1e-7) too when the deck has a `TUNING`.
 
     Everything else (solvers, tolerances, capillary and gravity switches, ...) has no deck
     equivalent, or none that means the same thing here, and keeps its `RunSpec` default.
@@ -493,18 +489,16 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
         )
 
     grid_size = deck_file.get("DIMENS")
-    if grid_size is not None and min(grid_size["nx"], grid_size["ny"], grid_size["nz"]) > 1:
-        newton_settings["linear_tolerance"] = LINEAR_TOLERANCE_THREE_DIMENSIONS
-
     physics_settings: dict[str, typing.Any] = load_dissolution_limits(deck_file)
-    # A deck's well index has no regime constant, so a deck's index is the steady state one
-    physics_settings["well_index_regime_constant"] = 0.0
     minimum_pore_volume = load_minimum_pore_volume(deck_file)
     if minimum_pore_volume is not None:
         physics_settings["minimum_pore_volume"] = minimum_pore_volume
 
-    return RunSpec(
+    return RunSpec.deck_defaults(
         unit_system=deck_file.unit_system,
+        grid_dimensions=None
+        if grid_size is None
+        else (grid_size["nx"], grid_size["ny"], grid_size["nz"]),
         phases=read_deck_phases(deck_file).to_phases() if declares_phases(deck_file) else None,
         timer=load_timer(deck_file),
         well_solve=load_well_solve_options(deck_file),
@@ -512,8 +506,8 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
         equilibration_options=load_equilibration_options(deck_file),
         dimensions=load_model_dimensions(deck_file),
         data_check_only=deck_file.has("NOSIM"),
-        newton_options=NewtonOptions(**newton_settings),
-        physics_options=PhysicsOptions(**physics_settings),
+        newton_options=newton_settings,
+        physics_options=physics_settings,
         output_options=load_output_options(deck_file),
         **options,
     )

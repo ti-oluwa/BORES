@@ -26,6 +26,7 @@ from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
 __all__ = [
+    "DECK_CONNECTION_PRESSURE_MODE",
     "MINIMUM_WELL_TOLERANCE",
     "ConnectionPressureMode",
     "UnitFactors",
@@ -154,6 +155,35 @@ class ConnectionPressureMode(enum.Enum):
     """
 
 
+DECK_CONNECTION_PRESSURE_MODE = ConnectionPressureMode.HYDROSTATIC
+"""
+The `connection_pressure_mode` of wells with no tubing model in a run that follows a deck's
+conventions (see `RunSpec.deck_defaults`).
+"""
+
+
+def to_connection_pressure_mode(value: ConnectionPressureMode | str) -> ConnectionPressureMode:
+    """
+    Reads a connection pressure mode given as itself or as its name.
+
+    :param value: A `ConnectionPressureMode`, or its value such as `"hydrostatic"`.
+    :returns: The mode.
+    :raises ValidationError: If there is no mode of that name.
+    """
+    try:
+        return ConnectionPressureMode(value)
+    except ValueError:
+        names = ", ".join(
+            repr(mode.value)
+            for mode in ConnectionPressureMode
+            if mode is not ConnectionPressureMode.HELD_HEADS
+        )
+        raise ValidationError(
+            f"`connection_pressure_mode` is {value!r}; use one of {names} or a "
+            "`ConnectionPressureMode`."
+        ) from None
+
+
 @attrs.frozen(kw_only=True, slots=True)
 class WellSolveOptions:
     """The iteration limits, tolerances and bounds with which the wells of a run are solved."""
@@ -253,8 +283,13 @@ class WellSolveOptions:
     group's shortfall for the rest of that redistribution, and keeps the target it delivers.
     """
 
-    connection_pressure_mode: ConnectionPressureMode = ConnectionPressureMode.HYDRAULIC
-    """How to distribute pressure across the connections of a well with no `WellBoreModel`."""
+    connection_pressure_mode: ConnectionPressureMode = attrs.field(
+        default=ConnectionPressureMode.HYDRAULIC, converter=to_connection_pressure_mode
+    )
+    """
+    How to distribute pressure across the connections of a well with no `WellBoreModel`. The name
+    of a mode, such as `"hydrostatic"`, is taken too.
+    """
 
     unit_factors: UnitFactors | None = attrs.field(default=None, eq=False, repr=False)
     """
@@ -376,7 +411,6 @@ class WellSolveOptions:
             ),
         )
         for name, kind, description in (
-            ("connection_pressure_mode", ConnectionPressureMode, "a `ConnectionPressureMode`"),
             ("unit_system", UnitSystem, "a `UnitSystem`"),
             ("enforce_economic_limits", (bool, np.bool_), "`True` or `False`"),
         ):

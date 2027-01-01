@@ -6,9 +6,13 @@ import pytest
 
 from bores.errors import CaseValidationError, ValidationError
 from bores.simulation.runspec.base import RunSpec
-from bores.simulation.runspec.options.newton import StepLimitOptions
+from bores.simulation.runspec.options.newton import (
+    LINEAR_TOLERANCE,
+    LINEAR_TOLERANCE_THREE_DIMENSIONS,
+    StepLimitOptions,
+)
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
-from bores.simulation.runspec.options.wells import WellSolveOptions
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors, get_minimum_valid_pressure
 from bores.validation import ValidationReport
@@ -197,3 +201,57 @@ class TestDefaultWellControl:
             get_minimum_valid_pressure(unit_system),
             WellSolveOptions(unit_system=unit_system).radial_flow_constant,
         )
+
+
+class TestDeckDefaults:
+    """A case built by hand gets a deck's settings by asking for them."""
+
+    def test_the_settings_a_deck_applies_are_set(self) -> None:
+        runspec = RunSpec.deck_defaults(grid_dimensions=(10, 10, 3))
+        assert runspec.physics_options.well_index_regime_constant == 0.0
+        assert runspec.well_solve.connection_pressure_mode is ConnectionPressureMode.HYDROSTATIC
+        assert runspec.newton_options.linear_tolerance == LINEAR_TOLERANCE_THREE_DIMENSIONS
+
+    @pytest.mark.parametrize("dimensions", [None, (100, 1, 20)])
+    def test_the_linear_solve_is_loosened_for_a_3d_grid_only(
+        self, dimensions: tuple[int, int, int] | None
+    ) -> None:
+        runspec = RunSpec.deck_defaults(grid_dimensions=dimensions)
+        assert runspec.newton_options.linear_tolerance == LINEAR_TOLERANCE
+
+    def test_a_mapping_changes_settings_and_keeps_the_rest_of_the_preset(self) -> None:
+        runspec = RunSpec.deck_defaults(
+            physics_options={"maximum_solution_gor_increase_rate": 0.0},
+            well_solve={"connection_pressure_mode": "uniform_bhp"},
+        )
+        assert runspec.physics_options.maximum_solution_gor_increase_rate == 0.0
+        assert runspec.physics_options.well_index_regime_constant == 0.0
+        assert runspec.well_solve.connection_pressure_mode is ConnectionPressureMode.UNIFORM_BHP
+
+    def test_a_whole_group_replaces_the_preset(self) -> None:
+        runspec = RunSpec.deck_defaults(physics_options=PhysicsOptions())
+        assert runspec.physics_options.well_index_regime_constant is None
+
+    @pytest.mark.parametrize("unit_system", ALL_SYSTEMS)
+    def test_the_well_solve_is_in_the_unit_system_of_the_run(
+        self, unit_system: UnitSystem
+    ) -> None:
+        runspec = RunSpec.deck_defaults(unit_system=unit_system)
+        assert runspec.well_solve.unit_system == unit_system
+
+    def test_an_unknown_setting_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="PhysicsOptions"):
+            RunSpec.deck_defaults(physics_options={"gravity": False})
+
+
+@pytest.mark.integration
+class TestWellsWithoutATubingModel:
+    """A hydraulic column needs a tubing model, which a case says before it is run."""
+
+    def test_validate_names_the_well_and_the_fix(self) -> None:
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        hydraulic = case.update(
+            runspec=lambda runspec: runspec.update(well_solve=WellSolveOptions())
+        )
+        with pytest.raises(CaseValidationError, match="deck_defaults"):
+            hydraulic.validate()

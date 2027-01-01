@@ -6,7 +6,11 @@ import typing
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.runspec.options.wells import UnitFactors, WellSolveOptions
+from bores.simulation.runspec.options.wells import (
+    ConnectionPressureMode,
+    UnitFactors,
+    WellSolveOptions,
+)
 from bores.types import UnitSystem
 from bores.validation import ValidationReport
 
@@ -81,7 +85,6 @@ class TestValidation:
             ("producer_bhp_floor", math.inf),
             ("injector_bhp_bracket_multiplier", math.nan),
             ("injector_bhp_bracket_multiplier", math.inf),
-            ("connection_pressure_mode", "hydraulic"),
             ("enforce_economic_limits", "no"),
         ],
     )
@@ -131,3 +134,15 @@ class TestSavedSpecs:
         options = WellSolveOptions()
         saved = {**converter.unstructure(options), "use_compiled_resolution": True}
         assert converter.structure(saved, WellSolveOptions) == options
+
+
+class TestConnectionPressureMode:
+    """The mode is taken as itself or by its name."""
+
+    def test_a_name_is_read_as_the_mode(self) -> None:
+        options = WellSolveOptions(connection_pressure_mode="hydrostatic")
+        assert options.connection_pressure_mode is ConnectionPressureMode.HYDROSTATIC
+
+    def test_an_unknown_name_is_refused_with_the_names_there_are(self) -> None:
+        with pytest.raises(ValidationError, match="'uniform_bhp'"):
+            WellSolveOptions(connection_pressure_mode="static")

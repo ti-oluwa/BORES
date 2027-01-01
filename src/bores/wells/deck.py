@@ -24,7 +24,10 @@ from bores.schedule.base import Action, Event, Schedule, ScheduleItem
 from bores.schedule.changes import list_names
 from bores.schedule.events import AllOf, AnyOf, ComparisonOperator, TimeEvent, TimeWindowEvent
 from bores.schedule.summary import Summary, build_summary_schedule
-from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
+from bores.simulation.runspec.options.wells import (
+    DECK_CONNECTION_PRESSURE_MODE,
+    WellSolveOptions,
+)
 from bores.timestep.deck import get_tuning_at_start
 from bores.timestep.targets import TimeTargets
 from bores.types import FluidPhase, Integer, Number, UnitSystem
@@ -3519,7 +3522,7 @@ def load_well_solve_options(deck_file: DeckFile) -> WellSolveOptions:
     defaults = WellSolveOptions(unit_system=deck_file.unit_system)
     options: dict[str, typing.Any] = {}
     if deck_defines_wells(deck_file):
-        options["connection_pressure_mode"] = ConnectionPressureMode.HYDROSTATIC
+        options["connection_pressure_mode"] = DECK_CONNECTION_PRESSURE_MODE
 
     options.update(read_well_iteration_limits(get_tuning_at_start(deck_file)))
     return attrs.evolve(defaults, **options)
