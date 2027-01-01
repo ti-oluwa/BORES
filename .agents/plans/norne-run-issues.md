@@ -184,3 +184,13 @@ the deck's values, and offer the looser ones as an option.
 - A step refused at the minimum step size ends the run. Consider accepting it with a warning when mass
   balance holds and only CNV fails.
 - F1 and F2 apart, the accept-at-1e-2 fallback, and the limit hold have not been measured.
+
+## Attend later
+
+**Norne fails at step 0 on HEAD (3797cad6 / a81b8fbb).** Symptom: every step down to the minimum
+size is refused with `LINEAR_SOLVE`: "bicgstab with cpr could not factor the coarsest level of the
+multigrid hierarchy; gcrot with block_ilu0 produced a value that is not finite after 0 iterations".
+CNV at iteration 0 is finite (about 0.1). Before this the run reached day 2828. Suspect, not
+confirmed: f9c32705 (three-point end-point scaling where the table's middle is one of its ends),
+for example a zero or non-finite derivative. To confirm, run step 0 with and without that commit's
+change to `blackoil/satfunc/scaling/common.py`.

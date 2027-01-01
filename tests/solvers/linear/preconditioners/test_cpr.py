@@ -13,6 +13,9 @@ from tests.solvers.linear.factories import make_grid_matrix, make_operator, make
 
 NAMES = pytest.mark.parametrize("name", sorted(KINDS))
 
+MULTIGRID = get_preconditioner_parameters(direct_pressure_operations=0)
+"""Parameters under which the pressure equations of CPR go to the multigrid at any size."""
+
 
 class TestCpr:
     """The constrained pressure residual preconditioner."""
@@ -45,7 +48,7 @@ class TestCpr:
         self,
     ) -> None:
         matrix = make_grid_matrix(shape=(10, 10, 4), size=1, seed=3)
-        _, _, cpr, apply_cpr = make_operator(matrix=matrix, name="cpr")
+        _, _, cpr, apply_cpr = make_operator(matrix=matrix, name="cpr", parameters=MULTIGRID)
         _, _, _, apply_amg = make_operator(matrix=matrix, name="amg")
         rhs = make_right_hand_side(matrix=matrix)
 
@@ -147,7 +150,9 @@ class TestPressureSystem:
         workspace = matrix.make_workspace()
         data_matrix = workspace.get_matrix(values=matrix.values)
 
-        result = setup_preconditioner(workspace=workspace, matrix=data_matrix, name="cpr")
+        result = setup_preconditioner(
+            workspace=workspace, matrix=data_matrix, name="cpr", parameters=MULTIGRID
+        )
 
         weights = result.data.weights
         np.testing.assert_array_equal(result.data.pressure_column, matrix.values[:, :, 0])

@@ -31,6 +31,7 @@ from bores.solvers.linear.preconditioners.data import (
 from bores.solvers.linear.preconditioners.dilu import apply_dilu
 from bores.solvers.linear.preconditioners.ilu import apply_ilu0
 from bores.solvers.linear.preconditioners.jacobi import multiply_by_inverse_diagonals
+from bores.solvers.linear.preconditioners.sparse_lu import solve_factors
 from bores.solvers.linear.workspace import MatrixData
 from bores.types import Integer
 
@@ -379,7 +380,11 @@ def apply_cpr(
             total += data.weights[row, a] * source[row * size + a]
         amg.rhs[row] = total
 
-    apply_vcycle(block=(0.0,), data=amg)
+    if data.pressure_factors.order.shape[0]:
+        solve_factors(factors=data.pressure_factors, rhs=amg.rhs, out=amg.solution)
+    else:
+        apply_vcycle(block=(0.0,), data=amg)
+
     unknown = data.parameters.pressure_index
     subtract_pressure_product(
         block=block,

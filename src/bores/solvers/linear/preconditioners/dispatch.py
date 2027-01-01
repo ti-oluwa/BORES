@@ -45,6 +45,7 @@ from bores.solvers.linear.preconditioners.data import (
     CPR_KIND,
     DEFAULT_PARAMETERS,
     DILU_SECOND_STAGE,
+    DIRECT_PRESSURE_MAXIMUM_ROWS,
     ILU0_SECOND_STAGE,
     KINDS,
     PreconditionerData,
@@ -60,6 +61,12 @@ from bores.solvers.linear.preconditioners.ilu import (
 from bores.solvers.linear.preconditioners.jacobi import (
     invert_diagonals,
     multiply_by_inverse_diagonals,
+)
+from bores.solvers.linear.preconditioners.sparse_lu import (
+    EMPTY_FACTORS,
+    SparseFactors,
+    analyze_pattern,
+    factorize,
 )
 from bores.solvers.linear.workspace import LinearWorkspace, MatrixData
 from bores.types import Boolean, Integer
@@ -118,6 +125,32 @@ def get_hierarchy(
     made = build_amg_data(levels=levels, size=size, parameters=parameters)
     workspace.hierarchies[name] = made
     return made
+
+
+def get_factors(
+    *, workspace: LinearWorkspace, matrix: MatrixData, maximum_operations: Integer
+) -> SparseFactors:
+    """
+    The factors of the pressure matrix that a workspace keeps, whose pattern is analyzed on the
+    first call.
+
+    :param workspace: The workspace of the matrix's pattern.
+    :param matrix: The matrix.
+    :param maximum_operations: See `PreconditionerParameters.direct_pressure_operations`.
+    :returns: The factors, empty where the pressure matrix is not factorized.
+    """
+    if maximum_operations <= 0 or workspace.n_rows > DIRECT_PRESSURE_MAXIMUM_ROWS:
+        return EMPTY_FACTORS
+
+    kept = workspace.factors.get(maximum_operations)
+    if kept is None:
+        kept = analyze_pattern(
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            maximum_operations=maximum_operations,
+        )
+        workspace.factors[maximum_operations] = kept
+    return kept
 
 
 def setup_preconditioner(
@@ -182,6 +215,7 @@ def setup_preconditioner(
         work=workspace.get_array(name="empty_work", shape=(0, 0)),
         pressure_column=workspace.get_array(name="empty_column", shape=(0, size)),  # type: ignore[arg-type]
         amg=workspace.empty_amg,
+        pressure_factors=EMPTY_FACTORS,
         parameters=parameters,
     )
 
@@ -284,19 +318,38 @@ def setup_preconditioner(
                     parameters=parameters.amg,
                 )
                 entries = int(matrix.values.shape[0])
-                hierarchy.values[:entries] = pressure if kind == CPR_KIND else matrix.values
-                hierarchy_failure, coarse_failed = refresh_hierarchy(
-                    block=get_block_tag(size=hierarchy_size),
-                    data=hierarchy,
-                    work=workspace.get_array(
-                        name=f"{name}_coarse_work",
-                        shape=(
-                            hierarchy.coarse_inverse.shape[0],
-                            2 * hierarchy.coarse_inverse.shape[0],
+                factors = EMPTY_FACTORS
+                if kind == CPR_KIND:
+                    factors = get_factors(
+                        workspace=workspace,
+                        matrix=matrix,
+                        maximum_operations=parameters.direct_pressure_operations,
+                    )
+                    if factors.order.shape[0] and not factorize(
+                        factors=factors, values=pressure.reshape(-1)
+                    ):
+                        factors = EMPTY_FACTORS
+                    workspace.exact_limit = (
+                        parameters.direct_pressure_operations if factors.order.shape[0] else 0
+                    )
+
+                # A pressure matrix that is factorized needs no values in the multigrid
+                if factors.order.shape[0]:
+                    hierarchy_failure, coarse_failed = -1, False
+                else:
+                    hierarchy.values[:entries] = pressure if kind == CPR_KIND else matrix.values
+                    hierarchy_failure, coarse_failed = refresh_hierarchy(
+                        block=get_block_tag(size=hierarchy_size),
+                        data=hierarchy,
+                        work=workspace.get_array(
+                            name=f"{name}_coarse_work",
+                            shape=(
+                                hierarchy.coarse_inverse.shape[0],
+                                2 * hierarchy.coarse_inverse.shape[0],
+                            ),
                         ),
-                    ),
-                    pivots=pivots[0],
-                )
+                        pivots=pivots[0],
+                    )
 
                 if coarse_failed:
                     code = status.SINGULAR_COARSE_SYSTEM
@@ -309,8 +362,11 @@ def setup_preconditioner(
                     row = hierarchy_failure
             else:
                 hierarchy = workspace.hierarchies[name]
+                factors = EMPTY_FACTORS
+                if workspace.exact_limit:
+                    factors = workspace.factors[workspace.exact_limit]
 
-            if hierarchy.coarse_inverse.shape[0] == 0:
+            if not factors.order.shape[0] and hierarchy.coarse_inverse.shape[0] == 0:
                 notices |= status.COARSE_NOT_FACTORED_NOTICE
 
             data = data._replace(
@@ -318,6 +374,7 @@ def setup_preconditioner(
                 work=workspace.get_array(name="cpr_work", shape=(3, workspace.n_unknowns)),  # type: ignore[arg-type]
                 pressure_column=column,
                 amg=hierarchy,
+                pressure_factors=factors,
             )
 
     if row >= 0 and code == status.CONVERGED:

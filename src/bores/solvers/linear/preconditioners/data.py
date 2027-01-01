@@ -12,6 +12,7 @@ from bores.solvers.linear.preconditioners.amg import (
     DEFAULT_PARAMETERS as DEFAULT_AMG_PARAMETERS,
 )
 from bores.solvers.linear.preconditioners.amg import AmgData, AmgParameters
+from bores.solvers.linear.preconditioners.sparse_lu import SparseFactors
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
@@ -72,6 +73,13 @@ SECOND_STAGES: typing.Mapping[str, int] = {
 DEFAULT_DAMPING = 1.0
 """The factor the block Jacobi and block ILU(0) preconditioners multiply their result by."""
 
+DEFAULT_DIRECT_PRESSURE_OPERATIONS = 3_000_000
+"""The operations of a factorization of the pressure matrix up to which CPR factorizes it instead
+of making a multigrid cycle."""
+
+DIRECT_PRESSURE_MAXIMUM_ROWS = 20_000
+"""The rows above which a pressure matrix is not even ordered for a factorization."""
+
 DEFAULT_PRESSURE_INDEX = 0
 """The position of the pressure among a cell's unknowns."""
 
@@ -95,6 +103,10 @@ class PreconditionerParameters(typing.NamedTuple):
     amg: AmgParameters
     """The tunables of the multigrid hierarchy of CPR and of the multigrid preconditioner."""
 
+    direct_pressure_operations: int
+    """The operations of a factorization up to which CPR solves the pressure equations exactly,
+    `0` to always make a multigrid cycle."""
+
 
 def get_preconditioner_parameters(
     *,
@@ -103,6 +115,7 @@ def get_preconditioner_parameters(
     pre_sweep: Boolean = False,
     pressure_index: Integer = DEFAULT_PRESSURE_INDEX,
     amg: AmgParameters = DEFAULT_AMG_PARAMETERS,
+    direct_pressure_operations: Integer = DEFAULT_DIRECT_PRESSURE_OPERATIONS,
 ) -> PreconditionerParameters:
     """
     Makes the parameters of a preconditioner, each of the type the kernels are compiled for.
@@ -112,6 +125,7 @@ def get_preconditioner_parameters(
     :param pre_sweep: See `PreconditionerParameters.pre_sweep`.
     :param pressure_index: See `PreconditionerParameters.pressure_index`.
     :param amg: The multigrid parameters.
+    :param direct_pressure_operations: See `PreconditionerParameters.direct_pressure_operations`.
     :returns: The parameters.
     :raises ValidationError: If the second stage is not a key of `SECOND_STAGES`.
     """
@@ -125,6 +139,7 @@ def get_preconditioner_parameters(
         pressure_index=int(pressure_index),
         pre_sweep=int(pre_sweep),
         amg=amg,
+        direct_pressure_operations=int(direct_pressure_operations),
     )
 
 
@@ -170,6 +185,10 @@ class PreconditionerData(typing.NamedTuple):
 
     amg: AmgData
     """The multigrid hierarchy of CPR and of the multigrid preconditioner."""
+
+    pressure_factors: SparseFactors
+    """The factors of CPR's pressure matrix where it is solved exactly, empty where the multigrid
+    solves it."""
 
     parameters: PreconditionerParameters
     """The tunables."""

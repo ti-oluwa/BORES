@@ -60,6 +60,7 @@ from bores.solvers.linear.preconditioners.amg import (
 )
 from bores.solvers.linear.preconditioners.data import (
     DEFAULT_DAMPING,
+    DEFAULT_DIRECT_PRESSURE_OPERATIONS,
     SECOND_STAGES,
     PreconditionerParameters,
     get_preconditioner_parameters,
@@ -627,6 +628,16 @@ class CPROptions:
     and fewer iterations on hard systems.
     """
 
+    direct_pressure_operations: Integer = attrs.field(
+        default=DEFAULT_DIRECT_PRESSURE_OPERATIONS, validator=attrs.validators.ge(0)
+    )
+    """
+    The pressure equations are solved exactly, by a sparse factorization, where one factorization
+    takes this many floating point operations or fewer, and by the multigrid where it takes more.
+    That pays for thin models, whose multigrid converges badly and whose factors stay small. `0`
+    always uses the multigrid.
+    """
+
     def to_kernel_parameters(self, *, pressure_index: Integer = 0) -> PreconditionerParameters:
         """
         The settings as the kernels read them.
@@ -635,6 +646,7 @@ class CPROptions:
         :returns: The parameters.
         """
         return get_preconditioner_parameters(
+            direct_pressure_operations=self.direct_pressure_operations,
             second_stage=self.second_stage,
             pre_sweep=self.pre_sweep,
             pressure_index=pressure_index,

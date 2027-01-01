@@ -15,6 +15,7 @@ import numpy.typing as npt
 from bores.errors import ValidationError
 from bores.solvers.linear.dense import build_row_ranges, get_block_tag
 from bores.solvers.linear.preconditioners.amg import AmgData, build_empty_amg_data
+from bores.solvers.linear.preconditioners.sparse_lu import SparseFactors
 from bores.types import Boolean, Integer
 
 __all__ = ["LinearWorkspace", "MatrixData", "build_linear_workspace", "start_threads"]
@@ -103,6 +104,13 @@ class LinearWorkspace:
 
     empty_amg: AmgData = attrs.field(factory=build_empty_amg_data)
     """The hierarchy of a preconditioner that has none."""
+
+    factors: dict[Integer, SparseFactors] = attrs.field(factory=dict)
+    """The factors of the pressure matrix of CPR, by the limit of operations they were made for."""
+
+    exact_limit: Integer = 0
+    """The key in `factors` of the ones the last setup of CPR solves the pressure equations with,
+    `0` where it uses the multigrid."""
 
     @property
     def n_rows(self) -> Integer:
