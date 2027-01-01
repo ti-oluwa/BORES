@@ -1713,6 +1713,22 @@ def initialize_center_point_equilibrium(
         solution_gor[supersaturated] = np.minimum(solution_gor[supersaturated], saturated_gor)  # type: ignore[arg-type]
         oil_bubble_point_pressure[supersaturated] = pressure[supersaturated]  # type: ignore[index]
 
+    # Oil that stands with free gas is saturated with it, whatever `Rs` its depth has: above the
+    # gas-oil contact, where capillary pressure leaves some oil, the contact's `Rs` is too low
+    with_free_gas = (
+        (gas_saturation > 0.0)
+        & (water_saturation + gas_saturation < 1.0)
+        & (oil_bubble_point_pressure > 0.0)
+        & (oil_bubble_point_pressure < pressure)
+    )
+    if with_free_gas.any():
+        solution_gor[with_free_gas] = oil_table.solution_gas_to_oil_ratio(  # type: ignore[union-attr]
+            pressure=pressure[with_free_gas],
+            temperature=temperature[with_free_gas],
+            bubble_point_pressure=pressure[with_free_gas],
+        )
+        oil_bubble_point_pressure[with_free_gas] = pressure[with_free_gas]  # type: ignore[index]
+
     # Vaporized oil ratio / dew-point pressure (dry gas: Rv = 0 unless RVVD). As for the oil,
     # every cell is given the gas properties of its depth and pressure.
     vaporized_oil_gas_ratio = np.zeros(n, dtype=COMPUTE_DTYPE)

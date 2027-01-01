@@ -763,8 +763,24 @@ class TestEquilibrium:
             for outside in (depth < 8350, depth > 8380):
                 assert np.all(state.solution_gor[outside] > 0.0)
                 assert np.all(state.oil_bubble_point_pressure[outside] > 0.0)
+            free_gas = (state.gas_saturation > 0) & (
+                state.water_saturation + state.gas_saturation < 1
+            )
             np.testing.assert_allclose(
-                state.solution_gor, state.solution_gor[oil_zone][0], rtol=1e-5
+                state.solution_gor[~free_gas], state.solution_gor[oil_zone][0], rtol=1e-5
+            )
+
+        def test_oil_standing_with_free_gas_is_saturated_at_its_own_pressure(
+            self, spe1_capillary: tuple[DeckFile, SimulationCase]
+        ) -> None:
+            _, case = spe1_capillary
+            state = case.initial_state
+            free_gas = (state.gas_saturation > 0) & (
+                state.water_saturation + state.gas_saturation < 1
+            )
+            assert free_gas.any()
+            assert np.all(
+                state.oil_bubble_point_pressure[free_gas] >= state.pressure[free_gas] * (1 - 1e-6)
             )
 
         def test_sharp_contact_gas_cap_carries_them_too(
