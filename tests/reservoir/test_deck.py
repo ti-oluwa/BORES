@@ -200,7 +200,8 @@ class TestBlockSummaryKeywords:
         (item,) = load_summary_schedule(deck)
         assert [quantity.key for quantity in item.action.quantities] == [
             "BPR:1,1,1",
-            "BPR:2,1,1",
+            "BPRESSUR:1,1,1",
+            "BPRESSUR:2,1,1",
             "BGSAT:10,10,3",
         ]
 
@@ -262,7 +263,7 @@ class TestBlockSummaryKeywords:
         ) == pytest.approx(1.0)
         assert reservoir_summary.BlockGasRelativePermeability(**cell)(model, context) == 0.0
         assert reservoir_summary.BlockWaterRelativePermeability(**cell)(model, context) == 0.0
-        assert reservoir_summary.BPRESSUR is reservoir_summary.BPR
+        assert issubclass(reservoir_summary.BPRESSUR, reservoir_summary.BPR)
 
     @pytest.mark.integration
     def test_block_vector_outside_the_grid_raises(
@@ -350,12 +351,12 @@ class TestLoadSummaryQuantities:
         ("alternative", "mnemonic"),
         [("BPRESSUR", "BPR"), ("BSGAS", "BGSAT"), ("BSOIL", "BOSAT"), ("BSWAT", "BWSAT")],
     )
-    def test_the_alternative_spellings_name_the_same_vector(
+    def test_the_alternative_spellings_read_the_same_vector_under_their_own_name(
         self, alternative: str, mnemonic: str
     ) -> None:
-        assert BLOCK_SUMMARY_VECTORS[alternative] is BLOCK_SUMMARY_VECTORS[mnemonic]
+        assert issubclass(BLOCK_SUMMARY_VECTORS[alternative], BLOCK_SUMMARY_VECTORS[mnemonic])
         (quantity,) = self.load(f"{alternative}\n 2 2 1 /\n/\n")
-        assert quantity.key == f"{mnemonic}:2,2,1"
+        assert quantity.key == f"{alternative}:2,2,1"
 
     def test_block_vectors_need_the_grid_dimensions(self) -> None:
         deck = DeckFile("RUNSPEC\nFIELD\nSUMMARY\nBPR\n 1 1 1 /\n/\nSCHEDULE\nTSTEP\n 1 /\n")

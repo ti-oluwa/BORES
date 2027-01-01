@@ -101,14 +101,18 @@ __all__ = [
     "BlockGasOilRatio",
     "BlockGasRelativePermeability",
     "BlockGasSaturation",
+    "BlockGasSaturationBSGAS",
     "BlockOilRelativePermeability",
     "BlockOilSaturation",
+    "BlockOilSaturationBSOIL",
     "BlockPoreVolume",
     "BlockPressure",
+    "BlockPressureBPRESSUR",
     "BlockVaporizedOilGasRatio",
     "BlockVector",
     "BlockWaterRelativePermeability",
     "BlockWaterSaturation",
+    "BlockWaterSaturationBSWAT",
     "FieldAveragePressure",
     "FieldGasInPlace",
     "FieldGasInPlaceDissolved",
@@ -1692,6 +1696,13 @@ class BlockPressure(BlockVector):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class BlockPressureBPRESSUR(BlockPressure):
+    """`BPR` under its other name, `BPRESSUR`, which the vector is then written as."""
+
+    mnemonic = "BPRESSUR"
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class BlockPoreVolume(BlockVector):
     """Pore volume of a cell at the pressure the run holds now (`BPORV`)."""
 
@@ -1741,6 +1752,13 @@ class BlockGasSaturation(BlockVector):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class BlockGasSaturationBSGAS(BlockGasSaturation):
+    """`BGSAT` under its other name, `BSGAS`, which the vector is then written as."""
+
+    mnemonic = "BSGAS"
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class BlockOilSaturation(BlockVector):
     """
     Oil saturation in a cell (`BOSAT`, also written `BSOIL`). It is the brine's where the deck
@@ -1762,6 +1780,13 @@ class BlockOilSaturation(BlockVector):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class BlockOilSaturationBSOIL(BlockOilSaturation):
+    """`BOSAT` under its other name, `BSOIL`, which the vector is then written as."""
+
+    mnemonic = "BSOIL"
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class BlockWaterSaturation(BlockVector):
     """Water saturation in a cell (`BWSAT`, also written `BSWAT`)."""
 
@@ -1777,6 +1802,13 @@ class BlockWaterSaturation(BlockVector):
         if is_brine_reported_as_oil(context):
             return workspace.reservoir.oil_saturation
         return workspace.reservoir.water_saturation
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class BlockWaterSaturationBSWAT(BlockWaterSaturation):
+    """`BWSAT` under its other name, `BSWAT`, which the vector is then written as."""
+
+    mnemonic = "BSWAT"
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1911,13 +1943,13 @@ RWFR = RegionWaterFlowRate
 RWFT = RegionWaterFlowTotal
 BPORV = BlockPoreVolume
 BPR = BlockPressure
-BPRESSUR = BlockPressure
+BPRESSUR = BlockPressureBPRESSUR
 BGSAT = BlockGasSaturation
-BSGAS = BlockGasSaturation
+BSGAS = BlockGasSaturationBSGAS
 BOSAT = BlockOilSaturation
-BSOIL = BlockOilSaturation
+BSOIL = BlockOilSaturationBSOIL
 BWSAT = BlockWaterSaturation
-BSWAT = BlockWaterSaturation
+BSWAT = BlockWaterSaturationBSWAT
 BRS = BlockGasOilRatio
 BRV = BlockVaporizedOilGasRatio
 BOKR = BlockOilRelativePermeability

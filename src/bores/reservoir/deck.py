@@ -91,13 +91,13 @@ ANALYTIC_AQUIFER_SUMMARY_VECTORS: dict[str, type[rs.AnalyticAquiferVector]] = {
 BLOCK_SUMMARY_VECTORS: dict[str, type[rs.BlockVector]] = {
     "BPORV": rs.BlockPoreVolume,
     "BPR": rs.BlockPressure,
-    "BPRESSUR": rs.BlockPressure,
+    "BPRESSUR": rs.BlockPressureBPRESSUR,
     "BGSAT": rs.BlockGasSaturation,
-    "BSGAS": rs.BlockGasSaturation,
+    "BSGAS": rs.BlockGasSaturationBSGAS,
     "BOSAT": rs.BlockOilSaturation,
-    "BSOIL": rs.BlockOilSaturation,
+    "BSOIL": rs.BlockOilSaturationBSOIL,
     "BWSAT": rs.BlockWaterSaturation,
-    "BSWAT": rs.BlockWaterSaturation,
+    "BSWAT": rs.BlockWaterSaturationBSWAT,
     "BRS": rs.BlockGasOilRatio,
     "BRV": rs.BlockVaporizedOilGasRatio,
     "BOKR": rs.BlockOilRelativePermeability,
@@ -106,7 +106,7 @@ BLOCK_SUMMARY_VECTORS: dict[str, type[rs.BlockVector]] = {
 }
 """
 Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per listed cell.
-Mnemonics that name the same vector (`BPR` and `BPRESSUR`) map to the same class.
+A vector with two names (`BPR` and `BPRESSUR`) has a class for each, so it is written under the name asked for.
 """
 
 
