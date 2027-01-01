@@ -29,12 +29,25 @@ from bores.solvers.newton.measures import largest_pressure_change, largest_satur
 from bores.solvers.newton.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.unknowns.formulation import regime_flags_from_tag
 from bores.solvers.unknowns.ratio_limits import commit_ratios, limits_active
+from bores.solvers.unknowns.variables import extrapolate_variables
 from bores.solvers.workspace import SolverWorkspace
 from bores.threads import choose_thread_count
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 from bores.wells.runtime.workspace import accumulate_well_volumes
 
 __all__ = ["advance_hysteresis", "restore_step_start", "solve_timestep"]
+
+EXTRAPOLATION_PRESSURE_LIMIT = 0.1
+"""The most of its pressure an extrapolated initial guess moves a cell by."""
+
+EXTRAPOLATION_SATURATION_LIMIT = 0.05
+"""The most an extrapolated initial guess moves a saturation by."""
+
+EXTRAPOLATION_PRESENCE_SATURATION = 1e-6
+"""An extrapolated initial guess leaves free gas above this saturation."""
+
+EXTRAPOLATION_MAXIMUM_GROWTH = 3.0
+"""A step more than this many times the last one starts from the previous values."""
 
 ZERO_PROFILE = (0,) * NUMBER_OF_ENTRIES
 """A profile at zero, which a new attempt's profile is set to without allocating."""
@@ -129,6 +142,9 @@ def solve_step(
     reusable = begin_step(workspace=workspace, time_step_size=time_step_size)
     # The first assembly is at the iterate that was just evaluated, so it does not evaluate it again
     workspace.state.properties_current[0] = reusable
+    if newton_options.initial_guess == "extrapolated":
+        extrapolate_initial_guess(workspace=workspace, time_step_size=time_step_size, time=time)
+
     if profile is not None:
         profile[STEP_BOUNDARY] += clock.perf_counter_ns() - started
 
@@ -148,9 +164,79 @@ def solve_step(
         maximum_pressure_change=maximum_pressure_change,
         maximum_saturation_change=maximum_saturation_change,
     )
+    if newton_options.initial_guess == "extrapolated":
+        record_earlier_step(
+            workspace=workspace,
+            converged=result.converged,
+            time_step_size=time_step_size,
+            time=time,
+        )
     if profile is not None:
         profile[STEP_BOUNDARY] += clock.perf_counter_ns() - newton_ended
     return result
+
+
+def extrapolate_initial_guess(
+    *, workspace: SolverWorkspace, time_step_size: Number, time: Number
+) -> None:
+    """
+    Moves the unknowns on by the change of the last step, where that step ended at the start of
+    this one and this one is not much longer.
+
+    :param workspace: The solver workspace, with `begin_step` called for this step.
+    :param time_step_size: The step size.
+    :param time: The time at the end of the step.
+    """
+    state = workspace.state
+    ended, size = state.earlier_step
+    start = time - time_step_size
+    if (
+        size <= 0.0
+        or abs(ended - start) > 1e-9 * max(1.0, abs(start))
+        or time_step_size > EXTRAPOLATION_MAXIMUM_GROWTH * size
+    ):
+        return
+
+    system = workspace.phase_system
+    extrapolate_variables(
+        x=state.x,
+        tag=state.tag,
+        earlier_x=state.earlier_x,
+        earlier_tag=state.earlier_tag,
+        factor=time_step_size / size,
+        water_column=system.water_column,
+        switch_column=system.switch_column,
+        maximum_pressure_change_relative=EXTRAPOLATION_PRESSURE_LIMIT,
+        maximum_saturation_change=EXTRAPOLATION_SATURATION_LIMIT,
+        presence_saturation=EXTRAPOLATION_PRESENCE_SATURATION,
+        minimum_pressure=workspace.static.minimum_pressure,
+    )
+    # What was evaluated at the start of the step is not at this iterate
+    state.properties_current[0] = False
+    state.evaluated[0] = False
+
+
+def record_earlier_step(
+    *, workspace: SolverWorkspace, converged: Boolean, time_step_size: Number, time: Number
+) -> None:
+    """
+    Keeps the start of an accepted step for the next one to extrapolate from, and forgets it after
+    a refused one.
+
+    :param workspace: The solver workspace, after the step was committed or rolled back.
+    :param converged: Whether the step was accepted.
+    :param time_step_size: The step size.
+    :param time: The time at the end of the step.
+    """
+    state = workspace.state
+    if not converged:
+        state.earlier_step[1] = 0.0
+        return
+
+    np.copyto(state.earlier_x, state.step_start_x)
+    np.copyto(state.earlier_tag, state.step_start_tag)
+    state.earlier_step[0] = time
+    state.earlier_step[1] = time_step_size
 
 
 def _finish_step(

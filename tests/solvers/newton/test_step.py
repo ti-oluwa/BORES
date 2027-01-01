@@ -628,3 +628,50 @@ class TestStartMassWithHysteresis:
         assert np.abs(reevaluated - accepted).max() > 1e-7 * np.abs(accepted).max()
         begin_step(workspace=workspace)
         np.testing.assert_array_equal(state.step_start_mass, accepted)
+
+
+class TestExtrapolatedInitialGuess:
+    """A step started from the trend of the last one."""
+
+    def run_steps(self, *, initial_guess: str, sizes: tuple[float, ...]) -> tuple:
+        _, workspace = make_case_with_wells(name="three_phase")
+        options = NewtonOptions(initial_guess=initial_guess)  # type: ignore[arg-type]
+        time, iterations = 0.0, []
+        for size in sizes:
+            time += size
+            result = solve_timestep(
+                workspace=workspace, time_step_size=size, time=time, newton_options=options
+            )
+            assert result.converged
+            iterations.append(result.iterations)
+        return workspace, iterations
+
+    def test_the_first_step_is_the_one_from_the_previous_values(self) -> None:
+        expected, _ = self.run_steps(initial_guess="previous", sizes=(0.5,))
+
+        workspace, _ = self.run_steps(initial_guess="extrapolated", sizes=(0.5,))
+
+        np.testing.assert_array_equal(workspace.state.x, expected.state.x)
+
+    def test_later_steps_reach_the_same_answer_within_the_tolerances(self) -> None:
+        expected, _ = self.run_steps(initial_guess="previous", sizes=(0.5, 0.5, 1.0))
+
+        workspace, _ = self.run_steps(initial_guess="extrapolated", sizes=(0.5, 0.5, 1.0))
+
+        np.testing.assert_allclose(workspace.state.x, expected.state.x, rtol=1e-2, atol=1e-3)
+
+    def test_a_refused_step_leaves_nothing_to_extrapolate_from(self) -> None:
+        workspace, _ = self.run_steps(initial_guess="extrapolated", sizes=(0.5,))
+        start = workspace.state.x.copy()
+
+        result = solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.5,
+            newton_options=NewtonOptions(initial_guess="extrapolated"),
+            maximum_pressure_change=1e-9,
+        )
+
+        assert not result.converged
+        assert workspace.state.earlier_step[1] == 0.0
+        np.testing.assert_array_equal(workspace.state.x, start)

@@ -6,7 +6,11 @@ import numba
 import numpy as np
 import pytest
 
-from bores.solvers.unknowns.variables import pack_variables, unpack_variables
+from bores.solvers.unknowns.variables import (
+    extrapolate_variables,
+    pack_variables,
+    unpack_variables,
+)
 
 N_CELLS = 9
 ROW_TO_CELL = np.array([0, 2, 3, 5, 6, 8], dtype=np.int32)
@@ -963,3 +967,78 @@ class TestRatioScaleOfDryRows:
             out_scale=scale,
         )
         np.testing.assert_array_equal(scale, [21.0, 0.0])
+
+
+class TestExtrapolateVariables:
+    """A first guess made from the change of the last step."""
+
+    def extrapolate(
+        self, *, x: list[list[float]], earlier: list[list[float]], tags: tuple, earlier_tags: tuple
+    ) -> np.ndarray:
+        moved = np.array(x, dtype=np.float64)
+        extrapolate_variables(
+            x=moved,
+            tag=np.array(tags, dtype=np.int8),
+            earlier_x=np.array(earlier, dtype=np.float64),
+            earlier_tag=np.array(earlier_tags, dtype=np.int8),
+            factor=2.0,
+            water_column=1,
+            switch_column=2,
+            maximum_pressure_change_relative=0.1,
+            maximum_saturation_change=0.05,
+            presence_saturation=1e-6,
+            minimum_pressure=14.7,
+        )
+        return moved
+
+    def test_the_change_is_carried_on_in_proportion(self) -> None:
+        moved = self.extrapolate(
+            x=[[1000.0, 0.30, 0.10]],
+            earlier=[[990.0, 0.29, 0.11]],
+            tags=(SATURATED,),
+            earlier_tags=(SATURATED,),
+        )
+
+        np.testing.assert_allclose(moved, [[1020.0, 0.32, 0.08]])
+
+    def test_the_changes_are_limited(self) -> None:
+        moved = self.extrapolate(
+            x=[[1000.0, 0.50, 0.10]],
+            earlier=[[500.0, 0.30, 0.10]],
+            tags=(SATURATED,),
+            earlier_tags=(SATURATED,),
+        )
+
+        np.testing.assert_allclose(moved, [[1100.0, 0.55, 0.10]])
+
+    def test_a_row_that_changed_phases_stays(self) -> None:
+        start = [[1000.0, 0.30, 0.10]]
+
+        moved = self.extrapolate(
+            x=start,
+            earlier=[[900.0, 0.20, 500.0]],
+            tags=(SATURATED,),
+            earlier_tags=(UNDERSATURATED_OIL,),
+        )
+
+        np.testing.assert_array_equal(moved, start)
+
+    def test_a_dissolved_ratio_is_not_moved(self) -> None:
+        moved = self.extrapolate(
+            x=[[1000.0, 0.30, 500.0]],
+            earlier=[[990.0, 0.30, 400.0]],
+            tags=(UNDERSATURATED_OIL,),
+            earlier_tags=(UNDERSATURATED_OIL,),
+        )
+
+        np.testing.assert_allclose(moved, [[1020.0, 0.30, 500.0]])
+
+    def test_a_move_that_would_use_up_the_free_gas_keeps_the_saturations(self) -> None:
+        moved = self.extrapolate(
+            x=[[1000.0, 0.30, 0.02]],
+            earlier=[[1000.0, 0.29, 0.05]],
+            tags=(SATURATED,),
+            earlier_tags=(SATURATED,),
+        )
+
+        np.testing.assert_array_equal(moved, [[1000.0, 0.30, 0.02]])

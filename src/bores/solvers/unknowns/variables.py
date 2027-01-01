@@ -32,6 +32,7 @@ from bores.types import (
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     TwoDimensions,
 )
@@ -39,6 +40,7 @@ from bores.types import (
 __all__ = [
     "apply_newton_update",
     "apply_variable_switching",
+    "extrapolate_variables",
     "pack_variables",
     "unpack_variables",
 ]
@@ -887,3 +889,71 @@ def apply_water_vapor_switching(
                     x[row, switch_column] = 0.0
                 if water < 0.0:
                     x[row, water_column] = 0.0
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def extrapolate_variables(
+    *,
+    x: NumberArray[TwoDimensions],
+    tag: IntArray[OneDimension],
+    earlier_x: NumberArray[TwoDimensions],
+    earlier_tag: IntArray[OneDimension],
+    factor: Number,
+    water_column: Integer,
+    switch_column: Integer,
+    maximum_pressure_change_relative: Number,
+    maximum_saturation_change: Number,
+    presence_saturation: Number,
+    minimum_pressure: Number,
+) -> None:
+    """
+    Moves `x` on by `factor` times its change from `earlier_x`, in the rows whose tag has not
+    changed: a first guess of where a step ends. The pressure moves by a limited part of itself
+    and the saturations by a limited amount. The saturations of a row are left as they are where
+    the move would take one out of `[0, 1]`, their sum above one, or a free gas saturation to
+    nothing. Dissolved and vaporized ratios are not moved.
+
+    :param x: Shape `(n_rows, n_variables)`, changed.
+    :param tag: Shape `(n_rows,)`, the tag of each row now.
+    :param earlier_x: The unknowns one step earlier.
+    :param earlier_tag: The tags one step earlier.
+    :param factor: The step to come over the step taken.
+    :param water_column: Column of `Sw` in `x`, `-1` if it is not a variable.
+    :param switch_column: Column of the third unknown in `x`, `-1` if there is none.
+    :param maximum_pressure_change_relative: The most of its pressure a row moves by.
+    :param maximum_saturation_change: The most a saturation moves by.
+    :param presence_saturation: The gas saturation a saturated row stays above.
+    :param minimum_pressure: The pressure a row stays at or above.
+    """
+    for row in range(x.shape[0]):
+        own = tag[row]
+        if own != earlier_tag[row]:
+            continue
+
+        pressure = x[row, 0]
+        limit = maximum_pressure_change_relative * abs(pressure)
+        change = factor * (pressure - earlier_x[row, 0])
+        x[row, 0] = max(pressure + min(max(change, -limit), limit), minimum_pressure)
+
+        dry = own == DRY_SATURATED or own == DRY_UNDERSATURATED_GAS
+        moves_water = water_column >= 0 and not dry
+        moves_gas = switch_column >= 0 and own == SATURATED
+        water = x[row, water_column] if moves_water else 0.0
+        gas = x[row, switch_column] if moves_gas else 0.0
+        if moves_water:
+            change = factor * (water - earlier_x[row, water_column])
+            water += min(max(change, -maximum_saturation_change), maximum_saturation_change)
+
+        if moves_gas:
+            change = factor * (gas - earlier_x[row, switch_column])
+            gas += min(max(change, -maximum_saturation_change), maximum_saturation_change)
+
+        if water < 0.0 or gas < 0.0 or water + gas > 1.0:
+            continue
+        if moves_gas and gas <= presence_saturation:
+            continue
+
+        if moves_water:
+            x[row, water_column] = water
+        if moves_gas:
+            x[row, switch_column] = gas

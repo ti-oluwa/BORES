@@ -265,6 +265,18 @@ class NewtonOptions:
     """The part of the pore volume whose `CNV` may be above `newton_tolerance` while it is within
     `relaxed_newton_tolerance`."""
 
+    initial_guess: typing.Literal["previous", "extrapolated"] = attrs.field(
+        default="previous",
+        validator=attrs.validators.in_(("previous", "extrapolated")),
+    )
+    """
+    Where the Newton iteration of a step starts. `"previous"` starts from the values the last step
+    ended with. `"extrapolated"` carries on the change of the last step, in proportion to the step
+    sizes, for the pressure and the saturations of the cells whose phases did not change. It
+    saves Newton iterations, and moves results within the convergence tolerances. A step after a
+    refused one, and the first of a run or of a resumed run, start from the previous values.
+    """
+
     strict_well_newton_iterations: Integer = attrs.field(
         default=STRICT_WELL_NEWTON_ITERATIONS,
         validator=attrs.validators.ge(0),  # type: ignore[arg-type]

@@ -244,6 +244,17 @@ class VariableState(typing.NamedTuple):
     step_start_mass: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_components)`. The accumulation at the start of the step."""
 
+    earlier_x: NumberArray[TwoDimensions]
+    """Shape `(n_rows, n_variables)`. `x` at the start of the last accepted step, which an
+    extrapolated initial guess reads."""
+
+    earlier_tag: IntArray[OneDimension]
+    """Shape `(n_rows,)`, int8. `tag` at the start of the last accepted step."""
+
+    earlier_step: NumberArray[OneDimension]
+    """Shape `(2,)`. The time the last accepted step ended and its size, `0` for the size where
+    there is none to extrapolate from."""
+
     accepted_mass: FloatArray[TwoDimensions]
     """
     Shape `(n_rows, n_components)`. The accumulation the last accepted step ended with, which with
@@ -1083,6 +1094,9 @@ def build_solver_workspace(
         step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),
         step_start_mass=np.empty((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
+        earlier_x=x.copy(),  # type: ignore[arg-type]
+        earlier_tag=tag.copy(),
+        earlier_step=np.zeros(2, dtype=FLOAT),  # type: ignore[arg-type]
         accepted_mass=np.zeros((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
         accepted_x=x.copy(),  # type: ignore[arg-type]
         accepted_mass_valid=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]

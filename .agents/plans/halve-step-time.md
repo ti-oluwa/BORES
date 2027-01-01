@@ -152,3 +152,14 @@ Not checked: gas rates against the reference (the two files use different units)
 - Norne was not run. Items 1-5 need its first steps, and a gas condensate deck, before any default changes.
 - Items 6 and 7 have no measured gain.
 - Order of work: 1 first (the whole SPE10 goal, low risk), then 3, 2, 5, 4.
+
+## Done so far
+
+| Item | Commit | Measured |
+| --- | --- | --- |
+| 1 direct pressure solve | 77bfd28a | SPE10 42.5 to 19.8 s, linear iterations 51,091 to 10,648; SPE9 unchanged |
+| 2 parallel ILU0 | 3a094115 | kernels 1.5 to 2x on 9,000+ rows; whole runs 3 to 4%, within noise. Multigrid sweeps not built |
+| 3 half-step exit | not kept | Newton and linear counts and time unchanged on SPE9, SPE10 and 30,400 cells |
+| 5 extrapolated start | option `initial_guess`, default off | SPE10 about 21.7 to 18.0 s, Newton 1940 to 1481, linear 10,648 to 6,555; SPE9 no real gain (244 to 240 Newton) |
+
+Items 4 and 6 to 8 are not done.
