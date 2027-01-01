@@ -1,6 +1,7 @@
 """Building a `SimulationCase` from a deck, with the checks of what the deck has to give."""
 
 import logging
+import os
 import time as clock
 import typing
 import warnings
@@ -50,8 +51,10 @@ from bores.reservoir.temperature import TEMPERATURE_KEYWORDS, Temperature
 from bores.schedule.base import Schedule
 from bores.schedule.summary import Summary, SummaryReport, build_summary_schedule
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.memory import LoadMemoryGuard
 from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.deck import load_run_spec
+from bores.simulation.runspec.options.memory import MemoryOptions
 from bores.simulation.runspec.schedule import load_solver_schedule
 from bores.timestep import TimeTargetSource, build_time_targets
 from bores.timestep.deck import load_summary_quantities as load_timestep_summary_quantities
@@ -67,6 +70,7 @@ from bores.types import (
     Phases,
     PVTExtrapolation,
     Spacing,
+    TextOrPath,
     UnitSystem,
 )
 from bores.units import get_conversion_factors
@@ -310,7 +314,7 @@ def check_deck_requirements(
 
 
 def load_case(
-    deck_file: DeckFile,
+    deck_file: DeckFile | TextOrPath,
     *,
     title: str | None = None,
     tubing_performance: TubingPerformance
@@ -357,7 +361,10 @@ def load_case(
     Loads a full `SimulationCase` from a deck: grid, rock, fluid, initial
     state, wells, and schedule.
 
-    :param deck_file: The deck to load from.
+    :param deck_file: The deck to load from: a `DeckFile`, or what one is made from (the path of
+        its `DATA` file, or the text of a deck, as a `str` or `bytes`). A `str` of one line is a
+        path where a file exists there. It is read with `DeckFile`'s default encoding; make the
+        `DeckFile` yourself to give another.
     :param title: A label for the case. The deck's `TITLE` is used if not given. Required when
         the deck has no `TITLE`.
     :param tubing_performance: What relates each well's BHP to its THP: a `WellBoreModel` or
@@ -454,6 +461,9 @@ def load_case(
         dropped. `"low"` warns instead and goes on. Keywords that are only partly supported or not
         known are warned about either way. `describe_keyword_support` lists them all.
     :returns: The loaded `SimulationCase`.
+    :raises MemoryLimitError: If loading the grid is expected to need more memory than
+        `runspec.memory_options` (or its defaults) allows, or the process grows past it while
+        the deck is loaded.
     :raises UnsupportedKeywordError: If `strictness` is `"high"` and the deck holds a
         keyword that is not supported and would change the results.
     :raises CaseLoadError: If the deck has no `TITLE` and no `title` is given, if an option is
@@ -462,6 +472,30 @@ def load_case(
         match the grid's cell count, or if any loading stage fails. For a failed stage, the
         original exception is chained as the cause.
     """
+    if isinstance(deck_file, (str, bytes, os.PathLike)):
+        try:
+            deck_file = DeckFile(deck_file)
+        except Exception as exc:
+            raise CaseLoadError(f"Failed to read the deck: {exc}") from exc
+    elif not isinstance(deck_file, DeckFile):
+        raise CaseLoadError(
+            f"`deck_file` must be a `DeckFile`, a path or deck text, not a "
+            f"{type(deck_file).__name__}."
+        )
+
+    # A grid that cannot fit is refused before any of its arrays are made
+    if grid is not None:
+        cell_count = int(grid.n_cells)
+    elif deck_file.dimensions is not None:
+        dimensions = deck_file.dimensions
+        cell_count = int(dimensions.nx * dimensions.ny * dimensions.nz)
+    else:
+        cell_count = 0
+    memory_guard = LoadMemoryGuard.start(
+        cell_count=cell_count,
+        options=MemoryOptions() if runspec is None else runspec.memory_options,
+    )
+
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
 
@@ -562,6 +596,9 @@ def load_case(
     else:
         grid = grid.convert(deck_unit_system)
 
+    if memory_guard is not None:
+        memory_guard.check(stage="grid")
+
     numerical_aquifers = None
     if grid.dimensions is not None:
         try:
@@ -595,6 +632,9 @@ def load_case(
             )
         except Exception as exc:
             raise CaseLoadError(f"Failed to load regions from deck file: {title!r}.") from exc
+
+    if memory_guard is not None:
+        memory_guard.check(stage="regions")
 
     if satfunc is None:
         try:
@@ -675,6 +715,7 @@ def load_case(
             raise CaseLoadError(
                 f"Failed to apply the numerical aquifers of deck file: {title!r}."
             ) from exc
+
         if runspec.equilibration_options.quiescent_start and any(
             cell.initial_pressure is not None
             for aquifer in numerical_aquifers.aquifers
@@ -897,6 +938,9 @@ def load_case(
         )
     except Exception as exc:
         raise CaseLoadError(f"Failed to load time targets from deck file: {title!r}.") from exc
+
+    if memory_guard is not None:
+        memory_guard.check(stage="initial state and wells")
 
     case = SimulationCase(
         title=title,

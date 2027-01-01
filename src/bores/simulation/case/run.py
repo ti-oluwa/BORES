@@ -177,6 +177,7 @@ def run_case(
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
     outputs: OutputRequest = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -194,6 +195,7 @@ def run_case(
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
     outputs: OutputRequest = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -211,6 +213,7 @@ def run_case(
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
     outputs: OutputRequest = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -228,6 +231,7 @@ def run_case(
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
     outputs: OutputRequest = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -245,6 +249,7 @@ def run_case(
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
     outputs: OutputRequest = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -263,6 +268,7 @@ def run_case(
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
     outputs: OutputRequest = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs one case to the end of its timer with the fully implicit solver, yielding progress.
@@ -323,6 +329,9 @@ def run_case(
         that read. With `restart`, the files that are there are cut back to the checkpoint's time
         and appended to, so that the files of a run that was stopped and continued equal those of
         a whole run.
+    :param memory_limit: The most resident memory in bytes the process may hold, on top of what
+        `RunSpec.memory_options` says, such as the share of a member of an ensemble. `None` for
+        no such limit.
     :returns: A generator that runs the case as it is iterated over. What it yields follows from
         `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for a
         collection or a predicate, and one or the other for a `bool` known only at run time. The
@@ -409,6 +418,7 @@ def run_case(
         profile=profile,
         restart=restart,
         outputs=run_outputs,
+        memory_limit=memory_limit,
     )
     failure: BaseException | None = None
     warned = logs.new_warn_once_scope()
@@ -568,6 +578,7 @@ def _run(
     profile: Boolean | None = None,
     restart: RunCheckpoint | None = None,
     outputs: RunOutputs | None = None,
+    memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Main simulation run loop. `run_case` drives it one item at a time and holds the constants and
@@ -589,6 +600,7 @@ def _run(
     :param restart: The checkpoint to continue from, or `None` to start at the beginning.
     :param outputs: The files to write to after each accepted step, `None` for none. The
         caller closes them.
+    :param memory_limit: A limit on the memory of the process from outside the run spec.
     :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
@@ -629,7 +641,7 @@ def _run(
     case.sync_timer()
 
     # A run too large for its memory limit is refused before any array of the solve exists
-    memory_guard = start_memory_guard(case=case, runspec=runspec)
+    memory_guard = start_memory_guard(case=case, runspec=runspec, ceiling=memory_limit)
 
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.

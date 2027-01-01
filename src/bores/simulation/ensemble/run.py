@@ -212,6 +212,7 @@ class EnsembleRun:
         }
         # A resumed ensemble has fewer members to run, so fewer workers can be of use
         self.executor.plan_for(members=[self.members[member_id] for member_id in self.jobs])
+        self.share_memory_budget()
         self.scheduler = Scheduler(
             members=[
                 SchedulerMember(
@@ -476,6 +477,22 @@ class EnsembleRun:
         if file is None:
             return None
         return MemberStates(path=self.storage.get_member_directory(member_id) / file)
+
+    def share_memory_budget(self) -> None:
+        """
+        Gives each member's job its part of the memory budget: the budget over the workers, or
+        what the member is expected to need with its tolerance where that is more. A member is
+        never given more than the budget.
+        """
+        budget = self.executor.memory_budget
+        if budget is None:
+            return
+
+        share = budget // max(1, int(self.executor.worker_count))
+        for member_id, job in self.jobs.items():
+            estimate = self.estimate(self.members[member_id]) or 0
+            limit = min(budget, max(share, int(self.ensemble.memory_tolerance * estimate)))
+            self.jobs[member_id] = attrs.evolve(job, memory_limit=limit)
 
     def estimate(self, member: Member) -> int | None:
         """

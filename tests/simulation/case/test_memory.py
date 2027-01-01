@@ -1,18 +1,23 @@
 """Tests for `bores.simulation.case.memory`."""
 
+import sys
+
 import pytest
 
 import bores.simulation.case.memory as memory
 import bores.simulation.case.run as case_run
 from bores.constants import Constants
-from bores.errors import MemoryLimitError
+from bores.errors import CaseLoadError, MemoryLimitError
+from bores.simulation.case.deck import load_case
 from bores.simulation.case.memory import (
     MEBIBYTE,
     estimate_memory,
     resolve_memory_limit,
 )
 from bores.simulation.case.run import run_case
+from bores.simulation.ensemble.resources import cgroups
 from bores.simulation.runspec.options.memory import MemoryOptions
+from tests.factories import SPE1_DECK
 from tests.simulation.factories import build_case
 from tests.solvers.factories import make_tiny_case
 
@@ -29,6 +34,7 @@ class TestEstimateMemory:
             estimate.code
             + estimate.cell_arrays
             + estimate.reservoir
+            + estimate.grid
             + estimate.topology
             + estimate.jacobian
             + estimate.linear_solver
@@ -85,6 +91,80 @@ class TestResolveMemoryLimit:
     def test_no_limit_is_resolved_when_the_check_is_off(self, monkeypatch):
         monkeypatch.setattr(memory, "read_available_memory", lambda: 2**40)
         assert resolve_memory_limit(options=MemoryOptions(limit_memory=False)) is None
+
+
+class TestReserve:
+    def test_a_run_stops_when_the_system_is_down_to_the_reserve_it_keeps_free(self, monkeypatch):
+        readings = iter([2**34])
+        monkeypatch.setattr(memory, "read_available_memory", lambda: next(readings, MEBIBYTE))
+        constants = Constants()
+        constants.MEMORY_CHECK_INTERVAL = 2
+        case = build_case(days=200.0).update(
+            runspec=lambda runspec: runspec.update(constants=constants)
+        )
+        with pytest.raises(MemoryLimitError, match="free on the system") as caught:
+            list(run_case(case))
+        assert caught.value.step == 2
+
+    def test_a_reserve_of_zero_is_no_check(self, monkeypatch):
+        monkeypatch.setattr(memory, "read_available_memory", lambda: 2**34)
+        limit = resolve_memory_limit(options=MemoryOptions(minimum_free_memory=0))
+        assert limit is not None
+        assert limit.reserve == 0
+
+    def test_a_limit_from_outside_the_run_spec_holds_the_run(self):
+        case = build_case()
+        with pytest.raises(MemoryLimitError, match="memory_limit"):
+            list(run_case(case, memory_limit=MEBIBYTE))
+
+
+def raise_unreadable() -> None:
+    raise OSError("unreadable")
+
+
+class TestMemoryThatCannotBeRead:
+    """Windows and macOS are only simulated here, through `sys.platform`."""
+
+    @pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+    @pytest.mark.parametrize("reader", [lambda: None, raise_unreadable])
+    def test_the_run_goes_on_without_the_check(self, monkeypatch, platform, reader):
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(memory, "read_process_rss", reader)
+        monkeypatch.setattr(memory.psutil, "virtual_memory", reader)
+        case = build_case()
+        list(run_case(case))
+        assert case.summary is not None
+
+    @pytest.mark.parametrize("platform", ["win32", "darwin"])
+    def test_control_groups_are_read_on_linux_alone(self, monkeypatch, platform):
+        def find() -> None:
+            raise AssertionError("control groups were read")
+
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(cgroups, "find_memory_levels", find)
+        monkeypatch.setattr(memory, "_memory_levels", None)
+        assert memory.read_available_memory() is not None
+
+
+class TestMemoryLimitOfALoad:
+    def test_a_deck_too_large_for_the_limit_is_refused_before_its_grid_is_built(self, tmp_path):
+        path = tmp_path / "big.DATA"
+        path.write_text(
+            "RUNSPEC\nTITLE\n big\nFIELD\nDIMENS\n 1000 1000 100 /\n", encoding="utf-8"
+        )
+        with pytest.raises(MemoryLimitError, match="100,000,000 cells"):
+            load_case(path)
+
+    def test_a_deck_can_be_given_as_a_path(self, tmp_path):
+        # A deck read from a path is read as ASCII, which the comments of SPE1 are not
+        path = tmp_path / "SPE1CASE1.DATA"
+        path.write_text(SPE1_DECK.read_bytes().decode("ascii", "ignore"), encoding="ascii")
+        case = load_case(str(path), temperature=200.0)
+        assert case.model.reservoir.grid.n_cells == 300
+
+    def test_something_that_is_not_a_deck_is_refused_by_name(self):
+        with pytest.raises(CaseLoadError, match="int"):
+            load_case(3)  # type: ignore[arg-type]
 
 
 class TestMemoryLimitOfARun:

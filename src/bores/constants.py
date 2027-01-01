@@ -1597,6 +1597,14 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="fraction",
     ),
+    "MEMORY_RESERVE": Constant(
+        value=512 * 1024**2,
+        description=(
+            "Memory in bytes a run leaves free on the system, or in its container. A run stops "
+            "when less is available, and is refused when what it is expected to add would leave less."
+        ),
+        unit="bytes",
+    ),
     "MEMORY_CHECK_INTERVAL": Constant(
         value=10,
         description=("Accepted steps between two readings of the process memory in a run."),

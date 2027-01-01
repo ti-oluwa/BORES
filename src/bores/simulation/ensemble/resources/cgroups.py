@@ -5,9 +5,17 @@ The readers take directories (`proc_root`, `cgroup_root`) as arguments, so a tes
 a made-up tree.
 """
 
+import typing
 from pathlib import Path
 
-__all__ = ["read_cgroup_cpu_limit", "read_cgroup_memory", "read_cpuset_core_count"]
+__all__ = [
+    "MemoryLevel",
+    "find_memory_levels",
+    "read_cgroup_cpu_limit",
+    "read_cgroup_memory",
+    "read_cpuset_core_count",
+    "read_level_room",
+]
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 """Where Linux mounts the control groups. Not a setting: the functions that read it take a root to
@@ -97,6 +105,70 @@ def read_cgroup_memory(
     if limited:
         return min(limited, key=lambda reading: (reading[0] or 0) - (reading[1] or 0))
     return (None, readings[0][1] if readings else None)
+
+
+class MemoryLevel(typing.NamedTuple):
+    """A control group level with a memory limit, and the files its use is read from."""
+
+    limit: int
+    """The limit in bytes."""
+
+    usage_path: Path
+    """The file with the bytes in use."""
+
+    statistics_path: Path
+    """The file with the statistics, which has the reclaimable page cache."""
+
+    reclaimable_key: str
+    """The statistic that counts the page cache the kernel can take back."""
+
+
+def find_memory_levels(
+    *, proc_root: Path = PROC_ROOT, cgroup_root: Path = CGROUP_ROOT
+) -> tuple[MemoryLevel, ...]:
+    """
+    Finds the control group levels that limit the memory of the process. They do not move while it
+    runs, so they are found once and read with `read_level_room`, which is far cheaper than
+    `read_cgroup_memory`.
+
+    :param proc_root: The `/proc` directory.
+    :param cgroup_root: The cgroup mount directory.
+    :returns: The levels with a limit, empty where there is none.
+    """
+    is_v2, levels = _controller_levels(
+        controller="memory", proc_root=proc_root, cgroup_root=cgroup_root
+    )
+    found: list[MemoryLevel] = []
+    for level in levels:
+        if is_v2:
+            limit = _smallest(
+                _parse_limit(read_text(path=level / "memory.max")),
+                _parse_limit(read_text(path=level / "memory.high")),
+            )
+            names = ("memory.current", "inactive_file")
+        else:
+            limit = _parse_limit(read_text(path=level / "memory.limit_in_bytes"))
+            names = ("memory.usage_in_bytes", "total_inactive_file")
+
+        if limit is not None:
+            found.append(MemoryLevel(limit, level / names[0], level / "memory.stat", names[1]))
+    return tuple(found)
+
+
+def read_level_room(*, level: MemoryLevel) -> int | None:
+    """
+    Reads what a control group level still has room for.
+
+    :param level: The level.
+    :returns: The limit less the use, page cache that can be taken back left out, or `None` where
+        the use cannot be read.
+    """
+    current = _parse_integer(read_text(path=level.usage_path))
+    if current is None:
+        return None
+
+    inactive = _read_stat_value(path=level.statistics_path, key=level.reclaimable_key)
+    return level.limit - max(0, current - (inactive or 0))
 
 
 def read_cpuset_core_count(

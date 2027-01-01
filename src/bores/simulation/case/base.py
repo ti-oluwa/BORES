@@ -42,6 +42,7 @@ from bores.types import (
     Number,
     PVTExtrapolation,
     Spacing,
+    TextOrPath,
     UnitSystem,
 )
 from bores.updates import UNSET, Change, Unset, collect_changes, rebuild, resolve_changes
@@ -554,7 +555,7 @@ class SimulationCase:
     @classmethod
     def from_deck(
         cls,
-        deck_file: DeckFile,
+        deck_file: DeckFile | TextOrPath,
         *,
         title: str | None = None,
         tubing_performance: TubingPerformance
@@ -600,7 +601,8 @@ class SimulationCase:
         """
         Loads a `SimulationCase` from a deck.
 
-        :param deck_file: The deck to load from.
+        :param deck_file: The deck to load from: a `DeckFile`, or what one is made from (the path
+            of its `DATA` file, or deck text), as `load_case` takes it.
         :param title: A label for the case. The deck's `TITLE` is used if not given. Required
             when the deck has no `TITLE`.
         :param tubing_performance: What relates each well's BHP to its THP: a `WellBoreModel` or

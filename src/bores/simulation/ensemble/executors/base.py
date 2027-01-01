@@ -79,6 +79,10 @@ class MemberJob:
     lock_timeout: Number = 0
     """Seconds to wait for a worker of a run that was killed to let go of the lock."""
 
+    memory_limit: Integer | None = None
+    """The most resident memory in bytes the process that runs the member may hold, its share of the
+    ensemble's budget, `None` for what the case's run spec says alone."""
+
     history: Boolean = False
     """Whether to write every step."""
 

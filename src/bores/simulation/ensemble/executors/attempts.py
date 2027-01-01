@@ -450,6 +450,7 @@ def _execute_member(
             validate=job.validate,
             profile=job.profile,
             handle=handle,
+            memory_limit=job.memory_limit,
             outputs=None
             if job.case_files is None
             else attrs.evolve(job.case_files, directory=job.directory, overwrite=True),
