@@ -133,7 +133,7 @@ class RestartFile:
         """
         positions = self.file.entries.positions(name)
         low, high = self.starts[group], self.ends[group]
-        return positions[(positions >= low) & (positions <= high)]
+        return positions[(positions >= low) & (positions <= high)]  # type: ignore[return-value]
 
     def read(self, name: str, *, group: Integer) -> typing.Any:
         """

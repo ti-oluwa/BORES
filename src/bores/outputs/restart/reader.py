@@ -10,7 +10,9 @@ writer leaves out is `None` or absent here, and what cannot do without it says s
 """
 
 import datetime
+import logging
 import typing
+import warnings
 from pathlib import Path
 
 import attrs
@@ -71,6 +73,12 @@ units."""
 
 UNSET_THRESHOLD = 1.0e19
 """A `THRESHPR` value of this or more stands for no threshold."""
+
+SATURATION_ROUNDING = 1.0e-3
+"""How far outside 0 to 1 a saturation of a file may be and be taken as rounding. A file holds
+single precision numbers, and some writers hold small negative ones."""
+
+logger = logging.getLogger(__name__)
 
 
 @attrs.frozen(slots=True)
@@ -170,7 +178,10 @@ def read_restart(
     :param phases: The phases of the model and the components that move between them.
     :returns: The step.
     :raises FileNotFoundError: If there is no such file.
-    :raises OutputFormatError: If the file is damaged.
+    :raises OutputFormatError: If the file is damaged: a record is missing, short or holds a
+        value that is not finite or not possible.
+    :warns UserWarning: If the last step is asked for and the file ends in a step that was cut
+        off, which is left out.
     :raises ValidationError: If the file has no such step, or is of another unit system, grid,
         number of active cells or set of phases, or lacks an array the model needs.
     """
@@ -184,6 +195,16 @@ def read_restart(
 
         if point.step is None:
             group = len(file) - 1
+            cut = not file.file.is_complete or file.file.entries.positions("SEQNUM").shape[
+                0
+            ] > len(file)
+            if cut:
+                warnings.warn(
+                    f"The restart file {name!r} ends in a step that was cut off, so the last whole "
+                    f"one, report step {file.sequences[group]}, is read.",
+                    UserWarning,
+                    stacklevel=2,
+                )
         else:
             found = np.flatnonzero(file.sequences == point.step)
             if not found.shape[0]:
@@ -194,7 +215,13 @@ def read_restart(
             # A continued run may have written a step again, and the later one is the one in force
             group = found[-1]
 
-        header = file.read("INTEHEAD", group=group)
+        header = read_record(
+            file=file,
+            keyword="INTEHEAD",
+            group=group,
+            name=name,
+            length=HeaderItem.MICROSECOND + 1,
+        )
         check_header(
             header=header,
             name=name,
@@ -228,11 +255,53 @@ def read_restart(
             unit_system=unit_system,
             arrays=arrays,
             threshold_pressures=read_threshold_pressures(
-                file=file, group=group, unit_system=unit_system
+                file=file, group=group, name=name, unit_system=unit_system
             ),
-            wells=read_wells(file=file, group=group, header=header, unit_system=unit_system),
-            aquifers=read_aquifers(file=file, group=group, header=header, unit_system=unit_system),
+            wells=read_wells(
+                file=file, group=group, name=name, header=header, unit_system=unit_system
+            ),
+            aquifers=read_aquifers(
+                file=file, group=group, name=name, header=header, unit_system=unit_system
+            ),
         )
+
+
+def read_record(
+    *,
+    file: RestartFile,
+    keyword: str,
+    group: Integer,
+    name: str,
+    length: Integer = 0,
+    rows: Integer = 0,
+) -> typing.Any:
+    """
+    Reads a record a step has to hold.
+
+    :param file: The file.
+    :param keyword: The name of the record.
+    :param group: The position of the group in the file.
+    :param name: The file, for the message.
+    :param length: The fewest elements it may have.
+    :param rows: If given, the elements have to divide into this many rows of the same length,
+        and are returned as them.
+    :returns: The elements.
+    :raises OutputFormatError: If the record is missing, too short or not of that many rows, or
+        holds a number that is not finite.
+    """
+    if file.find(keyword, group=group) is None:
+        raise OutputFormatError(f"A step of {name!r} has no `{keyword}`.")
+
+    values = file.read(keyword, group=group)
+    if len(values) < max(length, rows) or (rows and len(values) % rows):
+        raise OutputFormatError(f"`{keyword}` of {name!r} does not have the length it should.")
+
+    if isinstance(values, np.ndarray):
+        if values.dtype.kind == "f" and not np.isfinite(values).all():
+            raise OutputFormatError(f"`{keyword}` of {name!r} holds a value that is not finite.")
+        if rows:
+            return values.reshape(rows, -1)
+    return values
 
 
 def describe_steps(steps: typing.Sequence[Integer]) -> str:
@@ -339,6 +408,13 @@ def read_cell_arrays(
                 f"{keyword} of {name!r} does not hold a finite value for each of the "
                 f"{active_cells} active cells."
             )
+        if keyword.startswith(("SW", "SG", "SO")) and (
+            values.min() < -SATURATION_ROUNDING or values.max() > 1.0 + SATURATION_ROUNDING
+        ):
+            raise OutputFormatError(
+                f"{keyword} of {name!r} holds values from {values.min():g} to {values.max():g}, "
+                "which are not saturations."
+            )
         if quantity is not None:
             values /= to_file_factor(quantity=quantity, unit_system=unit_system)
         arrays[keyword] = values  # type: ignore[assignment]
@@ -368,13 +444,14 @@ def read_cell_arrays(
 
 
 def read_threshold_pressures(
-    *, file: RestartFile, group: Integer, unit_system: UnitSystem
+    *, file: RestartFile, group: Integer, name: str, unit_system: UnitSystem
 ) -> NumberArray[TwoDimensions] | None:
     """
     Reads the thresholds between equilibration regions.
 
     :param file: The file.
     :param group: The position of the step in the file.
+    :param name: The file, for the message.
     :param unit_system: The unit system to give the values in.
     :returns: Shape `(regions, regions)`, 0 where there is no threshold, `None` if the step has
         no `THRESHPR`.
@@ -382,10 +459,11 @@ def read_threshold_pressures(
     if file.find("THRESHPR", group=group) is None:
         return None
 
-    values = np.array(file.read("THRESHPR", group=group), dtype=np.float64)
+    record = read_record(file=file, keyword="THRESHPR", group=group, name=name)
+    values = np.array(record, dtype=np.float64)
     count = round(values.shape[0] ** 0.5)
     if count * count != values.shape[0]:
-        return None
+        raise OutputFormatError(f"`THRESHPR` of {name!r} is not a square of the regions.")
 
     values[values >= UNSET_THRESHOLD] = 0.0
     values /= to_file_factor(quantity=FileQuantity.PRESSURE, unit_system=unit_system)
@@ -396,6 +474,7 @@ def read_wells(
     *,
     file: RestartFile,
     group: Integer,
+    name: str,
     header: NumberArray[OneDimension],
     unit_system: UnitSystem,
 ) -> tuple[RestartWellRecord, ...]:
@@ -404,6 +483,7 @@ def read_wells(
 
     :param file: The file.
     :param group: The position of the step in the file.
+    :param name: The file, for the message.
     :param header: The `INTEHEAD` of the step.
     :param unit_system: The unit system to give the volumes in.
     :returns: The wells, none if the step holds no well records.
@@ -412,9 +492,16 @@ def read_wells(
     if not count or any(file.find(keyword, group=group) is None for keyword in ("IWEL", "XWEL")):
         return ()
 
-    integers = file.read("IWEL", group=group).reshape(count, -1)
-    values = file.read("XWEL", group=group).reshape(count, -1)
-    words = file.read("ZWEL", group=group)
+    integers = read_record(file=file, keyword="IWEL", group=group, name=name, rows=count)
+    values = read_record(file=file, keyword="XWEL", group=group, name=name, rows=count)
+    words = read_record(file=file, keyword="ZWEL", group=group, name=name, rows=count)
+    if (
+        integers.shape[1] <= WellIntegerItem.OPEN
+        or values.shape[1] < WellValueItem.INJECTION_TOTALS + 3
+    ):
+        raise OutputFormatError(
+            f"The well records of {name!r} do not have the length they should."
+        )
     words_per_well = len(words) // count
     liquid = to_file_factor(quantity=FileQuantity.LIQUID_VOLUME, unit_system=unit_system)
     gas = to_file_factor(quantity=FileQuantity.GAS_VOLUME, unit_system=unit_system)
@@ -444,6 +531,7 @@ def read_aquifers(
     *,
     file: RestartFile,
     group: Integer,
+    name: str,
     header: NumberArray[OneDimension],
     unit_system: UnitSystem,
 ) -> tuple[RestartAquiferRecord, ...]:
@@ -452,6 +540,7 @@ def read_aquifers(
 
     :param file: The file.
     :param group: The position of the step in the file.
+    :param name: The file, for the message.
     :param header: The `INTEHEAD` of the step.
     :param unit_system: The unit system to give the values in.
     :returns: The aquifers, none if the step holds no aquifer records.
@@ -460,8 +549,15 @@ def read_aquifers(
     if not count or any(file.find(keyword, group=group) is None for keyword in ("SAAQ", "XAAQ")):
         return ()
 
-    constants = file.read("SAAQ", group=group).reshape(count, -1)
-    values = file.read("XAAQ", group=group).reshape(count, -1)
+    constants = read_record(file=file, keyword="SAAQ", group=group, name=name, rows=count)
+    values = read_record(file=file, keyword="XAAQ", group=group, name=name, rows=count)
+    if (
+        constants.shape[1] <= AquiferConstantItem.INITIAL_PRESSURE
+        or values.shape[1] <= AquiferValueItem.DIMENSIONLESS_TIME
+    ):
+        raise OutputFormatError(
+            f"The aquifer records of {name!r} do not have the length they should."
+        )
     numbers = [
         int(file.file.read(file.file.entries[position])[0])
         for position in file.find_all("ICAQNUM", group=group)

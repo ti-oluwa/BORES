@@ -432,8 +432,8 @@ class RestartWriter:
             if phases.water:
                 if phases.oil:
                     # The highest oil saturation of the oil-water system is what the lowest
-                    # water saturation leaves
-                    arrays.append(("SOMAX", 1.0 - history.min_water_saturation, 1.0))
+                    # water saturation leaves, which is taken from 1 once it is gathered
+                    arrays.append(("SOMAX", history.min_water_saturation, 1.0))
                 arrays.extend((
                     ("SWMAX", history.max_water_saturation, 1.0),
                     ("SWMIN", history.min_water_saturation, 1.0),
@@ -474,8 +474,10 @@ class RestartWriter:
             )
             if factor != 1.0:
                 np.multiply(values, factor, out=values)
+            if name == "SOMAX":
+                np.subtract(1.0, values, out=values)
             # A viewer shows these as real values
-            if not np.isfinite(values).all():
+            if not (np.isfinite(values.min(initial=0.0)) and np.isfinite(values.max(initial=0.0))):
                 warn_once(
                     logger,
                     "restart-not-finite",
@@ -487,7 +489,7 @@ class RestartWriter:
         if details is not None and details.threshold_pressures is not None:
             self.writer.add(
                 name="THRESHPR",
-                values=details.threshold_pressures.reshape(-1) * factors[FileQuantity.PRESSURE],
+                values=details.threshold_pressures.reshape(-1) * factors[FileQuantity.PRESSURE],  # type: ignore[arg-type]
                 element_type=ElementType.REAL,
             )
 
