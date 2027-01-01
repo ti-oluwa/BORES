@@ -72,6 +72,7 @@ __all__ = [
     "SummaryLayout",
     "SummaryWriter",
     "build_layout",
+    "write_column_records",
     "write_column_summary",
     "write_summary_files",
 ]
@@ -105,6 +106,9 @@ WORD_READ_ROW_BYTES: Integer = 64 * 1024
 
 BATCH_STEPS: Integer = 256
 """How many steps are handed to the system together when a finished report is written."""
+
+COLUMN_BATCH_BYTES: Integer = 8 * 1024 * 1024
+"""The most bytes of values the column summary reads at once."""
 
 SPECIFICATION_NAME_WIDTH: Integer = 8
 """The most characters of a well, group or other name that a specification file holds."""
@@ -625,10 +629,46 @@ def write_column_summary(
         does not end one. Left out, every time is a report step of its own.
     """
     factors = factors_for(layout=layout, model_unit_system=model_unit_system)
-    file_times = times * factors[0]
-    years = file_times * years_per_file_time(unit_system=layout.unit_system)
+
+    def read_columns(start: Integer, stop: Integer) -> NumberArray[TwoDimensions]:
+        return as_matrix(values[:, start:stop] * factors[start + 2 : stop + 2])
+
+    write_column_records(
+        layout=layout,
+        times=as_number_vector(times * factors[0]),
+        read_columns=read_columns,
+        path=path,
+        reports=reports,
+    )
+
+
+def write_column_records(
+    *,
+    layout: SummaryLayout,
+    times: NumberArray[OneDimension],
+    read_columns: typing.Callable[[Integer, Integer], NumberArray[TwoDimensions]],
+    path: Path,
+    reports: IntArray[OneDimension] | None = None,
+    batch_bytes: Integer = COLUMN_BATCH_BYTES,
+) -> None:
+    """
+    Writes an ESMRY from values that are in the units of the files already, taking the vectors a
+    group at a time, so that the whole summary is not held in memory.
+
+    :param layout: The vectors, `TIME` and `YEARS` included.
+    :param times: The elapsed times, in the unit of the file.
+    :param read_columns: Gives the values of the vectors from one place to another, counted from
+        the first after `TIME` and `YEARS`, shaped `(times, vectors)`.
+    :param path: The file, which is replaced.
+    :param reports: For each time, the number of the report step it ends, `0` for a time that
+        does not end one. Left out, every time is a report step of its own.
+    :param batch_bytes: The most bytes of values read at once.
+    """
+    years = times * years_per_file_time(unit_system=layout.unit_system)
     date = layout.start_date
     steps = np.arange(times.shape[0], dtype=np.int32)
+    vectors = len(layout.keys) - 2
+    group = max(1, int(batch_bytes) // (8 * max(1, times.shape[0])))
 
     def records() -> typing.Iterator[Record]:
         yield Record(
@@ -663,14 +703,18 @@ def write_column_summary(
             values=steps + 1 if reports is None else reports,
         )
         yield Record(name="TSTEP", element_type=ElementType.INTEGER, values=steps)
-        yield Record(name="V0", element_type=ElementType.REAL, values=file_times)
+        yield Record(name="V0", element_type=ElementType.REAL, values=times)
         yield Record(name="V1", element_type=ElementType.REAL, values=years)
 
-        for column in range(values.shape[1]):
-            converted = np.nan_to_num(
-                values[:, column] * factors[column + 2], nan=0.0, posinf=np.inf, neginf=-np.inf
-            )
-            yield Record(name=f"V{column + 2}", element_type=ElementType.REAL, values=converted)
+        for start in range(0, vectors, group):
+            values = read_columns(start, min(start + group, vectors))
+            np.nan_to_num(values, copy=False, nan=0.0, posinf=np.inf, neginf=-np.inf)
+            for column in range(values.shape[1]):
+                yield Record(
+                    name=f"V{start + column + 2}",
+                    element_type=ElementType.REAL,
+                    values=values[:, column],
+                )
 
     write_records(path=path, records=records())
 

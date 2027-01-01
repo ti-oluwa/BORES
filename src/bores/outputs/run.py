@@ -33,7 +33,7 @@ from bores.outputs.grid import write_grid_file
 from bores.outputs.initial import write_initial_file
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
 from bores.outputs.records import RecordFile, write_records
-from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
+from bores.outputs.records.shapes import as_number_vector, as_whole_vector
 from bores.outputs.reports.formats import (
     BalanceReport,
     ReportFormat,
@@ -74,10 +74,9 @@ from bores.outputs.summary import (
     SummaryWriter,
     build_layout,
     collect_columns,
-    factors_for,
     layout_records,
     read_layout,
-    write_column_summary,
+    write_column_records,
 )
 from bores.outputs.units import FileQuantity, file_unit_system, get_units, to_file_factor
 from bores.schedule.base import ScheduleContext, ScheduleItem
@@ -1265,8 +1264,8 @@ class RunOutputs:
 
         table = collect_columns(report=report, keys=present)
         values = np.full((table.times.shape[0], len(self.layout.keys) - 2), np.nan)
-        for column, key in enumerate(present):
-            values[:, self.layout.keys[2:].index(key)] = table.values[:, column]
+        places = {key: place for place, key in enumerate(self.layout.keys[2:])}
+        values[:, [places[key] for key in present]] = table.values
 
         for row in range(table.times.shape[0]):
             # Which report step each belonged to is not recorded, so files for each report step
@@ -1786,19 +1785,20 @@ class RunOutputs:
             return
 
         with SummaryFile(source) as file:
-            # By place in the record, as the keys of two wells that share their first 8
-            # characters are one in the file
-            matrix = file.read_records(
-                columns=as_whole_vector(np.arange(len(self.layout.keys), dtype=np.int64))
-            )
-            reports = file.read_report_numbers(last_ends_report=self.last_row_is_report)
 
-        factors = factors_for(layout=self.layout, model_unit_system=self.unit_system)
-        write_column_summary(
-            layout=self.layout,
-            model_unit_system=self.unit_system,
-            times=as_number_vector(matrix[:, 0] / factors[0]),
-            values=as_matrix(matrix[:, 2:] / factors[2:]),
-            path=self.column_path,
-            reports=reports,
-        )
+            def read_columns(start: Integer, stop: Integer) -> NumberArray[TwoDimensions]:
+                # By place in the record, as the keys of two wells that share their first 8
+                # characters are one in the file. The values are in the units of the files
+                return file.read_records(
+                    columns=as_whole_vector(np.arange(start + 2, stop + 2, dtype=np.int64))
+                )
+
+            write_column_records(
+                layout=self.layout,
+                times=as_number_vector(
+                    file.read_records(columns=as_whole_vector(np.zeros(1, dtype=np.int64)))[:, 0]
+                ),
+                read_columns=read_columns,
+                path=self.column_path,
+                reports=file.read_report_numbers(last_ends_report=self.last_row_is_report),
+            )

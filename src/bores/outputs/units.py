@@ -168,133 +168,147 @@ def labelled(**labels: str) -> dict[UnitSystem, str]:
     }
 
 
-def build_quantities() -> dict[FileQuantity, QuantityUnits]:
+def build_units(quantity: FileQuantity) -> QuantityUnits:
     """
-    Builds the unit of every kind of quantity from the constants in force.
+    Builds the unit of one kind of quantity from the constants in force. Only the sizes the
+    quantity needs are worked out, as it is asked for at every record that is written.
 
-    :returns: The units by quantity.
+    :param quantity: The kind of quantity.
+    :returns: Its unit in every system.
+    :raises ValidationError: If the quantity is not one of `FileQuantity`.
     """
-    foot = c.FEET_TO_METERS
-    cubic_foot = foot**3
-    barrel = c.BARRELS_TO_CUBIC_METER
-    psi = c.PSI_TO_PASCAL
-    bar = 1.0 / c.PASCAL_TO_BAR
-    atmosphere = c.ATM_TO_PASCAL
     day = c.SECONDS_PER_DAY
     hour = c.SECONDS_PER_HOUR
-    cubic_centimetre = c.CUBIC_CENTIMETERS_TO_CUBIC_METERS
-
-    model_time = model_sizes(field=day, metric=day, lab=hour)
-    model_liquid_volume = model_sizes(field=barrel, metric=1.0, lab=cubic_centimetre)
-    model_in_place_volume = model_sizes(field=cubic_foot, metric=1.0, lab=cubic_centimetre)
-    model_gas_volume = model_in_place_volume
-    model_reservoir_volume = model_in_place_volume
-    file_time = uniform(metric=day, field=day, lab=hour)
-    file_liquid_volume = uniform(metric=1.0, field=barrel, lab=cubic_centimetre)
-    file_gas_volume = uniform(metric=1.0, field=1000.0 * cubic_foot, lab=cubic_centimetre)
-    file_reservoir_volume = file_liquid_volume
-
-    unit = model_sizes(field=1.0, metric=1.0, lab=1.0)
-    one = uniform(metric=1.0, field=1.0, lab=1.0)
-    millidarcy = c.MILLIDARCY_TO_SQUARE_METER
-    centipoise = c.CENTIPOISE_TO_PASCAL_SECONDS
-    # A reservoir rate times a viscosity over a pressure, as an SI size (cubic metres)
-    file_transmissibility = {
-        system: file_reservoir_volume[system] * centipoise / file_time[system] / pressure
-        for system, pressure in uniform(metric=bar, field=psi, lab=atmosphere).items()
-    }
-    model_transmissibility = {
-        UnitSystem.FIELD: cubic_foot * centipoise / day / psi,
-        UnitSystem.METRIC: centipoise / day / bar,
-        UnitSystem.LAB: cubic_centimetre * centipoise / hour / atmosphere,
-        UnitSystem.SI: 1.0,
-    }
-    return {
-        FileQuantity.TIME: QuantityUnits(
+    if quantity is FileQuantity.TIME:
+        return QuantityUnits(
             labels=labelled(metric="DAYS", field="DAYS", lab="HOURS"),
-            file_si=file_time,
-            model_si=model_time,
-        ),
-        FileQuantity.PRESSURE: QuantityUnits(
+            file_si=uniform(metric=day, field=day, lab=hour),
+            model_si=model_sizes(field=day, metric=day, lab=hour),
+        )
+    if quantity is FileQuantity.PRESSURE:
+        psi = c.PSI_TO_PASCAL
+        bar = 1.0 / c.PASCAL_TO_BAR
+        atmosphere = c.ATM_TO_PASCAL
+        return QuantityUnits(
             labels=labelled(metric="BARSA", field="PSIA", lab="ATMA"),
             file_si=uniform(metric=bar, field=psi, lab=atmosphere),
             model_si=model_sizes(field=psi, metric=bar, lab=atmosphere),
-        ),
-        FileQuantity.LIQUID_VOLUME: QuantityUnits(
-            labels=labelled(metric="SM3", field="STB", lab="SCC"),
-            file_si=file_liquid_volume,
-            model_si=model_liquid_volume,
-        ),
-        FileQuantity.IN_PLACE_LIQUID_VOLUME: QuantityUnits(
-            labels=labelled(metric="SM3", field="STB", lab="SCC"),
-            file_si=file_liquid_volume,
-            model_si=model_in_place_volume,
-        ),
-        FileQuantity.IN_PLACE_LIQUID_RATE: QuantityUnits(
-            labels=labelled(metric="SM3/DAY", field="STB/DAY", lab="SCC/HR"),
-            file_si=per(top=file_liquid_volume, bottom=file_time),
-            model_si=per(top=model_in_place_volume, bottom=model_time),
-        ),
-        FileQuantity.GAS_VOLUME: QuantityUnits(
-            labels=labelled(metric="SM3", field="MSCF", lab="SCC"),
-            file_si=file_gas_volume,
-            model_si=model_gas_volume,
-        ),
-        FileQuantity.RESERVOIR_VOLUME: QuantityUnits(
-            labels=labelled(metric="RM3", field="RB", lab="RCC"),
-            file_si=file_reservoir_volume,
-            model_si=model_reservoir_volume,
-        ),
-        FileQuantity.LIQUID_RATE: QuantityUnits(
-            labels=labelled(metric="SM3/DAY", field="STB/DAY", lab="SCC/HR"),
-            file_si=per(top=file_liquid_volume, bottom=file_time),
-            model_si=per(top=model_liquid_volume, bottom=model_time),
-        ),
-        FileQuantity.GAS_RATE: QuantityUnits(
-            labels=labelled(metric="SM3/DAY", field="MSCF/DAY", lab="SCC/HR"),
-            file_si=per(top=file_gas_volume, bottom=file_time),
-            model_si=per(top=model_gas_volume, bottom=model_time),
-        ),
-        FileQuantity.RESERVOIR_RATE: QuantityUnits(
-            labels=labelled(metric="RM3/DAY", field="RB/DAY", lab="RCC/HR"),
-            file_si=per(top=file_reservoir_volume, bottom=file_time),
-            model_si=per(top=model_reservoir_volume, bottom=model_time),
-        ),
-        # A gas rate over an oil rate, both from the model's rates: standard cubic feet over
-        # stock-tank barrels in `FIELD`
-        FileQuantity.GAS_OIL_RATIO: QuantityUnits(
-            labels=labelled(metric="SM3/SM3", field="MSCF/STB", lab="SCC/SCC"),
-            file_si=per(top=file_gas_volume, bottom=file_liquid_volume),
-            model_si=per(top=model_gas_volume, bottom=model_liquid_volume),
-        ),
-        # Rs, which a `FIELD` model holds in standard cubic feet per stock-tank barrel
-        FileQuantity.SOLUTION_GAS_OIL_RATIO: QuantityUnits(
-            labels=labelled(metric="SM3/SM3", field="MSCF/STB", lab="SCC/SCC"),
-            file_si=per(top=file_gas_volume, bottom=file_liquid_volume),
-            model_si=model_sizes(field=cubic_foot / barrel, metric=1.0, lab=1.0),
-        ),
-        # Rv, which a `FIELD` model holds in stock-tank barrels per standard cubic foot
-        FileQuantity.OIL_GAS_RATIO: QuantityUnits(
-            labels=labelled(metric="SM3/SM3", field="STB/MSCF", lab="SCC/SCC"),
-            file_si=per(top=file_liquid_volume, bottom=file_gas_volume),
-            model_si=model_sizes(field=barrel / cubic_foot, metric=1.0, lab=1.0),
-        ),
-        FileQuantity.FRACTION: QuantityUnits(
+        )
+    if quantity is FileQuantity.FRACTION:
+        return QuantityUnits(
             labels=labelled(metric="", field="", lab=""),
-            file_si=one,
-            model_si=unit,
-        ),
-        FileQuantity.PERMEABILITY: QuantityUnits(
+            file_si=uniform(metric=1.0, field=1.0, lab=1.0),
+            model_si=model_sizes(field=1.0, metric=1.0, lab=1.0),
+        )
+    if quantity is FileQuantity.PERMEABILITY:
+        millidarcy = c.MILLIDARCY_TO_SQUARE_METER
+        return QuantityUnits(
             labels=labelled(metric="MD", field="MD", lab="MD"),
             file_si=uniform(metric=millidarcy, field=millidarcy, lab=millidarcy),
             model_si=model_sizes(field=millidarcy, metric=millidarcy, lab=millidarcy),
-        ),
-        FileQuantity.TRANSMISSIBILITY: QuantityUnits(
+        )
+
+    barrel = c.BARRELS_TO_CUBIC_METER
+    cubic_foot = c.FEET_TO_METERS**3
+    cubic_centimetre = c.CUBIC_CENTIMETERS_TO_CUBIC_METERS
+    model_time = model_sizes(field=day, metric=day, lab=hour)
+    file_time = uniform(metric=day, field=day, lab=hour)
+    # Surface oil and water of a well, then the volumes held in cubic feet in `FIELD`
+    model_liquid_volume = model_sizes(field=barrel, metric=1.0, lab=cubic_centimetre)
+    model_cubic_volume = model_sizes(field=cubic_foot, metric=1.0, lab=cubic_centimetre)
+    file_liquid_volume = uniform(metric=1.0, field=barrel, lab=cubic_centimetre)
+    file_gas_volume = uniform(metric=1.0, field=1000.0 * cubic_foot, lab=cubic_centimetre)
+
+    if quantity is FileQuantity.LIQUID_VOLUME:
+        return QuantityUnits(
+            labels=labelled(metric="SM3", field="STB", lab="SCC"),
+            file_si=file_liquid_volume,
+            model_si=model_liquid_volume,
+        )
+    if quantity is FileQuantity.IN_PLACE_LIQUID_VOLUME:
+        return QuantityUnits(
+            labels=labelled(metric="SM3", field="STB", lab="SCC"),
+            file_si=file_liquid_volume,
+            model_si=model_cubic_volume,
+        )
+    if quantity is FileQuantity.IN_PLACE_LIQUID_RATE:
+        return QuantityUnits(
+            labels=labelled(metric="SM3/DAY", field="STB/DAY", lab="SCC/HR"),
+            file_si=per(top=file_liquid_volume, bottom=file_time),
+            model_si=per(top=model_cubic_volume, bottom=model_time),
+        )
+    if quantity is FileQuantity.GAS_VOLUME:
+        return QuantityUnits(
+            labels=labelled(metric="SM3", field="MSCF", lab="SCC"),
+            file_si=file_gas_volume,
+            model_si=model_cubic_volume,
+        )
+    if quantity is FileQuantity.RESERVOIR_VOLUME:
+        return QuantityUnits(
+            labels=labelled(metric="RM3", field="RB", lab="RCC"),
+            file_si=file_liquid_volume,
+            model_si=model_cubic_volume,
+        )
+    if quantity is FileQuantity.LIQUID_RATE:
+        return QuantityUnits(
+            labels=labelled(metric="SM3/DAY", field="STB/DAY", lab="SCC/HR"),
+            file_si=per(top=file_liquid_volume, bottom=file_time),
+            model_si=per(top=model_liquid_volume, bottom=model_time),
+        )
+    if quantity is FileQuantity.GAS_RATE:
+        return QuantityUnits(
+            labels=labelled(metric="SM3/DAY", field="MSCF/DAY", lab="SCC/HR"),
+            file_si=per(top=file_gas_volume, bottom=file_time),
+            model_si=per(top=model_cubic_volume, bottom=model_time),
+        )
+    if quantity is FileQuantity.RESERVOIR_RATE:
+        return QuantityUnits(
+            labels=labelled(metric="RM3/DAY", field="RB/DAY", lab="RCC/HR"),
+            file_si=per(top=file_liquid_volume, bottom=file_time),
+            model_si=per(top=model_cubic_volume, bottom=model_time),
+        )
+    if quantity is FileQuantity.GAS_OIL_RATIO:
+        # A gas rate over an oil rate, both from the model's rates: standard cubic feet over
+        # stock-tank barrels in `FIELD`
+        return QuantityUnits(
+            labels=labelled(metric="SM3/SM3", field="MSCF/STB", lab="SCC/SCC"),
+            file_si=per(top=file_gas_volume, bottom=file_liquid_volume),
+            model_si=per(top=model_cubic_volume, bottom=model_liquid_volume),
+        )
+    if quantity is FileQuantity.SOLUTION_GAS_OIL_RATIO:
+        # Rs, which a `FIELD` model holds in standard cubic feet per stock-tank barrel
+        return QuantityUnits(
+            labels=labelled(metric="SM3/SM3", field="MSCF/STB", lab="SCC/SCC"),
+            file_si=per(top=file_gas_volume, bottom=file_liquid_volume),
+            model_si=model_sizes(field=cubic_foot / barrel, metric=1.0, lab=1.0),
+        )
+    if quantity is FileQuantity.OIL_GAS_RATIO:
+        # Rv, which a `FIELD` model holds in stock-tank barrels per standard cubic foot
+        return QuantityUnits(
+            labels=labelled(metric="SM3/SM3", field="STB/MSCF", lab="SCC/SCC"),
+            file_si=per(top=file_liquid_volume, bottom=file_gas_volume),
+            model_si=model_sizes(field=barrel / cubic_foot, metric=1.0, lab=1.0),
+        )
+    if quantity is FileQuantity.TRANSMISSIBILITY:
+        centipoise = c.CENTIPOISE_TO_PASCAL_SECONDS
+        psi = c.PSI_TO_PASCAL
+        bar = 1.0 / c.PASCAL_TO_BAR
+        atmosphere = c.ATM_TO_PASCAL
+        # A reservoir rate times a viscosity over a pressure, as an SI size (cubic metres)
+        return QuantityUnits(
             labels=labelled(metric="CP.RM3/DAY/BARS", field="CP.RB/DAY/PSI", lab="CP.RCC/HR/ATM"),
-            file_si=file_transmissibility,
-            model_si=model_transmissibility,
-        ),
-    }
+            file_si={
+                system: file_liquid_volume[system] * centipoise / file_time[system] / pressure
+                for system, pressure in uniform(metric=bar, field=psi, lab=atmosphere).items()
+            },
+            model_si={
+                UnitSystem.FIELD: cubic_foot * centipoise / day / psi,
+                UnitSystem.METRIC: centipoise / day / bar,
+                UnitSystem.LAB: cubic_centimetre * centipoise / hour / atmosphere,
+                UnitSystem.SI: 1.0,
+            },
+        )
+    raise ValidationError(f"{quantity} is not a quantity of a result file.")
 
 
 def get_units(quantity: FileQuantity) -> QuantityUnits:
@@ -304,7 +318,7 @@ def get_units(quantity: FileQuantity) -> QuantityUnits:
     :param quantity: The kind of quantity.
     :returns: Its unit in every system.
     """
-    return build_quantities()[quantity]
+    return build_units(quantity)
 
 
 UNIT_CODES: dict[UnitSystem, int] = {

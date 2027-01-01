@@ -16,7 +16,9 @@ from bores.outputs.summary import (
     SummaryFile,
     SummaryWriter,
     build_layout,
+    collect_columns,
     layout_records,
+    write_column_records,
     write_summary_files,
 )
 from bores.schedule.summary import SummaryReport
@@ -124,6 +126,32 @@ class TestFileContent:
             assert spec["WGNAMES"].read()[2:] == ["PRODUCER", "INJECTOR"]
         with SummaryFile(tmp_path / "CASE.ESMRY") as summary:
             assert summary.keys == ("WBHP:PRODUCER-WELL-1", "WBHP:INJECTOR_2")
+
+    def test_a_column_summary_written_a_vector_at_a_time_is_the_same_file(
+        self, tmp_path: Path
+    ) -> None:
+        report = SummaryReport()
+        for time in (1.0, 2.0, 3.0):
+            report.record_all(
+                keys=["FOPR", "FWPR", "FPR"], values=[time, 2.0 * time, 3.0 * time], time=time
+            )
+        path = write(directory=tmp_path, report=report, column_summary=True)
+        with SummaryFile(path) as summary:
+            layout = summary.layout
+        table = collect_columns(report=report, keys=list(layout.keys[2:]))
+
+        written = []
+        for batch_bytes in (1, 1024):
+            target = tmp_path / f"BATCH{batch_bytes}.ESMRY"
+            write_column_records(
+                layout=layout,
+                times=table.times,
+                read_columns=lambda start, stop: table.values[:, start:stop].copy(),
+                path=target,
+                batch_bytes=batch_bytes,
+            )
+            written.append(target.read_bytes())
+        assert written[0] == written[1]
 
     def test_a_vector_with_no_known_unit_is_left_out_with_a_warning(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
