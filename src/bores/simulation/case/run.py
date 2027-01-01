@@ -707,6 +707,7 @@ def _run(
             connections=solver_workspace.topology.connections,
             time_targets=case.time_targets,
             time_tolerance=timer.time_tolerance,
+            rft_requests=runspec.output_options.rft_requests,
             resume_at=(
                 ResumePoint(time=restart.time, steps=restart.steps, summary=restart.summary)
                 if restart is not None
@@ -977,6 +978,8 @@ def _run(
             final=final,
         )
         write_restart_group(at, final=final, is_report=is_report, report_steps=report_steps)
+        if outputs.rft_schedule is not None and (is_report or summary.steps == 0):
+            write_rft(at)
         accepted_totals[OUTPUT] += tick() - writing
 
     def locate_report(at: Number) -> tuple[Boolean, Integer]:
@@ -989,6 +992,22 @@ def _run(
             case.time_targets.snap(at, tolerance=tolerance) is not None,
             outputs.count_reports(targets=case.time_targets, time=at, tolerance=tolerance),
         )
+
+    def write_rft(at: Number) -> None:
+        """Appends the RFT of the wells that are due at the report step the run is at, `at`."""
+        assert outputs is not None and case.model.wells is not None
+        rows = outputs.find_rft_wells(
+            wells=case.model.wells, time=at, tolerance=timer.time_tolerance
+        )
+        if rows:
+            outputs.write_rft(
+                reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
+                wells=case.model.wells,
+                rows=rows,
+                depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
+                time=at,
+                step=summary.steps,
+            )
 
     def write_restart_group(
         at: Number, *, final: Boolean, is_report: Boolean, report_steps: Integer

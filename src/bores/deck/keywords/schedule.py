@@ -47,7 +47,7 @@ import typing
 import numpy as np
 
 from bores.datastructures import GridDimensions
-from bores.deck.core import Deck, DeckParseError, first_segment, tokenize
+from bores.deck.core import Deck, DeckParseError, first_segment, split_segments, tokenize
 from bores.deck.keywords.base import (
     DatesKeyword,
     Field,
@@ -57,6 +57,7 @@ from bores.deck.keywords.base import (
     RecordKeyword,
     ScheduledRecordKeyword,
     SettingsKeyword,
+    TimeUnit,
     get_defined_wells,
     get_schedule_times,
     get_well_list_edits,
@@ -103,6 +104,8 @@ __all__ = [
     "WLIST",
     "WPAVE",
     "WPIMULT",
+    "WRFT",
+    "WRFTPLT",
     "WTEST",
     "WTMULT",
     "ZIPPY2",
@@ -2157,4 +2160,73 @@ taking effect from the point in the deck where it appears.
 `parse` returns one dict per occurrence, in file order:
 `{"settings": {"SIM": "4.2", "MINSTEP": "1E-6"}, "schedule_time": 0.0}`. Names are upper-cased
 and values are kept as the text written, for the caller to interpret.
+"""
+
+
+WRFTPLT = ScheduledRecordKeyword[str](
+    "WRFTPLT",
+    expands_well_patterns=True,
+    keeps_position=True,
+    fields=[
+        Field("well", str),
+        Field(
+            "rft",
+            uppercase,
+            required=False,
+            default="NO",
+            options={"NO", "YES", "REPT", "TIMESTEP", "FOPN"},
+        ),
+        Field("plt", uppercase, required=False, default="NO"),
+        Field("multisegment", uppercase, required=False, default="NO"),
+    ],
+)
+"""
+`WRFTPLT 'WELL' RFT PLT MULTISEGMENT / ... / ` - when the RFT (and PLT) of a well are written.
+
+`RFT` is `YES` (once, at the report step the keyword is in), `REPT` (every report step from
+then), `TIMESTEP` (every time step from then), `FOPN` (once, when the well first opens) or `NO`
+(no more). The PLT and multisegment items are read and not acted on.
+"""
+
+
+class WellNamesKeyword(Keyword[list[dict[str, typing.Any]]]):
+    """
+    A keyword of `SCHEDULE` whose records are only well names, which may be empty (`WRFT /`).
+    `parse` returns one dict per occurrence with its `"wells"` and `"schedule_time"`.
+    """
+
+    def parse(
+        self,
+        deck: Deck,
+        dims: GridDimensions | None,
+        *,
+        operations: list[Operation] | None = None,
+        schedule_times: dict[int, float] | None = None,
+        time_unit: TimeUnit = "days",
+    ) -> list[dict[str, typing.Any]] | None:
+        records = deck.get_records_for(self.name)
+        if not records:
+            return None
+
+        times = (
+            schedule_times if schedule_times is not None else get_schedule_times(deck, time_unit)
+        )
+        return [
+            {
+                "wells": [
+                    token
+                    for segment in split_segments(record.body)
+                    for token in tokenize(segment, expand_repeats=True)
+                ],
+                "schedule_time": times.get(record.start, 0.0),
+                "deck_position": record.start,
+            }
+            for record in records
+        ]
+
+
+WRFT = WellNamesKeyword("WRFT")
+"""
+`WRFT 'WELL' ... /` - write the RFT of the wells named once, at the report step the keyword is
+in, and of a well that is not open then when it first opens. With no names it is every well.
 """

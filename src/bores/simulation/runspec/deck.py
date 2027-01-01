@@ -22,7 +22,12 @@ from bores.simulation.runspec.options.newton import (
     NewtonOptions,
     StepLimitOptions,
 )
-from bores.simulation.runspec.options.output import MessageLimits, OutputOptions, ReportRequest
+from bores.simulation.runspec.options.output import (
+    MessageLimits,
+    OutputOptions,
+    ReportRequest,
+    RFTRequest,
+)
 from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
 from bores.types import Number, NumberArray, OneDimension, UnitSystem
@@ -240,7 +245,7 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
     Reads the keywords that decide what a run writes and reports.
 
     These are `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `MULTOUT`, `INIT`, `GRIDFILE`,
-    `RUNSUM`, `RPTONLY`, `RPTONLYO`, `MESSAGES` and the report requests `RPTPROPS`, `RPTSOL`,
+    `RUNSUM`, `RPTONLY`, `RPTONLYO`, `MESSAGES`, `WRFT`, `WRFTPLT` and the report requests `RPTPROPS`, `RPTSOL`,
     `RPTRST` and `RPTSCHED`. They are carried, and the outputs API reads them. The other output settings have no deck keyword and keep
     their defaults.
 
@@ -299,6 +304,19 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
                 )
             )
     settings["report_requests"] = tuple(sorted(requests, key=lambda request: request.time))
+
+    wanted: list[tuple[Number, int, tuple[str, ...], str]] = [
+        (record["schedule_time"], record["deck_position"], tuple(record["wells"]), "WRFT")
+        for record in deck_file.get("WRFT") or []
+    ]
+    wanted += [
+        (record["schedule_time"], record["deck_position"], (record["well"],), record["rft"])
+        for record in deck_file.get("WRFTPLT") or []
+    ]
+    settings["rft_requests"] = tuple(
+        RFTRequest(time=time, wells=wells, mode=mode)
+        for time, _, wells, mode in sorted(wanted, key=lambda item: item[:2])
+    )
     return OutputOptions(**settings)
 
 

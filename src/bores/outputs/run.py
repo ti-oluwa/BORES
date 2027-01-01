@@ -58,6 +58,7 @@ from bores.outputs.restart import (
     get_period_index,
 )
 from bores.outputs.resume import SummaryCut, find_summary_cut
+from bores.outputs.rft import RFTSchedule, RFTWriter, find_rft_cut
 from bores.outputs.separate import (
     SeparateRestartWriter,
     SeparateSummaryCut,
@@ -87,6 +88,7 @@ from bores.schedule.summary import (
     SummaryReport,
     get_workspace,
 )
+from bores.simulation.runspec.options.output import RFTRequest
 from bores.types import (
     Boolean,
     IntArray,
@@ -259,6 +261,15 @@ class OutputPlan:
     """Accepted steps between the times the report files are flushed to the system, besides every
     `flush_interval` seconds."""
 
+    rft: Boolean | tuple[RFTRequest, ...] = attrs.field(
+        default=True, converter=lambda value: value if isinstance(value, bool) else tuple(value)
+    )
+    """
+    The RFT file (`.RFT`): `True` writes it at the times the deck asks (`WRFT`, `WRFTPLT`),
+    `False` never, and requests given here are used in place of the deck's. Nothing is made and
+    nothing is done for a run that asks for none.
+    """
+
     unified: Boolean = True
     """
     Whether one summary file and one restart file hold the whole run. Without it there is a
@@ -290,6 +301,12 @@ class OutputPlan:
         ):
             if not all(isinstance(value, kind) for value in values):
                 raise ValidationError(f"`{name}` holds `{kind.__name__}` values, not {values!r}.")
+        if not isinstance(self.rft, bool) and not all(
+            isinstance(request, RFTRequest) for request in self.rft
+        ):
+            raise ValidationError(
+                f"`rft` is `True`, `False` or `RFTRequest` values, not {self.rft!r}."
+            )
         if not isinstance(self.restart, (RestartCadence, RestartSchedule, type(None))):
             raise ValidationError(
                 f"`restart` is a `RestartCadence`, a `RestartSchedule` or `None`, not "
@@ -445,6 +462,14 @@ class ResumePoint:
     summary: SummaryReport | None = None
     """The vectors the checkpoint recorded, which a summary file that is not there yet starts
     with."""
+
+
+def get_open_wells(wells: "CompiledWellSystem") -> NumberArray[OneDimension]:
+    """
+    :param wells: The compiled wells.
+    :returns: Whether each well is in effect and open.
+    """
+    return (wells.schedule_statuses == 1) & (wells.open_statuses == 1)
 
 
 def describe_vectors(
@@ -635,6 +660,12 @@ class RunOutputs:
         self.stale: list[Path] = []
         """The files of later report steps of a continued run, removed when the run starts."""
 
+        self.rft_schedule: RFTSchedule | None = None
+        """Which wells get an RFT when, `None` for a run that writes none."""
+
+        self.rft_writers: dict[OutputFormat, RFTWriter] = {}
+        """The writers of the RFT file, made at the first date that has a well to write."""
+
         self.resume_point: ResumePoint | None = None
         """Where the checkpoint is, for a run that continues."""
 
@@ -724,6 +755,14 @@ class RunOutputs:
             there.append(self.column_path)
 
         there.extend(self.find_separate_files())
+        if plan.rft:
+            there.extend(
+                path
+                for format in plan.formats
+                if os.path.lexists(
+                    path := names.path(OutputFile.RFT, formatted=format is OutputFormat.FORMATTED)
+                )
+            )
 
         there.extend(
             path
@@ -821,6 +860,7 @@ class RunOutputs:
         connections: "Connections | None" = None,
         time_targets: "TimeTargets | None" = None,
         time_tolerance: Number = 0.0,
+        rft_requests: typing.Sequence[RFTRequest] = (),
     ) -> None:
         """
         Works out the layout and opens the files. A file that cannot be opened is tried again at
@@ -842,6 +882,7 @@ class RunOutputs:
             of its restart file when it is not at one of them, which is where the run before it
             was stopped.
         :param time_tolerance: How close a time must be to a target to be at it.
+        :param rft_requests: What the deck asks for the RFT of wells.
         :raises ValidationError: If the run continues and a file that is there does not hold the
             vectors of the run, or ends before the checkpoint.
         """
@@ -872,6 +913,31 @@ class RunOutputs:
             self.check_resumable(
                 resume_at=resume_at, time_targets=time_targets, time_tolerance=time_tolerance
             )
+
+        requests = rft_requests if self.plan.rft is True else self.plan.rft or ()
+        if requests and wells is not None and len(wells.names):
+            self.rft_schedule = RFTSchedule(
+                requests=requests, names=[str(name) for name in wells.names]
+            )
+            if resume_at is not None:
+                # What was due up to the checkpoint is in the file of the run before
+                self.rft_schedule.skip_to(
+                    time=resume_at.time, tolerance=time_tolerance, is_open=get_open_wells(wells)
+                )
+
+        if self.resume and resume_at is not None and self.plan.rft is not False:
+            # Cut back now, so that no later date is left if none is written again
+            file_time = resume_at.time * to_file_factor(
+                quantity=FileQuantity.TIME, unit_system=unit_system
+            )
+            for format in self.plan.formats:
+                path = self.plan.files.path(
+                    OutputFile.RFT, formatted=format is OutputFormat.FORMATTED
+                )
+                if path.exists():
+                    self.open_rft(
+                        format=format, keep_until=find_rft_cut(path=path, time=file_time)
+                    )
 
         self.resume_point = resume_at
         if resume_at is not None:
@@ -1428,6 +1494,87 @@ class RunOutputs:
         )
         return passed >= cadence.frequency
 
+    def open_rft(self, *, format: OutputFormat, keep_until: Integer | None = None) -> RFTWriter:
+        """
+        Opens the RFT file of a form.
+
+        :param format: The form.
+        :param keep_until: For a file that is continued, where it is cut back to.
+        :returns: The writer, which is kept in `rft_writers`.
+        :raises OSError: If the file cannot be opened.
+        """
+        assert self.layout is not None and self.unit_system is not None
+        writer = self.rft_writers[format] = RFTWriter(
+            path=self.plan.files.path(OutputFile.RFT, formatted=format is OutputFormat.FORMATTED),
+            dimensions=self.layout.dimensions,
+            unit_system=self.unit_system,
+            formatted=format is OutputFormat.FORMATTED,
+            append=keep_until is not None,
+            keep_until=keep_until,
+            overwrite=self.plan.overwrite,
+            sync_interval=self.plan.flush_interval,
+        )
+        return writer
+
+    def find_rft_wells(
+        self, *, wells: "CompiledWellSystem", time: Number, tolerance: Number
+    ) -> list[int]:
+        """
+        Gives the wells whose RFT is due at a report step. It is asked once for each.
+
+        :param wells: The compiled wells.
+        :param time: The elapsed time, in the unit of the model.
+        :param tolerance: How close a time must be to count as reached.
+        :returns: The rows of the wells, empty for none.
+        """
+        if self.closed or self.rft_schedule is None:
+            return []
+
+        return self.rft_schedule.get_due(
+            time=time, tolerance=tolerance, is_open=get_open_wells(wells)
+        )
+
+    def write_rft(
+        self,
+        *,
+        reservoir: "ReservoirState",
+        wells: "CompiledWellSystem",
+        rows: typing.Sequence[int],
+        depths: NumberArray[OneDimension],
+        time: Number,
+        step: Integer,
+    ) -> None:
+        """
+        Appends the RFT of some wells to the RFT file of each form, with the state at a report
+        step.
+
+        :param reservoir: The state of every cell.
+        :param wells: The compiled wells.
+        :param rows: The rows of the wells, as `find_rft_wells` gives them.
+        :param depths: The depth of the centre of every cell.
+        :param time: The elapsed time, in the unit of the model.
+        :param step: The accepted steps so far.
+        """
+        assert self.layout is not None and self.unit_system is not None
+        file_time = time * to_file_factor(quantity=FileQuantity.TIME, unit_system=self.unit_system)
+        for format in self.plan.formats:
+            formatted = format is OutputFormat.FORMATTED
+            path = self.plan.files.path(OutputFile.RFT, formatted=formatted)
+            try:
+                writer = self.rft_writers.get(format) or self.open_rft(format=format)
+                writer.add_date(
+                    time=time,
+                    date=self.date_of_file_time(time=file_time),
+                    rows=rows,
+                    wells=wells,
+                    pressure=reservoir.pressure,
+                    water_saturation=reservoir.water_saturation,
+                    gas_saturation=reservoir.gas_saturation,
+                    depths=depths,
+                )
+            except Exception as error:
+                self.fail(target=str(path), error=error, step=step, time=time)
+
     def write_restart(
         self,
         *,
@@ -1580,6 +1727,16 @@ class RunOutputs:
             self.write_row(time=held[0], step=held[1], report=held[2])
 
         self.closed = True
+        for format, rft_writer in self.rft_writers.items():
+            try:
+                rft_writer.close()
+            except Exception as error:
+                path = self.plan.files.path(
+                    OutputFile.RFT, formatted=format is OutputFormat.FORMATTED
+                )
+                self.fail(target=str(path), error=error, step=step, time=time)
+        self.rft_writers = {}
+
         for files in self.files:
             writer, files.writer = files.writer, None
             if writer is not None:

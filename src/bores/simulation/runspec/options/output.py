@@ -19,6 +19,7 @@ __all__ = [
     "MessageLimits",
     "NonFiniteStateAction",
     "OutputOptions",
+    "RFTRequest",
     "ReportRequest",
     "default_hints",
 ]
@@ -152,6 +153,24 @@ class ReportRequest:
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class RFTRequest:
+    """One request in the deck for the RFT of wells."""
+
+    time: Number
+    """When the request takes effect, in the time unit of the unit system (0 for the start)."""
+
+    wells: tuple[str, ...]
+    """The names or patterns of the wells, empty for every well."""
+
+    mode: str
+    """
+    `"YES"` once, `"REPT"` at every report step from then, `"TIMESTEP"` at every time step from
+    then, `"FOPN"` when the well first opens, `"NO"` no more, or `"WRFT"`, which is once, or when
+    the well first opens for one that is not open.
+    """
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class OutputOptions:
     """
     What a run reports while it advances.
@@ -250,6 +269,10 @@ class OutputOptions:
 
     report_requests: tuple[ReportRequest, ...] = ()
     """What the deck asks to have reported and when (`RPTPROPS`, `RPTSOL`, `RPTRST`, `RPTSCHED`), ordered by the time they take effect."""
+
+    rft_requests: tuple[RFTRequest, ...] = ()
+    """What the deck asks for the RFT of wells (`WRFT`, `WRFTPLT`), in the order they take
+    effect."""
 
     @validator
     def validate(self, report: ValidationReport) -> None:
