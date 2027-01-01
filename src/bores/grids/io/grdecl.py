@@ -126,7 +126,8 @@ def build_map_axes(deck_file: DeckFile) -> MapAxes | None:
     `(Y-axis X, Y-axis Y, origin X, origin Y, X-axis X, X-axis Y)`.
 
     :param deck_file: Parsed deck.
-    :returns: `MapAxes` or `None` if `MAPAXES` is absent.
+    :returns: `MapAxes` or `None` if `MAPAXES` is absent. Without `MAPUNITS` its coordinates are
+        in the deck's unit system.
     """
     mapaxes = deck_file.get("MAPAXES")
     if mapaxes is None:
@@ -134,7 +135,8 @@ def build_map_axes(deck_file: DeckFile) -> MapAxes | None:
 
     mapunits = deck_file.get("MAPUNITS")
     map_unit_str = str(mapunits.get("unit", "")).strip().upper() if mapunits else ""
-    map_unit = UNITS_MAP.get(map_unit_str, UnitSystem.FIELD)
+    # Without `MAPUNITS` the map axes are in the units of the deck
+    map_unit = UNITS_MAP.get(map_unit_str, deck_file.unit_system)
     return MapAxes(  # type: ignore[arg-type]
         origin=np.array([mapaxes["origin_x"], mapaxes["origin_y"]], dtype=np.float64),  # type: ignore[arg-type]
         map_x_axis_point=np.array(  # type: ignore[arg-type]

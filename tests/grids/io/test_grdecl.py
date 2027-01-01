@@ -113,6 +113,27 @@ class TestMapAxesFromDecks:
         assert active.any()
         assert (grid.cell_volumes[active] >= 0.0).all()
 
+    @pytest.mark.parametrize(
+        ("mapunits", "metres_per_unit"),
+        [("", 1.0), ("MAPUNITS\n 'FEET' /\n", 0.3048)],
+        ids=["the-deck's-units", "declared"],
+    )
+    def test_map_axes_are_in_mapunits_or_else_the_units_of_the_deck(
+        self, mapunits: str, metres_per_unit: Number
+    ) -> None:
+        origin = (450000.0, 6300000.0)
+        deck = (
+            "METRIC\nSPECGRID\n 3 2 2 1 F /\nGRIDUNIT\n 'METRES' /\n"
+            f"{mapunits}MAPAXES\n 450000 6300100 450000 6300000 450100 6300000 /\n"
+            "DXV\n 100 100 100 /\nDYV\n 50 50 /\nDZV\n 10 10 /\nTOPS\n 6*1000 /\n"
+        )
+
+        grid = load_grdecl(deck)
+
+        axes = grid.metadata["map_axes"]
+        assert axes.unit_system == UnitSystem.METRIC
+        np.testing.assert_allclose(axes.origin, np.multiply(origin, metres_per_unit), rtol=1e-12)
+
     def test_deck_with_swapped_map_axes_values_reports_map_axes(self, tmp_path: Path) -> None:
         deck = (DATA_DIR / "cartesian.grdecl").read_text()
         broken = deck.replace(
