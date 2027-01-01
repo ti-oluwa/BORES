@@ -841,6 +841,19 @@ class TestFrozenConnectionHeads:
         )
         assert np.all(np.diff(hydraulic.connection_heads[slots]) > 0.0)
 
+    def test_a_well_the_layout_has_just_brought_in_reads_zero_rates(self) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        rates = terms.workspace.surface_oil_rates
+        rates[:] = 5.0
+        rates[0] = np.nan
+
+        refresh_well_layout(workspace=workspace, cell_center_depths=terms.cell_center_depths)
+
+        assert rates[0] == 0.0
+        assert np.all(rates[1:] == 5.0)
+
     @pytest.mark.parametrize("has_model", [True, False], ids=["with_model", "without_model"])
     def test_a_stopped_well_takes_part_in_the_decision_as_an_open_one_does(
         self, has_model: bool

@@ -378,7 +378,8 @@ def refresh_well_layout(
     *, workspace: "SolverWorkspace", cell_center_depths: FloatArray[OneDimension]
 ) -> None:
     """
-    Rewrites the flowing connection layout after a schedule event that opened or shut completions.
+    Rewrites the flowing connection layout after a schedule event that opened or shut completions,
+    and gives a well or connection the event brought in zero rates, as it has not flowed yet.
 
     :param workspace: The solver workspace. Nothing happens without wells.
     :param cell_center_depths: Shape `(n_cells,)` depth of each cell centre, positive down.
@@ -391,6 +392,9 @@ def refresh_well_layout(
         compiled_system=terms.compiled,
         cell_center_depths=cell_center_depths,
     )
+    for name in FLOWED_RATE_ARRAYS:
+        rates = getattr(terms.workspace, name)
+        np.copyto(rates, 0.0, where=np.isnan(rates))
 
 
 def has_economic_limits(*, terms: WellTerms) -> Boolean:
@@ -430,6 +434,9 @@ FLOWED_ARRAYS = (
     "connection_gas_rates",
 )
 """The well arrays a step reports, as the converged solution left them."""
+
+FLOWED_RATE_ARRAYS = tuple(name for name in FLOWED_ARRAYS if name.endswith("rates"))
+"""The rates among `FLOWED_ARRAYS`."""
 
 
 def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
