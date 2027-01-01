@@ -1323,6 +1323,12 @@ class TestConnectionsInCellsWithoutARow:
 
     def test_the_material_balance_closes(self) -> None:
         case = self.make_case_without_the_injectors_layer()
+        # The balance is only as close as the linear systems are solved
+        case = case.update(
+            runspec=lambda runspec: runspec.update(
+                newton_options=lambda options: options.update(linear_tolerance=1e-4)
+            )
+        )
         ledger = list(case.run())[-1].ledger
         assert ledger is not None
         assert max(abs(error) for error in ledger.relative_error) < 1e-6

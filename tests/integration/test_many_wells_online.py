@@ -4,7 +4,6 @@ import warnings
 from pathlib import Path
 
 import attrs
-import numpy as np
 import pytest
 
 from bores.deck import DeckFile
@@ -21,6 +20,11 @@ LOCATIONS = [(10, 10), (1, 10), (10, 1), (5, 5), (5, 10), (10, 5), (3, 7), (7, 3
 
 STAGE = "TSTEP\n 20*10 /\n"
 """Two hundred days."""
+
+
+def opening_day(name: str) -> float:
+    """The day a producer opens."""
+    return 0.0 if name == "PROD" else 200.0 * ((int(name[1:]) - 1) // 3)
 
 
 def build_many_wells_text() -> str:
@@ -80,7 +84,7 @@ class TestWellsComingOnline:
         assert history.steps[-1].time == pytest.approx(600.0)
         for report in history.steps:
             for well in report.wells:
-                if well.name == "INJ" or np.isnan(well.oil_rate):
+                if well.name == "INJ" or report.time <= opening_day(well.name):
                     continue
                 assert well.oil_rate == pytest.approx(OIL_TARGET, rel=1e-3)
 
@@ -89,13 +93,13 @@ class TestWellsComingOnline:
     ) -> None:
         history = HistoryObserver()
         list(many_wells_case.run(observers=[history], display="none"))
-        opens = {f"P{index}": 200.0 * ((index - 1) // 3) for index in range(2, 10)}
         for report in history.steps:
             for well in report.wells:
                 if well.name == "INJ":
                     continue
-                if report.time <= opens.get(well.name, 0.0):
-                    assert np.isnan(well.oil_rate)
+                if report.time <= opening_day(well.name):
+                    # A well the schedule has yet to open has not flowed
+                    assert well.oil_rate == 0.0
                     continue
                 assert well.oil_rate >= 0.0
                 assert well.water_rate >= 0.0
