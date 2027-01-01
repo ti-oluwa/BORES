@@ -1,13 +1,12 @@
 """Tests for `bores.wells.hydraulics.hagedorn_brown`."""
 
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import numpy as np
 import pytest
 
 from bores.errors import WellConvergenceError
-from bores.precision import with_precision
 from bores.types import Number
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_secondary_correlation_factor,
@@ -16,12 +15,6 @@ from bores.wells.hydraulics.hagedorn_brown import (
 from bores.wells.runtime.compile import ProducerControlModeTag
 from tests.wells import factories as wells
 from tests.wells.factories import DeepWell
-
-
-@pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with with_precision(np.float64):
-        yield
 
 
 def factor(secondary_group: Number) -> Number:

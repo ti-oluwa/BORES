@@ -23,7 +23,7 @@ import psutil
 import bores
 from bores.blackoil.compile import CompiledBlackOilModel
 from bores.constants import c
-from bores.precision import get_dtype
+from bores.precision import get_output_precision
 from bores.schedule.base import Schedule, ScheduleContext
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
@@ -101,7 +101,7 @@ def build_killed_case() -> SimulationCase:
 
 def build_single_precision_case() -> SimulationCase:
     """A case whose states are in single precision."""
-    return build_case().update(output_dtype=np.float32)
+    return build_case().update(output_precision="single")
 
 
 def refuse_step_three(state: typing.Any) -> typing.Any:
@@ -212,8 +212,8 @@ def read_worker_number(context: MetricContext) -> Number:
 
 
 def read_storage_bytes(context: MetricContext) -> Number:
-    """Bytes of a number in the storage precision this process has."""
-    return np.dtype(get_dtype()).itemsize
+    """Bytes of a number in the output precision this process has."""
+    return get_output_precision().dtype.itemsize
 
 
 def read_thread_count(context: MetricContext) -> Number:

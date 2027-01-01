@@ -34,7 +34,7 @@ from bores.initialization import (
     initialize_state_and_rock,
     missing_initial_state_arrays,
 )
-from bores.precision import get_compute_dtype, get_dtype
+from bores.precision import Precision, get_compute_dtype, get_output_precision
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.boundary.deck import load_boundary_conditions
@@ -348,7 +348,7 @@ def load_case(
     unit_system: UnitSystem | None = None,
     on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
     extra_time_targets: typing.Iterable[TimeTargetSource] = (),
-    output_dtype: npt.DTypeLike = None,
+    output_precision: Precision | npt.DTypeLike | None = None,
     strictness: KeywordStrictness = "high",
 ) -> SimulationCase:
     """
@@ -434,8 +434,8 @@ def load_case(
         deck's unit system. Objects that carry their own unit system are converted as needed.
     :param on_inverted_cells: Policy to apply when the deck grid contains inverted cells.
         Forwarded to `Grid.from_deck`.
-    :param output_dtype: Dtype of the arrays in the states a run yields, `float64` or `float32`.
-        Defaults to `bores.precision.get_dtype()`. Everything is loaded and solved in `float64`
+    :param output_precision: Precision of the arrays in the states a run yields, double or
+        single. Defaults to `get_output_precision()`. Everything is loaded and solved in `float64`
         whatever it is.
     :param boundary_conditions: Updates or overrides the boundary conditions
         loaded from the deck's `AQUCT`/`AQUFETP`/`AQUFLUX`/`AQUANCON` keywords.
@@ -911,7 +911,9 @@ def load_case(
         summary=summary if summary is not None else SummaryReport(),
         salinity=resolved_salinity,
         hysteresis=hysteresis,
-        output_dtype=np.dtype(output_dtype) if output_dtype is not None else get_dtype(),
+        output_precision=(
+            Precision(output_precision) if output_precision is not None else get_output_precision()
+        ),
         source_model=model,
     )
     try:

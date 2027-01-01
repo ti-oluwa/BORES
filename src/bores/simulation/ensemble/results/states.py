@@ -21,6 +21,7 @@ import numpy.typing as npt
 
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import StorageError, StreamError, ValidationError
+from bores.precision import Precision
 from bores.serde.stores.base import DataStore, EntryMeta
 from bores.serde.stores.factory import STORE_EXTENSIONS, open_store
 from bores.serde.stream import DEFAULT_MAX_BATCH_MEMORY_MB, DataStream
@@ -144,14 +145,9 @@ def _convert_select(value: YieldStates) -> YieldStates:
         ) from error
 
 
-def _convert_dtype(value: npt.DTypeLike | None) -> np.dtype | None:
-    """Makes a dtype of what names one."""
-    if value is None:
-        return None
-    try:
-        return np.dtype(value)
-    except TypeError as error:
-        raise ValidationError(f"`dtype` is not a dtype: {value!r}.") from error
+def _convert_precision(value: Precision | npt.DTypeLike | None) -> Precision | None:
+    """Makes a precision of what names one."""
+    return None if value is None else Precision(value)
 
 
 @attrs.frozen(kw_only=True)
@@ -185,12 +181,12 @@ class StateOutput:
     format_options: typing.Mapping[str, typing.Any] = attrs.field(factory=dict)
     """Keyword arguments of the store of `format`, such as the compressor."""
 
-    dtype: np.dtype | None = attrs.field(default=None, converter=_convert_dtype)
+    precision: Precision | None = attrs.field(default=None, converter=_convert_precision)
     """
-    The floating point dtype to write the arrays of the states in, `None` for that of the run: its
-    states are in the case's `output_dtype`, which is the `get_dtype()` of the process the member
-    runs in unless the case sets it. A dtype that is given can only lower the precision of a state
-    that is made, never recover what was lost.
+    The precision to write the arrays of the states in, `None` for that of the run: its states
+    are in the case's `output_precision`, which is that of the process the member runs in unless
+    the case sets it. A precision that is given can only lower that of a state that is made, never
+    recover what was lost. The run's own metrics still see its states as they are.
     """
 
     on_write_error: WriteErrorMode = DEFAULT_ON_WRITE_ERROR
@@ -255,8 +251,6 @@ class StateOutput:
                 f"`on_write_error` must be one of {list(WRITE_ERROR_MODES)}, not "
                 f"{self.on_write_error!r}."
             )
-        if self.dtype is not None and self.dtype.kind != "f":
-            raise ValidationError(f"`dtype` must be a floating point type, not {self.dtype}.")
         if self.minimum_free_space < 0:
             raise ValidationError("`minimum_free_space` cannot be negative.")
         if self.batch_size < 1:
@@ -307,7 +301,7 @@ class StateOutput:
     def memory_per_cell(self) -> Integer:
         """Bytes of memory for each active cell the writing needs, for the memory planned for a
         member."""
-        itemsize = 8 if self.dtype is None else self.dtype.itemsize
+        itemsize = 8 if self.precision is None else self.precision.dtype.itemsize
         return int(self.states_alive * STATE_BYTES_PER_CELL * itemsize // 8)
 
     def build_stores(self, *, directory: Path, stem: str) -> tuple[DataStore, DataStore | None]:
@@ -321,6 +315,7 @@ class StateOutput:
         options = dict(self.format_options)
         if self.format == "hdf5":
             options.setdefault("minimum_free_space", self.minimum_free_space)
+
         store = open_store(directory / get_states_file(stem=stem, format=self.format), **options)
         checkpoints = None
         if self.checkpoint_format is not None:
@@ -334,16 +329,17 @@ class StateOutput:
         return store, checkpoints
 
 
-def estimate_state_bytes(*, case: SimulationCase, dtype: np.dtype | None) -> Integer:
+def estimate_state_bytes(*, case: SimulationCase, precision: Precision | None) -> Integer:
     """
     Estimates, from below, the bytes of one state of a case before it is written.
 
     :param case: The case.
-    :param dtype: The dtype the states are written in, `None` for the case's `output_dtype`.
-    :returns: The bytes of the arrays of the initial state, as if they were in that dtype.
+    :param precision: The precision the states are written in, `None` for the case's
+        `output_precision`.
+    :returns: The bytes of the arrays of the initial state, as if they were in that precision.
     """
-    target = np.dtype(case.output_dtype) if dtype is None else dtype
-    return int(count_bytes(case.initial_state) * target.itemsize // 8)
+    target = case.output_precision if precision is None else precision
+    return int(count_bytes(case.initial_state) * target.dtype.itemsize // 8)
 
 
 def as_state_output(value: StateOutput | YieldStates | None) -> StateOutput | None:
@@ -555,8 +551,8 @@ class StateWriter:
             return
         for attempt in (1, 2):
             try:
-                if self.output.dtype is not None:
-                    state = _cast_floats(state, dtype=self.output.dtype)
+                if self.output.precision is not None:
+                    state = _cast_floats(state, dtype=self.output.precision.dtype)
 
                 self._check_space(state=state)
                 if self._stream is None:

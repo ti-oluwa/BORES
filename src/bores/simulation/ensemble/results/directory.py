@@ -233,9 +233,10 @@ class ResultsDirectory:
         output = self.states
         if output is None:
             return
+
         largest = max(
             (
-                estimate_state_bytes(case=member.case, dtype=output.dtype)
+                estimate_state_bytes(case=member.case, precision=output.precision)
                 for member in ensemble.members
                 if isinstance(member.case, SimulationCase)
             ),

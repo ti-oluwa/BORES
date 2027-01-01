@@ -31,7 +31,7 @@ from tests.wells.factories import (
     set_control,
 )
 
-pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
+pytestmark = [pytest.mark.slow]
 
 
 class TestWellDerivatives:

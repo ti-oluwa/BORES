@@ -2,7 +2,6 @@
 
 import logging
 import types
-from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +10,6 @@ import pytest
 
 from bores.deck import DeckFile
 from bores.errors import ValidationError
-from bores.precision import with_precision
 from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
@@ -343,12 +341,6 @@ KERNELS = [
     ("gray", "gray_wellbore"),
     ("woldesemayat_ghajar", "woldesemayat_ghajar_wellbore"),
 ]
-
-
-@pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with with_precision(np.float64):
-        yield
 
 
 def make_well(*, kind: str, bhp: Number) -> Well:

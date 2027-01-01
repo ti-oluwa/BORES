@@ -269,8 +269,8 @@ class TestWellFailureDetail:
         options = attrs.evolve(
             terms.options,
             maximum_well_iterations=1,
-            well_convergence_tolerance=1e-14,
-            relaxed_well_convergence_tolerance=1e-14,
+            well_convergence_tolerance=1e-12,
+            relaxed_well_convergence_tolerance=1e-12,
         )
         workspace = workspace._replace(wells=terms._replace(options=options))
         begin_step(workspace=workspace)

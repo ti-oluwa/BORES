@@ -867,7 +867,7 @@ class TestStatesOfMembers:
         assert read_steps(summary.results["a"]) == expected(steps)
 
     @pytest.mark.parametrize(
-        ("builder", "output_dtype", "expected"),
+        ("builder", "precision", "expected"),
         [
             (build_case, None, np.float64),
             (build_single_precision_case, None, np.float32),
@@ -875,15 +875,15 @@ class TestStatesOfMembers:
         ],
         ids=["working-precision", "single-precision-member", "lowered"],
     )
-    def test_the_states_have_the_precision_of_the_member_unless_a_dtype_lowers_it(
+    def test_the_states_have_the_precision_of_the_member_unless_the_output_lowers_it(
         self,
         tmp_path: Path,
         builder: typing.Callable[[], SimulationCase],
-        output_dtype: str | None,
+        precision: str | None,
         expected: type,
     ) -> None:
         output = EnsembleOutput(
-            directory=tmp_path, states=StateOutput(select={0}, dtype=output_dtype)
+            directory=tmp_path, states=StateOutput(select={0}, precision=precision)
         )
         _, summary = drain(Ensemble([Member(id="a", case=builder)], output=output))
         state = summary.results["a"].load_states().load_latest()

@@ -81,7 +81,7 @@ __all__ = [
     "stretch_saturation_axis",
 ]
 
-SATURATION_EPSILON = 1e-12
+SMALLEST_SCANNED_SPAN = 1e-12
 """Smallest saturation span that is scanned."""
 
 
@@ -244,14 +244,14 @@ def stretch_saturation_axis(
             reversal = 1.0 - reversal
 
         excess = reversal - drainage_critical
-        if excess > SATURATION_EPSILON:
+        if excess > SMALLEST_SCANNED_SPAN:
             trapped_excess = compute_land_residual_saturation_scalar(
                 initial_non_wetting_saturation=excess,
                 maximum_residual_saturation=imbibition_critical - drainage_critical,
                 land_trapping_coefficient=value_at(
                     value=endpoints.land_trapping_coefficient, index=i
                 ),
-                saturation_epsilon=SATURATION_EPSILON,
+                saturation_epsilon=SMALLEST_SCANNED_SPAN,
             )
             trapped = drainage_critical + trapped_excess
         else:
@@ -260,8 +260,8 @@ def stretch_saturation_axis(
         span = reversal - trapped
         out_trapped_saturation[i] = trapped
         if (
-            span > SATURATION_EPSILON
-            and imbibition_span > SATURATION_EPSILON
+            span > SMALLEST_SCANNED_SPAN
+            and imbibition_span > SMALLEST_SCANNED_SPAN
             and current < reversal
         ):
             scale = imbibition_span / span
@@ -362,7 +362,7 @@ def scan_killough_curves(
         )
         wetting_range = wetting_at_critical - wetting_at_maximum
 
-        if abs(non_wetting_range) > SATURATION_EPSILON:
+        if abs(non_wetting_range) > SMALLEST_SCANNED_SPAN:
             progress = (mapped_imbibition_non_wetting_relperm[i] - non_wetting_at_critical) / (
                 non_wetting_range
             )
@@ -380,8 +380,8 @@ def scan_killough_curves(
                 if with_derivatives:
                     out_non_wetting_relperm_slope[i] = 0.0
 
-        if scan_wetting_phase and abs(wetting_range) > SATURATION_EPSILON:
-            if imbibition_critical > SATURATION_EPSILON:
+        if scan_wetting_phase and abs(wetting_range) > SMALLEST_SCANNED_SPAN:
+            if imbibition_critical > SMALLEST_SCANNED_SPAN:
                 trapped_fraction = (trapped_saturation[i] / imbibition_critical) ** (
                     wetting_phase_curvature
                 )
@@ -568,7 +568,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 gas_oil_table=drainage, connate_water_saturation=connate_water
             )
         )
-        if maximum - imbibition_critical <= SATURATION_EPSILON:
+        if maximum - imbibition_critical <= SMALLEST_SCANNED_SPAN:
             return None
 
         def get_relperms_at(table: RelativePermeabilityTable, gas: Number) -> TwoPhaseRelPerms:
@@ -619,7 +619,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         drainage_critical = drainage.get_residual_oil_saturation_water()
         imbibition_critical = imbibition.get_residual_oil_saturation_water()
         maximum = 1.0 - self.get_connate_water_saturation()
-        if maximum - imbibition_critical <= SATURATION_EPSILON:
+        if maximum - imbibition_critical <= SMALLEST_SCANNED_SPAN:
             return None
 
         def get_relperms_at(table: RelativePermeabilityTable, oil: Number) -> TwoPhaseRelPerms:

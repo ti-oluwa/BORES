@@ -1,11 +1,7 @@
 """Tests for `bores.wells.resolution.controls`."""
 
-from collections.abc import Iterator
-
 import numpy as np
-import pytest
 
-from bores.precision import with_precision
 from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
@@ -24,12 +20,6 @@ FIELDS = (
     "connection_water_rates",
     "connection_gas_rates",
 )
-
-
-@pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with with_precision(np.float64):
-        yield
 
 
 def make_well(*, limits: list[EconomicLimit] | None) -> Well:

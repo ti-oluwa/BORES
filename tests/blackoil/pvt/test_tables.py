@@ -12,7 +12,6 @@ from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTable, broadcast_query_arrays, check_physical_consistency
 from bores.deck import DeckFile
 from bores.errors import ValidationError
-from bores.precision import with_precision
 from bores.types import FloatArray, FluidPhase, Number, OneDimension, UnitSystem
 from tests.blackoil.pvt import synthetic_tables as synthetic
 from tests.blackoil.pvt.synthetic_tables import (
@@ -133,8 +132,8 @@ class TestPressureDerivatives:
     """Every pressure derivative equals a finite difference of its value function."""
 
     @pytest.fixture(autouse=True)
-    def double_precision(self) -> Iterator[None]:
-        with with_precision(np.float64), warnings.catch_warnings():
+    def without_warnings(self) -> Iterator[None]:
+        with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             yield
 
@@ -419,8 +418,8 @@ class TestLinearTablesAreFlatOutsideTheirPressureKnots:
     """A linear 2-D table holds its value outside the pressure knots, and so its slope is zero."""
 
     @pytest.fixture(autouse=True)
-    def double_precision(self) -> Iterator[None]:
-        with with_precision(np.float64), warnings.catch_warnings():
+    def without_warnings(self) -> Iterator[None]:
+        with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             yield
 

@@ -36,7 +36,7 @@ from bores.blackoil.satfunc.utils import (
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype, get_floating_point_info
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     FluidPhase,
@@ -74,8 +74,11 @@ def show_invalid_saturation(val: NumberOrArray[NDimension], *, max_display: int 
     )
 
 
+AUTOMATIC_MINIMUM_RELPERM = 1e-8
+"""The minimum relative permeability `"auto"` stands for."""
+
 #: Sentinel type for the `minimum_*_relperm` attributes on relperm tables and
-#: analytical models. `"auto"` derives the min_value from the active dtype;
+#: analytical models. `"auto"` derives the min_value a fixed small value;
 #: `None` disables the min/floor value entirely; a `Number` sets an explicit min_value.
 MinimumRelPerm = typing.Literal["auto"] | None | Number
 
@@ -84,7 +87,7 @@ def resolve_min_relperm(min_value: MinimumRelPerm) -> Number | None:
     """
     Resolves a `MinimumRelPerm` sentinel to a concrete Number or `None`.
 
-    `"auto"` - `max(4 * machine_epsilon, 1e-8)`, consistent with the
+    `"auto"` - `AUTOMATIC_MINIMUM_RELPERM` (1e-8), consistent with the
     approach used by CMG IMEX/GEM for minimum mobility min_values: tight enough
     that it does not distort the physics, but sufficient to prevent
     near-singular transmissibility rows in the Jacobian.
@@ -100,8 +103,7 @@ def resolve_min_relperm(min_value: MinimumRelPerm) -> Number | None:
         return None
 
     if min_value == "auto":
-        info = get_floating_point_info()
-        return max(4.0 * info.eps, 1e-8)
+        return AUTOMATIC_MINIMUM_RELPERM
 
     if not isinstance(min_value, (int, Number, np.floating, np.integer)):
         raise ValidationError(
@@ -577,8 +579,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     below the min_value. This gives a derivative that is exactly consistent with
     the min_value kr, preventing Jacobian-residual mismatches that cause MBE.
 
-    `"auto"` derives the min_value from the active floating-point dtype:
-    `max(4 * machine_epsilon, 1e-8)`. `None` disables the min_value (kr can
+    `"auto"` is a fixed small min_value:
+    `AUTOMATIC_MINIMUM_RELPERM` (1e-8). `None` disables the min_value (kr can
     reach zero exactly).
 
     **dtype**:
@@ -628,7 +630,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     """
     Minimum min_value for the wetting-phase relative permeability.
 
-    `"auto"` - `max(4 * machine_epsilon, 1e-8)` (dtype-aware).
+    `"auto"` - `AUTOMATIC_MINIMUM_RELPERM` (1e-8).
     `None` - no min_value; kr can reach zero exactly.
     `Number` - explicit user-supplied min_value value.
 
@@ -2497,8 +2499,9 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
                 residual_oil_saturation_water=endpoints.critical_oil_water,
                 residual_oil_saturation_gas=endpoints.critical_oil_gas,
             )
+
         if getattr(self.mixing_rule, "takes_exponent", False):
-            inputs["stone_exponent"] = self.stone_exponent
+            inputs["stone_exponent"] = self.stone_exponent  # type: ignore[arg-type]
         return inputs
 
     def reads_oil_curves_at_oil_saturation(self) -> bool:

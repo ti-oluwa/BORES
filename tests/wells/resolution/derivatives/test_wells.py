@@ -44,7 +44,7 @@ from tests.wells.factories import (
     make_vfp_tables,
 )
 
-pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
+pytestmark = [pytest.mark.slow]
 
 DERIVATIVE_FIELDS = (
     "dq_dx_connection",

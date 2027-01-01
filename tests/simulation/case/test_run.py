@@ -20,6 +20,7 @@ from bores.blackoil.state import BlackOilModelState
 from bores.constants import get_constants
 from bores.deck import DeckFile
 from bores.errors import CaseValidationError, SimulationCaseError, TimingError, ValidationError
+from bores.precision import Precision
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.summary import SummaryReport
@@ -227,32 +228,32 @@ class TestRunEnvironment:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     def test_the_yielded_states_have_the_precision_of_the_case(self, dtype: type) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        object.__setattr__(case, "output_dtype", np.dtype(dtype))
+        object.__setattr__(case, "output_precision", Precision(dtype))
         states, _ = drain(case)
         assert {state.reservoir.pressure.dtype for state in states} == {np.dtype(dtype)}
 
 
 @pytest.mark.integration
 class TestSinglePrecisionCase:
-    """The storage precision only sets the dtype of the states a run yields: the solve is the same."""
+    """The output precision only sets the dtype of the states a run yields: the solve is the same."""
 
     @pytest.fixture(scope="class")
     def runs(self) -> dict[str, tuple]:
-        from bores.precision import with_precision
+        from bores.precision import output_precision
 
         outcome = {}
         for dtype in (np.float32, np.float64):
-            with with_precision(dtype):
+            with output_precision(dtype):
                 case, _, _ = make_fresh_case(name="three_phase")
-            assert np.dtype(case.output_dtype) == np.dtype(dtype)
+            assert case.output_precision is Precision(dtype)
             outcome[np.dtype(dtype).name] = (case, *drain(case))
         return outcome
 
     def test_the_solver_buffers_are_double_precision(self) -> None:
-        from bores.precision import with_precision
+        from bores.precision import output_precision
         from bores.solvers.workspace import build_solver_workspace
 
-        with with_precision(np.float32):
+        with output_precision(np.float32):
             case, _, _ = make_fresh_case(name="three_phase")
         workspace = build_solver_workspace(case=case)
         assert workspace.state.x.dtype == np.float64

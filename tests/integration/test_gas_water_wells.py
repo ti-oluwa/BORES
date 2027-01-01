@@ -1,12 +1,9 @@
 """Wells in a gas-water model resolve without oil."""
 
-from collections.abc import Iterator
-
 import numpy as np
 import pytest
 
 from bores.blackoil.pvt.tables import PVTTables
-from bores.precision import with_precision
 from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import FluidPhase, Number
 from bores.wells.hydraulics.base import PhaseValues, compile_connection_fluids
@@ -27,12 +24,6 @@ ABSENT_OIL_DENSITY = 0.0
 ABSENT_OIL_VISCOSITY = 1.0
 
 ABSENT_OIL_FORMATION_VOLUME_FACTOR = 1.0
-
-
-@pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with with_precision(np.float64):
-        yield
 
 
 def gas_water_samples(

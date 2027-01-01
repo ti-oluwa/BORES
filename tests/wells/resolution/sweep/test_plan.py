@@ -1,13 +1,12 @@
 """Tests for `bores.wells.resolution.sweep.plan`."""
 
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.precision import with_precision
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
@@ -29,11 +28,6 @@ from tests.wells.factories import (
     make_vfp_table,
     make_vfp_tables,
 )
-
-
-def precision(request: pytest.FixtureRequest) -> Iterator[type[np.floating]]:
-    with with_precision(request.param):
-        yield request.param
 
 
 class TestOrderWellsForThreads:

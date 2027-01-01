@@ -267,7 +267,7 @@ def run_case(
 
     The run's constants (`case.runspec.constants`) are in force while it computes, and only then.
     The solve is in double precision, and the states have the case's precision
-    (`case.output_dtype`). The run ends early when its handle is stopped or an `EndRun` action of
+    (`case.output_precision`). The run ends early when its handle is stopped or an `EndRun` action of
     the schedule applies, which is not an error: `RunSummary.stop_reason` says why.
 
     :param case: The case. Its summary report is filled, so it is run once. `case.update(...)`, with
@@ -1006,14 +1006,14 @@ def _run(
         run_info.n_wells,
         run_info.unit_system,
         base_options.newton_tolerance,
-        np.dtype(case.output_dtype).name,
+        case.output_precision.value,
         simulation_time_days=run_info.simulation_time,
         n_cells=run_info.n_cells,
         n_active_cells=run_info.n_active_cells,
         n_wells=run_info.n_wells,
         unit_system=run_info.unit_system,
         workspace_bytes=run_info.workspace_bytes,
-        output_dtype=np.dtype(case.output_dtype).name,
+        output_precision=case.output_precision.value,
     )
 
     # The time the caller keeps the run at the first yield is held time, not the run's own

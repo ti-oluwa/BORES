@@ -110,8 +110,8 @@ class TestAWellThatCannotBeSolved:
         impossible = attrs.evolve(
             runspec.well_solve,
             maximum_well_iterations=1,
-            well_convergence_tolerance=1e-14,
-            relaxed_well_convergence_tolerance=1e-14,
+            well_convergence_tolerance=1e-12,
+            relaxed_well_convergence_tolerance=1e-12,
         )
         case = many_wells_case.update(runspec=attrs.evolve(runspec, well_solve=impossible))
         with pytest.raises(SimulationCaseError) as raised:

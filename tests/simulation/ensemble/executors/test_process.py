@@ -24,7 +24,7 @@ import bores
 import bores.simulation.ensemble.executors.process as process_executor
 from bores.constants import Constants, ConstantsContext
 from bores.errors import EnsembleError, ValidationError
-from bores.precision import with_precision
+from bores.precision import output_precision
 from bores.simulation.control import RunGroup
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import MemberEnded
@@ -382,9 +382,9 @@ class TestWorkers:
         values = self.run_and_read(ensemble, Metric(name="number", compute=read_worker_number))
         assert values == {"0": 1, "1": 1, "2": 2}
 
-    def test_a_worker_has_the_storage_precision_the_parent_had(self) -> None:
+    def test_a_worker_has_the_output_precision_the_parent_had(self) -> None:
         ensemble = make_ensemble(build_case, worker_count=1)
-        with with_precision(np.float32):
+        with output_precision(np.float32):
             values = self.run_and_read(ensemble, Metric(name="bytes", compute=read_storage_bytes))
         assert values == {"0": 4}
 

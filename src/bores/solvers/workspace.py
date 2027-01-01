@@ -121,7 +121,7 @@ __all__ = [
     "build_solver_workspace",
 ]
 
-SATURATION_EPSILON = 1e-6
+SATURATED_VALUE_TOLERANCE = 1e-6
 """Relative distance from the saturated value below which a cell counts as undersaturated."""
 
 
@@ -719,10 +719,10 @@ def assign_initial_tags(
         if has_oil_and_gas:
             has_mobile_oil = oil_saturation[row] > oil_presence_saturation
             below_dew = vaporized_oil_ratio[row] < saturated_vaporized_oil_ratio[row] * (
-                1.0 - SATURATION_EPSILON
+                1.0 - SATURATED_VALUE_TOLERANCE
             )
             below_bubble = solution_gor[row] < saturated_solution_gor[row] * (
-                1.0 - SATURATION_EPSILON
+                1.0 - SATURATED_VALUE_TOLERANCE
             )
             if allow_undersaturated_gas and not has_mobile_oil and has_gas and below_dew:
                 out_tag[row] = VariableTag.UNDERSATURATED_GAS
@@ -733,16 +733,16 @@ def assign_initial_tags(
 
         elif allow_undersaturated_water and not has_gas:
             if gas_solubility_in_water[row] < saturated_gas_solubility_in_water[row] * (
-                1.0 - SATURATION_EPSILON
+                1.0 - SATURATED_VALUE_TOLERANCE
             ):
                 out_tag[row] = VariableTag.UNDERSATURATED_WATER
 
         if (
             allow_dry_gas
             and not has_oil_and_gas
-            and gas_saturation[row] > 1.0 - SATURATION_EPSILON
+            and gas_saturation[row] > 1.0 - SATURATED_VALUE_TOLERANCE
             and vaporized_water_ratio[row]
-            < saturated_vaporized_water_ratio[row] * (1.0 - SATURATION_EPSILON)
+            < saturated_vaporized_water_ratio[row] * (1.0 - SATURATED_VALUE_TOLERANCE)
         ):
             out_tag[row] = VariableTag.DRY_GAS
 
@@ -752,7 +752,7 @@ def assign_initial_tags(
             and has_gas
             and water_saturation[row] <= 0.0
             and vaporized_water_ratio[row]
-            < saturated_vaporized_water_ratio[row] * (1.0 - SATURATION_EPSILON)
+            < saturated_vaporized_water_ratio[row] * (1.0 - SATURATED_VALUE_TOLERANCE)
         ):
             if out_tag[row] == VariableTag.UNDERSATURATED_GAS:
                 out_tag[row] = VariableTag.DRY_UNDERSATURATED_GAS

@@ -20,7 +20,7 @@ from bores.deck.support import KeywordStrictness
 from bores.errors import CaseValidationError, ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.corner_point import InvertedCellPolicy
-from bores.precision import get_compute_dtype, get_dtype
+from bores.precision import Precision, get_compute_dtype, get_output_precision
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.equilibrium.regions import Equilibrium
 from bores.reservoir.regions import Regions
@@ -59,20 +59,6 @@ if typing.TYPE_CHECKING:
     from bores.simulation.runspec.options.newton import NewtonOptions
 
 __all__ = ["SimulationCase"]
-
-
-def check_output_dtype(dtype: npt.DTypeLike) -> None:
-    """
-    Checks a case's output dtype.
-
-    :param dtype: The dtype given.
-    :raises ValidationError: If it is not `float32` or `float64`.
-    """
-    if np.dtype(dtype) not in (np.dtype(np.float32), np.dtype(np.float64)):
-        raise ValidationError(
-            f"`output_dtype` must be float32 or float64, not {np.dtype(dtype).name}. The solve is "
-            "always float64: this is the precision of the states a run yields."
-        )
 
 
 @attrs.define(kw_only=True, slots=True, frozen=True)
@@ -134,15 +120,11 @@ class SimulationCase:
     `None` for a case built from a compiled model alone, whose states then carry no well information.
     """
 
-    output_dtype: npt.DTypeLike = attrs.field(
-        factory=get_dtype,
-        converter=np.dtype,
-        validator=lambda _, __, value: check_output_dtype(value),
-    )
+    output_precision: Precision = attrs.field(factory=get_output_precision, converter=Precision)
     """
-    Floating-point dtype of the arrays in the states a run yields, `float64` or `float32`.
-    `bores.precision.get_dtype()` (`float64` unless changed) if not given. It never reaches the solve, which always runs in `float64`: `float32` only halves
-    the memory of the states that are kept, at a relative error of about `6e-8` in each value.
+    The precision of the arrays in the states a run yields, `get_output_precision()` (double
+    unless set) if not given. Anything `Precision` is made from is taken. It never reaches the
+    solve, which is always double precision: single only halves the memory of the states kept.
     """
 
     _workspace: SimulationWorkspace | None = attrs.field(default=None, init=False, repr=False)
@@ -407,7 +389,7 @@ class SimulationCase:
         salinity: Change[CellArray | None] | Unset = UNSET,
         hysteresis: Change[Hysteresis | None] | Unset = UNSET,
         source_model: Change[BlackOilModel | None] | Unset = UNSET,
-        output_dtype: Change[npt.DTypeLike] | Unset = UNSET,
+        output_precision: Change[Precision | npt.DTypeLike] | Unset = UNSET,
     ) -> Self:
         """
         Returns a copy of the case with the fields given changed. Each is a new value, or a function
@@ -616,7 +598,7 @@ class SimulationCase:
         unit_system: UnitSystem | None = None,
         on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
         extra_time_targets: typing.Iterable[TimeTargetSource] = (),
-        output_dtype: npt.DTypeLike = None,
+        output_precision: Precision | npt.DTypeLike | None = None,
         strictness: KeywordStrictness = "high",
     ) -> Self:
         """
@@ -707,8 +689,8 @@ class SimulationCase:
         :param extra_time_targets: Custom times the run must land on, besides the deck's report
             times and the schedule's event times. Elapsed times in the case's time unit, dates
             (which need a start date), `PeriodicTarget`, or lists of those. See `build_time_targets`.
-        :param output_dtype: Dtype of the arrays in the states a run yields, `float64` or
-            `float32`. Defaults to `bores.precision.get_dtype()`. Everything is loaded and solved in
+        :param output_precision: Precision of the arrays in the states a run yields, double or
+            single. Defaults to `get_output_precision()`. Everything is loaded and solved in
             `float64` whatever it is.
         :param strictness: What to do about deck keywords that are not supported and
             would change the results if they were. `"high"` stops the load and names all of them
@@ -759,7 +741,7 @@ class SimulationCase:
             unit_system=unit_system,
             on_inverted_cells=on_inverted_cells,
             extra_time_targets=extra_time_targets,
-            output_dtype=output_dtype,
+            output_precision=output_precision,
             strictness=strictness,
         )
         return typing.cast(Self, case)

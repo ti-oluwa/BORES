@@ -2,14 +2,14 @@
 
 import itertools
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import attrs
 import numpy as np
 import pytest
 
 from bores.errors import ValidationError, WellConvergenceError
-from bores.precision import get_compute_dtype, with_precision
+from bores.precision import get_compute_dtype
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import FluidPhase, Number
 from bores.wells.controls import (
@@ -40,11 +40,6 @@ from tests.wells.factories import (
     make_vfp_tables,
     resolve_well_workspace,
 )
-
-
-def precision(request: pytest.FixtureRequest) -> Iterator[type[np.floating]]:
-    with with_precision(request.param):
-        yield request.param
 
 
 def assert_same(
@@ -524,7 +519,7 @@ class TestCompiledResolution:
 
         well = make_well(kind="producer", correlation="beggs_and_brill")
         well.options = attrs.evolve(
-            well.options, maximum_well_iterations=1, well_convergence_tolerance=1e-14
+            well.options, maximum_well_iterations=1, well_convergence_tolerance=1e-12
         )
         with pytest.raises(WellConvergenceError, match="Well 'W'"):
             resolve_well_workspace(well)

@@ -46,8 +46,6 @@ from tests.wells.factories import (
     make_vfp_table,
 )
 
-pytestmark = pytest.mark.usefixtures("double_precision")
-
 REFERENCE_DEPTH = 75.0
 SURFACE_RATES = PhaseValues(oil=800.0, water=300.0, gas=900_000.0)
 RESERVOIR_RATES = PhaseValues(oil=1200.0, water=300.0, gas=4000.0)

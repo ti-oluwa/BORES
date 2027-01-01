@@ -232,7 +232,7 @@ def build_saturation_reference_field(
     # a few ulps apart, and PCHIP slopes are ill-conditioned across such a tiny
     # interval. Collapse knots closer than a small tolerance, keeping the first
     # of each cluster, then restore the exact upper bound.
-    tolerance = max(1e-9, 16.0 * float(np.finfo(dtype).eps)) * saturation_span  # type: ignore
+    tolerance = 1e-9 * saturation_span
     keep = np.concatenate(([True], np.diff(merged_field) > tolerance))
     deduplicated_field = merged_field[keep]
     deduplicated_field[-1] = merged_field[-1]

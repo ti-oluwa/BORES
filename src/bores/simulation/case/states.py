@@ -3,8 +3,6 @@
 import typing
 import warnings
 
-import numpy as np
-
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import SimulationError, ValidationError
 from bores.reservoir.state import ReservoirState
@@ -61,7 +59,7 @@ class ModelStateBuilder:
         self.case = case
         self.simulation_workspace = simulation_workspace
         self.non_finite_state_action = non_finite_state_action
-        self.dtype = np.dtype(case.output_dtype)
+        self.dtype = case.output_precision.dtype
         self.reservoir_builder = ReservoirStateBuilder(
             workspace=workspace,
             initial_state=case.initial_state,

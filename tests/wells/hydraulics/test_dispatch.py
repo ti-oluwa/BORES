@@ -6,7 +6,6 @@ import logging
 import numpy as np
 import pytest
 
-from bores.precision import with_precision
 from bores.types import Number
 from bores.wells.base import WellType
 from bores.wells.hydraulics.base import WellBoreModel
@@ -29,8 +28,6 @@ from tests.wells.hydraulics.sampling import (
     measured,
     random_points,
 )
-
-pytestmark = pytest.mark.usefixtures("double_precision")
 
 
 class TestVfpMatchesCorrelation:
@@ -150,21 +147,20 @@ class TestVfpMatchesCorrelation:
     def test_error_estimate_separates_the_axes_and_ranks_correlations(
         self, sampled_cache: dict[tuple[str, str], Sampled]
     ) -> None:
-        with with_precision(np.float64):
-            smooth = sampled_cache.setdefault(
-                ("homogeneous", "producer"), Sampled("homogeneous", "producer")
-            )
-            two_phase = sampled_cache.setdefault(
-                ("beggs_and_brill", "producer"), Sampled("beggs_and_brill", "producer")
-            )
-            injector = sampled_cache.setdefault(
-                ("homogeneous", "injector"), Sampled("homogeneous", "injector")
-            )
-            smooth_error, two_phase_error, injector_error = (
-                measured(smooth),
-                measured(two_phase),
-                measured(injector),
-            )
+        smooth = sampled_cache.setdefault(
+            ("homogeneous", "producer"), Sampled("homogeneous", "producer")
+        )
+        two_phase = sampled_cache.setdefault(
+            ("beggs_and_brill", "producer"), Sampled("beggs_and_brill", "producer")
+        )
+        injector = sampled_cache.setdefault(
+            ("homogeneous", "injector"), Sampled("homogeneous", "injector")
+        )
+        smooth_error, two_phase_error, injector_error = (
+            measured(smooth),
+            measured(two_phase),
+            measured(injector),
+        )
 
         assert smooth_error.combined.maximum < 5e-3
         assert two_phase_error.combined.p90 > 10 * smooth_error.combined.p90
@@ -190,7 +186,6 @@ class TestVfpMatchesCorrelation:
         warns: bool,
     ) -> None:
         with (
-            with_precision(np.float64),
             caplog.at_level(logging.WARNING, logger="bores.wells.hydraulics.vfp"),
         ):
             Sampled(name, "producer", **options)
@@ -238,27 +233,26 @@ def tubing_fluids() -> TubingFluidTable:
 def tables(tubing_fluids: TubingFluidTable) -> Tables:
     """VFP tables of every correlation, sampled from the same tubing fluids, for both regimes."""
     built: Tables = {}
-    with with_precision(np.float64):
-        for name, make in WELLBORES.items():
-            wellbore = make(tubing_inner_diameter=0.25, tubing_fluid_table=tubing_fluids)
-            for regime, axes in (("dissolved", DISSOLVED), ("free_gas", FREE_GAS)):
-                built[name, regime] = (
+    for name, make in WELLBORES.items():
+        wellbore = make(tubing_inner_diameter=0.25, tubing_fluid_table=tubing_fluids)
+        for regime, axes in (("dissolved", DISSOLVED), ("free_gas", FREE_GAS)):
+            built[name, regime] = (
+                wellbore,
+                as_vfp_table(
                     wellbore,
-                    as_vfp_table(
-                        wellbore,
-                        table_number=1,
-                        well_type=WellType.PRODUCER,
-                        reference_depth=DEPTH,
-                        flow_rates=axes["flows"],
-                        thps=axes["thps"],
-                        water_fractions=axes["water_fractions"],
-                        gas_fractions=axes["gas_fractions"],
-                        min_bhp=MIN_BHP,
-                        max_bhp=MAX_BHP,
-                        max_bisection_iterations=200,
-                        bhp_convergence_tolerance=1e-10,
-                    ),
-                )
+                    table_number=1,
+                    well_type=WellType.PRODUCER,
+                    reference_depth=DEPTH,
+                    flow_rates=axes["flows"],
+                    thps=axes["thps"],
+                    water_fractions=axes["water_fractions"],
+                    gas_fractions=axes["gas_fractions"],
+                    min_bhp=MIN_BHP,
+                    max_bhp=MAX_BHP,
+                    max_bisection_iterations=200,
+                    bhp_convergence_tolerance=1e-10,
+                ),
+            )
     return built
 
 
@@ -324,31 +318,30 @@ class TestVfpMultiphaseWithTubingFluids:
         from bores.wells.hydraulics.dispatch import compute_tubing_head_pressure_from_table
 
         wellbore, table = tables[name, "free_gas"]
-        with with_precision(np.float64):
-            for flow, thp, water_fraction, gas_fraction in itertools.product(
-                FREE_GAS["flows"][[1, 3]],
-                FREE_GAS["thps"][[1, 2]],
-                FREE_GAS["water_fractions"],
-                FREE_GAS["gas_fractions"][[0, 2]],
-            ):
-                surface = compute_surface_rates(
-                    flow_type=table.flow_type,
-                    water_fraction_type=table.water_fraction_type,
-                    gas_fraction_type=table.gas_fraction_type,
-                    flow_rate=flow,
-                    water_fraction=water_fraction,
-                    gas_fraction=gas_fraction,
-                )
-                bhp = self.bhp(table, flow, thp, water_fraction, gas_fraction)
-                recovered = compute_tubing_head_pressure_from_table(
-                    wellbore=wellbore,
-                    reference_depth=DEPTH,
-                    reference_pressure=bhp,
-                    surface_rates=surface,
-                    is_injector=False,
-                    static_density=float("nan"),
-                )
-                assert recovered == pytest.approx(thp, rel=1e-4)
+        for flow, thp, water_fraction, gas_fraction in itertools.product(
+            FREE_GAS["flows"][[1, 3]],
+            FREE_GAS["thps"][[1, 2]],
+            FREE_GAS["water_fractions"],
+            FREE_GAS["gas_fractions"][[0, 2]],
+        ):
+            surface = compute_surface_rates(
+                flow_type=table.flow_type,
+                water_fraction_type=table.water_fraction_type,
+                gas_fraction_type=table.gas_fraction_type,
+                flow_rate=flow,
+                water_fraction=water_fraction,
+                gas_fraction=gas_fraction,
+            )
+            bhp = self.bhp(table, flow, thp, water_fraction, gas_fraction)
+            recovered = compute_tubing_head_pressure_from_table(
+                wellbore=wellbore,
+                reference_depth=DEPTH,
+                reference_pressure=bhp,
+                surface_rates=surface,
+                is_injector=False,
+                static_density=float("nan"),
+            )
+            assert recovered == pytest.approx(thp, rel=1e-4)
 
     def test_a_smooth_correlation_is_tracked_between_nodes_with_tubing_fluids(
         self, tables: Tables
@@ -356,36 +349,35 @@ class TestVfpMultiphaseWithTubingFluids:
         wellbore, table = tables["homogeneous", "dissolved"]
         generator = np.random.default_rng(3)
         errors = []
-        with with_precision(np.float64):
-            for _ in range(20):
-                flow = generator.uniform(200.0, 4000.0)
-                thp = generator.uniform(300.0, 1500.0)
-                water_fraction = generator.uniform(0.0, 0.4)
-                gas_fraction = generator.uniform(300.0, 900.0)
-                surface = compute_surface_rates(
-                    flow_type=table.flow_type,
-                    water_fraction_type=table.water_fraction_type,
-                    gas_fraction_type=table.gas_fraction_type,
-                    flow_rate=flow,
-                    water_fraction=water_fraction,
-                    gas_fraction=gas_fraction,
-                )
-                truth = bisect_bhp_for_thp(
-                    wellbore=wellbore,
-                    reference_depth=DEPTH,
-                    rates=surface,
-                    surface_rates=surface,
-                    surface_sample=None,
-                    is_injector=False,
-                    target_thp=thp,
-                    min_bhp=MIN_BHP,
-                    max_bhp=MAX_BHP,
-                    max_iterations=200,
-                    convergence_tolerance=1e-12,
-                )
-                errors.append(
-                    abs(self.bhp(table, flow, thp, water_fraction, gas_fraction) - truth) / truth
-                )
+        for _ in range(20):
+            flow = generator.uniform(200.0, 4000.0)
+            thp = generator.uniform(300.0, 1500.0)
+            water_fraction = generator.uniform(0.0, 0.4)
+            gas_fraction = generator.uniform(300.0, 900.0)
+            surface = compute_surface_rates(
+                flow_type=table.flow_type,
+                water_fraction_type=table.water_fraction_type,
+                gas_fraction_type=table.gas_fraction_type,
+                flow_rate=flow,
+                water_fraction=water_fraction,
+                gas_fraction=gas_fraction,
+            )
+            truth = bisect_bhp_for_thp(
+                wellbore=wellbore,
+                reference_depth=DEPTH,
+                rates=surface,
+                surface_rates=surface,
+                surface_sample=None,
+                is_injector=False,
+                target_thp=thp,
+                min_bhp=MIN_BHP,
+                max_bhp=MAX_BHP,
+                max_iterations=200,
+                convergence_tolerance=1e-12,
+            )
+            errors.append(
+                abs(self.bhp(table, flow, thp, water_fraction, gas_fraction) - truth) / truth
+            )
         # The grid is coarse on purpose: two gas-oil ratio nodes span a very nonlinear range.
         assert np.median(errors) < 2.5e-2
         assert max(errors) < 8e-2

@@ -48,7 +48,7 @@ import attrs
 import psutil
 
 from bores.constants import Constant, Constants, set_constants
-from bores.precision import set_dtype
+from bores.precision import Precision, set_output_precision
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY
 from bores.simulation.ensemble.executors.attempts import (
@@ -161,10 +161,9 @@ class WorkerSettings:
     grace: Number
     """Seconds a member has to stop once the parent is gone. Then the worker ends anyway."""
 
-    precision: str = "float64"
-    """Name of the storage precision the parent had when the ensemble started, see
-    `bores.get_dtype`. A worker is a new process, so it would not have the one that
-    `with_precision` set in the parent."""
+    output_precision: Precision = Precision.DOUBLE
+    """The output precision the parent had when the ensemble started. A worker is a new process,
+    so it would not have the one that `output_precision` set in the parent."""
 
     constants: typing.Mapping[str, Constant] = attrs.field(factory=dict)
     """The constants that differed from the defaults where the ensemble was run, so that a member
@@ -415,6 +414,7 @@ class AssignmentReceiver:
         """
         if self.is_leaving:
             return
+
         self.is_leaving = True
         # For a `take` that waits already
         self._assignments.put(None)
@@ -617,7 +617,7 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
     ignore_interrupts()
     disable_core_dumps()
     os.environ.pop(WORKER_MARKER, None)
-    set_dtype(settings.precision)
+    set_output_precision(settings.output_precision)
     # A member's factory runs here and reads these as it would have in the parent
     if settings.constants:
         set_constants(Constants(defaults=dict(settings.constants)))

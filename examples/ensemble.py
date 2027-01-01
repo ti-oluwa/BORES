@@ -22,7 +22,6 @@ from pathlib import Path
 
 import attrs
 import click
-import numpy as np
 from case import DATA_DIRECTORY, fallback_temperature
 
 import bores
@@ -390,7 +389,7 @@ def main(
         states = bores.StateOutput(
             select=functools.partial(is_stored_step, interval=states_every),
             format=state_format,  # type: ignore[arg-type]
-            dtype=np.float32,
+            precision=bores.Precision.SINGLE,
         )
 
     ensemble = bores.Ensemble(

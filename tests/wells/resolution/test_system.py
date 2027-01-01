@@ -117,7 +117,7 @@ class TestRelaxedRetry:
         well.options = attrs.evolve(
             well.options,
             maximum_well_iterations=1,
-            well_convergence_tolerance=1e-14,
+            well_convergence_tolerance=1e-12,
             relaxed_well_convergence_tolerance=relaxed_tolerance,
         )
         return well
@@ -131,6 +131,6 @@ class TestRelaxedRetry:
         assert workspace.surface_oil_rates[0] > 0.0
 
     def test_a_well_that_fails_both_tolerances_is_named_in_the_error(self) -> None:
-        well = self.make_hard_well(relaxed_tolerance=1e-14)
+        well = self.make_hard_well(relaxed_tolerance=1e-12)
         with pytest.raises(WellConvergenceError, match=r"Well 'W', under BHP control at 1000.0"):
             resolve_well_workspace(well)

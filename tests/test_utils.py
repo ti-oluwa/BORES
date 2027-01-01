@@ -3,14 +3,12 @@
 import numpy as np
 import pytest
 
-from bores.precision import with_precision
 from bores.types import (
     AnyDimension,
     FloatOrArray,
     Number,
 )
 from bores.utils import (
-    array,
     clip,
     clip_scalar,
     format_duration,
@@ -22,19 +20,6 @@ from bores.utils import (
     scale_and_offset,
     scale_non_empty,
 )
-
-
-class TestArray:
-    """`array` builds arrays in the active precision unless told otherwise."""
-
-    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-    def test_uses_the_active_precision(self, dtype: type[np.floating]) -> None:
-        with with_precision(dtype):
-            assert array([1, 2, 3]).dtype == dtype
-
-    def test_an_explicit_dtype_wins(self) -> None:
-        with with_precision(np.float32):
-            assert array([1, 2], dtype=np.int64).dtype == np.int64
 
 
 class TestClip:

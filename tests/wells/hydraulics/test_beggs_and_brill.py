@@ -1,13 +1,10 @@
 """Tests for `bores.wells.hydraulics.beggs_and_brill`."""
 
-from collections.abc import Iterator
-
 import numpy as np
 import pytest
 
 from bores.constants import c
 from bores.errors import WellConvergenceError
-from bores.precision import with_precision
 from bores.types import FloatArray, Number, OneDimension, TwoDimensions
 from bores.wells.hydraulics.base import (
     compute_friction_factor,
@@ -29,12 +26,6 @@ FACTORIES = {
     "beggs_and_brill": beggs_and_brill_wellbore,
     "hagedorn_brown": hagedorn_brown_wellbore,
 }
-
-
-@pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with with_precision(np.float64):
-        yield
 
 
 def pressure_curve(

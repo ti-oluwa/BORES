@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from bores.precision import Precision
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import ValidationError
 from bores.simulation.case.run import run_case
@@ -55,7 +56,7 @@ class TestStateOutput:
         [
             {"format": "json"},
             {"on_write_error": "retry"},
-            {"dtype": np.int32},
+            {"precision": np.int32},
             {"batch_size": 0},
             {"minimum_free_space": -1},
             {"checkpoint_interval": 0},
@@ -89,9 +90,9 @@ class TestStateOutput:
     def test_a_numpy_bool_is_a_switch(self) -> None:
         assert StateOutput(select=np.bool_(True)).select is True
 
-    def test_the_precision_of_the_run_is_kept_unless_a_dtype_is_given(self) -> None:
-        assert StateOutput().dtype is None
-        assert StateOutput(dtype="float32").dtype == np.dtype("float32")
+    def test_the_precision_of_the_run_is_kept_unless_one_is_given(self) -> None:
+        assert StateOutput().precision is None
+        assert StateOutput(precision="float32").precision is Precision.SINGLE
 
     def test_checkpoints_are_in_the_format_of_the_states_unless_another_is_given(self) -> None:
         assert StateOutput(checkpoint_interval=2, format="hdf5").checkpoint_format == "hdf5"
@@ -99,10 +100,10 @@ class TestStateOutput:
         assert output.checkpoint_format == "hdf5"
         assert StateOutput().checkpoint_format is None
 
-    def test_the_memory_planned_grows_with_the_queue_and_shrinks_with_the_dtype(self) -> None:
+    def test_the_memory_planned_grows_with_the_queue_and_shrinks_with_the_precision(self) -> None:
         base = StateOutput()
         assert StateOutput(max_queue_size=6).memory_per_cell > base.memory_per_cell
-        assert StateOutput(dtype="float32").memory_per_cell == base.memory_per_cell // 2
+        assert StateOutput(precision="float32").memory_per_cell == base.memory_per_cell // 2
 
 
 class TestWritingStates:
@@ -129,7 +130,7 @@ class TestWritingStates:
         np.testing.assert_array_equal(last.reservoir.pressure, states[-1].reservoir.pressure)
         assert last.step == states[-1].step
 
-    def test_the_states_are_in_the_dtype_of_the_run_unless_one_is_given(
+    def test_the_states_are_in_the_precision_of_the_run_unless_one_is_given(
         self, tmp_path: Path, states: list[BlackOilModelState]
     ) -> None:
         assert states[0].reservoir.pressure.dtype == np.float64
@@ -137,7 +138,7 @@ class TestWritingStates:
             directory = tmp_path / str(dtype)
             directory.mkdir()
             writer = write_all(
-                directory=directory, output=StateOutput(dtype=dtype), states=states[:2]
+                directory=directory, output=StateOutput(precision=dtype), states=states[:2]
             )
             loaded = MemberStates(path=writer.path).load(step=1)
             assert loaded.reservoir.pressure.dtype == expected
@@ -145,7 +146,7 @@ class TestWritingStates:
     def test_a_state_in_single_precision_is_written_in_single_precision(
         self, tmp_path: Path
     ) -> None:
-        case = build_case().update(output_dtype=np.float32)
+        case = build_case().update(output_precision="single")
         produced = [update.state for update in run_case(case, yield_states={0})]
         writer = write_all(directory=tmp_path, output=StateOutput(), states=produced)
         assert MemberStates(path=writer.path).load(step=0).reservoir.pressure.dtype == np.float32

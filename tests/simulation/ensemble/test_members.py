@@ -37,11 +37,11 @@ class TestDeckMember:
             title="from the deck",
             temperature=200.0,
             options={"load_summary": False},
-            changes={"output_dtype": np.float32},
+            changes={"output_precision": "single"},
         )
         case = member.build()
         assert case.title == "from the deck"
-        assert case.output_dtype == np.float32
+        assert case.output_precision.dtype == np.float32
         expected = SimulationCase.from_deck(deck_file, temperature=200.0)
         np.testing.assert_array_equal(case.initial_state.pressure, expected.initial_state.pressure)
 

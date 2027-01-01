@@ -9,7 +9,6 @@ import numpy as np
 import numpy.typing as npt
 from numba.extending import overload  # type: ignore[import-untyped]
 
-from bores.precision import get_dtype
 from bores.types import (
     Integer,
     NDimension,
@@ -20,7 +19,7 @@ from bores.types import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["array", "clip", "format_duration", "is_array", "parallel_chunks", "render_table"]
+__all__ = ["clip", "format_duration", "is_array", "parallel_chunks", "render_table"]
 
 TABLE_WIDTH = 120
 """Columns a table is drawn within unless the caller gives another width, so that the same table is
@@ -78,18 +77,6 @@ def format_duration(seconds: Number) -> str:
     if hours:
         return f"{hours}h {minutes:02d}m {whole_seconds:02d}s"
     return f"{minutes}m {whole_seconds:02d}s"
-
-
-def array(obj: typing.Any, **kwargs: typing.Any):
-    """
-    Wraps `np.array` to enforce the global dtype.
-
-    :param obj: Object to convert to numpy array
-    :param kwargs: Additional keyword arguments for `np.array`
-    :return: return value of `np.array`
-    """
-    kwargs.setdefault("dtype", get_dtype())
-    return np.array(obj, **kwargs)
 
 
 @numba.vectorize(cache=True)

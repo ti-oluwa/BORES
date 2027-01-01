@@ -15,7 +15,6 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.errors import ValidationError
-from bores.precision import get_floating_point_info
 from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.units import (
     UnitConversionTable,
@@ -27,6 +26,7 @@ from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
 __all__ = [
+    "MINIMUM_WELL_TOLERANCE",
     "ConnectionPressureMode",
     "UnitFactors",
     "WellSolveOptions",
@@ -35,19 +35,18 @@ __all__ = [
 ]
 
 
+MINIMUM_WELL_TOLERANCE = 1000.0 * float(np.finfo(np.float64).eps)
+"""The tightest tolerance a well solve takes. A rate cannot be pinned down much tighter than
+this, so a tighter one would only run every rate-controlled solve to its iteration limit."""
+
+
 def get_default_well_convergence_tolerance() -> Number:
     """
     Returns the relative tolerance on a well's total rate that resolution aims for by default.
 
-    This is `c.CONTROL_WELL_CONVERGENCE_TOLERANCE`, raised if needed to a thousand times the
-    machine epsilon of the current working precision. A rate computed in single precision
-    cannot be pinned down much tighter than that, so a tighter tolerance there would only make
-    every rate-controlled solve run to its iteration limit without being any more accurate.
-
-    :returns: The tolerance.
+    :returns: `c.CONTROL_WELL_CONVERGENCE_TOLERANCE`.
     """
-    floor = 1000.0 * float(get_floating_point_info().eps)
-    return max(c.CONTROL_WELL_CONVERGENCE_TOLERANCE, floor)
+    return c.CONTROL_WELL_CONVERGENCE_TOLERANCE
 
 
 def get_default_relaxed_well_convergence_tolerance(strict_tolerance: Number) -> Number:
@@ -173,9 +172,8 @@ class WellSolveOptions:
     )
     """
     The strict tolerance of a well solve, relative to the well's total rate, for both the
-    fixed-point iteration and the search for the reference pressure that meets a rate target. The
-    default depends on the working precision, as `get_default_well_convergence_tolerance`
-    describes.
+    fixed-point iteration and the search for the reference pressure that meets a rate target. At
+    least `MINIMUM_WELL_TOLERANCE`.
     """
 
     relaxed_well_convergence_tolerance: Number = attrs.field(
@@ -283,10 +281,11 @@ class WellSolveOptions:
                 f"`maximum_well_iterations` must be >= 1; got {self.maximum_well_iterations}."
             )
 
-        if self.well_convergence_tolerance <= 0:
+        # `nan` passes here and is reported by `validate` with the other unusable numbers
+        if self.well_convergence_tolerance < MINIMUM_WELL_TOLERANCE:
             raise ValidationError(
-                "`well_convergence_tolerance` must be positive; got "
-                f"{self.well_convergence_tolerance}."
+                f"`well_convergence_tolerance` must be at least {MINIMUM_WELL_TOLERANCE:.3g}, the "
+                f"rounding noise of a well solve; got {self.well_convergence_tolerance}."
             )
 
         if self.relaxed_well_convergence_tolerance < self.well_convergence_tolerance:

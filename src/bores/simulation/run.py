@@ -131,7 +131,7 @@ def run(
 
     One case runs to the end of its timer. The run's constants (`case.runspec.constants`) are in
     force while it runs, and the arrays of the states it yields have the case's precision
-    (`case.output_dtype`). The solve itself is in double precision.
+    (`case.output_precision`). The solve itself is in double precision.
 
     An ensemble, or several cases or decks, yields an `EnsembleUpdate` when a member starts, moves
     on and ends, and one at the end whose `summary` holds every member's result:

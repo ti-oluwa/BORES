@@ -12,7 +12,6 @@ import pytest
 
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.deck import DeckFile
-from bores.precision import with_precision
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.deck import load_case
 from bores.types import FloatArray, Number, OneDimension
@@ -36,15 +35,15 @@ VALUE_AND_DERIVATIVE = [
 
 
 @pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with with_precision(np.float64), warnings.catch_warnings():
+def without_warnings() -> Iterator[None]:
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         yield
 
 
 @pytest.fixture(scope="module")
 def cases() -> dict[str, SimulationCase]:
-    with with_precision(np.float64), warnings.catch_warnings():
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         deck = DeckFile.from_file("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
         return {

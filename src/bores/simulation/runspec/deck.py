@@ -16,7 +16,11 @@ from bores.simulation.runspec.options.model import (
     ModelDimensions,
     SaturationOptions,
 )
-from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.newton import (
+    MINIMUM_NEWTON_TOLERANCE,
+    NewtonOptions,
+    StepLimitOptions,
+)
 from bores.simulation.runspec.options.output import MessageLimits, OutputOptions, ReportRequest
 from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
@@ -379,7 +383,7 @@ def read_tuning_settings(
         "target_nonlinear_convergence_error",
         TUNING_DEFAULTS["target_nonlinear_convergence_error"] if tuning else None,
     )
-    if target_cnv is not None and 100.0 * np.finfo(np.float64).eps <= float(target_cnv) <= 1e-2:
+    if target_cnv is not None and MINIMUM_NEWTON_TOLERANCE <= float(target_cnv) <= 1e-2:
         newton_settings["newton_tolerance"] = float(target_cnv)
     # The target mass balance error is taken when the deck sets it. At its default (1e-7) it is
     # left to the options, because Norne stalls at 1e-5 and tighter on a step it solves at 1e-3.

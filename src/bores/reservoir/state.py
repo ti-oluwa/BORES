@@ -20,7 +20,7 @@ from bores.dataframes import (
 )
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.precision import get_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     Boolean,
@@ -316,7 +316,7 @@ class Hysteresis(StoreSerializable):
         :param gas_saturation: Array-like (n_cells,) - gas saturation per cell (fraction).
         :returns: Initialised `Hysteresis`.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else COMPUTE_DTYPE
         sw = np.asarray(water_saturation, dtype=dtype)
         sg = np.asarray(gas_saturation, dtype=dtype)
         return cls(
@@ -373,7 +373,7 @@ class Hysteresis(StoreSerializable):
             `HYSTERESIS_SATURATION_TOLERANCE` if not given.
         :returns: New `Hysteresis` reflecting this timestep.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else COMPUTE_DTYPE
         sw = np.asarray(water_saturation, dtype=dtype)
         sg = np.asarray(gas_saturation, dtype=dtype)
         previous_sw = np.asarray(previous_water_saturation, dtype=dtype)
@@ -668,7 +668,9 @@ class ReservoirState(StoreSerializable):
     water.
     """
 
-    solvent_concentration: CellArray = attrs.field(factory=lambda: np.zeros(0, dtype=get_dtype()))
+    solvent_concentration: CellArray = attrs.field(
+        factory=lambda: np.zeros(0, dtype=COMPUTE_DTYPE)
+    )
     """
     Shape (n_cells,) - solvent volume fraction in the oil-phase mixture
     (dimensionless, [0, 1]).

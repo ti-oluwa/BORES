@@ -19,12 +19,10 @@ from contextvars import ContextVar, Token
 from uuid import uuid4
 
 import attrs
+import numpy as np
 from typing_extensions import Self
 
-import numpy as np
-
 from bores.errors import ValidationError
-from bores.precision import get_floating_point_info
 
 __all__ = [
     "CONSTANTS",
@@ -91,14 +89,12 @@ class ConstantFactory:
     at access time.
 
     The factory takes no arguments and reads whatever context it needs
-    (e.g. the active floating-point dtype via `get_floating_point_info()`).
-    This makes the constant self-aware of the active numerical precision
-    without pushing dtype-scaling logic into every call site.
+    (e.g. the environment or the machine), without every call site doing so.
 
     Caching is deliberately left to the factory itself (e.g. via
-    `functools.lru_cache` keyed on dtype) rather than baked into this class,
+    `functools.lru_cache`) rather than baked into this class,
     because the correct cache invalidation strategy depends on how frequently
-    the dtype context changes in the application.
+    what it reads changes.
 
     Serialization evaluates the factory and stores the result, so a
     deserialized `ConstantFactory` becomes a plain `Constant`. This is
@@ -109,12 +105,11 @@ class ConstantFactory:
 
     ```
     from bores.constants import ConstantFactory
-    from bores.precision import get_floating_point_info
 
-    SATURATION_EPSILON = ConstantFactory(
-        factory=lambda: get_floating_point_info().eps ** 0.5,
-        description="Saturation singularity clamp, dtype-aware.",
-        unit="fraction",
+    WORKER_LIMIT = ConstantFactory(
+        factory=lambda: os.cpu_count() or 1,
+        description="The most workers started.",
+        unit="count",
     )
     ```
     """
@@ -153,30 +148,6 @@ class ConstantFactory:
         if self.aliases:
             parts.append(f"aliases={self.aliases!r}")
         return f"{self.__class__.__name__}({', '.join(parts)})"
-
-
-def _get_saturation_epsilon() -> float:
-    """
-    Returns the saturation clamp epsilon: `8` machine epsilons of `float64`, floored at `1e-7`
-    so the clamp stays meaningful. The floor applies, so it is `1e-7`.
-    """
-    return max(8.0 * float(get_floating_point_info().eps), 1e-7)
-
-
-def _get_minimum_pore_space() -> float:
-    """
-    Returns minimum mobile pore-space guard, matched to the saturation epsilon so
-    validity guards and saturation clamps stay numerically consistent.
-    """
-    return _get_saturation_epsilon()
-
-
-def _get_finite_difference_epsilon() -> float:
-    """
-    Returns the central finite-difference step: the optimal `cbrt(machine_epsilon)` of `float64`,
-    floored at `1e-5`. The floor applies, so it is `1e-5`.
-    """
-    return float(max(get_floating_point_info().eps ** (1.0 / 3.0), 1e-5))
 
 
 # Default constants dictionary
@@ -938,37 +909,33 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         description="Number of points to compute when generating gas pseudo-pressure table internally",
         unit="points",
     ),
-    "SATURATION_EPSILON": ConstantFactory(
-        factory=_get_saturation_epsilon,
+    "SATURATION_EPSILON": Constant(
+        value=1e-7,
         description=(
             "Clamp distance from 0 and 1 for normalised effective saturations in "
             "capillary-pressure and relative-permeability correlations with "
             "power-law singularities at those boundaries (Brooks-Corey, van "
-            "Genuchten, LET). Evaluated at access time from the active dtype "
-            "context via `get_floating_point_info()`. "
-            "float64: ~1.78e-15 (8*eps) floored to 1e-7. "
-            "float32: ~9.54e-7 (8*float32_eps)."
+            "Genuchten, LET). Far above the rounding noise of a double, and small "
+            "enough not to change a curve where it matters."
         ),
         unit="fraction",
     ),
-    "MINIMUM_MOBILE_PORE_SPACE": ConstantFactory(
-        factory=_get_minimum_pore_space,
+    "MINIMUM_MOBILE_PORE_SPACE": Constant(
+        value=1e-7,
         description=(
             "Minimum mobile pore-space fraction below which the corresponding "
-            "phase relative-permeability or capillary-pressure is forced to zero. Matched to `SATURATION_EPSILON` so "
-            "validity guards and clamp bounds are numerically consistent - a "
-            "pore space smaller than the clamp floor cannot produce a meaningful "
-            "normalised saturation. Dtype-aware via `get_floating_point_info()`."
+            "phase relative-permeability or capillary-pressure is forced to zero. A "
+            "pore space smaller than the saturation clamp cannot give a meaningful "
+            "normalised saturation, so it is as large as `SATURATION_EPSILON`."
         ),
         unit="fraction",
     ),
-    "FINITE_DIFFERENCE_EPSILON": ConstantFactory(
-        factory=_get_finite_difference_epsilon,
+    "FINITE_DIFFERENCE_EPSILON": Constant(
+        value=1e-5,
         description=(
             "Central finite-difference step for mixing-rule Jacobians and "
-            "oil-wet relperm derivatives. Evaluated as max(cbrt(eps), 1e-5) "
-            "where eps is the machine epsilon of the active dtype. "
-            "float64: 1e-5. float32: ~4.93e-3 (cbrt(float32 eps))."
+            "oil-wet relperm derivatives. Near the cube root of the rounding "
+            "noise of a double, where truncation and rounding errors balance."
         ),
         unit="dimensionless",
     ),

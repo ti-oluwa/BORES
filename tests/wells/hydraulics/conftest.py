@@ -1,9 +1,7 @@
 """Fixtures for the hydraulics tests."""
 
-import numpy as np
 import pytest
 
-from bores.precision import with_precision
 from tests.wells.hydraulics.sampling import Sampled
 
 
@@ -18,6 +16,5 @@ def sampled(
 ) -> Sampled:
     name, kind = request.param
     if (name, kind) not in sampled_cache:
-        with with_precision(np.float64):
-            sampled_cache[name, kind] = Sampled(name, kind)
+        sampled_cache[name, kind] = Sampled(name, kind)
     return sampled_cache[name, kind]

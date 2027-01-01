@@ -18,8 +18,6 @@ from bores.wells.runtime.workspace import (
     build_wells_workspace,
 )
 
-pytestmark = pytest.mark.usefixtures("double_precision")
-
 NAMES = ("P1", "P2", "I1")
 """Two producers and an injector, in compiled-row order."""
 

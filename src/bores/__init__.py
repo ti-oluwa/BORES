@@ -15,7 +15,8 @@ from .logs import configure_logging as configure_logging
 from .outputs.deck import load_output_plan as load_output_plan
 from .outputs.run import OutputFormat as OutputFormat
 from .outputs.run import OutputPlan as OutputPlan
-from .precision import with_precision as with_precision
+from .precision import Precision as Precision
+from .precision import output_precision as output_precision
 from .simulation.case.base import SimulationCase as SimulationCase
 from .simulation.case.deck import load_case as load_case
 from .simulation.control import RunGroup as RunGroup
@@ -82,6 +83,7 @@ __all__ = [
     "NewtonOptions",
     "OutputFormat",
     "OutputPlan",
+    "Precision",
     "RunGroup",
     "RunHandle",
     "RunObserver",
@@ -102,6 +104,7 @@ __all__ = [
     "load_run_spec",
     "load_timer",
     "metric",
+    "output_precision",
     "peak_rss",
     "precision",
     "process_rss",
@@ -114,7 +117,6 @@ __all__ = [
     "types",
     "u",
     "update",
-    "with_precision",
 ]
 
 __version__ = "0.1.0"

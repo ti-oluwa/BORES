@@ -80,11 +80,10 @@ from multiprocessing.connection import wait as wait_for_any
 from pathlib import Path
 
 import attrs
-import numpy as np
 
 from bores.constants import Constant, get_constant_overrides
 from bores.errors import EnsembleError, ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_output_precision
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import (
@@ -202,8 +201,8 @@ class ProcessExecutor:
         self.exit_timeout = ensemble.exit_timeout
         self.worker_memory_floor = ensemble.worker_memory_floor
         self.ensemble_name = ensemble.name
-        self.precision = np.dtype(get_dtype()).name
-        """The storage precision of the process that made the executor."""
+        self.precision = get_output_precision()
+        """The output precision of the process that made the executor."""
         self.constants = get_picklable_overrides()
         """The constants that differ from the defaults where the executor was made."""
         self.unit_system = get_unit_system()
@@ -284,7 +283,7 @@ class ProcessExecutor:
         self.settings = WorkerSettings(
             thread_count=self.plan.thread_count,
             grace=self.grace,
-            precision=self.precision,
+            output_precision=self.precision,
             constants=self.constants,
             unit_system=self.unit_system,
         )

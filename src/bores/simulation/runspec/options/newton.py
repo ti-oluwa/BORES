@@ -32,6 +32,7 @@ __all__ = [
     "AUTOMATIC_SOLVERS",
     "LINEAR_TOLERANCE",
     "MASS_BALANCE_TOLERANCE",
+    "MINIMUM_NEWTON_TOLERANCE",
     "NEWTON_TOLERANCE",
     "OTHER_AUTOMATIC_SOLVERS",
     "RELAXED_NEWTON_TOLERANCE",
@@ -41,6 +42,9 @@ __all__ = [
     "NewtonOptions",
     "StepLimitOptions",
 ]
+
+MINIMUM_NEWTON_TOLERANCE = 100.0 * float(np.finfo(np.float64).eps)
+"""The tightest `NewtonOptions.newton_tolerance` taken."""
 
 NEWTON_TOLERANCE = 1e-4
 """The default `NewtonOptions.newton_tolerance`, the `CNV` a step must reach."""
@@ -230,7 +234,7 @@ class NewtonOptions:
     newton_tolerance: Number = attrs.field(
         default=NEWTON_TOLERANCE,
         validator=attrs.validators.and_(
-            attrs.validators.ge(100.0 * np.finfo(np.float64).eps),  # type: ignore[arg-type]
+            attrs.validators.ge(MINIMUM_NEWTON_TOLERANCE),
             attrs.validators.le(1e-2),  # type: ignore[arg-type]
         ),
     )

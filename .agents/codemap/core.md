@@ -61,7 +61,7 @@ Pattern: `thing.validate(report=report)` composes into parents (see `BlackOilMod
 
 ## precision.py (84L)
 
-`get_dtype/set_dtype/with_precision(ctx)/use_64bit_precision/use_32bit_precision` set the STORAGE precision (default float64): `SimulationCase.output_dtype` and the arrays of yielded states. `get_compute_dtype()`/`COMPUTE_DTYPE` is always float64: everything solved (tables, caches, equilibration, wells, workspaces, the Newton and linear solves) and `get_floating_point_info()` (which the `constants` epsilons use) default to it. Use `get_compute_dtype` for anything the solver reads.
+`precision.py`: `Precision.SINGLE`/`DOUBLE` (made from the name or a NumPy dtype, `None` refused), `output_precision(...)` (context manager), `get_output_precision`, `set_output_precision`. They set only the default of `SimulationCase.output_precision`, read once when a case is made. `get_compute_dtype()`/`COMPUTE_DTYPE` is always float64, `COMPUTE_EPSILON` its machine epsilon: everything solved uses it.
 
 ## updates.py
 
