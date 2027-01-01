@@ -77,7 +77,7 @@ def make_cartesian_grid(
         returning the `Grid`. Falls back to `metadata['map_axes']` when
         `None`. Unlike the corner-point factory, this rotates the *entire*
         `(nx+1)*(ny+1)*(nz+1)` vertex array, not just an origin - a
-        non-axis-aligngap_mode `max_empty_gap` pinchout_optioned rotation means the cells are no longer axis-
+        non-axis-aligned rotation means the cells are no longer axis-
         aligned boxes in map space, so there's no cheaper equivalent here. Axes that point
         the way a deck usually has them (Y towards the south) mirror the grid, and the faces are
         wound the other way to keep their normals outward. Axes that are not perpendicular raise
