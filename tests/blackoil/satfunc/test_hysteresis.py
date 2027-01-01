@@ -239,6 +239,25 @@ class TestHysteresisAssembly:
         assert isinstance(assembled.relative_permeability, CarlsonRelPermTable)
         assert isinstance(assembled.capillary_pressure, CurvatureCapillaryPressureTable)
 
+    @pytest.mark.parametrize(
+        ("model", "reads_at_oil_saturation"),
+        [
+            (RelPermHysteresisModel.CARLSON, True),
+            (RelPermHysteresisModel.KILLOUGH, False),
+        ],
+    )
+    def test_a_pair_mixes_the_oil_as_its_drainage_table_does_when_the_model_can(
+        self, model: RelPermHysteresisModel, reads_at_oil_saturation: bool
+    ) -> None:
+        satfunc = _satfunc()
+        table = as_hysteresis_relperm_table(
+            drainage=satfunc[1].relative_permeability,
+            imbibition=satfunc[2].relative_permeability,
+            options=HysteresisOptions(relperm_model=model, wetting_phase=FluidPhase.WATER),
+        )
+        rule = table.mixing_rule  # type: ignore[attr-defined]
+        assert getattr(rule, "reads_at_oil_saturation", False) is reads_at_oil_saturation
+
     def test_a_pair_is_assembled_once_and_a_cell_without_hysteresis_gets_its_drainage_tables(
         self,
     ) -> None:

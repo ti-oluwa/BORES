@@ -363,6 +363,19 @@ def as_hysteresis_relperm_table(
         )
 
     model = options.relperm_model
+    # The pair mixes the three-phase oil as its drainage table does. A table with no rule keeps
+    # the hysteresis tables' own default
+    rule = drainage.mixing_rule
+    if model != RelPermHysteresisModel.CARLSON and getattr(rule, "reads_at_oil_saturation", False):
+        logger.warning(
+            "The `%s` hysteresis tables cannot read the three-phase oil model `%s` yet, so "
+            "`baker_linear_rule` is used with them.",
+            model.name,
+            rule,
+        )
+        rule = None
+    mixing: dict[str, typing.Any] = {} if rule is None else {"mixing_rule": rule}
+
     if model == RelPermHysteresisModel.CARLSON:
         return CarlsonRelPermTable(
             oil_water_drainage_table=drainage,
@@ -370,6 +383,7 @@ def as_hysteresis_relperm_table(
             oil_water_imbibition_table=imbibition,
             gas_oil_imbibition_table=imbibition,
             wetting_phase_uses_imbibition=options.wetting_phase_uses_imbibition,
+            **mixing,
         )
 
     if model == RelPermHysteresisModel.KILLOUGH:
@@ -380,6 +394,7 @@ def as_hysteresis_relperm_table(
             gas_oil_imbibition_table=imbibition,
             wetting_phase_hysteresis=options.wetting_phase_uses_imbibition,
             wetting_phase_curvature=options.killough_wetting_curvature,
+            **mixing,
         )
 
     if model == RelPermHysteresisModel.KILLOUGH_BLENDED:
@@ -394,6 +409,7 @@ def as_hysteresis_relperm_table(
             maximum_residual_oil_saturation_water=land.maximum_residual_oil_saturation_water,
             maximum_residual_oil_saturation_gas=land.maximum_residual_oil_saturation_gas,
             maximum_residual_gas_saturation=land.maximum_residual_gas_saturation,
+            **mixing,
         )
     raise NotSupportedError(f"Relative permeability hysteresis model `{model}` is not built.")
 
