@@ -154,7 +154,7 @@ class KeywordFinding:
         )
         what = self.keyword
         if self.item:
-            what += f" item {self.item}" + (f" = {self.value}" if self.value else "")
+            what += f" item `{self.item}`" + (f" = {self.value}" if self.value else "")
         text = f"{what} ({where}): " if where else f"{what}: "
         text += self.note or "Nothing is known about it, so it is ignored."
         if self.alternative:
@@ -245,7 +245,7 @@ SUPPORTED_KEYWORDS: str = (
     "FWPT GAS GASWAT GDORIENT GRAVITY GRID GRIDUNIT GRUPTREE IKRG IKRGR IKRO IKRORG IKRORW IKRW "
     "IKRWR IMBNUM IPCG IPCW ISGCR ISGL ISGLPC ISGU ISOGCR ISOWCR ISWCR ISWL ISWLPC ISWU JFUNC KRG "
     "KRGR KRO KRORG KRORW KRW KRWR LAB MAPAXES MAPUNITS MAXVALUE METRIC MINPORV MINPV MINPVV MINVALUE MULTFLT "
-    "MULTIPLY MULTNUM MULTIREG MULTPV MULTREGT MULTX MULTX- MULTY MULTY- MULTZ MULTZ- NEWTON NOSIM NTG OIL "
+    "MULTIPLY MULTNUM MULTIREG MULTPV MULTREGT MULTX MULTX- MULTY MULTY- MULTZ MULTZ- NEWTON NONNC NOSIM NTG OIL "
     "OPERATE OPERATER OPERNUM PBVD PCG PCW PDVD PERMX PERMY PERMZ PINCHOUT PORO PORV PRESSURE PROPS PVCDO PVCO "
     "PVDG PVDO PVTG PVTGW PVTNUM PVTO PVTW REGIONS RGFR RGFT RGFTG RGFTL RGIP RGIPG RGIPL ROCK ROCKNUM ROCKTAB "
     "ROFR ROFT ROFTG ROFTL ROIP "
@@ -289,13 +289,13 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "ROCKOPTS": "The region array that selects the rock tables is used. The stress, storage and equilibration options are not.",
     "SATOPTS": "`HYSTER` is used. `DIRECT`, `IRREVERS` and `SURFTENS` are read but change nothing.",
     "SPECGRID": "The number of cells is used. The number of reservoirs and the radial grid flag are not.",
-    "TUNING": "The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each TUNING. The remaining items are not.",
+    "TUNING": "The time step sizes and growth, the cut after a failed step, the material balance tolerance, the Newton and linear iteration limits, the convergence targets and the pressure and saturation change limits are used, from the date of each `TUNING`. The remaining items are not.",
     "WCONHIST": "The wet gas and natural gas liquid rates are not used.",
     "SOURCE": "The enthalpy and temperature of the source are not used. The rate is the mass rate of the surface component, and a rate stays until it is stated again.",
     "WDFACCOR": "The coefficient of the correlation is taken from the permeability and porosity of each connection's cell and the thickness of the cell (that of the connection, its permeability thickness over the permeability of the cell, where the deck gave one), and it is added to the well's own `WDFAC` coefficient.",
     "WECON": "The secondary limits, follow-on wells, limited quantity and the gas-liquid, liquid rate, temperature and reservoir fluid rate limits are not used.",
     "WECONINJ": "The limit is the minimum rate of injection, and only that: the potential (`POTN`) is not used, and the well is shut when the rate falls below it.",
-    "WELDRAW": "The limit is applied to a producer's rate, as the drawdown averaged over its connections; a limit taken as the largest drawdown of the connections (`GRID_BLOCKS` MAX) is not supported, and one that also bounds the well's potential (`USE_LIMIT` YES) changes nothing, since no potential is computed.",
+    "WELDRAW": "The limit is applied to a producer's rate, as the drawdown averaged over its connections; a limit taken as the largest drawdown of the connections (`GRID_BLOCKS` `MAX`) is not supported, and one that also bounds the well's potential (`USE_LIMIT` `YES`) changes nothing, since no potential is computed.",
     "WELSEGS": "The segment tree is used, but the pressure drop model, flow model, diameters, roughness, areas and volumes have no effect.",
     "WELSPECS": "The auto-shut behaviour, density calculation and well model are not used.",
     "WINJMULT": "The pressure of a whole well (`WREV`) is taken as the mean of its connections' pressures.",

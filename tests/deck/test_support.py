@@ -162,7 +162,7 @@ class TestKeywordStrictness:
         message = str(raised.value)
         assert "OLDTRAN (RUNSPEC line 6)" in message
         assert "THPRESFT (GRID line 11)" in message
-        assert "SATOPTS item DIRECT" in message
+        assert "SATOPTS item `DIRECT`" in message
         assert "strictness='low'" in message
 
     def test_low_warns_once_for_the_critical_findings_and_goes_on(self) -> None:
@@ -219,6 +219,9 @@ class TestDescribeKeywordSupport:
 
     def test_a_supported_keyword_has_no_note(self) -> None:
         assert KEYWORD_SUPPORT["PERMX"].support is KeywordSupport.SUPPORTED
+
+    def test_nonnc_is_supported(self) -> None:
+        assert KEYWORD_SUPPORT["NONNC"].support is KeywordSupport.SUPPORTED
         assert KEYWORD_SUPPORT["PERMX"].note == ""
 
 
