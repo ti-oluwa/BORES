@@ -133,6 +133,9 @@ class SimulationCase:
     """The `DATA` file the case was loaded from, which the reports of a run name. `None` for a case
     that was not loaded from a file."""
 
+    load_messages: tuple[str, ...] = attrs.field(default=(), repr=False, eq=False)
+    """The warnings of loading the case from a deck, which the reports of a run hold."""
+
     _workspace: SimulationWorkspace | None = attrs.field(default=None, init=False, repr=False)
 
     _has_run: Boolean = attrs.field(default=False, init=False, repr=False, eq=False)

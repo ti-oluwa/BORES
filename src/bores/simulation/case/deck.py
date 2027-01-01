@@ -1,5 +1,6 @@
 """Building a `SimulationCase` from a deck, with the checks of what the deck has to give."""
 
+import functools
 import logging
 import os
 import time as clock
@@ -35,6 +36,7 @@ from bores.initialization import (
     initialize_state_and_rock,
     missing_initial_state_arrays,
 )
+from bores.logs.capture import capture_messages
 from bores.precision import Precision, get_output_precision
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
@@ -320,6 +322,21 @@ def check_deck_requirements(
         )
 
 
+def keeps_load_messages(
+    load: typing.Callable[..., SimulationCase],
+) -> typing.Callable[..., SimulationCase]:
+    """Keeps the warnings of loading a case on the case, for the reports of its runs."""
+
+    @functools.wraps(load)
+    def load_and_keep(*args: typing.Any, **kwargs: typing.Any) -> SimulationCase:
+        with capture_messages() as messages:
+            case = load(*args, **kwargs)
+        return attrs.evolve(case, load_messages=tuple(messages))
+
+    return load_and_keep
+
+
+@keeps_load_messages
 def load_case(
     deck_file: DeckFile | TextOrPath,
     *,

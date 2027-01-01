@@ -35,11 +35,13 @@ from bores.errors import (
     ValidationError,
 )
 from bores.outputs.reports.observer import ReportObserver
+from bores.outputs.reports.tables import get_control_label, is_well_open
 from bores.outputs.run import (
     OutputRequest,
     ResumePoint,
     RunOutputs,
     collect_summary_quantities,
+    merge_report_times,
     resolve_output_plan,
 )
 from bores.profiling import (
@@ -1067,6 +1069,16 @@ def _run(
         if solver_workspace.wells is None
         else len(solver_workspace.wells.compiled.names),
         run_id=handle.id,
+        load_messages=case.load_messages,
+        report_times=tuple(
+            float(at) * days_per_unit
+            for at in merge_report_times(
+                targets=case.time_targets,
+                until=timer.simulation_time,
+                tolerance=timer.time_tolerance,
+            )
+        ),
+        well_groups=get_well_groups(case=case),
     )
     notify(observers, "on_run_start", run_info, summary=summary)
     if disabled_text:
@@ -1478,6 +1490,17 @@ def _run(
         yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
 
 
+def get_well_groups(*, case: SimulationCase) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The groups of wells below the top one with their wells, of a case built from a deck."""
+    model = case.source_model
+    if model is None or model.wells is None or model.wells.groups is None:
+        return ()
+    names = dict.fromkeys(model.wells.wells[name].group for name in model.wells.wells)
+    return tuple(
+        (name, model.wells.get_wells_in_group(name)) for name in names if name and name != "FIELD"
+    )
+
+
 def get_worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:
     """The grid cell with the largest convergence error of `report`, `None` if undefined."""
     component = int(np.argmax(report.cnv))
@@ -1543,6 +1566,11 @@ def build_step_report(
                 cumulative_water=float(wells_workspace.cumulative_water_volumes[row]),
                 cumulative_gas=float(wells_workspace.cumulative_gas_volumes[row]),
                 is_injector=bool(terms.compiled.well_kinds[row] == WellKind.INJECTOR),
+                control=get_control_label(
+                    wells=terms.compiled, workspace=wells_workspace, row=row
+                ),
+                tubing_head_pressure=float(wells_workspace.thps[row]),
+                is_open=is_well_open(wells=terms.compiled, row=row),
             )
             for row, name in enumerate(terms.compiled.names)
         )

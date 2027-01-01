@@ -15,4 +15,5 @@ from .formats import RunReport as RunReport
 from .formats import StepTable as StepTable
 from .formats import WellTable as WellTable
 from .observer import ReportObserver as ReportObserver
+from .periods import ReportStepTable as ReportStepTable
 from .sinks import CappedFileSink as CappedFileSink

@@ -9,6 +9,7 @@ import pytest
 
 from bores.errors import FileLockError, ValidationError
 from bores.logs import MemorySink, attach_sinks
+from bores.logs.events import LogEvent
 from bores.outputs.naming import OutputFile
 from bores.outputs.reports import (
     BalanceReport,
@@ -72,6 +73,13 @@ class TestReportsOfARun:
         assert "Run ended" in (directory / "CASE.MSG").read_text()
         assert "Newton iteration" in (directory / "CASE.DBG").read_text()
 
+    def test_the_run_is_told_by_report_step_with_its_profile_last(self, tmp_path: Path) -> None:
+        list(run(build_case(days=10.0), outputs=OutputPlan(directory=tmp_path, name="CASE")))
+        directory = tmp_path
+        text = (directory / "CASE.PRT").read_text()
+        assert "REPORT 1" in text and "WELLS at day" in text
+        assert text.index("RUN END") < text.index("\nPROFILE\n")
+
     def test_the_level_of_the_log_is_back_where_it_was(self, written) -> None:
         _, _, before = written
         assert logging.getLogger("bores").getEffectiveLevel() == before
@@ -134,6 +142,25 @@ class TestFormatTime:
     ) -> None:
         moment = datetime.datetime(2027, 1, 2, 3, 4, 5, tzinfo=zone)
         assert format_time(moment) == f"2027-01-02 03:04:05 {expected}"
+
+
+class TestMessagesInTheRunReport:
+    def test_a_warning_is_shown_in_full_with_its_later_lines_indented(self) -> None:
+        report = RunReport()
+        written: list[str] = []
+        record = logging.LogRecord(
+            "bores.deck", logging.WARNING, "", 0, "first line\nRUN END", None, None
+        )
+        report.event(
+            event=LogEvent(record, formatters={}, default_format="text"), write=written.append
+        )
+        report.finish(summary=None, error=None, write=written.append)
+        lines = "\n".join(written).splitlines()
+
+        assert "  first line" in lines
+        assert "      RUN END" in lines
+        assert lines.count("RUN END") == 1
+        assert "  By kind: deck 1" in lines
 
 
 class TestAttachedSinks:
@@ -291,8 +318,13 @@ class TestColumnsOfTheWellTable:
         assert float(text.splitlines()[3].split()[4]) == pytest.approx(2.0)
 
     def test_the_heading_of_the_step_table_gives_the_unit_of_the_pressures(self) -> None:
-        assert "(psi)" in format_step_header(pressure_unit="psi")
+        heading = format_step_header(pressure_unit="psi")
+        for name in ("MIN PRESSURE", "AVG PRESSURE", "MAX PRESSURE"):
+            assert f"{name} (psi)" in heading
         assert "(psi)" not in format_step_header()
+
+    def test_the_step_size_is_headed_in_full(self) -> None:
+        assert "STEP SIZE(DAYS)" in format_step_header()
 
 
 class TestReportLimits:

@@ -14,8 +14,10 @@ from bores.logs.utils import escape_control_characters
 from bores.outputs.naming import OutputFile
 from bores.outputs.reports.formats import ReportFormat
 from bores.outputs.reports.header import format_footer, format_header, format_resumed_header
+from bores.outputs.reports.periods import REGION_VECTORS, ReportStepTable
 from bores.outputs.reports.sinks import CappedFileSink
-from bores.types import Integer
+from bores.outputs.summary import factors_for
+from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
     from bores.outputs.run import RunOutputs
@@ -186,6 +188,8 @@ class ReportObserver:
             self.writer(extension)(header)
 
         for report in self.formats:
+            if isinstance(report, ReportStepTable):
+                report.read_values = self.read_region_values
             report.start(
                 info=info,
                 start_date=start_date,
@@ -204,6 +208,31 @@ class ReportObserver:
             self.attachment.open()
 
         self.flush_sinks()
+
+    def read_region_values(self) -> dict[str, Number]:
+        """
+        Reads the region vectors of the summary at the last row, in the units of the files.
+
+        :returns: Each by its key, empty if the summary records none.
+        """
+        outputs = self.outputs
+        layout = outputs.layout
+        if layout is None or outputs.unit_system is None:
+            return {}
+
+        places = [
+            place
+            for place, key in enumerate(layout.keys[2:])
+            if key.partition(":")[0] in REGION_VECTORS
+        ]
+        if not places:
+            return {}
+
+        factors = factors_for(layout=layout, model_unit_system=outputs.unit_system)
+        return {
+            layout.keys[place + 2]: float(outputs.values[place] * factors[place + 2])
+            for place in places
+        }
 
     def holds_text(self, extension: OutputFile) -> bool:
         """
@@ -287,6 +316,16 @@ class ReportObserver:
         for report in self.formats:
             try:
                 report.finish(
+                    summary=summary, error=error, write=self.writer(report.extension, last=True)
+                )
+            except Exception as failure:
+                self.outputs.fail(
+                    target=type(report).__name__, error=failure, step=self.step, time=self.time
+                )
+
+        for report in self.formats:
+            try:
+                report.conclude(
                     summary=summary, error=error, write=self.writer(report.extension, last=True)
                 )
             except Exception as failure:

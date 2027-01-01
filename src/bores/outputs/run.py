@@ -34,12 +34,8 @@ from bores.outputs.initial import write_initial_file
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
 from bores.outputs.records import RecordFile, write_records
 from bores.outputs.records.shapes import as_number_vector, as_whole_vector
-from bores.outputs.reports.formats import (
-    BalanceReport,
-    ReportFormat,
-    RunReport,
-    StepTable,
-)
+from bores.outputs.reports.formats import BalanceReport, ReportFormat, RunReport
+from bores.outputs.reports.periods import ReportStepTable
 from bores.outputs.reports.sinks import (
     FLUSH_EVERY,
     LOG_MAXIMUM_BYTES,
@@ -159,7 +155,7 @@ MAXIMUM_FAILURE_CHARACTERS: Integer = 2000
 OTHER_FAILURES = ("other files", "OutputError", "Further failures, which are not kept one by one.")
 """What the failures past `MAXIMUM_FAILURES` are kept as."""
 
-DEFAULT_REPORTS: tuple[ReportFormat, ...] = (RunReport(), StepTable(), BalanceReport())
+DEFAULT_REPORTS: tuple[ReportFormat, ...] = (RunReport(), ReportStepTable(), BalanceReport())
 """The reports a plan writes unless it is given others."""
 
 

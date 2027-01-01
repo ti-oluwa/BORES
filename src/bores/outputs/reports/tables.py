@@ -9,10 +9,14 @@ from collections.abc import Mapping, Sequence
 
 from bores.logs.utils import escape_control_characters
 from bores.outputs.units import FileQuantity, to_file_factor, unit_label
-from bores.types import Integer, Number, UnitSystem
+from bores.types import Boolean, Integer, Number, UnitSystem
+from bores.wells.controls import LimitKind
+from bores.wells.runtime.compile import UNSET_INT, WellKind
 
 if typing.TYPE_CHECKING:
     from bores.simulation.monitoring.reports import StepReport, WellReport
+    from bores.wells.runtime.compile import CompiledWellSystem
+    from bores.wells.runtime.workspace import WellsWorkspace
 
 __all__ = [
     "format_balance",
@@ -20,8 +24,30 @@ __all__ = [
     "format_step_header",
     "format_step_row",
     "format_well_rows",
+    "get_control_label",
     "get_date",
+    "is_well_open",
 ]
+
+PRODUCER_CONTROL_LABELS = (
+    "ORAT",
+    "WRAT",
+    "GRAT",
+    "LRAT",
+    "RESV",
+    "BHP",
+    "THP",
+    "GRUP",
+    "",
+    "RESV",
+)
+"""The label of each producer control mode, by its tag."""
+
+INJECTOR_CONTROL_LABELS = ("RATE", "RESV", "BHP", "THP", "GRUP", "")
+"""The label of each injector control mode, by its tag."""
+
+RATE_LIMIT_LABELS = ("ORAT", "WRAT", "GRAT", "LRAT", "RESV")
+"""The label of a binding rate limit, by the tag of the rate's quantity."""
 
 STEP_TABLE_COLUMNS = (
     ("STEP", 6),
@@ -46,6 +72,46 @@ WELL_NAME_WIDTH = 24
 
 HEADER_EVERY = 50
 """Lines of the step table between two headings."""
+
+
+def get_control_label(
+    *, wells: CompiledWellSystem, workspace: WellsWorkspace, row: Integer
+) -> str:
+    """
+    Gives what holds a well: the limit that binds if one does, otherwise the control it was given.
+
+    :param wells: The compiled wells.
+    :param workspace: The rates and limits of the wells.
+    :param row: The well's row.
+    :returns: A label such as `"ORAT"`, `"BHP"` or `"GRUP"`, empty if not known.
+    """
+    controls = wells.controls
+    limit = int(workspace.active_limit_rows[row])
+    if limit != UNSET_INT:
+        kind = int(controls.limits.kinds[limit])
+        if kind == LimitKind.BHP:
+            return "BHP"
+        if kind == LimitKind.THP:
+            return "THP"
+        quantity = int(controls.limits.quantities[limit])
+        if kind == LimitKind.RATE and 0 <= quantity < len(RATE_LIMIT_LABELS):
+            return RATE_LIMIT_LABELS[quantity]
+
+    injector = wells.well_kinds[row] == WellKind.INJECTOR
+    labels = INJECTOR_CONTROL_LABELS if injector else PRODUCER_CONTROL_LABELS
+    mode = int(controls.control_modes[row])
+    if not 0 <= mode < len(labels):
+        return ""
+    return labels[mode]
+
+
+def is_well_open(*, wells: CompiledWellSystem, row: Integer) -> Boolean:
+    """
+    :param wells: The compiled wells.
+    :param row: The well's row.
+    :returns: Whether the well is in effect and open.
+    """
+    return int(wells.schedule_statuses[row]) == 1 and int(wells.open_statuses[row]) == 1
 
 
 def get_date(*, start: datetime.datetime, days: Number) -> str:
@@ -106,12 +172,12 @@ def format_step_row(*, report: StepReport, start: datetime.datetime) -> str:
         f"{report.step:>6d}",
         f"{report.time:>12.4f}",
         f"{get_date(start=start, days=report.time):>12}",
-        f"{report.step_size:>11.4f}",
+        f"{report.step_size:>17.4f}",
         f"{report.cuts:>5d}",
         f"{report.newton_iterations:>7d}",
-        f"{report.minimum_pressure:>20.2f}",
-        f"{report.average_pressure:>15.2f}",
-        f"{report.maximum_pressure:>12.2f}",
+        f"{report.minimum_pressure:>22.2f}",
+        f"{report.average_pressure:>22.2f}",
+        f"{report.maximum_pressure:>22.2f}",
         f"{balance:>13.3e}",
     )
     return "".join(cells)

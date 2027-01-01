@@ -132,6 +132,26 @@ class ReportFormat:
         :param write: Writes text to the report's file, which the limit of the file does not stop.
         """
 
+    def conclude(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        """
+        Called once after every format has finished, for what belongs at the end of the file.
+
+        :param summary: What the run did.
+        :param error: What broke the run, `None` if nothing did.
+        :param write: Writes text to the report's file, which the limit of the file does not stop.
+        """
+
+
+def indent_message(text: str) -> str:
+    """
+    :param text: A message, which may be several lines.
+    :returns: The message indented, its later lines further.
+    """
+    first, *rest = text.splitlines() or [""]
+    return "\n".join([f"  {first}", *(f"      {line.strip()}" for line in rest)])
+
 
 def escape_field(text: str) -> str:
     """
@@ -144,13 +164,22 @@ def escape_field(text: str) -> str:
 
 @attrs.define(slots=True)
 class RunReport(ReportFormat):
-    """What was run, the warnings it met once each, and how the run ended."""
+    """
+    What was run and the messages of loading it, how the run ended with the warnings it met once
+    each, and the profile after every other format has finished.
+    """
 
     extension: typing.ClassVar[OutputFile] = OutputFile.PRT  # type: ignore[misc]
     log_level: typing.ClassVar[int | None] = logging.WARNING  # type: ignore[misc]
 
     warnings: dict[str, Integer] = attrs.field(factory=dict, init=False)
     """The text of each warning with how many times it was logged."""
+
+    kinds: dict[str, Integer] = attrs.field(factory=dict, init=False)
+    """How many warnings and errors each part of the program logged, by its logger."""
+
+    errors: Integer = attrs.field(default=0, init=False)
+    """How many of the records were errors."""
 
     time_unit: str = attrs.field(default="days", init=False)
     """The unit the time of the run is given in."""
@@ -200,11 +229,17 @@ class RunReport(ReportFormat):
             f"  Solver workspace     {info.workspace_bytes / 1e6:.1f} MB",
             rule,
         ]
+        if info.load_messages:
+            lines += ["", "MESSAGES BEFORE THE RUN", "-----------------------"]
+            lines += [indent_message(text) for text in info.load_messages]
         return "\n".join(lines)
 
     def event(self, *, event: LogEvent, write: Write) -> None:
-        # The first line, which is what the report shows
-        text = event.record.getMessage().partition("\n")[0][:MAXIMUM_WARNING_CHARACTERS]
+        text = event.record.getMessage()[:MAXIMUM_WARNING_CHARACTERS]
+        kind = event.record.name.removeprefix("bores.")
+        if event.record.levelno >= logging.ERROR:
+            self.errors += 1
+        self.kinds[kind] = self.kinds.get(kind, 0) + 1
         if text in self.warnings:
             self.warnings[text] += 1
         elif len(self.warnings) < MAXIMUM_DISTINCT_WARNINGS:
@@ -217,11 +252,18 @@ class RunReport(ReportFormat):
         if error is not None:
             reason = escape_field(f"{type(error).__name__}: {error}")
             lines.append(f"  Status               FAILED ({reason})")
+            lines.append(
+                "  The solver's iterations are in the `.DBG` file of the case when "
+                "`ConvergenceLog` is among its reports."
+            )
         elif summary is not None and summary.stop_reason is not None:
             lines.append(f"  Status               STOPPED ({escape_field(summary.stop_reason)})")
         else:
             lines.append("  Status               COMPLETED")
-
+        total = sum(self.kinds.values())
+        lines.append(
+            f"  Messages             warnings {total - self.errors}, errors {self.errors}"
+        )
         if summary is not None:
             lines += [
                 f"  Time reached         {summary.time:g} {self.time_unit}",
@@ -235,11 +277,18 @@ class RunReport(ReportFormat):
             lines += ["", "WARNINGS", "--------"]
             for text, count in self.warnings.items():
                 suffix = f"  (x{count})" if count > 1 else ""
-                lines.append(f"  {text}{suffix}")
-
-        if summary is not None and summary.profile is not None and summary.steps:
-            lines += ["", "PROFILE", "-------", summary.describe_profile()]
+                lines.append(indent_message(f"{text}{suffix}"))
+            lines.append(
+                "  By kind: "
+                + ", ".join(f"{kind} {count}" for kind, count in sorted(self.kinds.items()))
+            )
         write("\n".join(lines))
+
+    def conclude(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        if summary is not None and summary.profile is not None and summary.steps:
+            write(f"\nPROFILE\n-------\n{summary.describe_profile()}")
 
 
 @attrs.define(slots=True)

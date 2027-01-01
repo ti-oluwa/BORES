@@ -236,7 +236,10 @@ class TestWellsTableColumns:
             "cumulative_oil",
             "cumulative_water",
             "cumulative_gas",
+            "tubing_head_pressure",
             "is_injector",
+            "is_open",
+            "control",
         ]
 
 
@@ -270,7 +273,7 @@ class TestWellsKeptAsColumns:
         kept = tracemalloc.get_traced_memory()[0] - before
         tracemalloc.stop()
         per_well_and_step = kept / (300 * len(names))
-        # A frozen report of eight fields held by a tuple costs about 250 bytes
+        # A frozen report held by a tuple costs about 250 bytes
         assert per_well_and_step < 120
         assert len(history.wells_table()) == 300 * len(names)
         # The reports still hand out their wells, rebuilt from the columns

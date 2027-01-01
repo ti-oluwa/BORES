@@ -30,6 +30,7 @@ WELL_COLUMNS = (
     "cumulative_oil",
     "cumulative_water",
     "cumulative_gas",
+    "tubing_head_pressure",
 )
 """The numeric `WellReport` fields the history keeps, in the order of its table's columns."""
 
@@ -56,6 +57,10 @@ class HistoryObserver(RunObserver):
         self._well_name = array.array("l")
         self._well_values = [array.array("d") for _ in WELL_COLUMNS]
         self._well_is_injector = array.array("b")
+        self._well_is_open = array.array("b")
+        self._control_names: list[str] = []
+        self._control_name_index: dict[str, int] = {}
+        self._well_control = array.array("h")
         self.rejections: list[RejectionReport] = []
         self.summary: RunSummary | None = None
         self.error: BaseException | None = None
@@ -85,6 +90,13 @@ class HistoryObserver(RunObserver):
                 column.append(getattr(well, name))
 
             self._well_is_injector.append(1 if well.is_injector else 0)
+            self._well_is_open.append(1 if well.is_open else 0)
+            control = self._control_name_index.get(well.control)
+            if control is None:
+                control = self._control_name_index[well.control] = len(self._control_names)
+                self._control_names.append(well.control)
+
+            self._well_control.append(control)
         self._steps.append(attrs.evolve(report, wells=()) if report.wells else report)
 
     def on_step_rejected(self, report: RejectionReport) -> None:
@@ -233,7 +245,8 @@ class HistoryObserver(RunObserver):
         One row per well per accepted step.
 
         The columns are `step`, `time`, `name`, `bottom_hole_pressure`, `oil_rate`, `water_rate`,
-        `gas_rate`, `cumulative_oil`, `cumulative_water`, `cumulative_gas` and `is_injector`.
+        `gas_rate`, `cumulative_oil`, `cumulative_water`, `cumulative_gas`, `tubing_head_pressure`,
+        `is_injector`, `is_open` and `control`.
         Steps are in order, and the wells of one step are together in the order of the report.
         A run with no wells gives the same columns with no rows.
 
@@ -255,6 +268,14 @@ class HistoryObserver(RunObserver):
                 name="is_injector",
                 values=[bool(flag) for flag in self._well_is_injector],
                 kind="bool",
+            ),
+            Column(
+                name="is_open", values=[bool(flag) for flag in self._well_is_open], kind="bool"
+            ),
+            Column(
+                name="control",
+                values=[self._control_names[index] for index in self._well_control],
+                kind="str",
             ),
         ]
         return typing.cast("pd.DataFrame", build_dataframe(columns, backend="pandas"))
@@ -363,6 +384,8 @@ class StepReports(Sequence[StepReport]):
             WellReport(
                 name=history._well_names[history._well_name[row]],
                 is_injector=bool(history._well_is_injector[row]),
+                is_open=bool(history._well_is_open[row]),
+                control=history._control_names[history._well_control[row]],
                 **{
                     name: column[row]
                     for name, column in zip(WELL_COLUMNS, history._well_values, strict=True)

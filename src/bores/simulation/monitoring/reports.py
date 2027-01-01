@@ -70,6 +70,15 @@ class RunInfo:
     run_id: str = ""
     """The run's id (`RunHandle.id`), to tell runs apart. Empty if not given."""
 
+    load_messages: tuple[str, ...] = ()
+    """The warnings of loading the case, in the order they were given."""
+
+    report_times: tuple[Number, ...] = ()
+    """The times the run lands on, in days, ascending: the ends of its report steps."""
+
+    well_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """Each group of wells below the top one, with the names of the wells in it or in its groups."""
+
 
 @attrs.frozen
 class WellReport:
@@ -107,6 +116,18 @@ class WellReport:
     is_injector: Boolean = False
     """Whether the well is an injector. A negative rate or volume is then fluid that came out of
     the reservoir through an injector (crossflow), and for a producer, fluid that went in."""
+
+    control: str = ""
+    """What holds the well at the step, such as `"ORAT"`, `"BHP"` or `"GRUP"`."""
+
+    # Compared so that two reports of a well without one are equal, which `NaN` would not be
+    tubing_head_pressure: Number = attrs.field(
+        default=float("nan"), eq=lambda value: None if value != value else value
+    )
+    """Tubing head pressure, `NaN` where the well has none."""
+
+    is_open: Boolean = True
+    """Whether the well is in effect and open."""
 
 
 @attrs.frozen
