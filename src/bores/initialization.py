@@ -1985,7 +1985,7 @@ def initialize_gas_water_center_point_equilibrium(
             np.interp(depths, gas_depths, gas_pressures) - pressure,
         )
         capillary_target[:] = target_capillary_pressure
-        water_saturation, _ = invert_curves_per_cell(
+        water_saturation, curve_capillary_pressure = invert_curves_per_cell(
             curve_ids=curve_ids,
             unique_endpoints=unique_endpoints,
             target_capillary_pressure=target_capillary_pressure,
@@ -1995,6 +1995,12 @@ def initialize_gas_water_center_point_equilibrium(
             saturation_samples=fractions.size,
         )
         gas_saturation = 1.0 - water_saturation
+        # Higher above the contact than the curve reaches, the water does not connect to the
+        # contact and it is the gas that is in equilibrium: the gas keeps its own pressure and
+        # the water pressure is that less the curve's largest
+        beyond = target_capillary_pressure > curve_capillary_pressure
+        beyond &= depths < contact_depth
+        pressure[beyond] += target_capillary_pressure[beyond] - curve_capillary_pressure[beyond]
     else:
         below_contact = depths > contact_depth
         water_saturation = np.where(below_contact, largest_water, swc).astype(

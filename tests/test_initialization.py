@@ -2017,6 +2017,24 @@ class TestSharpGasWaterContact:
         assert np.all(gradient > 0.0)
         assert gradient.max() < 0.5 * water_gradient.min()
 
+    def test_a_capillary_pressure_of_nothing_is_a_sharp_contact(self, tables: PVTTables) -> None:
+        from bores.blackoil.satfunc.capillary_pressure.tables import (
+            TwoPhaseCapillaryPressureTable,
+        )
+
+        none_at_all = TwoPhaseCapillaryPressureTable(
+            wetting_phase="water",
+            non_wetting_phase="gas",
+            reference_saturation=np.array([0.2, 1.0]),
+            capillary_pressure=np.zeros(2),
+            reference_phase="wetting",
+        )
+
+        _, sharp = self.equilibrate(tables)
+        _, arrays = self.equilibrate(tables, capillary_pressure=none_at_all)
+
+        np.testing.assert_allclose(arrays.pressure, sharp.pressure, rtol=1e-12)
+
     def test_pressure_is_continuous_across_the_contact(self, tables: PVTTables) -> None:
         _, arrays = self.equilibrate(tables)
         assert arrays.pressure[2] == pytest.approx(3500.0, rel=1e-3)
