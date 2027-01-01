@@ -5,7 +5,8 @@ A grid knows where every cell is, how big it is, which cells touch which, and wh
 
 You can make a box with `make_cartesian_grid`, follow faults and dipping layers with
 `make_corner_point_grid`, use unstructured cells with `make_polyhedral_grid` and
-`make_voronoi_grid`, and read or write GRDECL geometry with `load_grdecl` and `dump_grdecl`.
+`make_voronoi_grid` (`make_hexagonal_seeds` and `refine_seeds_around_wells`
+place its points), and read or write GRDECL geometry with `load_grdecl` and `dump_grdecl`.
 
 ```python
 import bores
@@ -27,11 +28,15 @@ from bores.grids.base import ConnectionType as ConnectionType
 from bores.grids.base import Grid as Grid
 from bores.grids.factories import make_cartesian_grid as make_cartesian_grid
 from bores.grids.factories import make_corner_point_grid as make_corner_point_grid
+from bores.grids.factories import make_hexagonal_seeds as make_hexagonal_seeds
 from bores.grids.factories import make_polyhedral_grid as make_polyhedral_grid
+from bores.grids.factories import make_radial_seeds as make_radial_seeds
 from bores.grids.factories import make_voronoi_grid as make_voronoi_grid
+from bores.grids.factories import merge_seeds as merge_seeds
 from bores.grids.factories import (
     rederive_corner_point_arrays as rederive_corner_point_arrays,
 )
+from bores.grids.factories import refine_seeds_around_wells as refine_seeds_around_wells
 from bores.grids.io import dump_grdecl as dump_grdecl
 from bores.grids.io import load_grdecl as load_grdecl
 

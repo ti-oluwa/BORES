@@ -19,12 +19,22 @@ The z-axis is positive **downward** (reservoir depth convention), matching
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import make_corner_point_grid, rederive_corner_point_arrays
 from bores.grids.factories.polyhedral import make_polyhedral_grid
+from bores.grids.factories.seeds import (
+    make_hexagonal_seeds,
+    make_radial_seeds,
+    merge_seeds,
+    refine_seeds_around_wells,
+)
 from bores.grids.factories.voronoi import make_voronoi_grid
 
 __all__ = [
     "make_cartesian_grid",
     "make_corner_point_grid",
+    "make_hexagonal_seeds",
     "make_polyhedral_grid",
+    "make_radial_seeds",
     "make_voronoi_grid",
+    "merge_seeds",
     "rederive_corner_point_arrays",
+    "refine_seeds_around_wells",
 ]

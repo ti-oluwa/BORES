@@ -71,7 +71,7 @@ code before the references pass and was left as it was.
   `initialization.py`: hydrostatic columns by fourth-order Runge-Kutta and capillary-gravity
   equilibrium; Ertekin, Abou-Kassem and King (2001) as a general reference.
 - `grids/base.py`: Newell's method for polygons, and the divergence theorem for volumes and centroids.
-  `grids/factories/corner_point.py`, `voronoi.py`: the pillar format and the Voronoi (PEBI) tessellation,
+  `grids/factories/corner_point.py`, `voronoi.py`, `seeds.py`: the pillar format and the Voronoi (PEBI) tessellation,
   named, no paper.
 
 ## wells (`wells/`)
