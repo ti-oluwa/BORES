@@ -156,6 +156,10 @@ MAXIMUM_HYDROSTATIC_STEPS: Integer = 10_000_000
 """Most integration steps one hydrostatic column may take. A depth that is far too large (a
 corrupt cell, or a contact of `1e10`) would otherwise allocate arrays of that many steps."""
 
+CONTACT_PRESSURE_TOLERANCE = 1e-7
+"""How far the capillary pressure at a depth may be from an end of its curve and still count as at
+that end, which takes up the rounding of the hydrostatic pressures at a contact."""
+
 
 def count_hydrostatic_steps(
     reference_depth: Number, endpoint_depth: Number, step: Number
@@ -486,8 +490,10 @@ def invert_curves(
             saturation_grid[row, upper_position] - saturation_lower
         )
 
-        at_lowest_end = target <= lowest_pressure
-        at_highest_end = target >= highest_pressure
+        # A cell at a contact sits at the end of a curve with no rise to within rounding, and
+        # the side it takes must not depend on the rounding
+        at_lowest_end = target <= lowest_pressure + CONTACT_PRESSURE_TOLERANCE
+        at_highest_end = target >= highest_pressure - CONTACT_PRESSURE_TOLERANCE
         lowest_end_saturation = saturation_grid[row, lowest_position]
         highest_end_saturation = saturation_grid[row, highest_position]
         if prefer_highest_pressure_end:
@@ -1117,7 +1123,7 @@ def get_saturations_from_capillary_pressure(
             target_capillary_pressure=target_pcow,
             build_curves=build_water_curves,
             pressure_falls_with_saturation=True,
-            prefer_highest_pressure_end=True,  # A cell exactly on the contact is oil-bearing
+            prefer_highest_pressure_end=False,  # A cell exactly on the contact is water-bearing
             saturation_samples=water_fractions.size,
         )
 
@@ -1132,7 +1138,7 @@ def get_saturations_from_capillary_pressure(
             target_capillary_pressure=target_pcgo,
             build_curves=build_gas_curves,
             pressure_falls_with_saturation=False,
-            prefer_highest_pressure_end=False,  # A cell exactly on the contact is oil-bearing
+            prefer_highest_pressure_end=True,  # A cell exactly on the contact is gas-bearing
             saturation_samples=gas_fractions.size,
         )
 

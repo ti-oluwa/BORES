@@ -32,6 +32,7 @@ from bores.initialization import (
     initialize_water_gas_state,
     integrate_hydrostatic_pressure,
     invert_capillary_pressure_curves,
+    invert_curves,
 )
 from bores.reservoir.equilibrium.regions import Equilibrium
 from bores.reservoir.model import Reservoir
@@ -1548,6 +1549,31 @@ class TestEquilibrium:
             assert float(state.oil_bubble_point_pressure[top]) == pytest.approx(
                 pressure_at_contact, abs=0.2
             )
+
+
+class TestContactTies:
+    @pytest.mark.parametrize("rounding", [-1e-10, 0.0, 1e-10])
+    @pytest.mark.parametrize(
+        ("falls", "prefer_highest", "expected"),
+        [(True, False, 0.8), (False, True, 0.8)],
+        ids=["water_at_water_contact", "gas_at_gas_contact"],
+    )
+    def test_a_cell_at_a_sharp_contact_takes_the_same_side_whatever_the_rounding(
+        self, rounding: float, falls: bool, prefer_highest: bool, expected: float
+    ) -> None:
+        saturation = np.zeros(1)
+        capillary_pressure = np.zeros(1)
+        invert_curves(
+            saturation_grid=np.array([[0.0, 0.8]]),
+            capillary_pressure_grid=np.zeros((1, 2)),
+            curve_index=np.zeros(1, dtype=np.int64),
+            target_capillary_pressure=np.array([rounding]),
+            pressure_falls_when_flat=falls,
+            prefer_highest_pressure_end=prefer_highest,
+            saturation_out=saturation,
+            capillary_pressure_out=capillary_pressure,
+        )
+        assert saturation[0] == expected
 
 
 class TestWaterGasState:
