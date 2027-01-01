@@ -14,6 +14,7 @@ import pytest
 import bores.outputs.run as outputs_run
 from bores.deck import DeckFile
 from bores.errors import FileLockError, SimulationCaseError
+from bores.files.locks import FileLock
 from bores.outputs.records import RecordFile, writer
 from bores.outputs.restart import RestartCadence, RestartFile, RestartMode
 from bores.outputs.run import OutputFormat, OutputPlan, RunOutputs, count_report_steps
@@ -162,6 +163,24 @@ class TestFilesThatAreThere:
 
         assert [name for name in old if (tmp_path / name).exists()] == []
         assert all((tmp_path / name).read_bytes() == b"old" for name in kept)
+
+    def test_a_run_that_finishes_as_this_one_claims_the_files_has_it_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        acquire = FileLock.acquire
+
+        def acquire_after_another_run(lock: FileLock, *, wait: float | None = None) -> FileLock:
+            (tmp_path / "CASE.UNSMRY").write_bytes(b"theirs")
+            return acquire(lock, wait=wait)
+
+        monkeypatch.setattr(FileLock, "acquire", acquire_after_another_run)
+        with pytest.raises(FileExistsError):
+            RunOutputs(plan=OutputPlan(directory=tmp_path))
+
+        monkeypatch.setattr(FileLock, "acquire", acquire)
+        outputs = RunOutputs(plan=OutputPlan(directory=tmp_path, overwrite=True))
+        outputs.finish(step=0, time=0.0)
+        outputs.release()
 
     def test_a_run_whose_files_are_being_written_by_another_is_refused(
         self, tmp_path: Path

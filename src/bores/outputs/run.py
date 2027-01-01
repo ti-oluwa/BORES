@@ -621,41 +621,55 @@ class RunOutputs:
         )
         """The path of the column summary, `None` if the plan writes none."""
 
-        if not plan.overwrite and not resume:
-            there = [
-                path
-                for files in self.files
-                for path in (
-                    files.specification,
-                    files.summary,
-                    files.restart,
-                    files.grid,
-                    files.initial,
-                )
-                if path is not None and path.exists()
-            ]
-            if self.column_path is not None and self.column_path.exists():
-                there.append(self.column_path)
-
-            there.extend(self.find_separate_files())
-
-            there.extend(
-                path
-                for path in (names.path(kind) for kind in self.get_report_files())
-                if path.exists()
-            )
-            if there:
-                raise FileExistsError(
-                    f"The files {', '.join(str(path) for path in there)} are there already. Give "
-                    "another directory or name, or replace them with "
-                    "`outputs=OutputPlan(..., overwrite=True)` (`--overwrite` of "
-                    "`examples/case.py`)."
-                )
-
         plan.directory.mkdir(parents=True, exist_ok=True)
+        # Taken before the files are looked at, so no run can write them between the two
         self.lock = FileLock(path=plan.directory / f".{plan.name}.outputs.writer").acquire(wait=0)
-        if plan.overwrite and not resume:
-            self.remove_replaced_files()
+        try:
+            if not plan.overwrite and not resume:
+                self.refuse_existing_files()
+            elif plan.overwrite and not resume:
+                self.remove_replaced_files()
+        except BaseException:
+            self.lock.release()
+            raise
+
+    def refuse_existing_files(self) -> None:
+        """
+        Refuses to write over files that are there.
+
+        :raises FileExistsError: If a file the plan writes is there.
+        """
+        plan = self.plan
+        names = plan.files
+        there = [
+            path
+            for files in self.files
+            for path in (
+                files.specification,
+                files.summary,
+                files.restart,
+                files.grid,
+                files.initial,
+            )
+            if path is not None and path.exists()
+        ]
+        if self.column_path is not None and self.column_path.exists():
+            there.append(self.column_path)
+
+        there.extend(self.find_separate_files())
+
+        there.extend(
+            path
+            for path in (names.path(kind) for kind in self.get_report_files())
+            if path.exists()
+        )
+        if there:
+            raise FileExistsError(
+                f"The files {', '.join(str(path) for path in there)} are there already. Give "
+                "another directory or name, or replace them with "
+                "`outputs=OutputPlan(..., overwrite=True)` (`--overwrite` of "
+                "`examples/case.py`)."
+            )
 
     def find_separate_files(self) -> list[Path]:
         """
