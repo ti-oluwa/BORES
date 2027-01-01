@@ -84,7 +84,7 @@ def to_column(values: npt.ArrayLike) -> NumberArray[OneDimension]:
     :returns: The column as a one-dimensional double array.
     :raises ValidationError: If it is not a flat column of finite numbers.
     """
-    return array(values, name="a table column")
+    return array(values, dtype=np.float64, name="a table column")
 
 
 def check_same_length(table: typing.Any) -> None:
