@@ -10,6 +10,7 @@ import typing
 
 from bores.logs.attach import SinkAttachment
 from bores.logs.events import LogEvent
+from bores.logs.utils import escape_control_characters
 from bores.outputs.naming import OutputFile
 from bores.outputs.reports.formats import ReportFormat
 from bores.outputs.reports.header import format_footer, format_header, format_resumed_header
@@ -148,10 +149,13 @@ class ReportObserver:
         def write(text: str) -> None:
             try:
                 if last:
-                    sink.write_last(text)
+                    sink.write_last(escape_control_characters(text))
                 else:
+                    # Text of a deck or an error must not act on a terminal that shows the file
                     for line in text.split("\n"):
-                        sink.write_line(line)
+                        sink.write_line(
+                            line if line.isprintable() else escape_control_characters(line)
+                        )
             except Exception as error:
                 self.outputs.fail(
                     target=str(sink.path), error=error, step=self.step, time=self.time

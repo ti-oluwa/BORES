@@ -446,3 +446,28 @@ class TestRunsInOneProcess:
         two = (tmp_path / "TWO.MSG").read_text()
         assert one.count("Run ended") == 1
         assert two.count("Run ended") == 1
+
+
+class TestTextFromOutsideTheProgram:
+    """A title, a path or an error cannot write lines of a report, nor act on a terminal."""
+
+    def test_a_title_with_line_feeds_and_escapes_stays_one_line(self, tmp_path: Path) -> None:
+        title = "x\n  Status               FAILED\x1b[2J"
+        case = build_case(days=3.0).update(title=title)
+        list(run(case, outputs=OutputPlan(directory=tmp_path, name="CASE")))
+        text = (tmp_path / "CASE.PRT").read_text()
+        assert "\x1b" not in text
+        assert [line for line in text.splitlines() if line.startswith("  Status ")] == [
+            "  Status               COMPLETED"
+        ]
+
+    def test_an_error_with_a_line_feed_stays_one_line(self) -> None:
+        report, lines = RunReport(), []
+        report.finish(summary=None, error=ValueError("no\nmore\x07"), write=lines.append)
+        assert "FAILED (ValueError: no\\x0amore\\x07)" in lines[0]
+
+    def test_bytes_that_are_not_text_do_not_lose_the_line(self, tmp_path: Path) -> None:
+        sink = CappedFileSink(tmp_path / "CASE.PRT")
+        sink.write_line("deck \udcff")
+        sink.close()
+        assert (tmp_path / "CASE.PRT").read_text() == "deck \\udcff\n"

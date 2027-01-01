@@ -18,6 +18,7 @@ import numpy as np
 import psutil
 
 import bores
+from bores.logs.utils import escape_control_characters
 from bores.simulation.runspec.base import RunSpec
 from bores.utils import format_duration
 
@@ -163,7 +164,11 @@ def format_rows(rows: typing.Iterable[tuple[str, typing.Any]]) -> list[str]:
     :param rows: Labels and values.
     :returns: A line for each row that has a value.
     """
-    return [f"  {label:<{LABEL_WIDTH}}{value}" for label, value in rows if value not in (None, "")]
+    return [
+        f"  {label:<{LABEL_WIDTH}}{escape_control_characters(str(value), keep_line_feeds=False)}"
+        for label, value in rows
+        if value not in (None, "")
+    ]
 
 
 def format_header(*, info: RunInfo, moment: datetime.datetime) -> str:

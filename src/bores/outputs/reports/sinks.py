@@ -54,6 +54,8 @@ class CappedFileSink(FileSink):
         super().__init__(
             path,
             mode="a" if append else "w",
+            # A path may hold bytes that are not UTF-8, which must not lose the line
+            errors="backslashreplace",
             maximum_bytes=int(maximum_bytes) if rotate else None,
             backups=int(backups),
         )

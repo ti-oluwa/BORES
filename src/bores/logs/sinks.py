@@ -143,6 +143,7 @@ class FileSink(LineSink):
         *,
         mode: str = "a",
         encoding: str = "utf-8",
+        errors: str = "strict",
         maximum_bytes: int | None = None,
         backups: int = 3,
         format: str | None = None,
@@ -151,6 +152,7 @@ class FileSink(LineSink):
         :param path: The file. Its folder is made on the first line.
         :param mode: `"a"` appends across runs, `"w"` starts the file over each run.
         :param encoding: Text encoding.
+        :param errors: What to do with text the encoding cannot hold, as for `open`.
         :param maximum_bytes: Size at which the file is rotated to `path.1`, `path.2`, ...
             `None` never rotates.
         :param backups: How many rotated files are kept.
@@ -159,6 +161,7 @@ class FileSink(LineSink):
         self.path = to_path(path)
         self.mode = mode
         self.encoding = encoding
+        self.errors = errors
         self.maximum_bytes = maximum_bytes
         self.backups = backups
         self.format = format
@@ -193,7 +196,12 @@ class FileSink(LineSink):
                     "follow. Remove it or log to another file."
                 ) from error
             raise
-        return os.fdopen(descriptor, "a" if self.mode == "a" else "w", encoding=self.encoding)
+        return os.fdopen(
+            descriptor,
+            "a" if self.mode == "a" else "w",
+            encoding=self.encoding,
+            errors=self.errors,
+        )
 
     def _rotate(self) -> None:
         self.close()
@@ -214,7 +222,7 @@ class FileSink(LineSink):
         if self.maximum_bytes is not None and self._size >= self.maximum_bytes:
             self._rotate()
         self._open().write(line + "\n")
-        self._size += len(line.encode(self.encoding)) + 1
+        self._size += len(line.encode(self.encoding, self.errors)) + 1
 
     def flush(self) -> None:
         if self._file is not None:

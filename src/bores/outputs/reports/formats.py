@@ -9,6 +9,7 @@ import typing
 import attrs
 
 from bores.logs.events import LogEvent
+from bores.logs.utils import escape_control_characters
 from bores.outputs.naming import OutputFile
 from bores.outputs.reports.tables import (
     HEADER_EVERY,
@@ -129,6 +130,15 @@ class ReportFormat:
         """
 
 
+def escape_field(text: str) -> str:
+    """
+    :param text: Text that is written within one line of a report, such as a title or an error.
+    :returns: The text with line feeds and other control characters escaped, so that it cannot
+        start a line of its own.
+    """
+    return escape_control_characters(text, keep_line_feeds=False)
+
+
 @attrs.define(slots=True)
 class RunReport(ReportFormat):
     """What was run, the warnings it met once each, and how the run ended."""
@@ -175,7 +185,7 @@ class RunReport(ReportFormat):
         rule = "=" * 78
         lines = [
             rule,
-            f"  {info.title or 'BORES simulation'}",
+            f"  {escape_field(info.title or 'BORES simulation')}",
             rule,
             f"  Run                  {info.run_id or '-'}",
             f"  Start date           {start_date:%Y-%m-%d}",
@@ -201,9 +211,10 @@ class RunReport(ReportFormat):
     ) -> None:
         lines = ["", "RUN END", "-------"]
         if error is not None:
-            lines.append(f"  Status               FAILED ({type(error).__name__}: {error})")
+            reason = escape_field(f"{type(error).__name__}: {error}")
+            lines.append(f"  Status               FAILED ({reason})")
         elif summary is not None and summary.stop_reason is not None:
-            lines.append(f"  Status               STOPPED ({summary.stop_reason})")
+            lines.append(f"  Status               STOPPED ({escape_field(summary.stop_reason)})")
         else:
             lines.append("  Status               COMPLETED")
 

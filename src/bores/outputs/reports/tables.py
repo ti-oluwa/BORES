@@ -7,6 +7,7 @@ import math
 import typing
 from collections.abc import Mapping, Sequence
 
+from bores.logs.utils import escape_control_characters
 from bores.outputs.units import FileQuantity, to_file_factor, unit_label
 from bores.types import Integer, Number, UnitSystem
 
@@ -185,7 +186,8 @@ def format_well_rows(
                 values, factors, widths, (2, 3, 3, 3, 2, 2, 2), strict=True
             )
         )
-        lines.append(f"{well.name[:WELL_NAME_WIDTH]:<{name_width}}{cells}")
+        name = escape_control_characters(well.name, keep_line_feeds=False)
+        lines.append(f"{name[:WELL_NAME_WIDTH]:<{name_width}}{cells}")
         if not well.is_injector:
             oil += well.oil_rate * factors[1]
             water += well.water_rate * factors[2]
