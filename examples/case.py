@@ -11,6 +11,13 @@ Runs one deck, reports on the run and can show the result in 3D.
     python examples/case.py --summary WBHP:PROD --summary-file bhp.png
 
 A run that fails or is interrupted (Ctrl-C) still prints what it did until then.
+
+To open the result files in ResInsight, give the file to `--case` as a full path: a bare file name
+is not an argument it takes, and its launcher script changes folder, so a relative path is not
+found and nothing is said about it.
+
+    resinsight --case "$(realpath outputs/SPE3CASE1/SPE3CASE1.EGRID)"    # grid, results, summary
+    resinsight --openplotwindow --case "$(realpath outputs/SPE3CASE1/SPE3CASE1.SMSPEC)"  # summary
 The 3D plot needs `pyvista`, the summary graphs need `matplotlib`, the tables need `pandas` and CO2 storage decks need `coolprop`.
 """
 
@@ -182,7 +189,14 @@ def plot_summary(
         click.echo(f"Saved the graphs to {path}.")
 
 
-@click.command(help="Run a deck. DECK is SPE1 if not given.")
+@click.command(
+    help="Run a deck. DECK is SPE1 if not given.",
+    epilog="""\b
+Opening the result files in ResInsight (a full path after --case, not a relative one):
+  resinsight --case "$(realpath outputs/NAME/NAME.EGRID)"
+  resinsight --openplotwindow --case "$(realpath outputs/NAME/NAME.SMSPEC)"
+""",
+)
 @click.argument(
     "deck_path",
     metavar="[DECK]",
