@@ -19,6 +19,7 @@ appended to.
 import datetime
 import enum
 import logging
+import math
 import typing
 from pathlib import Path
 
@@ -577,6 +578,48 @@ class RestartWriter:
         self.connection_values = np.zeros(count * most * CONNECTION_ITEMS[2], dtype=np.float64)
         """`XCON`, reused by every group."""
 
+        counts = np.array([rows.shape[0] for rows in layout.well_connections], dtype=np.int64)
+        self.connection_rows = np.concatenate([
+            np.zeros(0, dtype=np.int64),
+            *layout.well_connections,
+        ])
+        """The compiled row of each connection, well by well."""
+
+        self.connection_wells = np.repeat(np.arange(counts.shape[0]), counts)
+        """The well of each of `connection_rows`."""
+
+        self.connection_numbers = np.arange(self.connection_rows.shape[0]) - np.repeat(
+            np.cumsum(counts) - counts, counts
+        )
+        """The place of each connection among its well's, from 0."""
+
+        slots = self.connection_wells * most + self.connection_numbers
+        self.integer_slots = slots * CONNECTION_ITEMS[0]
+        """Where each connection starts in `ICON`."""
+
+        self.constant_slots = slots * CONNECTION_ITEMS[1]
+        """Where each connection starts in `SCON`."""
+
+        self.value_slots = slots * CONNECTION_ITEMS[2]
+        """Where each connection starts in `XCON`."""
+
+        single = counts[self.connection_wells] == 1
+        items = np.arange(3)
+        self.single_values = self.value_slots[single, None] + items
+        """The surface rate places in `XCON` of the connections of wells that have one."""
+
+        self.single_wells = self.connection_wells[single, None] * WELL_ITEMS[2] + items
+        """The surface rate places in `XWEL` of the wells of `single_values`."""
+
+        self.signs = np.ones(count, dtype=np.float64)
+        """-1 for each injector and 1 for each producer, filled for each group."""
+
+        self.gathered = np.empty(self.connection_rows.shape[0], dtype=np.float64)
+        """Where a per-connection array is gathered before it is placed, reused."""
+
+        self.summed = np.empty(self.connection_rows.shape[0], dtype=np.float64)
+        """Where the rates of the three phases of each connection are added, reused."""
+
     def add_group(
         self,
         *,
@@ -694,21 +737,14 @@ class RestartWriter:
         layout = self.layout
         factors = layout.factors
         count = layout.n_wells
-        most = layout.most_connections
         iwel, swel, xwel = self.well_integers, self.well_targets, self.well_values
-        icon, scon, xcon = (
-            self.connection_integers,
-            self.connection_constants,
-            self.connection_values,
-        )
         iwel.fill(0)
         swel.fill(UNSET)
         xwel.fill(0.0)
-        icon.fill(0)
-        scon.fill(0.0)
-        xcon.fill(0.0)
+        self.connection_integers.fill(0)
+        self.connection_constants.fill(0.0)
+        self.connection_values.fill(0.0)
 
-        perforations = wells.perforations
         controls = wells.controls
         liquid_rate = factors[FileQuantity.LIQUID_RATE]
         gas_rate = factors[FileQuantity.GAS_RATE]
@@ -719,7 +755,7 @@ class RestartWriter:
         injector = 1
 
         def finite(value: Number) -> Number:
-            return float(value) if np.isfinite(value) else 0.0
+            return float(value) if math.isfinite(value) else 0.0
 
         for row in range(count):
             first = row * WELL_ITEMS[0]
@@ -731,6 +767,7 @@ class RestartWriter:
             mode = int(controls.control_modes[row])
             phase = int(controls.injected_phases[row]) if is_injector else 0
             sign = -1.0 if is_injector else 1.0
+            self.signs[row] = sign
 
             iwel[first : first + 5] = (head[0], head[1], head[2], head[3], rows.shape[0])
             iwel[first + 6] = (
@@ -797,38 +834,7 @@ class RestartWriter:
                 finite(workspace.cumulative_gas_volumes[row]) * gas_volume
             )
 
-            # A well with one connection gives it all it produces or takes, which is exact. With
-            # more, the workspace has no surface rate of a connection, so those items stay 0
-            single = rows.shape[0] == 1
-            for number, position in enumerate(rows.tolist()):
-                at = (row * most + number) * CONNECTION_ITEMS[0]
-                ijk = layout.connection_ijk[position * 3 : position * 3 + 3]
-                icon[at] = number + 1
-                icon[at + 1 : at + 4] = ijk
-                is_open = (
-                    perforations.completion_statuses[position] == 1
-                    and perforations.row_statuses[position] == 1
-                )
-                icon[at + 5] = 1 if is_open else 0
-                icon[at + 13] = layout.connection_directions[position]
-                shift = (row * most + number) * CONNECTION_ITEMS[1]
-                factor = (
-                    finite(perforations.well_indices[position]) * layout.connection_factor_scale
-                )
-                scon[shift] = factor
-                scon[shift + 11] = factor
-                scon[shift + 1] = finite(perforations.representative_depths[position])
-                scon[shift + 2] = 2.0 * finite(perforations.wellbore_radii[position])
-                level = (row * most + number) * CONNECTION_ITEMS[2]
-                xcon[level + 34] = finite(workspace.connection_pressures[position]) * pressure
-                connection_rate = (
-                    finite(workspace.connection_oil_rates[position])
-                    + finite(workspace.connection_water_rates[position])
-                    + finite(workspace.connection_gas_rates[position])
-                )
-                xcon[level + 49] = connection_rate * sign * reservoir_rate
-                if single:
-                    xcon[level : level + 3] = xwel[offset : offset + 3]
+        self.write_connections(wells=wells, workspace=workspace)
 
         add = self.writer.add
         names: list[str] = []
@@ -849,9 +855,74 @@ class RestartWriter:
         add(name="SWEL", values=swel, element_type=ElementType.REAL)
         add(name="XWEL", values=xwel, element_type=ElementType.DOUBLE)
         add(name="ZWEL", values=names, element_type=ElementType.CHARACTER)
-        add(name="ICON", values=icon, element_type=ElementType.INTEGER)
-        add(name="SCON", values=scon, element_type=ElementType.REAL)
-        add(name="XCON", values=xcon, element_type=ElementType.DOUBLE)
+        add(name="ICON", values=self.connection_integers, element_type=ElementType.INTEGER)
+        add(name="SCON", values=self.connection_constants, element_type=ElementType.REAL)
+        add(name="XCON", values=self.connection_values, element_type=ElementType.DOUBLE)
+
+    def gather(self, values: NumberArray[OneDimension]) -> NumberArray[OneDimension]:
+        """
+        Gathers the values of each connection into a reused buffer, with a value that is not
+        finite as 0.
+
+        :param values: One value for each compiled connection.
+        :returns: One value for each of `connection_rows`.
+        """
+        gathered = self.gathered
+        np.take(values, self.connection_rows, out=gathered, mode="clip")
+        np.nan_to_num(gathered, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        return gathered
+
+    def write_connections(
+        self, *, wells: "CompiledWellSystem", workspace: "WellsWorkspace"
+    ) -> None:
+        """
+        Fills `ICON`, `SCON` and `XCON`. `XWEL` and `signs` are filled first, as a well with one
+        connection gives it all it produces or takes, which is exact. With more, the workspace has
+        no surface rate of a connection, so those items stay 0.
+
+        :param wells: The compiled wells.
+        :param workspace: The rates and totals of the wells.
+        """
+        layout = self.layout
+        rows = self.connection_rows
+        perforations = wells.perforations
+        pressure = layout.factors[FileQuantity.PRESSURE]
+        reservoir_rate = layout.factors[FileQuantity.RESERVOIR_RATE]
+        icon, scon, xcon = (
+            self.connection_integers,
+            self.connection_constants,
+            self.connection_values,
+        )
+
+        at = self.integer_slots
+        icon[at] = self.connection_numbers + 1
+        icon[at[:, None] + np.arange(1, 4)] = layout.connection_ijk.reshape(-1, 3)[rows]
+        icon[at + 5] = (perforations.completion_statuses[rows] == 1) & (
+            perforations.row_statuses[rows] == 1
+        )
+        icon[at + 13] = layout.connection_directions[rows]
+
+        shift = self.constant_slots
+        factor = self.gather(perforations.well_indices)
+        factor *= layout.connection_factor_scale
+        scon[shift] = factor
+        scon[shift + 11] = factor
+        scon[shift + 1] = self.gather(perforations.representative_depths)
+        diameter = self.gather(perforations.wellbore_radii)
+        diameter *= 2.0
+        scon[shift + 2] = diameter
+
+        level = self.value_slots
+        connection_pressure = self.gather(workspace.connection_pressures)
+        connection_pressure *= pressure
+        xcon[level + 34] = connection_pressure
+        self.summed[:] = self.gather(workspace.connection_oil_rates)
+        self.summed += self.gather(workspace.connection_water_rates)
+        self.summed += self.gather(workspace.connection_gas_rates)
+        self.summed *= self.signs[self.connection_wells]
+        self.summed *= reservoir_rate
+        xcon[level + 49] = self.summed
+        xcon[self.single_values] = self.well_values[self.single_wells]
 
     def close(self) -> None:
         """Forces the file to disk and closes it."""
