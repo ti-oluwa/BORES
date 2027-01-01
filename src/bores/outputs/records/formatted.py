@@ -311,6 +311,11 @@ def decode_values(
     if len(tokens) != int(count):
         raise OutputFormatError(f"The record {name!r} has {len(tokens)} numbers, not {count}.")
 
+    # The array below makes every element as wide as the longest token, so one long token among
+    # many short ones would take `count` times its length. One over for a restored `E`.
+    if tokens and max(map(len, tokens)) > width + 1:
+        raise OutputFormatError(f"The record {name!r} has a number wider than its field.")
+
     fields = np.array(tokens, dtype="S") if tokens else np.empty(0, dtype="S1")
     try:
         if element_type is ElementType.INTEGER:

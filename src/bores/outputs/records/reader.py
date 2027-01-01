@@ -54,6 +54,12 @@ BINARY_START = {BIG_ENDIAN_PREFIX: BIG_ENDIAN, LITTLE_ENDIAN_PREFIX: LITTLE_ENDI
 FORMATTED_START = b" '"
 """The first two characters of a formatted record file."""
 
+STRING_OVERHEAD_BYTES = 64
+"""What a `str` and its place in a list take over its characters."""
+
+STRING_LIMIT_BYTES = 256 * 1024 * 1024
+"""The most a record of strings may take. No real file comes near it."""
+
 
 class RecordFile:
     """
@@ -268,7 +274,21 @@ class RecordFile:
         :param entry: The record.
         :returns: The elements, as `read` gives them.
         :raises OutputFormatError: If the file is shorter than its index, or a marker is wrong.
+        :raises UnsafeDataError: If the record would take more memory than the limit allows.
         """
+        needed = entry.end - entry.data_offset
+        limit = get_array_limit()
+        if entry.element_type in (ElementType.CHARACTER, ElementType.STRING):
+            # Each element becomes a `str`, many times its bytes in the file
+            needed = max(needed, entry.count * (STRING_OVERHEAD_BYTES + entry.element_size))
+            limit = min(limit, STRING_LIMIT_BYTES)
+
+        if needed > limit:
+            raise UnsafeDataError(
+                f"The record {entry.name!r} would take {needed:,} bytes to read, over the limit "
+                f"of {limit:,}."
+            )
+
         raw = self.source.read_bytes(offset=entry.data_offset, size=entry.end - entry.data_offset)
         if len(raw) != entry.end - entry.data_offset:
             raise OutputFormatError(f"The file ends inside the record {entry.name!r}.")

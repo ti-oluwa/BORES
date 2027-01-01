@@ -36,6 +36,7 @@ from bores.outputs.keywords import (
 )
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
 from bores.outputs.records import ElementType, Record, RecordFile, RecordWriter, write_records
+from bores.outputs.records.index import TYPE_CODES
 from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
 from bores.outputs.units import (
     FileQuantity,
@@ -747,6 +748,10 @@ class SummaryFile:
                     f"A PARAMS record of {str(source)!r} does not hold the {count} vectors of the "
                     "specification."
                 )
+            # The words are picked out as `REAL`, so any other type would be read as wrong numbers
+            if (handle.entries.codes[positions] != TYPE_CODES[ElementType.REAL]).any():
+                raise OutputFormatError(f"A PARAMS record of {str(source)!r} is not `REAL`.")
+
             self.params.append((handle, positions))
 
     def open_columns(self) -> None:
@@ -1125,7 +1130,8 @@ def read_params(
         return out
 
     entries = handle.entries
-    if handle.formatted:
+    # Where a word is can only be worked out for blocks of the usual size
+    if handle.formatted or not entries.regular[positions].all():
         for row, position in enumerate(positions.tolist()):
             out[row] = np.asarray(handle.read(entries[position]))[columns]
         return out
@@ -1136,8 +1142,20 @@ def read_params(
     # The first marker of a record is 4 bytes, and every block of 1000 elements adds two more
     inside = word * (columns + 2 * (columns // 1000)) + 4
     order = handle.byte_order
+    # The markers of the first and the last block of each record, which is of `count` words
+    counts = entries.counts[positions]
+    head = word * np.minimum(counts, 1000)
+    tail = word * ((counts - 1) % 1000 + 1)
     if int((ends - data_offsets).max()) > WORD_READ_ROW_BYTES:
         for row in range(steps):
+            for offset, size in (
+                (int(data_offsets[row]), int(head[row])),
+                (int(ends[row]) - word, int(tail[row])),
+            ):
+                raw = handle.source.read_bytes(offset=offset, size=word)
+                if len(raw) != word or np.frombuffer(raw, dtype=f"{order}i4")[0] != size:
+                    raise OutputFormatError("A PARAMS record has a wrong block marker.")
+
             for slot, offset in enumerate(inside.tolist()):
                 raw = handle.source.read_bytes(offset=int(data_offsets[row]) + offset, size=word)
                 if len(raw) != word:
@@ -1157,6 +1175,14 @@ def read_params(
             raise OutputFormatError("The file ends inside a PARAMS record.")
 
         words = np.frombuffer(raw, dtype=f"{order}f4")
+        markers = np.frombuffer(raw, dtype=f"{order}i4")
+        opening = (data_offsets[first : last + 1] - start) // word
+        closing = (ends[first : last + 1] - start) // word - 1
+        if (markers[opening] != head[first : last + 1]).any() or (
+            markers[closing] != tail[first : last + 1]
+        ).any():
+            raise OutputFormatError("A PARAMS record has a wrong block marker.")
+
         index = (data_offsets[first : last + 1, None] - start + inside[None, :]) // word
         out[first : last + 1] = words[index]
         first = last + 1
