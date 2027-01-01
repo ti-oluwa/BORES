@@ -24,7 +24,12 @@ MINIMUM_PORE_VOLUME = 100.0
 
 
 def make_column(
-    *, porosity: NumberArray[OneDimension], pinch: Number | None
+    *,
+    porosity: NumberArray[OneDimension],
+    pinch: Number | None,
+    pinch_multz: str | None = None,
+    multz: NumberArray[OneDimension] | None = None,
+    multz_negative: NumberArray[OneDimension] | None = None,
 ) -> tuple[Reservoir, BooleanCellArray]:
     """Makes a column of four cells, and the cells that take part in the flow."""
     grid = make_cartesian_grid(
@@ -34,7 +39,9 @@ def make_column(
         dx=10.0,
         dy=10.0,
         dz=10.0,
-        metadata=None if pinch is None else {"pinch": pinch},
+        metadata=None if pinch is None else {"pinch": pinch, "pinch_multz": pinch_multz},
+        positive_z_transmissibility_multipliers=multz,
+        negative_z_transmissibility_multipliers=multz_negative,
     )
     ones = np.ones(CELLS)
     rock = Rock(
@@ -86,6 +93,32 @@ class TestBuildBridges:
             build_bridges(grid=reservoir.grid, reservoir=reservoir, active_mask=active_mask)
             is None
         )
+
+
+def bridge_of(**settings) -> float:
+    """The transmissibility of the bridge over the second cell of the column."""
+    reservoir, active_mask = make_column(
+        porosity=np.array([0.3, 0.001, 0.3, 0.3]), pinch=1.0e-3, **settings
+    )
+    bridges = build_bridges(grid=reservoir.grid, reservoir=reservoir, active_mask=active_mask)
+    assert bridges is not None
+    return float(bridges.transmissibility[0])
+
+
+class TestBridgeMultipliers:
+    @pytest.mark.parametrize(
+        ("pinch_multz", "factor"),
+        [(None, 0.5), ("TOP", 0.5), ("ALL", 0.1)],
+    )
+    def test_multz_of_the_upper_cell_applies_and_of_removed_cells_on_request(
+        self, pinch_multz: str | None, factor: float
+    ) -> None:
+        bridged = bridge_of(multz=np.array([0.5, 0.1, 1.0, 1.0]), pinch_multz=pinch_multz)
+        assert bridged == pytest.approx(factor * bridge_of())
+
+    def test_a_negative_multiplier_of_the_lower_cell_applies(self) -> None:
+        bridged = bridge_of(multz_negative=np.array([1.0, 0.1, 0.25, 1.0]))
+        assert bridged == pytest.approx(0.25 * bridge_of())
 
 
 class TestBridgesInConnections:

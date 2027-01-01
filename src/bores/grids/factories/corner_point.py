@@ -1960,7 +1960,7 @@ def connect_unmatched_faces_kernel(
         cell_a = unmatched_cells[entry]
         face_a = unmatched_faces[entry]
         cell_b = cell_a + layer_size
-        while cell_b < nz * layer_size and active_mask[cell_b] and pinched[cell_b]:
+        while cell_b < nz * layer_size and pinched[cell_b]:
             cell_b += layer_size
 
         if (
@@ -2064,7 +2064,8 @@ def connect_unmatched_faces(
     **Vertical faces.** The bottom face of a cell and the top face of the next active,
     non-pinched cell below it in the same column share a footprint but not necessarily their
     corner depths (layer gaps or overlaps). They are replaced by one interior face halfway
-    between the two surfaces. An inactive cell between them blocks the connection.
+    between the two surfaces. An inactive cell between them blocks the connection, unless
+    it is pinched: it has no thickness and the grid has a pinch tolerance.
 
     :param registry: Faces registered by exact vertex matches.
     :param active_mask: Shape `(n_cells,)` activation mask.
@@ -2545,8 +2546,17 @@ def compute_corner_point_geometry(
     n_pinched = registry.pinched.sum()
 
     nz_cells, ny_cells, nx_cells = actnum.shape
+    # A cell of no thickness blocks nothing, whether the deck gives it flow or not
+    bridging_registry = registry
+    if pinch_tolerance > 0.0:
+        thickness = np.abs(corner_coordinates[:, 4:, 2] - corner_coordinates[:, :4, 2]).mean(
+            axis=1
+        )
+        empty = ~active_mask & (thickness <= pinch_tolerance)
+        bridging_registry = registry._replace(pinched=registry.pinched | empty)
+
     new_faces = connect_unmatched_faces(
-        registry=registry,
+        registry=bridging_registry,
         active_mask=typing.cast("BooleanArray[OneDimension]", active_mask),
         corner_coordinates=corner_coordinates,
         coord=coord,
@@ -2825,7 +2835,7 @@ def resolve_fault_face_indices(
 
     return {
         name: typing.cast(
-            "IntArray[OneDimension]", np.unique(np.concatenate(chunks).astype(np.int32))
+            "IntArray[OneDimension]", np.sort(np.concatenate(chunks).astype(np.int32))
         )
         for name, chunks in result.items()
     }

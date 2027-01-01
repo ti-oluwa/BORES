@@ -780,16 +780,18 @@ def assemble_grid(
     unit_system = detect_unit_system(deck_file)
     map_axes = build_map_axes(deck_file)
     orientation = build_grid_orientation(deck_file)
-    pinch_rec = deck_file.get("PINCH")
-    pinch = pinch_rec["thickness"] if pinch_rec is not None else None
+    pinch_record = deck_file.get("PINCH")
+    pinch = pinch_record["thickness"] if pinch_record is not None else None
     if pinch is None and deck_file.has("PINCHOUT"):
         pinch = 1e-6
 
+    pinch_multz = None if pinch_record is None else pinch_record["multz_option"]
     meta: dict[str, typing.Any] = dict(metadata or {})
     meta.update(
         map_axes=map_axes,
         orientation=orientation,
         pinch=pinch,
+        pinch_multz=pinch_multz,
         nx=nx,
         ny=ny,
         nz=nz,
@@ -807,6 +809,7 @@ def assemble_grid(
         raise GridImportError(
             f"Failed to construct grid from parsed GRDECL arrays: {exc}"
         ) from exc
+
     if orientation is not None:
         check_declared_orientation(orientation, grid=grid)
     if deck_file.has("NONNC"):

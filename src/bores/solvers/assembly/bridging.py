@@ -8,10 +8,13 @@ neighbours, each with its half-transmissibility towards the face it shares with 
 as for a pinched-out cell. A column cut by cells that the grid itself gives no flow
 (`ACTNUM` of zero, with a thickness) stays cut.
 
-The transmissibility of a face already holds every multiplier and edit of the deck. What the
-removed cells leave out of it is their own half-transmissibility, so each side of a bridge is the
-half-transmissibility of the active cell, scaled by the ratio of the final transmissibility of its
-face to the one the geometry alone gives, and the two sides are joined in series.
+A bridge is a connection of its own, made as the deck's `PINCH` defaults say (`TOPBOT` and
+`TOP`): the half-transmissibility of each of the two active cells towards the face it shares with
+the removed cells, joined in series, and multiplied by what belongs to those two cells: `MULTZ` of
+the upper, `MULTZ-` of the lower, `MULTREGT` between their regions, the `MULTFLT` of a fault on the
+upper face and a `TRANZ` the deck gives the upper cell. Nothing of the removed cells takes part,
+unless `PINCH` asks for `ALL` multipliers, when the smallest `MULTZ` of the upper and the removed
+cells is taken.
 """
 
 import typing
@@ -21,6 +24,7 @@ import numpy as np
 
 from bores.grids.base import CellStatus, Grid
 from bores.reservoir.model import Reservoir
+from bores.reservoir.transmissibility.region_multipliers import apply_region_multipliers
 from bores.types import (
     Boolean,
     BooleanCellArray,
@@ -32,6 +36,7 @@ from bores.types import (
     ThreeDimensions,
     TwoDimensions,
 )
+from bores.units import get_darcy_flow_constant
 
 __all__ = ["Bridges", "build_bridges"]
 
@@ -166,7 +171,6 @@ def walk_down_removed_cells(
     removed: BooleanCellArray,
     bottom: IntArray[OneDimension],
     last_face: IntArray[OneDimension],
-    last_removed: IntArray[OneDimension],
 ) -> None:
     """
     Walks down each column from an active cell, through the removed cells, to the next active cell.
@@ -179,13 +183,11 @@ def walk_down_removed_cells(
     :param removed: `True` for the cells that the minimum pore volume removes.
     :param bottom: Filled with the active cell reached from each start, `-1` when the column is cut.
     :param last_face: Filled with the face by which `bottom` is reached.
-    :param last_removed: Filled with the removed cell just above `bottom`.
     """
     for entry in range(starts.shape[0]):
         current = below_cell[starts[entry]]
         bottom[entry] = -1
         last_face[entry] = -1
-        last_removed[entry] = -1
         # A column of removed cells is at most as long as the grid is deep, and never loops
         while True:
             next_face = below_face[current]
@@ -196,7 +198,6 @@ def walk_down_removed_cells(
             if active_mask[next_cell]:
                 bottom[entry] = next_cell
                 last_face[entry] = next_face
-                last_removed[entry] = current
                 break
 
             if not removed[next_cell]:
@@ -205,96 +206,11 @@ def walk_down_removed_cells(
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def get_bridge_side(
-    face: Integer,
-    cell: Integer,
-    removed_cell: Integer,
-    overlap: Number,
-    interior_transmissibility: Number,
-    uses_side_offsets: Boolean,
-    face_cell_indices: IntArray[TwoDimensions],
-    face_areas: NumberArray[OneDimension],
-    face_unit_normals: NumberArray[TwoDimensions],
-    face_side_offsets: NumberArray[ThreeDimensions],
-    face_centroids: NumberArray[TwoDimensions],
-    cell_centroids: NumberArray[TwoDimensions],
-    kx: NumberArray[OneDimension],
-    ky: NumberArray[OneDimension],
-    kz: NumberArray[OneDimension],
-) -> Number:
-    """
-    Finds the transmissibility of one side of a bridge.
-
-    It is the half-transmissibility of the active cell towards its face, scaled by the ratio of
-    the final transmissibility of the face to the one the geometry alone gives, and by the share
-    of the face that the bridge covers.
-
-    :param face: The face of the side.
-    :param cell: The active cell of the side.
-    :param removed_cell: The removed cell on the other side of the face.
-    :param overlap: The area that both faces of the bridge share.
-    :param interior_transmissibility: The final transmissibility of the face.
-    :param uses_side_offsets: See `get_half_transmissibility`.
-    :param face_cell_indices: See `get_half_transmissibility`.
-    :param face_areas: See `get_half_transmissibility`.
-    :param face_unit_normals: See `get_half_transmissibility`.
-    :param face_side_offsets: See `get_half_transmissibility`.
-    :param face_centroids: See `get_half_transmissibility`.
-    :param cell_centroids: See `get_half_transmissibility`.
-    :param kx: Effective permeability of every cell along `i`.
-    :param ky: Effective permeability of every cell along `j`.
-    :param kz: Effective permeability of every cell along `k`.
-    :returns: The transmissibility of the side, zero when the face has none to give.
-    """
-    kept = get_half_transmissibility(
-        face=face,
-        cell=cell,
-        uses_side_offsets=uses_side_offsets,
-        face_cell_indices=face_cell_indices,
-        face_areas=face_areas,
-        face_unit_normals=face_unit_normals,
-        face_side_offsets=face_side_offsets,
-        face_centroids=face_centroids,
-        cell_centroids=cell_centroids,
-        kx=kx,
-        ky=ky,
-        kz=kz,
-    )
-    gone = get_half_transmissibility(
-        face=face,
-        cell=removed_cell,
-        uses_side_offsets=uses_side_offsets,
-        face_cell_indices=face_cell_indices,
-        face_areas=face_areas,
-        face_unit_normals=face_unit_normals,
-        face_side_offsets=face_side_offsets,
-        face_centroids=face_centroids,
-        cell_centroids=cell_centroids,
-        kx=kx,
-        ky=ky,
-        kz=kz,
-    )
-    both = kept + gone
-    if both <= 0.0:
-        return 0.0
-
-    geometric = kept * gone / both
-    if geometric <= 0.0:
-        return 0.0
-    ratio = interior_transmissibility / geometric
-    return kept * ratio * overlap / face_areas[face]
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def get_bridge_transmissibilities(
     top: IntArray[OneDimension],
     bottom: IntArray[OneDimension],
     first_face: IntArray[OneDimension],
     last_face: IntArray[OneDimension],
-    first_removed: IntArray[OneDimension],
-    last_removed: IntArray[OneDimension],
-    face_slot: IntArray[OneDimension],
-    interior: NumberArray[OneDimension],
     uses_side_offsets: Boolean,
     face_cell_indices: IntArray[TwoDimensions],
     face_areas: NumberArray[OneDimension],
@@ -308,16 +224,13 @@ def get_bridge_transmissibilities(
     series: NumberArray[OneDimension],
 ) -> None:
     """
-    Finds the transmissibility of each bridge: its two sides joined in series.
+    Finds the geometric transmissibility of each bridge: the half-transmissibility of each of its
+    cells, over the share of the face that both cover, joined in series.
 
     :param top: The cell above each bridge.
     :param bottom: The cell below each bridge.
     :param first_face: The face below `top`.
     :param last_face: The face above `bottom`.
-    :param first_removed: The removed cell below `top`.
-    :param last_removed: The removed cell above `bottom`.
-    :param face_slot: The slot of each face among the interior faces, `-1` for any other.
-    :param interior: The final transmissibility of each interior face.
     :param uses_side_offsets: See `get_half_transmissibility`.
     :param face_cell_indices: See `get_half_transmissibility`.
     :param face_areas: See `get_half_transmissibility`.
@@ -332,12 +245,9 @@ def get_bridge_transmissibilities(
     """
     for entry in range(top.shape[0]):
         overlap = min(face_areas[first_face[entry]], face_areas[last_face[entry]])
-        upper = get_bridge_side(
+        upper = get_half_transmissibility(
             face=first_face[entry],
             cell=top[entry],
-            removed_cell=first_removed[entry],
-            overlap=overlap,  # type: ignore[arg-type]
-            interior_transmissibility=interior[face_slot[first_face[entry]]],  # type: ignore[arg-type]
             uses_side_offsets=uses_side_offsets,
             face_cell_indices=face_cell_indices,
             face_areas=face_areas,
@@ -349,12 +259,9 @@ def get_bridge_transmissibilities(
             ky=ky,
             kz=kz,
         )
-        lower = get_bridge_side(
+        lower = get_half_transmissibility(
             face=last_face[entry],
             cell=bottom[entry],
-            removed_cell=last_removed[entry],
-            overlap=overlap,  # type: ignore[arg-type]
-            interior_transmissibility=interior[face_slot[last_face[entry]]],  # type: ignore[arg-type]
             uses_side_offsets=uses_side_offsets,
             face_cell_indices=face_cell_indices,
             face_areas=face_areas,
@@ -367,9 +274,84 @@ def get_bridge_transmissibilities(
             kz=kz,
         )
         if upper > 0.0 and lower > 0.0:
+            upper *= overlap / face_areas[first_face[entry]]
+            lower *= overlap / face_areas[last_face[entry]]
             series[entry] = upper * lower / (upper + lower)
         else:
             series[entry] = 0.0
+
+
+def apply_bridge_multipliers(
+    *,
+    grid: Grid,
+    reservoir: Reservoir,
+    top: IntArray[OneDimension],
+    bottom: IntArray[OneDimension],
+    first_face: IntArray[OneDimension],
+    series: NumberArray[OneDimension],
+) -> None:
+    """
+    Multiplies the geometric transmissibility of the bridges by what the deck says of their cells,
+    in place (see the module).
+
+    :param grid: The grid, which has the directional and fault multipliers.
+    :param reservoir: Supplies the regions and the transmissibility edits.
+    :param top: The cell above each bridge.
+    :param bottom: The cell below each bridge.
+    :param first_face: The face below `top`.
+    :param series: The geometric transmissibility of each bridge, changed in place.
+    """
+    layer = grid.dimensions.nx * grid.dimensions.ny  # type: ignore[union-attr]
+    positive = grid.positive_z_transmissibility_multipliers
+    if positive is not None:
+        multiplier = np.asarray(positive, dtype=np.float64)[top]
+        if (grid.metadata or {}).get("pinch_multz") == "ALL":
+            # The smallest of the upper cell and of the cells removed below it
+            cell = top + layer
+            while (cell < bottom).any():
+                inside = cell < bottom
+                multiplier[inside] = np.minimum(multiplier[inside], positive[cell[inside]])
+                cell = cell + layer
+        series *= multiplier
+
+    negative = grid.negative_z_transmissibility_multipliers
+    if negative is not None:
+        series *= negative[bottom]
+
+    if grid.fault_face_indices and grid.fault_transmissibility_multipliers:
+        for name, faces in grid.fault_face_indices.items():
+            factor = grid.fault_transmissibility_multipliers.get(name, 1.0)
+            if factor != 1.0:
+                # A face listed twice is multiplied twice
+                ordered = np.sort(faces)
+                count = np.searchsorted(ordered, first_face, side="right") - np.searchsorted(
+                    ordered, first_face, side="left"
+                )
+                series *= float(factor) ** count
+
+    regions = reservoir.regions
+    if regions is not None and regions.transmissibility_multipliers:
+        # A bridge is a connection between cells that are no neighbours
+        apply_region_multipliers(
+            tables=regions.transmissibility_multipliers,
+            regions=regions,
+            interior_transmissibilities=np.empty(0, dtype=np.float64),
+            interior_face_indices=np.empty(0, dtype=np.int64),
+            face_cell_indices=np.asarray(grid.face_cell_indices),  # type: ignore[arg-type]
+            face_unit_normals=np.asarray(grid.face_unit_normals),  # type: ignore[arg-type]
+            nnc_transmissibilities=series,
+            nnc_cell_indices=np.stack((top, bottom), axis=1),  # type: ignore[arg-type]
+            dimensions=None,
+        )
+
+    edits = reservoir.rock.transmissibility_edits
+    if edits is not None:
+        if edits.z_multipliers is not None:
+            series *= edits.z_multipliers[top]
+        if edits.z_transmissibilities is not None:
+            given = edits.z_transmissibilities[top]
+            darcy_constant = get_darcy_flow_constant(reservoir.unit_system)
+            series[:] = np.where(np.isnan(given), series, given / darcy_constant)
 
 
 def build_bridges(
@@ -423,7 +405,6 @@ def build_bridges(
         return None
     last_face = np.empty(len(starts), dtype=np.int64)
     bottom = np.empty(len(starts), dtype=np.int64)
-    last_removed = np.empty(len(starts), dtype=np.int64)
     walk_down_removed_cells(
         starts=starts,  # type: ignore[arg-type]
         below_face=below_face,
@@ -433,7 +414,6 @@ def build_bridges(
         removed=removed,  # type: ignore[arg-type]
         bottom=bottom,
         last_face=last_face,
-        last_removed=last_removed,
     )
 
     joined = bottom >= 0
@@ -441,8 +421,6 @@ def build_bridges(
         return None
     top, bottom = starts[joined], bottom[joined]
     first_face, last_face = below_face[top], last_face[joined]
-    first_removed = below_cell[top]
-    last_removed = last_removed[joined]
 
     rock = reservoir.rock
     permeability = rock.absolute_permeability
@@ -451,9 +429,6 @@ def build_bridges(
     ky = np.asarray(permeability.y) * ntg
     kz = np.asarray(permeability.z)
 
-    interior = np.asarray(reservoir.transmissibilities.interior, dtype=np.float64)
-    slot = np.full(grid.n_faces, -1, dtype=np.int64)
-    slot[faces_all] = np.arange(len(faces_all))
     uses_side_offsets = grid.face_side_offsets is not None and len(grid.face_side_offsets) > 0
     empty_two = np.empty((0, 3), dtype=np.float64)
     series = np.empty(len(top), dtype=np.float64)
@@ -462,10 +437,6 @@ def build_bridges(
         bottom=bottom,  # type: ignore[arg-type]
         first_face=first_face,  # type: ignore[arg-type]
         last_face=last_face,  # type: ignore[arg-type]
-        first_removed=first_removed,  # type: ignore[arg-type]
-        last_removed=last_removed,  # type: ignore[arg-type]
-        face_slot=slot,  # type: ignore[arg-type]
-        interior=interior,  # type: ignore[arg-type]
         uses_side_offsets=uses_side_offsets,  # type: ignore[arg-type]
         face_cell_indices=np.asarray(grid.face_cell_indices),  # type: ignore[arg-type]
         face_areas=np.asarray(grid.face_areas, dtype=np.float64),  # type: ignore[arg-type]
@@ -484,6 +455,14 @@ def build_bridges(
         kx=np.ascontiguousarray(kx, dtype=np.float64),  # type: ignore[arg-type]
         ky=np.ascontiguousarray(ky, dtype=np.float64),  # type: ignore[arg-type]
         kz=np.ascontiguousarray(kz, dtype=np.float64),  # type: ignore[arg-type]
+        series=series,
+    )
+    apply_bridge_multipliers(
+        grid=grid,
+        reservoir=reservoir,
+        top=top,  # type: ignore[arg-type]
+        bottom=bottom,  # type: ignore[arg-type]
+        first_face=first_face,  # type: ignore[arg-type]
         series=series,
     )
     usable = series > 0.0

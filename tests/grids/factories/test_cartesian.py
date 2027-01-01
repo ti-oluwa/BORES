@@ -48,6 +48,16 @@ class TestMakeCartesianGrid:
         assert _fault_cells("X-", 1) == []
         assert _fault_cells("X", 5) == []
 
+    def test_a_face_a_fault_lists_twice_is_listed_twice(self) -> None:
+        records = [FaultRecord("F", 3, 3, 1, 1, 1, 1, "X")] * 2
+        grid = make_cartesian_grid(
+            nx=5, ny=4, nz=3, dx=10.0, dy=10.0, dz=1.0, fault_records=records
+        )
+        faces = (grid.fault_face_indices or {})["F"]
+        # The multiplier of the fault then applies once for each listing
+        assert len(faces) == 2
+        assert faces[0] == faces[1]
+
 
 def make_axes(*, y_axis_point: tuple[float, float]) -> MapAxes:
     return MapAxes(

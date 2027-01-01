@@ -3,12 +3,14 @@
 import datetime
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
 from bores.deck import DeckFile
+from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.outputs.connections import sort_connections
-from bores.outputs.initial import build_initial_records
+from bores.outputs.initial import build_initial_records, get_multipliers
 from bores.outputs.records import Record
 from bores.outputs.restart import build_restart_layout
 from bores.reservoir.transmissibility.connections import compute_connection_transmissibilities
@@ -141,3 +143,24 @@ class TestAgainstTheReferenceFiles:
             rtol=1e-4,
             atol=1e-6,
         )
+
+
+class TestGetMultipliers:
+    def test_a_fault_multiplier_is_on_the_cell_before_the_face(self) -> None:
+        box = make_cartesian_grid(nx=3, ny=1, nz=1, unit_system=UnitSystem.METRIC)
+        interior = int(np.flatnonzero((np.asarray(box.face_cell_indices) >= 0).all(axis=1))[0])
+        grid = attrs.evolve(
+            box,
+            fault_face_indices={"F": np.array([interior])},
+            fault_transmissibility_multipliers={"F": 0.5},
+            positive_x_transmissibility_multipliers=np.array([2.0, 1.0, 1.0]),
+        )
+        first = int(np.asarray(grid.face_cell_indices)[interior].min())
+
+        multiplied_x, multiplied_y, multiplied_z = get_multipliers(grid, dimensions=(3, 1, 1))
+
+        expected = np.array([2.0, 1.0, 1.0])
+        expected[first] *= 0.5
+        np.testing.assert_allclose(multiplied_x, expected)
+        np.testing.assert_allclose(multiplied_y, 1.0)
+        np.testing.assert_allclose(multiplied_z, 1.0)

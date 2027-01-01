@@ -27,12 +27,68 @@ from bores.outputs.records import ElementType, Record, write_records
 from bores.outputs.records.shapes import as_number_vector, as_whole_vector
 from bores.outputs.restart import RestartLayout, build_headers
 from bores.outputs.units import FileQuantity, to_file_factor
-from bores.types import Boolean, IntArray, Number, NumberArray, OneDimension
+from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension
 
 __all__ = ["build_initial_records", "write_initial_file"]
 
 if typing.TYPE_CHECKING:
+    from bores.grids.base import Grid
     from bores.reservoir.model import Reservoir
+
+
+def get_multipliers(
+    grid: "Grid", *, dimensions: tuple[Integer, Integer, Integer]
+) -> tuple[NumberArray[OneDimension], ...]:
+    """
+    Builds the `MULTX`, `MULTY` and `MULTZ` of every cell as the file has them: the deck's arrays
+    times the multipliers of the faults on the cell's faces. A fault face is given to the cell
+    that comes first along the axis of the face, once for each time the fault lists it. A fault
+    face with no connection, as one against an inactive cell, is not in the grid and changes
+    nothing.
+
+    :param grid: The grid.
+    :param dimensions: The cells of the grid along `i`, `j` and `k`.
+    :returns: The three arrays, one value for every cell of the grid.
+    """
+    nx, ny, nz = (int(size) for size in dimensions)
+    n_cells = nx * ny * nz
+    arrays = tuple(
+        np.ones(n_cells) if values is None else np.array(values, dtype=np.float64)
+        for values in (
+            grid.positive_x_transmissibility_multipliers,
+            grid.positive_y_transmissibility_multipliers,
+            grid.positive_z_transmissibility_multipliers,
+        )
+    )
+    faces_of = grid.fault_face_indices or {}
+    for name, factor in (grid.fault_transmissibility_multipliers or {}).items():
+        faces = faces_of.get(name)
+        if factor == 1.0 or faces is None or len(faces) == 0:
+            continue
+
+        faces, listings = np.unique(np.asarray(faces), return_counts=True)
+        pairs = np.asarray(grid.face_cell_indices)[faces]
+        interior = (pairs >= 0).all(axis=1)
+        first, second = pairs[interior, 0], pairs[interior, 1]
+        listings = listings[interior]
+        places = (
+            (first % nx, second % nx),
+            ((first // nx) % ny, (second // nx) % ny),
+            (first // (nx * ny), second // (nx * ny)),
+        )
+        axis = np.where(
+            places[0][0] != places[0][1], 0, np.where(places[1][0] != places[1][1], 1, 2)
+        )
+        for direction, array in enumerate(arrays):
+            chosen = axis == direction
+            # The cell before the other along this axis, which need not have the lower index
+            here, there = places[direction]
+            lower = np.where(here < there, first, second)[chosen]
+            # A cell may face several cells across a fault, and its multiplier is still one
+            times = np.zeros(n_cells, dtype=np.int64)
+            np.maximum.at(times, lower, listings[chosen])
+            array *= float(factor) ** times
+    return arrays  # type: ignore[return-value]
 
 
 def build_initial_records(
@@ -101,12 +157,12 @@ def build_initial_records(
     real("TRANX", connections.transmissibility_x, flow)
     real("TRANY", connections.transmissibility_y, flow)
     real("TRANZ", connections.transmissibility_z, flow)
-    for name, multipliers in (
-        ("MULTX", grid.positive_x_transmissibility_multipliers),
-        ("MULTY", grid.positive_y_transmissibility_multipliers),
-        ("MULTZ", grid.positive_z_transmissibility_multipliers),
+    for name, multipliers in zip(
+        ("MULTX", "MULTY", "MULTZ"),
+        get_multipliers(grid, dimensions=layout.dimensions),
+        strict=True,
     ):
-        real(name, np.ones(n_cells) if multipliers is None else multipliers)
+        real(name, multipliers)
 
     integer("EQLNUM", None if regions is None else regions.equilibrium_region)
     integer("FIPNUM", None if regions is None else regions.fluid_in_place_region)

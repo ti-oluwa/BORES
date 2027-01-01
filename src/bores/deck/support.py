@@ -284,7 +284,7 @@ PARTIAL_NOTES: Mapping[str, str] = {
     "GCONPROD": "The exceed actions, subordinate application and reservoir fluid, calorific and linear combined targets are not used.",
     "GECON": "The maximum number of open wells is not used.",
     "NNC": "The cells and transmissibility are used. The saturation and pressure table numbers, diffusivity, vertical equilibrium faces and velocity dependent flow items are not.",
-    "PINCH": "Only the thickness threshold is used. The gap mode, the largest empty gap, the pinch-out option and the `MULTZ` option are not.",
+    "PINCH": "The thickness threshold and the `MULTZ` option are used. The gap mode, the largest empty gap and the pinch-out option (`ALL`) are not.",
     "ROCKCOMP": "Tabulated rock compaction is read as reversible. The other compaction options are not used.",
     "ROCKOPTS": "The region array that selects the rock tables is used. The stress, storage and equilibration options are not.",
     "SATOPTS": "`HYSTER` is used. `DIRECT`, `IRREVERS` and `SURFTENS` are read but change nothing.",
@@ -576,7 +576,7 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
     },
     "PINCH": make_rules(
         "The pinch-out option is not used, so the cells it would connect or join are not.",
-        "gap_mode max_empty_gap pinchout_option multz_option",
+        "gap_mode max_empty_gap pinchout_option",
     ),
     "ROCKOPTS": make_rules(
         "The option is not used, so the rock tables are chosen as without it.",
