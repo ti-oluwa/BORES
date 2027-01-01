@@ -391,3 +391,56 @@ def test_the_lifted_curve_derivative_matches_finite_differences(gas: Number) -> 
     slope = float(analytic["dkrg_dsg"] - analytic["dkrg_dso"])
     numeric = (krg(gas + step) - krg(gas - step)) / (2.0 * step)
     assert slope == pytest.approx(numeric, rel=1e-3)
+
+
+class TestEclipseRuleReadsTheOilCurvesAtTheOilSaturation:
+    """`eclipse_rule` reads `krow` at `Sw + Sg` and `krog` at `Sg + Sw - swc`, with hysteresis too."""
+
+    WATER = np.array([0.22, 0.31, 0.4, 0.46])
+    GAS = np.array([0.05, 0.22, 0.1, 0.3])
+
+    def make(self) -> tuple[CarlsonRelPermTable, ThreePhaseRelPermTable]:
+        analytic = _tabular("baker_linear_rule")
+        base = as_three_phase_relperm_table(
+            analytic, n_points=500, n_endpoint_extra=0, mixing_rule="eclipse_rule"
+        )
+        imbibition = _imbibition_table()
+        table = CarlsonRelPermTable(
+            oil_water_drainage_table=base,
+            gas_oil_drainage_table=base,
+            oil_water_imbibition_table=imbibition,
+            gas_oil_imbibition_table=imbibition,
+            mixing_rule="eclipse_rule",
+        )
+        return table, base
+
+    def test_without_history_it_equals_the_table_with_the_same_rule(self) -> None:
+        table, base = self.make()
+        oil = 1.0 - self.WATER - self.GAS
+
+        scanned = table.evaluate(self.WATER, oil, self.GAS)
+        plain = base.evaluate(self.WATER, oil, self.GAS)
+
+        np.testing.assert_allclose(scanned["oil"], plain["oil"], rtol=1e-12)
+
+    @pytest.mark.parametrize("phase", ["dkro_dsw", "dkro_dsg"])
+    def test_the_oil_derivatives_match_finite_differences_while_scanning(self, phase: str) -> None:
+        table, _ = self.make()
+        history = {**_oil_history(self.WATER.size), **_history(0.4, self.WATER.size)}
+        step = 1e-7
+        water_step = step if phase == "dkro_dsw" else 0.0
+        gas_step = step - water_step
+
+        def oil_relperm(sign: float) -> np.ndarray:
+            water = self.WATER + sign * water_step
+            gas = self.GAS + sign * gas_step
+            return np.asarray(table.evaluate(water, 1.0 - water - gas, gas, **history)["oil"])
+
+        _, slopes = table.compute(
+            self.WATER, 1.0 - self.WATER - self.GAS, self.GAS, with_derivatives=True, **history
+        )
+        assert slopes is not None
+
+        np.testing.assert_allclose(
+            slopes[phase], (oil_relperm(1.0) - oil_relperm(-1.0)) / (2.0 * step), rtol=1e-5
+        )

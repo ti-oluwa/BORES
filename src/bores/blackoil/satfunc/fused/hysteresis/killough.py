@@ -138,6 +138,8 @@ def mix_killough_relperm_chunk(
             so=so[i],
             sg=sg[i],
             minimum_mobile_pore_space=minimum_mobile_pore_space,
+            at_oil=False,
+            moves=1.0,
         )
 
 

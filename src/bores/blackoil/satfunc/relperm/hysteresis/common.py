@@ -192,6 +192,7 @@ def scan_relative_permeabilities_block(
     residual_oil_saturation_water: Number | NumberArray[OneDimension],
     residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
+    oil_moves: NumberArray[OneDimension],
     out: ScanOutputs,
 ) -> None:
     """
@@ -209,6 +210,12 @@ def scan_relative_permeabilities_block(
 
     The end-points the mixing rule takes (`kr_max` and the three saturations) are the table's, as
     numbers, or each cell's, as arrays read with `value_at`.
+
+    `oil_moves` is empty where each oil curve is read at its own system's saturation. A rule that
+    reads both at the oil saturation has the caller read `kro_water` at `Sw + Sg` and `kro_gas` at
+    `Sg + Sw - swc`, and `oil_moves` then holds `1.0` where those move with `Sw` and `0.0` where
+    `Sw` is at or below connate, which is all the derivatives need. The weights stay those of the
+    cell's own saturations.
     """
     for i in range(start, stop):
         sw = element_at(array=water_saturation, index=i)
@@ -373,9 +380,30 @@ def scan_relative_permeabilities_block(
                 residual_oil_saturation_gas=cell_residual_oil_gas,
                 minimum_mobile_pore_space=minimum_mobile_pore_space,
             )
-            out.dkro_dsw[i] = d_kro_water * dkro_water + d_krw * dkrw + d_sw
             out.dkro_dso[i] = d_so
-            out.dkro_dsg[i] = d_kro_gas * dkro_gas + d_krg * dkrg + d_sg
+            if oil_moves.shape[0] == 0:
+                out.dkro_dsw[i] = d_kro_water * dkro_water + d_krw * dkrw + d_sw
+                out.dkro_dsg[i] = d_kro_gas * dkro_gas + d_krg * dkrg + d_sg
+                continue
+
+            # Both oil curves move with `Sg` and `Sw` through their argument, and a weight that
+            # follows its own phase's saturation moves with that one alone
+            moves = element_at(array=oil_moves, index=i)
+            water_weight_part = (
+                kro_water_imbibition - kro_water_drainage
+            ) * water_weight_derivative
+            gas_weight_part = (kro_gas_imbibition - kro_gas_drainage) * gas_weight_derivative
+            water_slope = d_kro_water * (dkro_water - water_weight_part)
+            gas_slope = d_kro_gas * (dkro_gas - gas_weight_part)
+            out.dkro_dsw[i] = (
+                (water_slope + gas_slope) * moves
+                + d_kro_water * water_weight_part
+                + d_krw * dkrw
+                + d_sw
+            )
+            out.dkro_dsg[i] = (
+                water_slope + gas_slope + d_kro_gas * gas_weight_part + d_krg * dkrg + d_sg
+            )
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -401,6 +429,7 @@ def scan_relative_permeabilities(
     residual_oil_saturation_water: Number | NumberArray[OneDimension],
     residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
+    oil_moves: NumberArray[OneDimension],
     out: ScanOutputs,
 ) -> None:
     """Scans every cell on the calling thread, see `scan_relative_permeabilities_block`."""
@@ -427,6 +456,7 @@ def scan_relative_permeabilities(
         residual_oil_saturation_water=residual_oil_saturation_water,
         residual_oil_saturation_gas=residual_oil_saturation_gas,
         minimum_mobile_pore_space=minimum_mobile_pore_space,
+        oil_moves=oil_moves,
         out=out,
     )
 
@@ -454,6 +484,7 @@ def scan_relative_permeabilities_parallel(
     residual_oil_saturation_water: Number | NumberArray[OneDimension],
     residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
+    oil_moves: NumberArray[OneDimension],
     out: ScanOutputs,
     block_count: Integer,
 ) -> None:
@@ -490,5 +521,6 @@ def scan_relative_permeabilities_parallel(
             residual_oil_saturation_water=residual_oil_saturation_water,
             residual_oil_saturation_gas=residual_oil_saturation_gas,
             minimum_mobile_pore_space=minimum_mobile_pore_space,
+            oil_moves=oil_moves,
             out=out,
         )

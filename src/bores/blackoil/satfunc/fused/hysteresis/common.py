@@ -89,6 +89,8 @@ def mix_cell_relperms(
     so: Number,
     sg: Number,
     minimum_mobile_pore_space: Number,
+    at_oil: Boolean,
+    moves: Number,
 ) -> None:
     """
     Mixes one cell's four curves with the mixing rule and writes its nine relative permeability
@@ -109,6 +111,9 @@ def mix_cell_relperms(
     :param so: Its normalised oil saturation.
     :param sg: Its normalised gas saturation.
     :param minimum_mobile_pore_space: Passed to the mixing rule.
+    :param at_oil: Whether both oil curves were read at the oil saturation, so that their slopes
+        are with respect to that argument.
+    :param moves: Then, `1.0` where the argument moves with `Sw` and `0.0` where it does not.
     """
     out.krw[cell] = krw
     out.krg[cell] = krg
@@ -149,8 +154,13 @@ def mix_cell_relperms(
     out.dkrg_dsw[cell] = 0.0
     out.dkrg_dso[cell] = 0.0
     out.dkro_dso[cell] = d[5]
-    out.dkro_dsw[cell] = d[0] * dkro_water + d[2] * dkrw + d[4]
-    out.dkro_dsg[cell] = d[1] * dkro_gas + d[3] * dkrg + d[6]
+    if at_oil:
+        slope = d[0] * dkro_water + d[1] * dkro_gas
+        out.dkro_dsw[cell] = slope * moves + d[2] * dkrw + d[4]
+        out.dkro_dsg[cell] = slope + d[3] * dkrg + d[6]
+    else:
+        out.dkro_dsw[cell] = d[0] * dkro_water + d[2] * dkrw + d[4]
+        out.dkro_dsg[cell] = d[1] * dkro_gas + d[3] * dkrg + d[6]
 
 
 def get_backing_systems(

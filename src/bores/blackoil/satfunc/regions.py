@@ -332,8 +332,9 @@ class SatFunc:
         :param mixing_rule: Three-phase oil mixing rule (name or callable),
             applied to every region's relative permeability table. By default the rule the deck's
             `STONE1` (`stone_I_rule`) or `STONE2`/`STONE` (`stone_II_rule`) selects, else
-            `eclipse_rule`, the default oil model for decks, or `baker_linear_rule` when the deck
-            has hysteresis, whose tables cannot read the oil curves at the oil saturation yet.
+            `eclipse_rule`, the default oil model for decks, or `baker_linear_rule`, with a warning,
+            when the deck has a hysteresis model other than Carlson's, whose tables cannot read
+            the oil curves at the oil saturation yet.
             A given rule overrides the deck's, and that is logged. The exponent of Stone's first
             model (`STONE1EX`, one per region, 1 where not given) goes with `stone_I_rule`,
             whichever way that is chosen, and is ignored, with a warning, by any other rule.
@@ -379,11 +380,23 @@ class SatFunc:
                 deck_rule,
             )
         if mixing_rule is None:
-            # The deck's own choice, else the default oil model for decks, which the tables
-            # with hysteresis cannot read yet, so they keep Baker's
-            mixing_rule = deck_rule or (
-                "baker_linear_rule" if hysteresis is not None else "eclipse_rule"
-            )
+            # The deck's own choice, else the default oil model for decks, which of the tables
+            # with hysteresis only Carlson's can read so far
+            mixing_rule = deck_rule
+            if mixing_rule is None:
+                mixing_rule = "eclipse_rule"
+                if (
+                    hysteresis is not None
+                    and hysteresis.relperm_model is not RelPermHysteresisModel.CARLSON
+                ):
+                    mixing_rule = "baker_linear_rule"
+                    logger.warning(
+                        "The deck asks for no three-phase oil model, and the `%s` hysteresis "
+                        "tables cannot read the default one (`eclipse_rule`) yet, so "
+                        "`baker_linear_rule` is used. Oil relative permeability is higher with "
+                        "it where gas and mobile water are together.",
+                        hysteresis.relperm_model.name,
+                    )
 
         stone_exponents = deck_stone_exponents(deck_file)
         if any(exponent != 1.0 for exponent in stone_exponents):

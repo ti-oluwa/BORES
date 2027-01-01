@@ -22,6 +22,8 @@ from bores.blackoil.satfunc.relperm.hysteresis.land import (
     compute_land_residual_from_reversal,
 )
 from bores.blackoil.satfunc.relperm.mixing_rules import (
+    BAKER_LINEAR_RULE,
+    ECLIPSE_RULE,
     get_builtin_rule_id,
     require_own_saturation_curves,
 )
@@ -569,6 +571,9 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
     mixing_rule: MixingRule | str = "baker_linear_rule"
     """Three-phase oil relative permeability mixing rule."""
 
+    supports_oil_saturation_rules: typing.ClassVar[bool] = False
+    """Whether the model can read the oil curves at the oil saturation, for `eclipse_rule`."""
+
     supports_vector: Boolean = attrs.field(init=False, repr=False, default=True)
 
     derived: dict[tuple[str, int, int], tuple[typing.Any, ...]] = attrs.field(
@@ -582,7 +587,10 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
     def __attrs_post_init__(self) -> None:
         if isinstance(self.mixing_rule, str):
             object.__setattr__(self, "mixing_rule", get_mixing_rule(name=self.mixing_rule))
-        require_own_saturation_curves(self.mixing_rule, owner="Hysteresis relative permeability")
+        if not self.supports_oil_saturation_rules:
+            require_own_saturation_curves(
+                self.mixing_rule, owner=f"`{type(self).__name__}` hysteresis"
+            )
 
         for name, table, phases in (
             (
@@ -1043,6 +1051,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         water_translated_scanning: Boolean = False,
         with_derivatives: Boolean,
         frame: ScaledFrame | None = None,
+        oil_moves: NumberArray[OneDimension] | None = None,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
         Blends the bounding curves cell by cell and applies the three-phase mixing rule, in one
@@ -1061,6 +1070,9 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         :param with_derivatives: Whether to also compute the derivatives.
         :param frame: The cells' end-points, whose drainage ones the mixing rule takes, or
             `None` for the drainage table's own.
+        :param oil_moves: For a rule that reads the oil curves at the oil saturation, whose oil
+            curves in `curves` were read there, whether that saturation moves with `Sw` in each
+            cell. `None` for a rule that reads each at its own.
         :returns: The relative permeabilities and, when requested, their derivatives.
         """
         is_scalar, shape, size = inputs.is_scalar, inputs.shape, inputs.size
@@ -1214,7 +1226,18 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             values=values,
             slopes=slopes,
             with_derivatives=with_derivatives,
-            rule_id=-1 if rule_id is None else rule_id,
+            rule_id=(
+                -1
+                if rule_id is None
+                else BAKER_LINEAR_RULE
+                if rule_id == ECLIPSE_RULE
+                else rule_id
+            ),
+            oil_moves=(
+                typing.cast("NumberArray[OneDimension]", np.empty(0))
+                if oil_moves is None
+                else oil_moves
+            ),
             kr_max=kr_max,
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=residual_oil_saturation_water,

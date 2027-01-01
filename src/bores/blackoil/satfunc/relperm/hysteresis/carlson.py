@@ -413,6 +413,9 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
     phase.
     """
 
+    supports_oil_saturation_rules: typing.ClassVar[bool] = True
+    """`eclipse_rule` reads the oil curves at the oil saturation here."""
+
     wetting_phase_uses_imbibition: Boolean = False
     """
     Whether the wetting phase takes its imbibition curve rather than its drainage curve, as
@@ -882,6 +885,43 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             table=drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
         )
 
+        # The saturations each oil curve is read at: its own system's, or those the oil
+        # saturation puts it at for a rule that asks so. The other curves keep their own
+        oil_water_saturation = sw
+        oil_curve_arguments = curve_arguments
+        oil_gas_arguments = gas_oil_arguments
+        oil_moves = None
+        if getattr(self.mixing_rule, "reads_at_oil_saturation", False):
+            connate: typing.Any = (
+                self.get_connate_water_saturation()
+                if frame is None
+                else frame.drainage.connate_water
+            )
+            above = np.maximum(sw, connate)
+            oil_water_saturation = typing.cast("NumberArray[OneDimension]", above + sg)
+            oil_moves = typing.cast(
+                "NumberArray[OneDimension]", np.asarray(sw > connate, dtype=np.float64)
+            )
+            oil_curve_arguments = {
+                **curve_arguments,
+                "water_saturation": oil_water_saturation,
+                "oil_saturation": np.maximum(1.0 - oil_water_saturation, 0.0),
+                "gas_saturation": np.zeros_like(sg),
+            }
+            oil_gas_saturation = sg + above - connate
+            oil_gas_arguments = {
+                **gas_oil_arguments,
+                "gas_saturation": oil_gas_saturation,
+                "oil_saturation": np.maximum(1.0 - connate - oil_gas_saturation, 0.0),
+                "water_saturation": np.zeros_like(sw) + connate,
+            }
+            _, kro_water_d, _, dkro_water_d = query_oil_water_curves(
+                table=drainage_water_system, **oil_curve_arguments, **drainage_scaling, **kwargs
+            )
+            kro_gas_d, _, dkro_gas_d, _ = query_gas_oil_curves(
+                table=drainage_gas_system, **oil_gas_arguments, **drainage_scaling, **kwargs
+            )
+
         water_kwargs = {
             **get_imbibition_kwargs(
                 table=water_table, drainage_table=drainage_water_system, kwargs=kwargs
@@ -902,7 +942,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 )
             if gas_table is not None and self.get_gas_oil_wetting_phase() != FluidPhase.GAS:
                 kro_gas_d, _, dkro_gas_d, _ = query_gas_oil_curves(
-                    table=gas_table, **gas_oil_arguments, **gas_kwargs
+                    table=gas_table, **oil_gas_arguments, **gas_kwargs
                 )
 
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
@@ -914,7 +954,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 translated_water, oil_factor = self.translate_scaled(
                     frame=frame,
                     size=size,
-                    saturation=sw,
+                    saturation=oil_water_saturation,
                     reversal_saturation=inputs.minimum_water,
                     gas=False,
                 )
@@ -923,7 +963,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 oil_factor = np.empty_like(sw)
                 translate_scanning_saturation(
                     size=size,
-                    saturation=sw,
+                    saturation=oil_water_saturation,
                     reversal_saturation=inputs.minimum_water,
                     shift_axis=self.oil_shift_axis,
                     shift=self.oil_shift,
@@ -935,9 +975,11 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             _, kro_water_i, _, dkro_water_i = query_oil_water_curves(
                 table=water_table,
                 **{
-                    **curve_arguments,
+                    **oil_curve_arguments,
                     "water_saturation": translated_water,
-                    "oil_saturation": np.maximum(1.0 - translated_water - sg, 0.0),
+                    "oil_saturation": np.maximum(
+                        1.0 - translated_water - oil_curve_arguments["gas_saturation"], 0.0
+                    ),
                 },
                 **water_kwargs,
             )
@@ -1013,4 +1055,5 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             water_translated_scanning=True,
             with_derivatives=with_derivatives,
             frame=frame,
+            oil_moves=oil_moves,
         )

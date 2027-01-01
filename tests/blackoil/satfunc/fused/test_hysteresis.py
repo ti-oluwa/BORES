@@ -15,11 +15,13 @@ from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
 from tests.blackoil.satfunc.relperm.hysteresis.test_carlson import _imbibition_table
 from tests.blackoil.satfunc.scaling.test_factories import make_rock
 
-RULES = ["min_rule", "baker_linear_rule", "stone_II_rule", "stone_I_rule"]
+RULES = ["min_rule", "baker_linear_rule", "eclipse_rule", "stone_II_rule", "stone_I_rule"]
 
 
 def make_carlson(rule: str = "baker_linear_rule", **options: bool) -> CarlsonRelPermTable:
-    base = _tabular(rule)
+    # The analytic model the tables are made from does not take `eclipse_rule`, which only a
+    # tabulated table reads
+    base = _tabular("baker_linear_rule" if rule == "eclipse_rule" else rule)
     imbibition = _imbibition_table()
     return CarlsonRelPermTable(
         oil_water_drainage_table=base,

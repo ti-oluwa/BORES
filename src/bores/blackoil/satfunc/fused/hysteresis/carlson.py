@@ -44,7 +44,11 @@ from bores.blackoil.satfunc.relperm.hysteresis.carlson import (
     translate_cell,
     translate_scanning_saturation,
 )
-from bores.blackoil.satfunc.relperm.mixing_rules import ECLIPSE_RULE, get_builtin_rule_id
+from bores.blackoil.satfunc.relperm.mixing_rules import (
+    BAKER_LINEAR_RULE,
+    ECLIPSE_RULE,
+    get_builtin_rule_id,
+)
 from bores.blackoil.satfunc.scaling import common as scaling_common
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints
 from bores.blackoil.satfunc.tables import SatFuncTables
@@ -86,6 +90,9 @@ class CarlsonRelPermTablePlan:
 
     rule_id: Integer
     """The compiled mixing rule."""
+
+    reads_at_oil_saturation: Boolean
+    """Whether the oil curves are read at the oil saturation, as `eclipse_rule` does."""
 
     water_uses_imbibition: Boolean
     """Whether water, the wetting phase of the oil-water system, follows its imbibition curve."""
@@ -158,6 +165,7 @@ def evaluate_carlson_chunk(
     gas_scale: NumberArray[OneDimension],
     saturation_epsilon: Number,
     minimum_mobile_pore_space: Number,
+    at_oil: Boolean,
     out: FusedOutputs,
 ) -> None:
     """
@@ -192,6 +200,9 @@ def evaluate_carlson_chunk(
     :param gas_scale: As `oil_scale` for gas.
     :param saturation_epsilon: Tolerance for a saturation sum to count as 1.
     :param minimum_mobile_pore_space: Passed to the mixing rule.
+    :param at_oil: Whether both oil curves are read at the oil saturation, as `eclipse_rule`
+        does: the oil-water one at `Sw + Sg` and the gas-oil one at `Sg + Sw - swc`, with `Sw`
+        held at connate `swc` where it is below.
     :param out: The cache fields.
     """
     n = stop - start
@@ -217,6 +228,16 @@ def evaluate_carlson_chunk(
             buffers[18, k] = minimum_water[cell]
         if scan_gas:
             buffers[19, k] = gas_reversal[cell]
+        if at_oil:
+            connate = element_at(array=swc_input, index=start + k)
+            above = max(w, connate)
+            buffers[14, k] = above + g
+            buffers[15, k] = g + above - connate
+            buffers[16, k] = 1.0 if w > connate else 0.0
+
+    # The saturations the two oil curves are read at
+    oil_water = buffers[14] if at_oil else buffers[2]
+    gas_oil = buffers[15] if at_oil else buffers[4]
 
     # The drainage curves, and the wetting phases on their imbibition curves when they use them
     read_scanning_curve(
@@ -237,7 +258,7 @@ def evaluate_carlson_chunk(
         endpoints=drainage,
         first=start,
         points=points,
-        saturation=buffers[2],
+        saturation=oil_water,
         value_out=buffers[8],
         slope_out=buffers[9],
     )
@@ -259,7 +280,7 @@ def evaluate_carlson_chunk(
         endpoints=imbibition if oil_uses_imbibition else drainage,
         first=start,
         points=points,
-        saturation=buffers[4],
+        saturation=gas_oil,
         value_out=buffers[12],
         slope_out=buffers[13],
     )
@@ -268,7 +289,9 @@ def evaluate_carlson_chunk(
     for side in range(2):
         if not (scan_oil if side == 0 else scan_gas):
             continue
+        # The history is the phase's own, and the curve may be read elsewhere
         saturation = buffers[2] if side == 0 else buffers[4]
+        argument = oil_water if side == 0 else buffers[4]
         reversal = buffers[18] if side == 0 else buffers[19]
         translated = buffers[20]
         factor = buffers[21]
@@ -277,13 +300,13 @@ def evaluate_carlson_chunk(
             vertical = oil_scale if side == 0 else gas_scale
             for k in range(n):
                 translated[k] = translate_cell(
-                    saturation=saturation[k], shift=shift[start + k], reflect=side == 0
+                    saturation=argument[k], shift=shift[start + k], reflect=side == 0
                 )
                 factor[k] = vertical[start + k]
         elif side == 0:
             translate_scanning_saturation(
                 size=n,
-                saturation=saturation,
+                saturation=argument,
                 reversal_saturation=reversal,
                 shift_axis=oil_axis,
                 shift=oil_shift,
@@ -343,6 +366,7 @@ def evaluate_carlson_chunk(
         cell_swc = element_at(array=swc_input, index=i)
         cell_sorw = element_at(array=sorw_input, index=i)
         cell_sorg = element_at(array=sorg_input, index=i)
+        moves = buffers[16, k] if at_oil else 1.0
         mix_cell_relperms(
             out=out,
             cell=cell,
@@ -363,6 +387,8 @@ def evaluate_carlson_chunk(
             so=buffers[3, k],
             sg=buffers[4, k],
             minimum_mobile_pore_space=minimum_mobile_pore_space,
+            at_oil=at_oil,
+            moves=moves,
         )
 
 
@@ -397,6 +423,7 @@ def evaluate_carlson_chunks(
     gas_scale: NumberArray[OneDimension],
     saturation_epsilon: Number,
     minimum_mobile_pore_space: Number,
+    at_oil: Boolean,
     out: FusedOutputs,
 ) -> None:
     """Runs `evaluate_carlson_chunk` over the region's chunks in parallel."""
@@ -431,6 +458,7 @@ def evaluate_carlson_chunks(
             gas_scale=gas_scale,
             saturation_epsilon=saturation_epsilon,
             minimum_mobile_pore_space=minimum_mobile_pore_space,
+            at_oil=at_oil,
             out=out,
         )
 
@@ -444,15 +472,19 @@ def build_carlson_relperm_table_plan(
     :param tables: The region's tables.
     :param scaled: Whether the plan also holds the curves read through end-points.
     :returns: The plan, or `None` if the kernel does not read the table: it is not a tabulated
-        Carlson table, its rule is not a built-in or is `eclipse_rule`, or a backing table is not
+        Carlson table, its rule is not a built-in or a backing table is not
         a plain float64 one.
     """
     relperm = tables.relative_permeability
     if type(relperm) is not CarlsonRelPermTable or not relperm.has_tabular_curves():
         return None
     rule_id = get_builtin_rule_id(relperm.mixing_rule)
-    if rule_id is None or rule_id == ECLIPSE_RULE:
+    if rule_id is None:
         return None
+    # `eclipse_rule` is Baker's formula with the oil curves read elsewhere
+    at_oil = rule_id == ECLIPSE_RULE
+    if at_oil:
+        rule_id = BAKER_LINEAR_RULE
     backing = (
         relperm.oil_water_drainage_table,
         relperm.gas_oil_drainage_table,
@@ -516,6 +548,7 @@ def build_carlson_relperm_table_plan(
         plain=pack(with_points=False),
         scaled=pack(with_points=True) if scaled else None,
         rule_id=rule_id,
+        reads_at_oil_saturation=at_oil,
         water_uses_imbibition=water_uses_imbibition,
         oil_uses_imbibition=oil_uses_imbibition,
         oil_can_scan=imbibition_water is not None and oil_is_non_wetting,
@@ -636,6 +669,7 @@ def evaluate_carlson_relperm_table(request: FusedRequest) -> Boolean:
         gas_scale=gas_scale,
         saturation_epsilon=c.SATURATION_EPSILON,
         minimum_mobile_pore_space=c.MINIMUM_MOBILE_PORE_SPACE,
+        at_oil=plan.reads_at_oil_saturation,
         out=request.outputs,
     )
     if count >= PARALLEL_CELLS:

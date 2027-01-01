@@ -380,7 +380,7 @@ def load_case(
         See `WellSystem.from_deck`.
     :param temperature: Reservoir temperature, either a `Temperature` or
         a constant value in the deck's own unit system.
-    :param mixing_rule: Three-phase relative permeability mixing rule for `SatFunc.from_deck`, `eclipse_rule` (or `baker_linear_rule` with hysteresis) when not given.
+    :param mixing_rule: Three-phase relative permeability mixing rule for `SatFunc.from_deck`, `eclipse_rule` (or `baker_linear_rule` with a hysteresis model other than Carlson's) when not given.
     :param compiled_at: The point on the schedule clock this case's
         model reflects. Forwarded to `bores.wells.deck.load_well_schedule`.
         Only schedule events strictly after this remain as actions.
