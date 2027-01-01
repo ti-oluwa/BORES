@@ -227,6 +227,13 @@ class OutputOptions:
     """Whether the extended grid geometry file is written, unless `GRIDFILE` turns its second item
     off."""
 
+    brine_as_oil: Boolean = False
+    """
+    Whether the summary reports brine as oil, as a CO2 storage deck that declares `OIL GAS CO2STOR`
+    names it. The brine's volumes, saturation and dissolved gas are then `FOIP`, `ROIP`, `BOSAT`
+    and `BRS`, and the water ones are zero.
+    """
+
     from_deck: Boolean = False
     """Whether these were read from a deck, whose keywords then say which files a run that asks
     for `outputs` writes. Without it the defaults of `OutputPlan` are taken."""

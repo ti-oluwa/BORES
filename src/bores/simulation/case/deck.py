@@ -571,6 +571,11 @@ def load_case(
         if runspec.phases is None and phases is not None:
             runspec = attrs.evolve(runspec, phases=phases.to_phases())
 
+    if phases is not None and phases.aqueous_slot == "oil":
+        runspec = attrs.evolve(
+            runspec, output_options=attrs.evolve(runspec.output_options, brine_as_oil=True)
+        )
+
     if temperature is None:
         # Only the PVT tables and the initial state need a temperature.
         if pvt is None or initial_state is None:

@@ -1,7 +1,5 @@
 """CO2 storage decks, and the defects met while checking them against `flow`."""
 
-import pytest
-
 import bores
 from bores.deck import DeckFile
 
@@ -54,6 +52,7 @@ RSVD
  100 0 /
 SUMMARY
 FOIP
+FWIP
 SCHEDULE
 TSTEP
  1 /
@@ -136,10 +135,6 @@ class TestCO2StorageWithBrineInTheOilSlot:
     def test_the_rv_switch_of_equil_is_ignored_without_vaporized_oil(self, tmp_path) -> None:
         load(tmp_path, CO2_OIL_SLOT_DECK.format(goc=0.001, rsvd=0, rvvd=1))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Brine of the oil slot is reported as water, so FOIP is zero (flow reports it)",
-    )
     def test_brine_in_the_oil_slot_is_reported_as_oil_in_place(self, tmp_path) -> None:
         case = load(tmp_path, CO2_OIL_SLOT_DECK.format(goc=0.001, rsvd=0, rvvd=0))
         for _ in case.run(display="none"):
@@ -147,6 +142,8 @@ class TestCO2StorageWithBrineInTheOilSlot:
 
         _, oil_in_place = case.summary.series("FOIP")
         assert oil_in_place[-1] > 0.0
+        _, water_in_place = case.summary.series("FWIP")
+        assert water_in_place[-1] == 0.0
 
 
 class TestArrayKeywordInABox:

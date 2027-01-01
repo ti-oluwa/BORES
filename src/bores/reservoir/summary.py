@@ -237,6 +237,27 @@ def get_shared_cells(
     return get_shared_value(context=context, key=("cells", name), compute=compute)
 
 
+BRINE_QUANTITIES: typing.Mapping[InPlaceQuantity, InPlaceQuantity] = {
+    InPlaceQuantity.OIL: InPlaceQuantity.WATER,
+    InPlaceQuantity.OIL_IN_OIL_PHASE: InPlaceQuantity.WATER_IN_WATER_PHASE,
+    InPlaceQuantity.OIL_IN_GAS_PHASE: InPlaceQuantity.WATER_IN_GAS_PHASE,
+}
+"""The volume of the model that each oil volume of a deck is where its oil phase is brine."""
+
+WATER_QUANTITIES = frozenset(BRINE_QUANTITIES.values())
+"""The water volumes, which a deck whose oil phase is brine has none of."""
+
+
+def is_brine_reported_as_oil(context: ScheduleContext | None) -> Boolean:
+    """
+    :param context: The current moment's context, whose `extra["runspec"]` is the run's run spec.
+    :returns: Whether the run's deck names its brine oil (`OIL GAS CO2STORE`).
+    """
+    runspec = getattr(context, "extra", {}).get("runspec")
+    options = getattr(runspec, "output_options", None)
+    return options is not None and options.brine_as_oil
+
+
 def compute_cell_in_place(
     *,
     quantity: InPlaceQuantity,
@@ -260,6 +281,12 @@ def compute_cell_in_place(
         shared if not given.
     :returns: Shape `(n_cells,)` volume of `quantity` in every cell, in the model's volume unit.
     """
+    if is_brine_reported_as_oil(context):
+        if quantity in WATER_QUANTITIES:
+            return typing.cast("CellArray", np.zeros_like(pore_volumes))
+        # What the model holds as water is what the deck asks for as oil
+        quantity = BRINE_QUANTITIES.get(quantity, quantity)
+
     state = workspace.reservoir
     pvt = workspace.physics.pvt
     barrels_per_volume = get_stock_tank_barrels_per_volume(unit_system)
@@ -454,6 +481,7 @@ def compute_average_pressure(
         as is every average of a CO2 storage model, whose gas is what is stored and no reserve.
     """
     state = workspace.reservoir
+    weights = None
     total_weight = 0.0
     if weight is PressureWeight.HYDROCARBON_PORE_VOLUME and not is_co2_storage(selection.context):
         weights = selection.cells(
@@ -464,7 +492,7 @@ def compute_average_pressure(
         )
         total_weight = weights.sum()
 
-    if total_weight <= 0.0:
+    if weights is None or total_weight <= 0.0:
         weights = selection.cells("pore_volumes", lambda: pore_volumes)
         total_weight = weights.sum()
 
@@ -1714,7 +1742,10 @@ class BlockGasSaturation(BlockVector):
 
 @attrs.frozen(kw_only=True, slots=True)
 class BlockOilSaturation(BlockVector):
-    """Oil saturation in a cell (`BOSAT`, also written `BSOIL`)."""
+    """
+    Oil saturation in a cell (`BOSAT`, also written `BSOIL`). It is the brine's where the deck
+    names its brine oil.
+    """
 
     mnemonic = "BOSAT"
 
@@ -1725,6 +1756,8 @@ class BlockOilSaturation(BlockVector):
         workspace: "SimulationWorkspace",
         context: ScheduleContext | None,
     ) -> CellArray | None:
+        if is_brine_reported_as_oil(context):
+            return workspace.reservoir.water_saturation
         return workspace.reservoir.oil_saturation
 
 
@@ -1741,6 +1774,8 @@ class BlockWaterSaturation(BlockVector):
         workspace: "SimulationWorkspace",
         context: ScheduleContext | None,
     ) -> CellArray | None:
+        if is_brine_reported_as_oil(context):
+            return workspace.reservoir.oil_saturation
         return workspace.reservoir.water_saturation
 
 
@@ -1760,6 +1795,8 @@ class BlockGasOilRatio(BlockVector):
         workspace: "SimulationWorkspace",
         context: ScheduleContext | None,
     ) -> CellArray | None:
+        if is_brine_reported_as_oil(context):
+            return workspace.reservoir.gas_solubility_in_water
         return workspace.physics.pvt.solution_gas_oil_ratio
 
 
