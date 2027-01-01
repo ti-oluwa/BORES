@@ -15,6 +15,7 @@ from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlM
 from bores.wells.runtime.workspace import (
     WellsWorkspace,
     accumulate_well_volumes,
+    add_step_volumes,
     build_wells_workspace,
 )
 
@@ -282,3 +283,14 @@ class TestWellsThatHaveNotResolved:
         accumulate_well_volumes(workspace=results, step_size=2.0)
         assert results.cumulative_oil_volumes[0] == 0.0
         assert results.cumulative_oil_volumes[1] == pytest.approx(20.0)
+
+
+class TestStepVolumes:
+    def test_what_is_left_of_a_zero_target_and_an_unsolved_rate_add_nothing(self) -> None:
+        volumes = np.zeros(4)
+
+        add_step_volumes(
+            rates=np.array([3e-10, -3e-10, np.nan, -5.0]), volumes=volumes, step_size=10.0
+        )
+
+        np.testing.assert_array_equal(volumes, [0.0, 0.0, 0.0, -50.0])

@@ -710,20 +710,27 @@ class ConnectionRates(typing.NamedTuple):
     """Gas rate at each connection."""
 
 
+RESIDUE_RATE = 1e-8
+"""
+Surface rate, in any unit system, at or below which a well adds nothing to its running totals: a
+well held to a zero rate solves to a rate near zero, not to zero.
+"""
+
+
 @numba.njit(cache=True, error_model="numpy")
 def add_step_volumes(
     rates: NumberArray[OneDimension], volumes: NumberArray[OneDimension], step_size: Number
 ) -> None:
     """
     Adds one step's volume of a phase to each well's running total, in place, skipping any well
-    whose rate is `NaN`.
+    whose rate is `NaN` or no more than what a solve leaves of a zero target.
 
     :param rates: Each well's rate of the phase over the step.
     :param volumes: Each well's running total of the phase.
     :param step_size: The step's size, in the run's time unit.
     """
     for well in range(volumes.shape[0]):
-        if not np.isnan(rates[well]):
+        if abs(rates[well]) > RESIDUE_RATE:  # False for a `NaN`
             volumes[well] += rates[well] * step_size
 
 
