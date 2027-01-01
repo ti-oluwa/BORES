@@ -850,7 +850,7 @@ class RestartWriter:
         add = self.writer.add
         names: list[str] = []
         for name in layout.well_names:
-            text = to_file_text(name)
+            text = to_file_text(name, formatted=self.writer.formatted)
             if text != name:
                 warn_once(
                     logger,

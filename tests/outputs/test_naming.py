@@ -6,6 +6,9 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
+from bores.outputs.records import RecordFile, write_records
+from bores.outputs.summary import build_layout, layout_records
+from bores.types import UnitSystem
 
 
 class TestCaseFiles:
@@ -53,3 +56,23 @@ class TestFileText:
         self, name: str, text: str
     ) -> None:
         assert to_file_text(name) == text
+
+
+class TestTextOfATextFile:
+    """A text file quotes its strings, so a name in one cannot hold a quote."""
+
+    def test_a_quote_is_replaced_only_for_a_text_file(self) -> None:
+        assert to_file_text("O'B") == "O'B"
+        assert to_file_text("O'B", formatted=True) == "O?B"
+
+    def test_the_specification_of_a_well_with_a_quote_is_written(self, tmp_path: Path) -> None:
+        layout = build_layout(
+            keys=("WOPR:O'B",),
+            unit_system=UnitSystem.FIELD,
+            dimensions=(1, 1, 1),
+            start_date=None,
+        )
+        path = tmp_path / "CASE.FSMSPEC"
+        write_records(path=path, records=layout_records(layout, formatted=True), formatted=True)
+        with RecordFile(path) as file:
+            assert [str(name).strip() for name in file["WGNAMES"].read()][-1] == "O?B"

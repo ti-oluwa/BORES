@@ -409,18 +409,21 @@ class ResumePoint:
     with."""
 
 
-def describe_vectors(layout: SummaryLayout) -> list[tuple[str, str, Integer, str]]:
+def describe_vectors(
+    layout: SummaryLayout, *, formatted: Boolean = False
+) -> list[tuple[str, str, Integer, str]]:
     """
     Describes the vectors of a layout as a specification file holds them, to tell whether two
     layouts are of the same vectors. A name in a file is cut to the width of the file.
 
     :param layout: The layout.
+    :param formatted: Whether the file is a text one, which holds some names differently.
     :returns: For each vector its keyword, name, number and unit.
     """
     return [
         (
             vector.mnemonic,
-            to_file_text(vector.name)[:SPECIFICATION_NAME_WIDTH].strip(),
+            to_file_text(vector.name, formatted=formatted)[:SPECIFICATION_NAME_WIDTH].strip(),
             vector.number,
             unit,
         )
@@ -951,7 +954,9 @@ class RunOutputs:
                 with RecordFile(files.specification) as specification:
                     existing, _ = read_layout(specification)
 
-                if describe_vectors(existing) != describe_vectors(self.layout):
+                if describe_vectors(existing, formatted=formatted) != describe_vectors(
+                    self.layout, formatted=formatted
+                ):
                     raise ValidationError(
                         f"The files {str(files.specification)!r} and {str(files.summary)!r} "
                         "hold other vectors than this run records, so a run cannot continue "
@@ -1090,7 +1095,7 @@ class RunOutputs:
         cut = self.summary_cuts.get(files.summary)
         write_records(
             path=files.specification,
-            records=layout_records(self.layout),
+            records=layout_records(self.layout, formatted=formatted),
             formatted=formatted,
         )
         if not self.plan.unified:

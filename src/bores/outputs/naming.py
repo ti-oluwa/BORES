@@ -19,14 +19,19 @@ STEP_DIGITS: Integer = 4
 """How many digits the number of a separate file has in its extension."""
 
 
-def to_file_text(text: str) -> str:
+def to_file_text(text: str, *, formatted: Boolean = False) -> str:
     """
     Gives a name as the files can hold it: printable ASCII only. A letter with a mark (`Ñ`)
     becomes its letter without the mark (`N`), and any other character becomes `?`.
 
     :param text: The name.
-    :returns: The name, the same text if it is printable ASCII already.
+    :param formatted: Whether the file is a text one, whose strings are quoted and so cannot hold
+        a quote, which becomes `?`.
+    :returns: The name, the same text if the file can hold it already.
     """
+    if formatted:
+        text = text.replace("'", "?")
+
     if text.isascii() and text.isprintable():
         return text
 

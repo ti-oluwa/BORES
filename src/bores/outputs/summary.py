@@ -204,16 +204,20 @@ def start_date_record(date: datetime.datetime) -> list[int]:
     ]
 
 
-def layout_records(layout: SummaryLayout) -> list[Record]:
+def layout_records(layout: SummaryLayout, *, formatted: Boolean = False) -> list[Record]:
     """
     Builds the records of a summary specification file.
 
     :param layout: The vectors of the file.
+    :param formatted: Whether they are written as text.
     :returns: The records, in order.
     """
-    names = [to_file_text(vector.name)[:SPECIFICATION_NAME_WIDTH] for vector in layout.vectors]
+    whole = [to_file_text(vector.name, formatted=formatted) for vector in layout.vectors]
+    names = [name[:SPECIFICATION_NAME_WIDTH] for name in whole]
     changed = [
-        vector.name for vector in layout.vectors if to_file_text(vector.name) != vector.name
+        vector.name
+        for vector, name in zip(layout.vectors, whole, strict=True)
+        if name != vector.name
     ]
     if changed:
         warn_once(
@@ -531,7 +535,11 @@ def write_summary_files(
                 )
 
     table = collect_columns(report=report, keys=layout.keys[2:])
-    write_records(path=targets[0], records=layout_records(layout), formatted=formatted)
+    write_records(
+        path=targets[0],
+        records=layout_records(layout, formatted=formatted),
+        formatted=formatted,
+    )
     batch = max(int(batch_steps), 1)
     with SummaryWriter(
         layout=layout,
