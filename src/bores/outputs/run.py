@@ -679,9 +679,10 @@ class RunOutputs:
                 files.grid,
                 files.initial,
             )
-            if path is not None and path.exists()
+            # A link that points nowhere is there too, and what it points at would be made
+            if path is not None and os.path.lexists(path)
         ]
-        if self.column_path is not None and self.column_path.exists():
+        if self.column_path is not None and os.path.lexists(self.column_path):
             there.append(self.column_path)
 
         there.extend(self.find_separate_files())
@@ -689,7 +690,7 @@ class RunOutputs:
         there.extend(
             path
             for path in (names.path(kind) for kind in self.get_report_files())
-            if path.exists()
+            if os.path.lexists(path)
         )
         if there:
             raise FileExistsError(

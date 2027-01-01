@@ -460,8 +460,14 @@ def write_records(
     :raises ValidationError: If a record does not fit its type.
     :raises OSError: If the disk refuses the write.
     """
+    path = to_path(path)
+    # `atomic_write` writes through a link, which in a directory others can write to may point at
+    # any file of the user's
+    if path.is_symlink():
+        path.unlink()
+
     buffers: dict[ElementType, typing.Any] = {}
-    with atomic_write(to_path(path)) as handle:
+    with atomic_write(path) as handle:
         for record in records:
             pending = prepare_record(
                 name=record.name,

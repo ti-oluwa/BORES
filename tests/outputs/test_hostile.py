@@ -1,5 +1,6 @@
 """Result files that are not what they say are refused, not read as something else."""
 
+import sys
 from pathlib import Path
 
 import attrs
@@ -11,6 +12,7 @@ from bores.outputs.records import ElementType, Record, RecordFile, write_records
 from bores.outputs.records.formatted import decode_values
 from bores.outputs.restart import RestartFile
 from bores.outputs.resume import find_summary_cut
+from bores.outputs.run import OutputPlan, RunOutputs
 from bores.outputs.summary import SummaryFile
 from bores.serde.limits import load_limits
 from tests.outputs.test_summary import make_report, write
@@ -223,3 +225,27 @@ def test_random_damage_raises_only_the_errors_of_the_reader(tmp_path: Path) -> N
             pass
         for other, content in whole.items():
             (tmp_path / other).write_bytes(content)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need a right to make them there.")
+class TestLinksInTheOutputDirectory:
+    def test_a_file_written_whole_replaces_a_link_and_leaves_what_it_points_at(
+        self, tmp_path: Path
+    ) -> None:
+        precious = tmp_path / "precious.txt"
+        precious.write_text("mine")
+        path = tmp_path / "CASE.EGRID"
+        path.symlink_to(precious)
+        record = Record(name="SEQNUM", element_type=ElementType.INTEGER, values=[1])
+        write_records(path=path, records=[record])
+        assert precious.read_text() == "mine"
+        assert not path.is_symlink()
+
+    @pytest.mark.parametrize("suffix", ["EGRID", "SMSPEC", "PRT"])
+    def test_a_link_that_points_nowhere_is_a_file_that_is_there(
+        self, tmp_path: Path, suffix: str
+    ) -> None:
+        (tmp_path / f"CASE.{suffix}").symlink_to(tmp_path / "nowhere")
+        with pytest.raises(FileExistsError):
+            RunOutputs(plan=OutputPlan(directory=tmp_path, name="CASE"))
+        assert not (tmp_path / "nowhere").exists()

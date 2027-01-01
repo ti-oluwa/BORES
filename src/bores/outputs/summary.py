@@ -14,6 +14,7 @@ recorded. A time is a report step.
 
 import datetime
 import logging
+import os
 import typing
 from pathlib import Path
 
@@ -559,7 +560,7 @@ def write_summary_files(
 
     if not overwrite:
         for target in targets:
-            if target.exists():
+            if os.path.lexists(target):
                 raise FileExistsError(
                     f"{target} is there already. Give `overwrite=True` to replace it."
                 )
