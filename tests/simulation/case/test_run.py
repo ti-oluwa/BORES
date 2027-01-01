@@ -37,6 +37,7 @@ from bores.simulation.run import run
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.timestep.schedule import RetuneTimer
 from bores.types import Integer, Number
+from bores.validation import ValidationReport
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import (
     CO2STORE_GAS_WATER_DECK,
@@ -1435,7 +1436,7 @@ class TestACaseIsRunOnce:
         case, _, _ = make_fresh_case(name="three_phase")
         with pytest.MonkeyPatch.context() as patch:
 
-            def refuse(self: SimulationCase) -> None:
+            def refuse(self: SimulationCase, report: ValidationReport | None = None) -> None:
                 raise CaseValidationError("not yet")
 
             patch.setattr(SimulationCase, "validate", refuse)

@@ -38,7 +38,11 @@ class CompiledBlackOilModel(typing.NamedTuple):
     unit_system: UnitSystem
     """The model's unit system."""
 
-    def validate(self, report: ValidationReport | None = None) -> ValidationReport:
+    logged_warnings: frozenset[str] = frozenset()
+    """The warnings of the check made when the model was compiled, which were logged then."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
         """
         Validates the reservoir and fluid. The compiled wells and boundary conditions were
         checked when the model was compiled.
@@ -47,13 +51,8 @@ class CompiledBlackOilModel(typing.NamedTuple):
         :returns: The report.
         :raises ValidationError: If no report is given and any error is found.
         """
-        return _validate_compiled(self, report)
-
-
-@validator
-def _validate_compiled(model: CompiledBlackOilModel, report: ValidationReport) -> None:
-    model.reservoir.validate(report=report)
-    model.fluid.validate(report=report)
+        self.reservoir.validate(report=report)
+        self.fluid.validate(report=report)
 
 
 def compile_model(
@@ -78,7 +77,7 @@ def compile_model(
         fluid plus any compiled wells and boundary conditions.
     :raises ModelCompilationError: If boundary condition or well syatem compilation fails.
     """
-    model.validate()
+    checked = model.validate()
     reservoir = model.reservoir
     compiled_boundary_conditions = None
     if model.boundary_conditions is not None:
@@ -121,6 +120,7 @@ def compile_model(
         wells=compiled_wells,
         boundary_conditions=compiled_boundary_conditions,
         unit_system=model.unit_system,
+        logged_warnings=frozenset(issue.message for issue in checked.warnings),
     )
     logger.debug(
         "Compiled the model: %d wells, boundary conditions %s.",

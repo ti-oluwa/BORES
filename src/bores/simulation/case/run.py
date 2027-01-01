@@ -109,6 +109,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.utils import format_duration
+from bores.validation import ValidationReport
 from bores.wells.productivity import CELL_CONDITIONS_KEY
 from bores.wells.runtime.compile import WellKind
 
@@ -638,9 +639,12 @@ def _run(
     # `TUNING` or a user's schedule changes the solver settings
     solver_changes: dict[str, dict[str, typing.Any]] = {}
     if validate:
-        # Raises `CaseValidationError` listing every error; warnings are logged
+        # Raises `CaseValidationError` listing every error; warnings not already logged when
+        # the model was compiled are logged
         with logs.timed(logger, "Validating the case", level=logging.INFO):
-            case.validate()
+            case.validate(report=ValidationReport()).conclude(
+                error_type=CaseValidationError, logged=case.model.logged_warnings
+            )
 
     object.__setattr__(case, "_has_run", True)
     case = attrs.evolve(case, runspec=runspec)

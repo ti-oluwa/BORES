@@ -154,15 +154,23 @@ class ValidationReport:
             self.error(source=source, message=message)
         return bool(condition)
 
-    def conclude(self, *, error_type: type[ValidationError] = ValidationError) -> None:
+    def conclude(
+        self,
+        *,
+        error_type: type[ValidationError] = ValidationError,
+        logged: typing.Container[str] = (),
+    ) -> None:
         """
         Logs the warnings and raises if any error was found.
 
         :param error_type: The error to raise.
+        :param logged: Messages of warnings already logged, which are not logged again.
         :raises ValidationError: Listing every error found.
         """
         for issue in self.warnings:
-            logger.warning(str(issue))
+            if issue.message not in logged:
+                logger.warning(str(issue))
+
         errors = self.errors
         if errors:
             lines = "\n".join(f"  - {issue.source}: {issue.message}" for issue in errors)
