@@ -188,10 +188,13 @@ class RunReport(ReportFormat):
             if not appended:
                 write(self.describe_run(info=info, start_date=start_date))
 
+            steps = resumed_at.steps
+            origin = "a restart file at" if steps is None else f"step {steps},"
+            replaced = "that time" if steps is None else f"step {steps}"
             write(
-                f"\nRUN CONTINUED from step {resumed_at.steps}, time "
-                f"{resumed_at.time:g} {self.time_unit} (run {info.run_id or '-'}). Lines above "
-                f"for steps after {resumed_at.steps} are replaced by those below."
+                f"\nRUN CONTINUED from {origin} time {resumed_at.time:g} {self.time_unit} "
+                f"(run {info.run_id or '-'}). Lines above for steps after {replaced} are "
+                "replaced by those below."
             )
             return
         write(self.describe_run(info=info, start_date=start_date))

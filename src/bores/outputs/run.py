@@ -54,6 +54,7 @@ from bores.outputs.restart import (
     date_after,
     get_period_index,
 )
+from bores.outputs.restart.layout import HeaderItem, get_phase_code
 from bores.outputs.resume import SummaryCut, find_summary_cut
 from bores.outputs.rft import RFTSchedule, RFTWriter, find_rft_cut
 from bores.outputs.separate import (
@@ -75,7 +76,13 @@ from bores.outputs.summary import (
     read_layout,
     write_column_records,
 )
-from bores.outputs.units import FileQuantity, file_unit_system, get_units, to_file_factor
+from bores.outputs.units import (
+    FileQuantity,
+    file_unit_system,
+    get_units,
+    to_file_factor,
+    unit_code,
+)
 from bores.schedule.base import ScheduleContext, ScheduleItem
 from bores.schedule.summary import (
     SHARED_VALUES_KEY,
@@ -453,13 +460,16 @@ class FormatFiles:
 
 @attrs.frozen(kw_only=True, slots=True)
 class ResumePoint:
-    """What a run that continues from a checkpoint tells its files."""
+    """
+    What a run that continues from a checkpoint, or starts from a restart file, tells its files.
+    """
 
     time: Number
-    """The elapsed time of the checkpoint, in the unit of the model."""
+    """The elapsed time the run goes on from, in the unit of the model."""
 
-    steps: Integer
-    """The accepted steps of the run up to the checkpoint."""
+    steps: Integer | None = None
+    """The accepted steps of the run up to the checkpoint, `None` for a run from a restart file,
+    which does not hold them."""
 
     summary: SummaryReport | None = None
     """The vectors the checkpoint recorded, which a summary file that is not there yet starts
@@ -582,8 +592,9 @@ class RunOutputs:
         write them.
 
         :param plan: Which files to write.
-        :param resume: Whether the run continues from a checkpoint. The files that are there are
-            then kept, cut back to the checkpoint and appended to, and none is refused.
+        :param resume: Whether the run continues an earlier one, from a checkpoint or a restart
+            file. The files that are there are then kept, cut back to where the run goes on from
+            and appended to, and none is refused.
         :raises FileExistsError: If a file is there and the plan does not allow replacing it,
             and the run is not a continued one.
         :raises FileLockError: If another run is writing files of the same name in the directory.
@@ -593,7 +604,7 @@ class RunOutputs:
         """What to write."""
 
         self.resume = resume
-        """Whether the run continues from a checkpoint."""
+        """Whether the files that are there are continued."""
 
         self.errors: list[OutputError] = []
         """The failures, one for each kind, with how many times each happened."""
@@ -731,6 +742,18 @@ class RunOutputs:
         except BaseException:
             self.lock.release()
             raise
+
+    @property
+    def continues_files(self) -> Boolean:
+        """
+        Whether the run appends to summary or restart files of an earlier run, which then hold
+        the state it starts at. Known once the run has started.
+        """
+        return (
+            any(cut.rows for cut in self.summary_cuts.values())
+            or bool(self.separate_cuts)
+            or any(keep_until for _, keep_until in self.restart_cuts.values())
+        )
 
     def refuse_existing_files(self) -> None:
         """
@@ -1052,8 +1075,9 @@ class RunOutputs:
         :param resume_at: Where the checkpoint is.
         :param time_targets: The times the case lands on, `None` to keep every group.
         :param time_tolerance: How close a time must be to a target to be at it.
-        :raises ValidationError: If a summary file does not hold the vectors of the run or ends
-            before the checkpoint.
+        :raises ValidationError: If a summary file does not hold the vectors or the start date of
+            the run or has no step at the checkpoint's time, or a restart file is of another grid,
+            unit system or phases.
         """
         assert self.layout is not None and self.unit_system is not None
         file_time = resume_at.time * to_file_factor(
@@ -1073,12 +1097,13 @@ class RunOutputs:
                 with RecordFile(files.specification) as specification:
                     existing, _ = read_layout(specification)
 
-                if describe_vectors(existing, formatted=formatted) != describe_vectors(
-                    self.layout, formatted=formatted
-                ):
+                if existing.start_date != self.layout.start_date or describe_vectors(
+                    existing, formatted=formatted
+                ) != describe_vectors(self.layout, formatted=formatted):
                     raise ValidationError(
                         f"The files {str(files.specification)!r} and {str(files.summary)!r} "
-                        "hold other vectors than this run records, so a run cannot continue "
+                        "hold other vectors or another start date than this run, so a run cannot "
+                        "continue "
                         "them. Give another name or directory, or `overwrite=True` to replace "
                         "them, and run from the start."
                     )
@@ -1114,6 +1139,7 @@ class RunOutputs:
                 )
             elif files.restart is not None and files.restart.exists():
                 with RestartFile(files.restart) as restart:
+                    self.check_same_model(restart=restart, path=files.restart)
                     kept, last, keep_until = restart.cut_after(time=file_time)
                     if kept and self.is_end_of_stopped_run(
                         file_time=restart.times[kept - 1],
@@ -1130,6 +1156,40 @@ class RunOutputs:
                         self.last_period = (date.year, date.month)
 
                 self.restart_cuts[files.restart] = (last, keep_until)
+
+    def check_same_model(self, *, restart: RestartFile, path: Path) -> None:
+        """
+        Checks that a restart file that is to be continued is of the model of the run.
+
+        :param restart: The file.
+        :param path: Its path, for the message.
+        :raises ValidationError: If it is of another grid, number of active cells, unit system or
+            set of phases.
+        """
+        layout = self.restart_layout
+        assert layout is not None
+        if not len(restart):
+            return
+
+        header = restart.read("INTEHEAD", group=0)
+        there = (
+            *(int(header[item]) for item in (HeaderItem.NX, HeaderItem.NY, HeaderItem.NZ)),
+            int(header[HeaderItem.ACTIVE_CELLS]),
+            int(header[HeaderItem.UNIT_SYSTEM]),
+            int(header[HeaderItem.PHASES]),
+        )
+        expected = (
+            *layout.dimensions,
+            layout.active_cells.shape[0],
+            unit_code(layout.unit_system),
+            get_phase_code(layout.phases),
+        )
+        if there != expected:
+            raise ValidationError(
+                f"The restart file {str(path)!r} is of another grid, unit system or phases than "
+                "this run, so a run cannot continue it. Give another name or directory, or "
+                "`overwrite=True` to replace it."
+            )
 
     def is_end_of_stopped_run(
         self,

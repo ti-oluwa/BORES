@@ -351,7 +351,10 @@ def run_case(
         are closed when the run ends, however it ends, so a run that is cut short leaves files
         that read. With `restart`, the files that are there are cut back to the checkpoint's time
         and appended to, so that the files of a run that was stopped and continued equal those of
-        a whole run.
+        a whole run. A run from a restart file does the same with the summary, restart, RFT and
+        report files of its name, and refuses those that do not match it: other vectors, start
+        date, grid, units or phases, or a summary that does not reach the date it starts from.
+        With `overwrite`, it replaces them.
     :param memory_limit: The most resident memory in bytes the process may hold, on top of what
         `RunSpec.memory_options` says, such as the share of a member of an ensemble. `None` for
         no such limit.
@@ -421,7 +424,9 @@ def run_case(
     # The files are claimed last, after everything that can refuse the run, so a refused run
     # leaves no claim behind
     plan = resolve_output_plan(outputs, options=case.runspec.output_options, title=case.title)
-    run_outputs = RunOutputs(plan=plan, resume=restart is not None) if plan is not None else None
+    # A run from a restart file adds to files of its name, unless they are to be replaced
+    resume = restart is not None or (case.restart is not None and not (plan and plan.overwrite))
+    run_outputs = RunOutputs(plan=plan, resume=resume) if plan is not None else None
     try:
         if run_outputs is not None:
             summary.output_errors = run_outputs.errors
@@ -741,6 +746,8 @@ def _run(
                 ResumePoint(time=restart.time, steps=restart.steps, summary=restart.summary)
                 if restart is not None
                 else None
+                if case.restart is None
+                else ResumePoint(time=case.restart.time)
             ),
         )
 
@@ -1203,7 +1210,8 @@ def _run(
         stopped = False
     else:
         stopped = advance_schedule(start_time)
-        if outputs is not None:
+        # Files that are continued from a restart file hold the start already
+        if outputs is not None and not outputs.continues_files:
             write_outputs(start_time)
 
     scheduled_stop = stopped

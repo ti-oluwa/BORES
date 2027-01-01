@@ -7,8 +7,11 @@ import numpy as np
 import pytest
 
 from bores.deck.file import DeckFile
-from bores.errors import CaseLoadError, ValidationError
+from bores.errors import CaseLoadError, SimulationCaseError, ValidationError
+from bores.outputs.records import RecordFile
 from bores.outputs.restart import RestartFile, RestartPoint
+from bores.outputs.run import OutputPlan
+from bores.outputs.summary import SummaryFile
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.deck import load_case
 from tests.factories import SPE1_DECK
@@ -65,6 +68,20 @@ def full(tmp_path_factory: pytest.TempPathFactory) -> dict:
     return {"directory": directory, "deck": deck, "path": path, "states": states, "times": times}
 
 
+def plan(directory: Path, **options: object) -> OutputPlan:
+    return OutputPlan(directory=directory, name="CASE", **options)  # type: ignore[arg-type]
+
+
+def count_records(path: Path, keyword: str) -> int:
+    with RecordFile(path) as file:
+        return file.entries.positions(keyword).shape[0]
+
+
+def read_last_vectors(directory: Path) -> np.ndarray:
+    with SummaryFile(directory / "CASE.SMSPEC") as file:
+        return np.array([file.read(key)[1][-1] for key in file.keys])
+
+
 def assert_close(first: object, second: object) -> None:
     np.testing.assert_allclose(first.pressure, second.pressure, rtol=1e-4)  # type: ignore[attr-defined]
     np.testing.assert_allclose(first.gas_saturation, second.gas_saturation, atol=2e-3)  # type: ignore[attr-defined]
@@ -116,6 +133,42 @@ class TestStartFromRestart:
         _, last = run_to_end(load(full["deck"], restart=restart), restart=checkpoint)
 
         np.testing.assert_array_equal(last.reservoir.pressure, reference.reservoir.pressure)  # type: ignore[attr-defined]
+
+    @pytest.mark.parametrize("unified", [True, False])
+    def test_earlier_result_files_are_continued(self, full: dict, unified: bool) -> None:
+        whole = full["directory"] / f"whole-{unified}"
+        again = full["directory"] / f"again-{unified}"
+        for directory in (whole, again):
+            list(load(full["deck"]).run(outputs=plan(directory, unified=unified)))
+
+        restart = RestartPoint(full["path"], MIDDLE)
+        list(load(full["deck"], restart=restart).run(outputs=plan(again, unified=unified)))
+
+        for pattern, keyword in (("*.UNSMRY", "PARAMS"), ("*.UNRST", "SEQNUM")):
+            if unified:
+                expected, got = (next(d.glob(pattern)) for d in (whole, again))
+                assert count_records(got, keyword) == count_records(expected, keyword)
+
+        if unified:
+            expected, got = (read_last_vectors(d) for d in (whole, again))
+            np.testing.assert_allclose(got, expected, rtol=1e-3, atol=1e-3)
+        else:
+            assert sorted(p.name for p in again.iterdir()) == sorted(
+                p.name for p in whole.iterdir()
+            )
+
+    def test_earlier_files_of_another_start_date_are_refused(self, full: dict) -> None:
+        directory = full["directory"] / "other"
+        list(load(full["deck"]).run(outputs=plan(directory)))
+        deck = full["directory"] / "LATER.DATA"
+        deck.write_text(
+            full["deck"].read_text(encoding="utf-8").replace("1 'JAN' 2015", "1 'FEB' 2015"),
+            encoding="utf-8",
+        )
+        case = load(deck, restart=RestartPoint(full["path"], MIDDLE))
+
+        with pytest.raises(SimulationCaseError, match="start date"):
+            list(case.run(outputs=plan(directory)))
 
     def test_well_totals_carry_on(self, full: dict) -> None:
         totals = []
