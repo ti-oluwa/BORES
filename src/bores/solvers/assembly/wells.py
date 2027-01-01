@@ -592,11 +592,11 @@ def get_connection_surface_rates(*, terms: WellTerms) -> NumberArray[TwoDimensio
         split_surface_rates(
             terms=terms,
             slots=np.arange(n_slots),  # type: ignore[arg-type]
-            rows=rows,
+            rows=rows,  # type: ignore[arg-type]
             carries=compiled.well_kinds[well_rows] != INJECTOR_KIND,  # type: ignore[arg-type]
         )
     )
-    return np.nan_to_num(rates, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+    return np.nan_to_num(rates, copy=False, nan=0.0, posinf=0.0, neginf=0.0)  # type: ignore[return-value]
 
 
 def get_connection_ratios(
@@ -1320,6 +1320,9 @@ def compute_connection_heads(*, terms: WellTerms, cache: HeadsCache | None = Non
         )
 
 
+# TODO(performance): the Python around the well kernels takes about 2 s of SPE10 model 1's
+# run (about 10%), spread over many places. Profile it here and reduce it without changing
+# results.
 def couple_wells(
     *,
     workspace: "SolverWorkspace",

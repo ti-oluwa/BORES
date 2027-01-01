@@ -166,3 +166,9 @@ Not checked: gas rates against the reference (the two files use different units)
 | 6 no Jacobian at the converging iterate | not done | needs residual-only assembly and well kernels; 3 to 5% was only an estimate |
 | 7 wells' Python work | not done | SPE10 has about 2 s in it, spread thinly over many small calls |
 | 8 properties on two threads | not done | no gain above the timing noise on SPE10 (two runs each: 20 and 28 s both ways) |
+
+## TODO
+
+- Item 6 (no Jacobian at the converging iterate) and item 7 (wells' Python work): not done, marked
+  with `TODO(performance)` in `solvers/newton/newton.py` and `solvers/assembly/wells.py`.
+- Item 8: left out, no gain above timing noise in one check.

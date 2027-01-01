@@ -218,6 +218,9 @@ def run_newton(
             detail=detail,
         )
 
+    # TODO(performance): the iterate that converges builds the Jacobian and the wells' derivatives
+    # only to find that out. Assemble the residual alone first. Estimated 3-5% of a run, not
+    # measured, and it needs residual-only kernels.
     for iteration in range(newton_options.maximum_newton_iterations + 1):
         try:
             mark = assemble_iterate(
