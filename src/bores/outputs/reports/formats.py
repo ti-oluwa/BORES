@@ -39,16 +39,6 @@ __all__ = [
 Write = typing.Callable[[str], None]
 """What a format is given to write with: it takes text, which may be several lines."""
 
-CONVERGENCE_EVENTS = frozenset({
-    "step_accepted",
-    "step_rejected",
-    "newton_iteration",
-    "linear_solve",
-    "linear_solve_failed",
-    "well_not_settled",
-})
-"""The events the convergence log keeps."""
-
 TIME_UNIT_NAMES: dict[str, str] = {
     "field": "days",
     "metric": "days",
@@ -413,17 +403,140 @@ class BalanceReport(ReportFormat):
 @attrs.define(slots=True)
 class ConvergenceLog(ReportFormat):
     """
-    The solver's own events of the run, one line each: steps, cuts, Newton and linear solves, wells
-    that did not settle. It needs the log at debug level while the run goes, which costs a
-    little time at each iteration, so it is not among the defaults.
+    The convergence of the run: for each attempt at a step, one row for each Newton iteration
+    with the mass balance and `CNV` of every component, the worst cell, the regime switches, the
+    linear solve and the wells that changed control. A `*` marks a measure above its tolerance.
+    It needs the log at debug level while the run goes, which costs a little time at each
+    iteration, so it is not among the defaults.
     """
 
     extension: typing.ClassVar[OutputFile] = OutputFile.DBG  # type: ignore[misc]
     log_level: typing.ClassVar[int | None] = logging.DEBUG  # type: ignore[misc]
 
+    components: tuple[str, ...] = attrs.field(default=(), init=False)
+    """The components solved for."""
+
+    dimensions: tuple[Integer, Integer, Integer] | None = attrs.field(default=None, init=False)
+    """The cells of the grid, to name a cell by `i,j,k`."""
+
+    days_per_unit: Number = attrs.field(default=1.0, init=False)
+    """Days in one unit of the model's time."""
+
+    step_number: Integer = attrs.field(default=0, init=False)
+    """The step of the rows in progress."""
+
+    attempt: Integer = attrs.field(default=0, init=False)
+    """The attempt at that step."""
+
+    row: list[str] | None = attrs.field(default=None, init=False)
+    """The row of the last iteration, waiting for its linear solve."""
+
+    wells: str = attrs.field(default="", init=False)
+    """The wells of the row that is waiting."""
+
+    def start(
+        self,
+        *,
+        info: RunInfo,
+        start_date: datetime.datetime,
+        write: Write,
+        resumed_at: ResumePoint | None,
+        appended: Boolean,
+    ) -> None:
+        self.components = info.components
+        self.dimensions = info.dimensions
+        self.days_per_unit = {"lab": 1.0 / 24.0, "si": 1.0 / 86400.0}.get(info.unit_system, 1.0)
+        self.step_number = 0
+        self.row = None
+
     def event(self, *, event: LogEvent, write: Write) -> None:
-        if event.event in CONVERGENCE_EVENTS:
-            write(event.line("text"))
+        fields = event.fields
+        if event.event == "newton_iteration":
+            self.flush(write=write)
+            if fields["iteration"] == 0:
+                self.head(fields=fields, write=write)
+            self.row = self.describe_iteration(fields=fields)
+            self.wells = escape_field(",".join(fields["changed_wells"])) or "-"
+        elif event.event == "linear_solve":
+            if self.row is not None:
+                self.flush(
+                    write=write,
+                    linear=str(fields["linear_iterations"]),
+                    residual=f"{fields['residual_norm']:.1e}",
+                )
+        elif event.event in ("linear_solve_failed", "well_not_settled"):
+            self.flush(write=write)
+            write(f"  {event.record.getMessage()}")
+
+    def step(self, *, report: StepReport, write: Write) -> None:
+        self.flush(write=write)
+
+    def reject(self, *, report: RejectionReport, write: Write) -> None:
+        self.flush(write=write)
+        write(
+            f"  CUT  {escape_field(report.reason)} after {report.newton_iterations} iterations; next dt "
+            f"{report.next_step_size:g}"
+        )
+
+    def finish(
+        self, *, summary: RunSummary | None, error: BaseException | None, write: Write
+    ) -> None:
+        self.flush(write=write)
+
+    def head(self, *, fields: typing.Mapping[str, typing.Any], write: Write) -> None:
+        """
+        Writes the heading of an attempt at a step.
+
+        :param fields: The fields of its first iteration.
+        :param write: Writes text to the report's file.
+        """
+        step = fields.get("step", 0)
+        self.attempt = self.attempt + 1 if step == self.step_number else 1
+        self.step_number = step
+        names = [name[0].upper() for name in self.components]
+        columns = "".join(f"{f'MB({n})':>11}" for n in names)
+        columns += "".join(f"{f'CNV({n})':>11}" for n in names)
+        write(
+            f"\nSTEP {step}  ATTEMPT {self.attempt}  day {fields.get('elapsed_time_days', 0.0):g}"
+            f"  dt {fields['step_size'] * self.days_per_unit:g}\n"
+            f"{'IT':>4}{columns}  {'WORST CELL':<14}{'SWITCH':>6}{'LINEAR':>7}{'RESIDUAL':>10}"
+            "  WELLS"
+        )
+
+    def describe_iteration(self, *, fields: typing.Mapping[str, typing.Any]) -> list[str]:
+        """
+        :param fields: The fields of an iteration.
+        :returns: The parts of its row before the linear solve.
+        """
+        measures = "".join(
+            f"{value:>10.1e}{'*' if value > limit else ' '}"
+            for values, limit in (
+                (fields["mass_balances"], fields["mass_balance_tolerance"]),
+                (fields["cnvs"], fields["cnv_tolerance"]),
+            )
+            for value in values
+        )
+        cell = fields["worst_cell"]
+        name = "-"
+        if cell >= 0:
+            name = str(cell)
+            if self.dimensions is not None:
+                nx, ny, _ = self.dimensions
+                name = f"({cell % nx + 1},{(cell // nx) % ny + 1},{cell // (nx * ny) + 1})"
+        return [f"{fields['iteration']:>4}{measures}  {name:<14}{fields['switches']:>6}"]
+
+    def flush(self, *, write: Write, linear: str = "-", residual: str = "-") -> None:
+        """
+        Writes the row that is waiting, if any.
+
+        :param write: Writes text to the report's file.
+        :param linear: The iterations of its linear solve.
+        :param residual: The residual of its linear solve.
+        """
+        if self.row is None:
+            return
+        write(f"{self.row[0]}{linear:>7}{residual:>10}  {self.wells}")
+        self.row = None
 
 
 @attrs.define(slots=True)

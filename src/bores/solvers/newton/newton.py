@@ -33,6 +33,8 @@ import logging
 import time as clock
 import typing
 
+import numpy as np
+
 from bores.errors import SimulationError, WellConvergenceError
 from bores.logs import log_event
 from bores.profiling import (
@@ -194,6 +196,7 @@ def run_newton(
     maximum_pressure_change = 0.0
     maximum_saturation_change = 0.0
     switched_last = 0
+    limits_before: np.ndarray | None = None
     report: ConvergenceReport | None = None
     pore_volumes = workspace.static.reference_pore_volumes
     memory = LinearSolveMemory()
@@ -247,6 +250,17 @@ def run_newton(
 
         worst = float(report.cnv.max())
         if logger.isEnabledFor(logging.DEBUG):
+            worst_row = report.worst_row[int(report.cnv.argmax())]
+            changed: tuple[str, ...] = ()
+            terms = workspace.wells
+            if terms is not None:
+                limits = terms.workspace.active_limit_rows
+                if limits_before is not None:
+                    changed = tuple(
+                        str(terms.compiled.names[row])
+                        for row in np.flatnonzero(limits != limits_before)
+                    )
+                limits_before = limits.copy()
             log_event(
                 logger,
                 logging.DEBUG,
@@ -263,6 +277,15 @@ def run_newton(
                 worst_cnv=worst,
                 mass_balance=float(report.mass_balance.max()),
                 switches=switched_last,
+                cnvs=tuple(report.cnv.tolist()),
+                mass_balances=tuple(report.mass_balance.tolist()),
+                cnv_tolerance=tolerance,
+                mass_balance_tolerance=balance_tolerance,
+                step_size=time_step_size,
+                worst_cell=(
+                    int(workspace.topology.active.row_to_cell[worst_row]) if worst_row >= 0 else -1
+                ),
+                changed_wells=changed,
             )
 
         cnv_met = worst <= tolerance or (

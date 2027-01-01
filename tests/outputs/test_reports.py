@@ -25,7 +25,7 @@ from bores.outputs.reports.header import BANNER, format_time
 from bores.outputs.reports.tables import format_cell, format_step_header, format_well_rows
 from bores.outputs.run import OutputPlan, RunOutputs
 from bores.simulation.control import RunHandle
-from bores.simulation.monitoring.reports import WellReport
+from bores.simulation.monitoring.reports import RejectionReport, WellReport
 from bores.simulation.run import run
 from bores.types import UnitSystem
 from tests.simulation.factories import build_case
@@ -71,7 +71,7 @@ class TestReportsOfARun:
     def test_the_log_files_hold_what_the_run_logged(self, written) -> None:
         directory, _, _ = written
         assert "Run ended" in (directory / "CASE.MSG").read_text()
-        assert "Newton iteration" in (directory / "CASE.DBG").read_text()
+        assert "ATTEMPT 1" in (directory / "CASE.DBG").read_text()
 
     def test_the_run_is_told_by_report_step_with_its_profile_last(self, tmp_path: Path) -> None:
         list(run(build_case(days=10.0), outputs=OutputPlan(directory=tmp_path, name="CASE")))
@@ -79,6 +79,17 @@ class TestReportsOfARun:
         text = (directory / "CASE.PRT").read_text()
         assert "REPORT 1" in text and "WELLS at day" in text
         assert text.index("RUN END") < text.index("\nPROFILE\n")
+
+    def test_an_attempt_has_a_row_for_each_iteration_under_the_components(self, written) -> None:
+        directory, steps, _ = written
+        text = (directory / "CASE.DBG").read_text()
+        lines = text.splitlines()
+        headings = [line for line in lines if line.lstrip().startswith("IT ")]
+        rows = [line for line in lines if line[:4].strip().isdigit()]
+
+        assert text.count("ATTEMPT 1 ") == steps
+        assert all("MB(O)" in line and "CNV(W)" in line for line in headings)
+        assert len(rows) >= len(headings)
 
     def test_the_level_of_the_log_is_back_where_it_was(self, written) -> None:
         _, _, before = written
@@ -161,6 +172,26 @@ class TestMessagesInTheRunReport:
         assert "      RUN END" in lines
         assert lines.count("RUN END") == 1
         assert "  By kind: deck 1" in lines
+
+
+class TestTheConvergenceLog:
+    def test_a_cut_reason_cannot_write_a_line_of_its_own(self) -> None:
+        log = ConvergenceLog()
+        written: list[str] = []
+        log.reject(
+            report=RejectionReport(
+                step=1,
+                time=0.0,
+                step_size=1.0,
+                next_step_size=0.5,
+                reason="bad\nSTEP 9",
+                newton_iterations=3,
+                cnv=(1.0,),
+                worst_cell=None,
+            ),
+            write=written.append,
+        )
+        assert "\n" not in written[-1]
 
 
 class TestAttachedSinks:
