@@ -8,6 +8,7 @@ from bores.schedule.base import Schedule
 from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.case.run import run_case
 from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.simulation.runspec.schedule import (
     RetuneSolver,
     apply_solver_changes,
@@ -62,6 +63,22 @@ class TestLoadSolverSchedule:
     def test_a_limit_above_fifty_is_taken(self) -> None:
         (item,) = load_solver_schedule(deck(later="TUNING\n /\n /\n 100 /\n"))
         assert item.action.newton_options["maximum_newton_iterations"] == 100
+
+
+class TestLaterWellIterationLimits:
+    """A later `TUNING` changes the well solve's iteration limits as the first one sets them."""
+
+    def test_a_raised_limit_is_a_change_and_one_set_back_returns_to_the_default(self) -> None:
+        (raised, lowered) = load_solver_schedule(
+            DeckFile(
+                f"{HEAD}TSTEP\n 10 /\nTUNING\n /\n /\n 2* 100 1* 500 /\nTSTEP\n 5 /\n"
+                "TUNING\n /\n /\n 2* 100 /\nTSTEP\n 5 /\n",
+                encoding="utf-8",
+            )
+        )
+        assert raised.action.well_solve_options == {"maximum_well_iterations": 500}
+        default = WellSolveOptions().maximum_well_iterations
+        assert lowered.action.well_solve_options == {"maximum_well_iterations": default}
 
 
 class TestApplySolverChanges:

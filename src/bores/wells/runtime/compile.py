@@ -1708,6 +1708,12 @@ class CompiledWellSystem(typing.NamedTuple):
     Shape `(n_wells,)`. `1` for a well whose `Well.allows_crossflow` is `True`, `0` otherwise.
     """
 
+    shut_in_tags: IntArray[OneDimension]
+    """
+    Shape `(n_wells,)`. The `open_statuses` value a well takes when the run closes it itself,
+    from `Well.shut_in_status`.
+    """
+
     perforations: CompiledPerforations
     """Compiled perforation data for the solver hot path."""
 
@@ -2842,6 +2848,9 @@ def compile_well_system(
             dtype=dtype,
         ),
         crossflow_flags=to_int_array(1 if well.allows_crossflow else 0 for well in roster),
+        shut_in_tags=to_int_array(
+            get_well_open_status_tag(well.shut_in_status) for well in roster
+        ),
         perforations=perforations,
         controls=well_controls,
         group_controls=compiled_group_controls,

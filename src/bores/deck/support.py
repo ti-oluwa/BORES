@@ -462,6 +462,9 @@ USED_TUNING_ITEMS: frozenset[str] = frozenset({
     "minimum_time_step",
     "maximum_time_step_increase_factor",
     "convergence_failure_cut_factor",
+    "maximum_increase_factor_after_convergence_failure",
+    "maximum_well_solution_iterations",
+    "maximum_well_pressure_iterations",
     "maximum_material_balance_error",
     "maximum_newton_iterations",
     "minimum_newton_iterations",
@@ -472,8 +475,8 @@ USED_TUNING_ITEMS: frozenset[str] = frozenset({
     "maximum_pressure_change_per_time_step",
     "maximum_saturation_change_per_time_step",
 })
-"""The `TUNING` items the timer, the Newton options and the step limits read, at the start and at
-the date of each later `TUNING`."""
+"""The `TUNING` items the timer, the Newton options, the step limits and the well solve read, at the
+start and at the date of each later `TUNING`."""
 
 ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
     "ADDZCORN": make_rules(
@@ -594,10 +597,20 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
         "The grid is read as one reservoir with Cartesian axes.", "numres gflag"
     ),
     "TUNING": {
-        item.name: ItemRule(note="The solver does not use this limit or target.")
-        for _, group in TUNING.records
-        for item in group
-        if item.name not in USED_TUNING_ITEMS
+        **{
+            item.name: ItemRule(note="The solver does not use this limit or target.")
+            for _, group in TUNING.records
+            for item in group
+            if item.name not in USED_TUNING_ITEMS
+        },
+        "maximum_linear_convergence_error": ItemRule(
+            note="It bounds another measure of the linear error than the solver's relative "
+            "residual, so the linear tolerance is left as it is."
+        ),
+        "maximum_well_flow_convergence_error": ItemRule(
+            note="It bounds another measure of the well error than the well convergence "
+            "tolerance, so the tolerance is left as it is."
+        ),
     },
     "WCONHIST": make_rules(
         "The wet gas and natural gas liquid rates are not used.",
@@ -611,7 +624,7 @@ ITEM_RULES: Mapping[str, Mapping[str, ItemRule]] = types.MappingProxyType({
     "WELSPECS": {
         **make_rules(
             "The item is not used, so the well takes its standard behaviour.",
-            "auto_shut density_calculation_method well_model",
+            "density_calculation_method well_model",
         ),
         **make_rules(
             "It belongs to a model this one does not have.",

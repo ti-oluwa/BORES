@@ -480,6 +480,17 @@ class Well:
     a reversed connection zero flow whatever this is set to.
     """
 
+    shut_in_status: CompletionStatus = attrs.field(
+        default=CompletionStatus.SHUT,
+        validator=attrs.validators.in_((CompletionStatus.SHUT, CompletionStatus.STOP)),
+    )
+    """
+    What the well becomes when the run closes it itself, for an economic limit: `SHUT`, or
+    `STOP`, which leaves its connections open to the wellbore, so a well that allows crossflow
+    still carries fluid between the layers. Deck `WELSPECS` item 9. A schedule's own `WELOPEN`
+    and well controls say what they do and are not changed by this.
+    """
+
     def __attrs_post_init__(self) -> None:
         if not self.name:
             raise ValidationError("`name` must be a non-empty string.")

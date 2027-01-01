@@ -89,6 +89,7 @@ from bores.simulation.runspec.schedule import (
     SOLVER_CHANGES_KEY,
     RetuneSolver,
     apply_solver_changes,
+    apply_well_solve_changes,
 )
 from bores.solvers.assembly.conditions import CellConditionsReader
 from bores.solvers.assembly.wells import refresh_well_layout
@@ -731,6 +732,9 @@ def _run(
             solver_changes.setdefault("step_limit_options", {}).update(
                 item.action.step_limit_options  # type: ignore[attr-defined]
             )
+            solver_changes.setdefault("well_solve_options", {}).update(
+                item.action.well_solve_options  # type: ignore[attr-defined]
+            )
 
         # The caches the checkpoint leaves out are empty, so the first step evaluates in full
         solver_workspace.state.evaluated[0] = False
@@ -1059,6 +1063,7 @@ def _run(
         logs.set_log_fields(**log_fields)
         step_wall_started = clock.perf_counter()
         if solver_changes:
+            apply_well_solve_changes(pending=solver_changes, terms=solver_workspace.wells)
             base_options, step_limits = apply_solver_changes(
                 pending=solver_changes, options=base_options, step_limits=step_limits
             )

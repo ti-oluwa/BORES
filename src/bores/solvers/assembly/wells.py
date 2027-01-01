@@ -599,10 +599,8 @@ def judge_connection_limits(*, terms: WellTerms | None) -> Integer:
         perforations.completion_statuses[below] = 0
 
     if shut_wells:
-        compiled.set_open_status(
-            well_row=np.array(sorted(shut_wells)),  # type: ignore[arg-type]
-            status=CompletionStatus.SHUT,
-        )
+        closing = np.array(sorted(shut_wells))
+        compiled.open_statuses[closing] = compiled.shut_in_tags[closing]
         for well_row in sorted(shut_wells):
             log_event(
                 logger,
@@ -635,8 +633,8 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
     """
     Shuts the wells whose economic limits were just found violated, as a workover would.
 
-    The well's own open flag is set to shut, which is what a `WELOPEN` undoes, so a schedule can
-    open the well again. The violation flag is cleared, because the status carries it from here.
+    The well's own open flag is set to its `Well.shut_in_status`, shut or stopped, which a
+    `WELOPEN` undoes, so a schedule can open the well again. The violation flag is cleared, because the status carries it from here.
 
     :param terms: The well terms, after `couple_wells` with the limits enforced.
     :returns: How many wells were shut.
@@ -646,7 +644,7 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
     shutins = terms.workspace.economic_shutins
     rows = np.flatnonzero(shutins)
     if rows.shape[0]:
-        terms.compiled.set_open_status(well_row=rows, status=CompletionStatus.SHUT)  # type: ignore[arg-type]
+        terms.compiled.open_statuses[rows] = terms.compiled.shut_in_tags[rows]
         shutins[rows] = 0
         for row in rows.tolist():
             log_event(
@@ -1171,7 +1169,7 @@ def couple_wells(
     properties = workspace.properties
     refresh_slot_conditions(workspace=workspace)
     coupling = terms.coupling
-    options = terms.options
+    options = terms.plan_cache.get("retuned_options", terms.options)
     if relax_wells:
         options = get_relaxed_options(terms=terms, options=options)
 

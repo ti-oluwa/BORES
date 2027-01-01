@@ -436,6 +436,28 @@ class TestEconomicLimits:
         assert np.isnan(wells.bhps[producer])
         np.testing.assert_allclose(wells.cumulative_oil_volumes[producer], flowed * 1.0)
 
+    def test_a_well_that_is_stopped_when_closed_takes_the_stopped_status(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase_economic_limit")
+        terms = workspace.wells
+        assert terms is not None
+        producer = self.producer_row(terms)
+        stopped = get_well_open_status_tag(status=CompletionStatus.STOP)
+        # The tags belong to the case, which is shared between tests, so a copy replaces them
+        tags = terms.compiled.shut_in_tags.copy()
+        tags[producer] = stopped
+        workspace = workspace._replace(
+            wells=terms._replace(compiled=terms.compiled._replace(shut_in_tags=tags))
+        )
+        terms = workspace.wells
+        assert terms is not None
+        for time in (1.0, 2.0):
+            result = solve_timestep(
+                workspace=workspace, time_step_size=1.0, time=time, newton_options=NewtonOptions()
+            )
+            assert result.converged
+        assert terms.compiled.open_statuses[producer] == stopped
+        assert terms.workspace.surface_oil_rates[producer] == pytest.approx(0.0, abs=1e-2)
+
     def test_a_schedule_can_open_the_shut_well_again(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase_economic_limit")
         terms = workspace.wells

@@ -122,7 +122,8 @@ def tuning_to_timer_settings(
     - `maximum_time_step_increase_factor` becomes `maximum_growth_per_step`, and
       `fast_growth_limit` when it differs from that setting's default,
       `convergence_failure_cut_factor` the `backoff_factor` (with `aggressive_backoff_factor` kept
-      from exceeding it) and `maximum_material_balance_error` `maximum_total_relative_mbe`.
+      from exceeding it), `maximum_increase_factor_after_convergence_failure`
+      `post_failure_growth_limit` and `maximum_material_balance_error` `maximum_total_relative_mbe`.
 
     Only an item the deck sets to something other than its default is taken, since `TUNING`
     fills in a default for every item and a defaulted item cannot be told from one written out.
@@ -172,6 +173,13 @@ def tuning_to_timer_settings(
         settings["aggressive_backoff_factor"] = min(
             attrs.fields(Timer).aggressive_backoff_factor.default, cut_factor
         )
+
+    regrowth = item_value(time_step_items, "maximum_increase_factor_after_convergence_failure")
+    if (
+        differs_from_default(time_step_items, "maximum_increase_factor_after_convergence_failure")
+        and regrowth >= 1.0
+    ):
+        settings["post_failure_growth_limit"] = regrowth
 
     if differs_from_default(convergence_items, "maximum_material_balance_error"):
         settings["maximum_total_relative_mbe"] = item_value(

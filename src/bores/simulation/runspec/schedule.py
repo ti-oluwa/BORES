@@ -10,13 +10,18 @@ from bores.schedule.changes import is_logging_changes, log_change, time_label
 from bores.schedule.events import TimeEvent
 from bores.simulation.runspec.deck import get_default_step_limits, read_tuning_settings
 from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.timestep.deck import get_tuning_at_start, get_tuning_occurrences
 from bores.types import Boolean
+
+if typing.TYPE_CHECKING:
+    from bores.solvers.assembly.wells import WellTerms
 
 __all__ = [
     "SOLVER_CHANGES_KEY",
     "RetuneSolver",
     "apply_solver_changes",
+    "apply_well_solve_changes",
     "load_solver_schedule",
 ]
 
@@ -47,6 +52,9 @@ class RetuneSolver(Action[ModelT]):
     step_limit_options: typing.Mapping[str, typing.Any] = attrs.field(factory=dict)
     """New `StepLimitOptions` settings by field name."""
 
+    well_solve_options: typing.Mapping[str, typing.Any] = attrs.field(factory=dict)
+    """New `WellSolveOptions` settings by field name."""
+
     def __call__(self, model: ModelT, context: ScheduleContext) -> ModelT:
         """
         Queues the settings for the run.
@@ -60,8 +68,14 @@ class RetuneSolver(Action[ModelT]):
             return model
         pending.setdefault("newton_options", {}).update(self.newton_options)
         pending.setdefault("step_limit_options", {}).update(self.step_limit_options)
+        if self.well_solve_options:
+            pending.setdefault("well_solve_options", {}).update(self.well_solve_options)
         if is_logging_changes():
-            settings = {**self.newton_options, **self.step_limit_options}
+            settings = {
+                **self.newton_options,
+                **self.step_limit_options,
+                **self.well_solve_options,
+            }
             log_change(
                 subject="Solver",
                 change="; ".join(
@@ -71,6 +85,21 @@ class RetuneSolver(Action[ModelT]):
                 time_unit=time_label(context.unit_system),
             )
         return model
+
+
+def apply_well_solve_changes(
+    *, pending: dict[str, dict[str, typing.Any]], terms: "WellTerms | None"
+) -> None:
+    """
+    Takes the queued well solve settings out of the queue and puts them in force for the wells.
+
+    :param pending: The queue of `RetuneSolver`.
+    :param terms: The well terms of the run, `None` without wells.
+    """
+    changes = pending.pop("well_solve_options", None)
+    if changes and terms is not None:
+        current = terms.plan_cache.get("retuned_options", terms.options)
+        terms.plan_cache["retuned_options"] = attrs.evolve(current, **changes)
 
 
 def apply_solver_changes(
@@ -110,12 +139,16 @@ def load_solver_schedule(deck_file: DeckFile) -> tuple[ScheduleItem[typing.Any],
     :returns: The items, in the order the `TUNING` records appear.
     :raises ValidationError: If a `TUNING` iteration limit is invalid.
     """
+    from bores.wells.deck import read_well_iteration_limits
+
     unit_system = deck_file.unit_system
     newton_defaults = {field.name: field.default for field in attrs.fields(NewtonOptions)}
     limit_defaults = attrs.asdict(get_default_step_limits(unit_system))
     newton_now, limits_now = read_tuning_settings(
         get_tuning_at_start(deck_file), unit_system=unit_system
     )
+    well_defaults = WellSolveOptions()
+    wells_now = read_well_iteration_limits(get_tuning_at_start(deck_file))
     items: list[ScheduleItem[typing.Any]] = []
     for occurrence in get_tuning_occurrences(deck_file):
         time = occurrence.get("schedule_time", 0.0)
@@ -137,14 +170,23 @@ def load_solver_schedule(deck_file: DeckFile) -> tuple[ScheduleItem[typing.Any],
             if limits_next.get(name, limit_defaults[name])
             != limits_now.get(name, limit_defaults[name])
         }
-        newton_now, limits_now = newton_next, limits_next
-        if not newton_changes and not limit_changes:
+        wells_next = read_well_iteration_limits(groups)
+        well_changes = {
+            name: wells_next.get(name, getattr(well_defaults, name))
+            for name in wells_now.keys() | wells_next.keys()
+            if wells_next.get(name, getattr(well_defaults, name))
+            != wells_now.get(name, getattr(well_defaults, name))
+        }
+        newton_now, limits_now, wells_now = newton_next, limits_next, wells_next
+        if not newton_changes and not limit_changes and not well_changes:
             continue
         items.append(
             ScheduleItem(
                 event=TimeEvent(at=float(time)),
                 action=RetuneSolver(
-                    newton_options=newton_changes, step_limit_options=limit_changes
+                    newton_options=newton_changes,
+                    step_limit_options=limit_changes,
+                    well_solve_options=well_changes,
                 ),
                 name=f"solver tuning at {float(time):g}",
             )

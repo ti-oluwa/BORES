@@ -137,6 +137,7 @@ __all__ = [
     "load_well_solve_options",
     "load_wells",
     "load_wells_from_records",
+    "read_well_iteration_limits",
     "replay_open_status",
     "select_current_records",
 ]
@@ -529,6 +530,7 @@ def load_well_from_records(
         schedule_status=well_schedule_status,
         allows_crossflow=bool(welspecs_record.get("enable_crossflow", True)),
         drainage_radius=positive_or_none(welspecs_record.get("drainage_radius")),
+        shut_in_status=WELL_STATUS_MAP[welspecs_record.get("auto_shut") or "SHUT"],
     )
 
 
@@ -3419,13 +3421,28 @@ def load_well_solve_options(deck_file: DeckFile) -> WellSolveOptions:
     if deck_defines_wells(deck_file):
         options["connection_pressure_mode"] = ConnectionPressureMode.HYDROSTATIC
 
-    tuning = get_tuning_at_start(deck_file)
+    options.update(read_well_iteration_limits(get_tuning_at_start(deck_file)))
+    return attrs.evolve(defaults, **options)
+
+
+def read_well_iteration_limits(
+    tuning: typing.Mapping[str, typing.Any] | None,
+) -> dict[str, int]:
+    """
+    Reads the well solve iteration limits of one `TUNING`, where they raise the defaults of
+    `WellSolveOptions` (see `load_well_solve_options`).
+
+    :param tuning: One `TUNING` occurrence's groups, or `None` for none.
+    :returns: `WellSolveOptions` settings by name.
+    """
+    defaults = WellSolveOptions()
     iteration = (tuning or {}).get("iteration", {})
+    limits: dict[str, int] = {}
     for item, attribute in (
         ("maximum_well_solution_iterations", "maximum_well_iterations"),
         ("maximum_well_pressure_iterations", "maximum_well_pressure_iterations"),
     ):
         requested = iteration.get(item)
         if requested is not None and int(requested) > getattr(defaults, attribute):
-            options[attribute] = int(requested)
-    return attrs.evolve(defaults, **options)
+            limits[attribute] = int(requested)
+    return limits

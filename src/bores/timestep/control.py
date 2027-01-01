@@ -201,6 +201,7 @@ class TimerState(TypedDict):
     use_mbe_for_step_size: bool
     maximum_rejections: Integer
     maximum_growth_per_step: Number
+    post_failure_growth_limit: Number
     step_size_smoothing: Number
     growth_cooldown_steps: Integer
     failure_memory_window: Integer
@@ -246,6 +247,7 @@ TIMER_SETTING_NAMES: tuple[str, ...] = (
     "use_mbe_for_step_size",
     "maximum_rejections",
     "maximum_growth_per_step",
+    "post_failure_growth_limit",
     "step_size_smoothing",
     "growth_cooldown_steps",
     "failure_memory_window",
@@ -327,6 +329,7 @@ RETUNABLE_SETTINGS: tuple[str, ...] = (
     "maximum_step_size",
     "minimum_step_size",
     "maximum_growth_per_step",
+    "post_failure_growth_limit",
     "fast_growth_limit",
     "backoff_factor",
     "aggressive_backoff_factor",
@@ -411,10 +414,19 @@ class Timer:
 
     # Adaptive parameters
     growth_cooldown_steps: Integer = GROWTH_COOLDOWN_STEPS
-    """Number of clean steps required after a rejection before growth beyond 10% per step is allowed."""
+    """
+    Number of clean steps required after a rejection before growth beyond
+    `post_failure_growth_limit` per step is allowed.
+    """
 
     maximum_growth_per_step: Number = MAXIMUM_GROWTH_PER_STEP
     """Maximum multiplicative growth allowed per step (e.g., 1.3 = 30% max growth)."""
+
+    post_failure_growth_limit: Number = POST_FAILURE_GROWTH_LIMIT
+    """
+    Largest growth factor per step in the `growth_cooldown_steps` steps after a rejection. `1`
+    holds the step size there. `maximum_growth_per_step` applies too when it is smaller.
+    """
 
     cfl_safety_margin: Number = CFL_SAFETY_MARGIN
     """Fraction of the CFL limit the step size aims for. See `maximum_cfl`."""
@@ -685,6 +697,8 @@ class Timer:
             )
         if not self.maximum_growth_per_step > 1:
             report.error(source=self, message="`maximum_growth_per_step` must be above 1")
+        if not self.post_failure_growth_limit >= 1:
+            report.error(source=self, message="`post_failure_growth_limit` must be at least 1")
         if self.ramp_up_factor is not None and not self.ramp_up_factor > 1:
             report.error(source=self, message="`ramp_up_factor` must be above 1 when given")
         if not self.maximum_cfl > 0:
@@ -1629,7 +1643,7 @@ class Timer:
                 max(utilizations) < COMFORTABLE_UTILIZATION if utilizations else newton_is_easy
             )
             if not cleared:
-                growth_cap = min(self.maximum_growth_per_step, POST_FAILURE_GROWTH_LIMIT)
+                growth_cap = min(self.maximum_growth_per_step, self.post_failure_growth_limit)
             elif comfortable and self.ramp_up_factor is not None:
                 growth_cap = self.ramp_up_factor
             else:

@@ -155,6 +155,23 @@ class TestTuningToTimerSettings:
         )
         assert settings == {"maximum_growth_per_step": 2.0, "fast_growth_limit": 2.0}
 
+    def test_the_factor_after_a_convergence_failure_limits_the_regrowth(self) -> None:
+        settings = tuning_to_timer_settings(
+            self.groups(maximum_increase_factor_after_convergence_failure=1.2),
+            include_step_sizes=False,
+        )
+        assert settings == {"post_failure_growth_limit": 1.2}
+
+    @pytest.mark.parametrize("factor", [1.25, 0.5])
+    def test_a_regrowth_factor_that_is_the_default_or_shrinks_is_ignored(
+        self, factor: Number
+    ) -> None:
+        settings = tuning_to_timer_settings(
+            self.groups(maximum_increase_factor_after_convergence_failure=factor),
+            include_step_sizes=False,
+        )
+        assert settings == {}
+
     @pytest.mark.parametrize("factor", [3.0, 1.0, 0.5])
     def test_an_increase_factor_that_is_the_default_or_does_not_increase_is_ignored(
         self, factor: Number
