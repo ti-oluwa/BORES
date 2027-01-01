@@ -1370,6 +1370,25 @@ def load_injector_control_from_record(
     )
 
 
+def get_minimum_rate_action(workover_action: WorkoverAction) -> WorkoverAction:
+    """
+    Gets what a deck does on a minimum rate.
+
+    The workover of a `WECON` or `GECON` record is for its ratio limits. A well, or a group's
+    wells, below a minimum rate are shut whatever it says, and plugged if it says so.
+
+    :param workover_action: The record's workover action.
+    :returns: The action of its minimum rate limits.
+    """
+    if workover_action in (
+        WorkoverAction.NONE,
+        WorkoverAction.CON,
+        WorkoverAction.PLUS_CON,
+    ):
+        return WorkoverAction.WELL
+    return workover_action
+
+
 def load_economic_limits_from_record(
     record: typing.Mapping[str, typing.Any], unit_system: UnitSystem
 ) -> tuple[EconomicLimit, ...]:
@@ -1397,7 +1416,7 @@ def load_economic_limits_from_record(
             EconomicLimit(
                 quantity=quantity,
                 min_value=value,
-                workover_action=workover_action,
+                workover_action=get_minimum_rate_action(workover_action),
                 end_run=end_run,
                 unit_system=unit_system,
             )
@@ -1492,7 +1511,7 @@ def load_group_economic_limits_from_record(
             EconomicLimit(
                 quantity=quantity,
                 min_value=value,
-                workover_action=workover_action,
+                workover_action=get_minimum_rate_action(workover_action),
                 end_run=end_run,
                 unit_system=unit_system,
             )

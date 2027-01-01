@@ -84,7 +84,9 @@ from bores.wells.runtime.compile import (
     INJECTOR_KIND,
     UNSET_INT,
     CompiledWellSystem,
+    EconomicQuantityTag,
     InjectivityModeTag,
+    LimitKind,
     ProducerControlModeTag,
     WellKind,
     WorkoverActionTag,
@@ -462,13 +464,21 @@ def judge_economic_limits(*, workspace: "SolverWorkspace") -> Integer:
         )
         couple_wells(workspace=workspace, enforce_economic_limits=False)
         return 0
-    shut = shut_economically_limited_wells(terms=terms)
     # The judging solve writes no rates for a well it shuts, and a group cutback moves the rates of
     # the others, while the step flowed (and its volumes were counted) at the converged solution.
     # The step reports what it flowed, and the next solve of the wells shows the shut state.
     for name, values in flowed.items():
         getattr(terms.workspace, name)[:] = values
-    return shut
+    closed = close_worst_connections(terms=terms)
+    shut = shut_economically_limited_wells(terms=terms)
+    if closed and not shut:
+        assert terms.cell_center_depths is not None
+        refresh_flowing_layout(
+            terms.coupling,
+            compiled_system=terms.compiled,
+            cell_center_depths=terms.cell_center_depths,
+        )
+    return shut + closed
 
 
 def commit_injectivity_peaks(*, terms: WellTerms | None) -> Integer:
@@ -496,6 +506,117 @@ def commit_injectivity_peaks(*, terms: WellTerms | None) -> Integer:
         1.0 + perforations.injectivity_gradients[rows] * excess,
     )
     return int(rows.shape[0])
+
+
+def get_connection_ratios(
+    *, terms: WellTerms, slots: IntArray[OneDimension], rows: IntArray[OneDimension]
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Computes the water cut, gas-oil ratio and water-gas ratio of flowing connections at the surface.
+
+    The surface rates of a connection are made from its reservoir rates and the conditions of its
+    cell, as those of a well are.
+
+    :param terms: The well terms, with the wells solved.
+    :param slots: The connections' places among the flowing ones.
+    :param rows: The connections' rows.
+    :returns: The water cut, gas-oil ratio and water-gas ratio of each connection.
+    """
+    fluids = terms.coupling.fluids
+    volume_factor = get_stb_to_volume_factor(terms.compiled.unit_system)
+    flowed = terms.workspace
+    oil = flowed.connection_oil_rates[rows] / (
+        fluids.oil_formation_volume_factors[slots] * volume_factor
+    )
+    water = flowed.connection_water_rates[rows] / (
+        fluids.water_formation_volume_factors[slots] * volume_factor
+    )
+    free_gas = flowed.connection_gas_rates[rows] / fluids.gas_formation_volume_factors[slots]
+    surface_oil = oil + free_gas * fluids.vaporized_oil_gas_ratios[slots]
+    surface_water = water + free_gas * fluids.vaporized_water_gas_ratios[slots]
+    surface_gas = (
+        free_gas
+        + oil * fluids.solution_gas_oil_ratios[slots]
+        + water * fluids.solution_gas_water_ratios[slots]
+    )
+    liquid = surface_oil + surface_water
+    water_cut = np.divide(surface_water, liquid, out=np.zeros_like(liquid), where=liquid > 0.0)
+    # A ratio is large without bound where its denominator is nothing and its numerator is not
+    gas_oil_ratio = np.divide(
+        surface_gas, surface_oil, out=np.zeros_like(liquid), where=surface_oil > 0.0
+    )
+    gas_oil_ratio[(surface_oil <= 0.0) & (surface_gas > 0.0)] = np.inf
+    water_gas_ratio = np.divide(
+        surface_water, surface_gas, out=np.zeros_like(liquid), where=surface_gas > 0.0
+    )
+    water_gas_ratio[(surface_gas <= 0.0) & (surface_water > 0.0)] = np.inf
+    return water_cut, gas_oil_ratio, water_gas_ratio  # type: ignore[return-value]
+
+
+def close_worst_connections(*, terms: WellTerms) -> Integer:
+    """
+    Does the connection workover of the producers whose `WECON` ratio limit says so.
+
+    A producer over a water cut, gas-oil ratio or water-gas ratio limit with the workover `CON`
+    loses the connection with the largest value of that ratio, and with `+CON` every connection
+    below it too, and goes on flowing. A well left with no connection keeps its shut-in flag.
+
+    :param terms: The well terms, at a converged step, after the limits were judged and with the
+        connection rates of the step in place.
+    :returns: How many connections were closed.
+    """
+    compiled = terms.compiled
+    perforations = compiled.perforations
+    limits = compiled.controls.limits
+    workspace = terms.workspace
+    offsets = terms.coupling.flowing_offsets
+    slot_rows = terms.coupling.flowing_perforations
+    ratio_of = {
+        int(EconomicQuantityTag.WATER_CUT): 0,
+        int(EconomicQuantityTag.GOR): 1,
+        int(EconomicQuantityTag.WATER_GAS_RATIO): 2,
+    }
+    closed = 0
+    for well_row in np.flatnonzero(workspace.economic_shutins).tolist():
+        limit_row = int(workspace.active_limit_rows[well_row])
+        if limit_row == UNSET_INT or limits.kinds[limit_row] != LimitKind.ECONOMIC:
+            continue
+
+        action = limits.workover_actions[limit_row]
+        position = ratio_of.get(int(limits.quantities[limit_row]))
+        if position is None or action not in (WorkoverActionTag.CON, WorkoverActionTag.PLUS_CON):
+            continue
+
+        start, stop = perforations.well_offsets[well_row : well_row + 2]
+        slots = np.arange(offsets[well_row], offsets[well_row + 1])
+        if slots.shape[0] == 0:
+            continue
+
+        rows = slot_rows[slots]
+        ratios = get_connection_ratios(terms=terms, slots=slots, rows=rows)[position]  # type: ignore[arg-type]
+        worst = rows[np.argmax(ratios)]
+        closing = np.array([worst])
+        if action == WorkoverActionTag.PLUS_CON:
+            depths = perforations.representative_depths[start:stop]
+            closing = np.arange(start, stop)[depths >= perforations.representative_depths[worst]]
+
+        count = int(np.count_nonzero(perforations.completion_statuses[closing] == 1))
+        perforations.completion_statuses[closing] = 0
+        closed += count
+        log_event(
+            logger,
+            logging.INFO,
+            "connections_closed",
+            "Well %s: %d connection(s) closed by an economic limit.",
+            compiled.names[well_row],
+            count,
+            well=compiled.names[well_row],
+            cause="economic_limit",
+        )
+        if (perforations.completion_statuses[start:stop] == 1).any():
+            workspace.economic_shutins[well_row] = 0
+
+    return closed
 
 
 def judge_connection_limits(*, terms: WellTerms | None) -> Integer:
@@ -536,34 +657,11 @@ def judge_connection_limits(*, terms: WellTerms | None) -> Integer:
     if slots.shape[0] == 0:
         return 0
 
-    fluids = coupling.fluids
-    volume_factor = get_stb_to_volume_factor(compiled.unit_system)
-    flowed = terms.workspace
-    oil = flowed.connection_oil_rates[rows] / (
-        fluids.oil_formation_volume_factors[slots] * volume_factor
+    water_cut, gas_oil_ratio, water_gas_ratio = get_connection_ratios(
+        terms=terms,
+        slots=slots,  # type: ignore[arg-type]
+        rows=rows,  # type: ignore[arg-type]
     )
-    water = flowed.connection_water_rates[rows] / (
-        fluids.water_formation_volume_factors[slots] * volume_factor
-    )
-    free_gas = flowed.connection_gas_rates[rows] / fluids.gas_formation_volume_factors[slots]
-    surface_oil = oil + free_gas * fluids.vaporized_oil_gas_ratios[slots]
-    surface_water = water + free_gas * fluids.vaporized_water_gas_ratios[slots]
-    surface_gas = (
-        free_gas
-        + oil * fluids.solution_gas_oil_ratios[slots]
-        + water * fluids.solution_gas_water_ratios[slots]
-    )
-    liquid = surface_oil + surface_water
-    water_cut = np.divide(surface_water, liquid, out=np.zeros_like(liquid), where=liquid > 0.0)
-    # A ratio is large without bound where its denominator is nothing and its numerator is not
-    gas_oil_ratio = np.divide(
-        surface_gas, surface_oil, out=np.zeros_like(liquid), where=surface_oil > 0.0
-    )
-    gas_oil_ratio[(surface_oil <= 0.0) & (surface_gas > 0.0)] = np.inf
-    water_gas_ratio = np.divide(
-        surface_water, surface_gas, out=np.zeros_like(liquid), where=surface_gas > 0.0
-    )
-    water_gas_ratio[(surface_gas <= 0.0) & (surface_water > 0.0)] = np.inf
     values = perforations.connection_limit_values[rows]
     actions = perforations.connection_limit_actions[rows]
     violated = (
@@ -621,6 +719,7 @@ def judge_connection_limits(*, terms: WellTerms | None) -> Integer:
             connections=closed,
             cause="connection_limit",
         )
+
     assert terms.cell_center_depths is not None
     refresh_flowing_layout(
         terms.coupling, compiled_system=compiled, cell_center_depths=terms.cell_center_depths
