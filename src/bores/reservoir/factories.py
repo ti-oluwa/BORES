@@ -15,10 +15,10 @@ from bores.reservoir.rock import (
 )
 from bores.types import Number, UnitSystem
 
-__all__ = ["build_reservoir"]
+__all__ = ["make_reservoir"]
 
 
-def build_reservoir(
+def make_reservoir(
     grid: Grid,
     *,
     porosity: npt.ArrayLike,

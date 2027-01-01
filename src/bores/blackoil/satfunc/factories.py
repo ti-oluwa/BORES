@@ -15,10 +15,10 @@ from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.errors import ValidationError
 from bores.types import FluidPhase, UnitSystem
 
-__all__ = ["build_satfunc_from_tables"]
+__all__ = ["make_satfunc_from_tables"]
 
 
-def build_satfunc_from_tables(
+def make_satfunc_from_tables(
     *,
     water_saturation: npt.ArrayLike,
     water_relperm: npt.ArrayLike,

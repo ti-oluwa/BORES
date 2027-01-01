@@ -262,7 +262,7 @@ Relative permeability comes as two sets of curves, water with oil (against water
 # Oil relative permeability is the same against water and against gas in SPE1
 kro = [1, 1, 0.997, 0.98, 0.7, 0.35, 0.2, 0.09, 0.021, 0.01, 0.001, 0.0001, 0, 0, 0]
 
-satfunc = bores.build_satfunc_from_tables(
+satfunc = bores.make_satfunc_from_tables(
     water_saturation=[0.12, 0.18, 0.24, 0.3, 0.36, 0.42, 0.48, 0.54, 0.6, 0.66, 0.72, 0.78, 0.84, 0.91, 1.0],
     water_relperm=[
         0, 4.64876033057851e-8, 1.86e-7, 4.18388429752066e-7, 7.43801652892562e-7,
@@ -277,10 +277,10 @@ satfunc = bores.build_satfunc_from_tables(
 )
 ```
 
-The rock has a porosity of 0.3 and a permeability per layer. One number means every cell gets it, and `bores.layers` gives each layer its own. Each cell's saturation end points are read off the curves for you.
+The rock has a porosity of 0.3 and a permeability per layer. One number means every cell gets it. For anything else there are four small helpers, so you don't need to know `numpy`. `bores.layers` gives each layer its own value, `bores.cells` takes one value per cell, `bores.regions` gives each region number its value, and `bores.array` turns a list into an array. They check what you give them, so a wrong length or a missing region tells you straight away. Each cell's saturation end points are read off the curves for you.
 
 ```python
-reservoir = bores.build_reservoir(
+reservoir = bores.make_reservoir(
     grid,
     porosity=0.3,
     permeability=bores.layers(grid, [500.0, 50.0, 200.0]),  # mD, and the same along y and z
@@ -295,7 +295,7 @@ reservoir = bores.build_reservoir(
 The oil holds dissolved gas, the gas is dry, and the water is described by a few numbers. You give the values as a field deck writes them, and you say which units the gas numbers are in, because both Mscf/STB and scf/STB are common.
 
 ```python
-pvt = bores.build_pvt(
+pvt = bores.make_pvt(
     oil=bores.LiveOil(
         solution_gor=[0.001, 0.0905, 0.18, 0.371, 0.636, 0.775, 0.93, 1.27, 1.27, 1.618, 1.618],
         pressure=[14.7, 264.7, 514.7, 1014.7, 2014.7, 2514.7, 3014.7, 4014.7, 9014.7, 5014.7, 9014.7],
@@ -322,7 +322,7 @@ pvt = bores.build_pvt(
 The reservoir starts in equilibrium. It's at 4,800 psia at a datum of 8,400 ft, with 1,270 scf/STB of dissolved gas, and the water and gas contacts sit just outside the reservoir. Note that the dissolved gas is in scf/STB here, not Mscf.
 
 ```python
-equilibrium = bores.build_equilibrium(
+equilibrium = bores.make_equilibrium(
     datum_depth=8400.0,
     datum_pressure=4800.0,
     woc_depth=8450.0,
@@ -359,7 +359,7 @@ wells = bores.make_well_system(producer, injector)
 
 #### The case, and a run
 
-`build_case` puts it together. It equilibrates the reservoir, records what you ask for at each report time, and uses the settings a deck would have applied for you. There's one you have to say yourself. `DRSDT 0` stops free gas dissolving back into the oil, and it's part of SPE1.
+`make_case` puts it together. It equilibrates the reservoir, records what you ask for at each report time, and uses the settings a deck would have applied for you. There's one you have to say yourself. `DRSDT 0` stops free gas dissolving back into the oil, and it's part of SPE1.
 
 Here we record the oil rate, gas-oil ratio, bottom-hole pressures and two cell pressures at the end of every month for ten years.
 
@@ -369,7 +369,7 @@ import datetime
 import numpy as np
 
 report_times = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] * 10)
-by_hand = bores.build_case(
+by_hand = bores.make_case(
     title="SPE1 by hand",
     reservoir=reservoir,
     pvt=pvt,
@@ -410,14 +410,14 @@ The two give the same numbers at all 120 report times.
 
 #### Taking over from the helpers
 
-Each helper returns the object you'd have built yourself, so you can change it with `.update(...)` or build it from its class. Give `build_case` an `initial_state=` in place of `equilibrium=` when you've worked out the state yourself, or a whole `RunSpec` as `runspec=` to set every run setting.
+Each helper returns the object you'd have built yourself, so you can change it with `.update(...)` or build it from its class. Give `make_case` an `initial_state=` in place of `equilibrium=` when you've worked out the state yourself, or a whole `RunSpec` as `runspec=` to set every run setting.
 
 You can also mix a deck with your own pieces. `load_case` takes a piece you built in place of the deck's (`grid=`, `rock=`, `pvt=`, `satfunc=`, `equilibrium=`, `wells=`, `schedule=`, `runspec=` and more), and you can start from what a deck loaded and change it. Say you want to know what happens if SPE1's tight middle layer were 200 mD instead of 50.
 
 ```python
 base_rock = from_deck.source_model.reservoir.rock
-permeability = base_rock.absolute_permeability.x.copy()
-permeability[100:200] = 200.0  # the middle layer
+grid = from_deck.source_model.reservoir.grid
+permeability = bores.layers(grid, [500.0, 200.0, 200.0])  # the middle layer was 50
 looser = bores.load_case(
     deck,
     temperature=200.0,

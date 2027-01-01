@@ -1,7 +1,7 @@
 """
 PVT from tables of numbers, for a case built without a deck.
 
-Each fluid is described by plain columns (lists, tuples or arrays), and `build_pvt` returns the
+Each fluid is described by plain columns (lists, tuples or arrays), and `make_pvt` returns the
 `PVT` a `BlackOil` takes. The tables are built by the same functions a deck's `PVTO`, `PVDO`,
 `PVDG`, `PVTG`, `PVTW` and `DENSITY` are, so equal numbers give equal tables.
 
@@ -62,8 +62,8 @@ __all__ = [
     "SurfaceDensities",
     "WaterPVT",
     "WetGas",
-    "build_pvt",
-    "build_pvt_region",
+    "make_pvt",
+    "make_pvt_region",
 ]
 
 GasOilRatioUnit = typing.Literal["scf/STB", "Mscf/STB", "sm3/sm3", "scc/scc"]
@@ -385,7 +385,7 @@ def check_densities(
             )
 
 
-def build_pvt_region(
+def make_pvt_region(
     *,
     densities: SurfaceDensities,
     temperature: TemperatureSpec,
@@ -401,7 +401,7 @@ def build_pvt_region(
     """
     Builds the PVT of one region from the fluids in it.
 
-    A model of several regions is `PVT({1: build_pvt_region(...), 2: build_pvt_region(...)})`.
+    A model of several regions is `PVT({1: make_pvt_region(...), 2: make_pvt_region(...)})`.
 
     :param densities: Stock-tank densities of the fluids given. A wet gas needs the oil's too, and
         live oil the gas's.
@@ -482,7 +482,7 @@ def build_pvt_region(
     return PVTRegion(static=static, tables=tables, unit_system=unit_system)
 
 
-def build_pvt(
+def make_pvt(
     *,
     densities: SurfaceDensities,
     temperature: TemperatureSpec,
@@ -498,12 +498,12 @@ def build_pvt(
     """
     Builds the `PVT` of a model with one PVT region, which is what `BlackOil` takes.
 
-    The arguments are those of `build_pvt_region`.
+    The arguments are those of `make_pvt_region`.
 
     :returns: The PVT, with the one region numbered 1.
-    :raises ValidationError: As `build_pvt_region` does.
+    :raises ValidationError: As `make_pvt_region` does.
     """
-    region = build_pvt_region(
+    region = make_pvt_region(
         densities=densities,
         temperature=temperature,
         oil=oil,

@@ -1,17 +1,17 @@
 """
 The black-oil model: the fluids, and everything the solver needs about them.
 
-Here you describe the fluids with PVT tables (`build_pvt` and `LiveOil`, `DryGas`, `WetGas`,
+Here you describe the fluids with PVT tables (`make_pvt` and `LiveOil`, `DryGas`, `WetGas`,
 `DeadOil`, `WaterPVT`, from plain columns of numbers) and how they move past each other with
-saturation functions (`build_satfunc_from_tables`, or the table and curve classes for hysteresis and
+saturation functions (`make_satfunc_from_tables`, or the table and curve classes for hysteresis and
 several regions). `BlackOilModel` puts a reservoir, fluids and wells together, and `compile_model`
-turns it into the flat arrays the solver reads. `bores.build_case` does those last two steps for
+turns it into the flat arrays the solver reads. `bores.make_case` does those last two steps for
 you.
 
 ```python
 import bores
 
-pvt = bores.build_pvt(
+pvt = bores.make_pvt(
     oil=bores.DeadOil(pressure=[500.0, 5000.0], fvf=[1.2, 1.15], viscosity=[1.0, 1.1]),
     water=bores.WaterPVT(reference_pressure=2000.0, fvf=1.02, compressibility=3e-6, viscosity=0.5),
     densities=bores.SurfaceDensities(oil=53.0, water=64.0, gas=0.06),
@@ -76,10 +76,10 @@ if typing.TYPE_CHECKING:
         WetGas as WetGas,
     )
     from bores.blackoil.pvt.tabulated import (
-        build_pvt as build_pvt,
+        make_pvt as make_pvt,
     )
     from bores.blackoil.pvt.tabulated import (
-        build_pvt_region as build_pvt_region,
+        make_pvt_region as make_pvt_region,
     )
     from bores.blackoil.satfunc import (
         BrooksCoreyRelPermTable as BrooksCoreyRelPermTable,
@@ -106,7 +106,7 @@ if typing.TYPE_CHECKING:
         TwoPhaseRelPermTable as TwoPhaseRelPermTable,
     )
     from bores.blackoil.satfunc.factories import (
-        build_satfunc_from_tables as build_satfunc_from_tables,
+        make_satfunc_from_tables as make_satfunc_from_tables,
     )
 else:
     __getattr__, __dir__, __all__ = export_lazily(__name__)

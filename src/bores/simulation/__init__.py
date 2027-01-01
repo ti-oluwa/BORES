@@ -2,7 +2,7 @@
 The case you run, how it runs, and many runs at once.
 
 A `SimulationCase` is a compiled model, its starting state, a schedule and the run settings
-(`RunSpec`). `load_case` makes one from a deck and `build_case` from your own objects. `case.run()`
+(`RunSpec`). `load_case` makes one from a deck and `make_case` from your own objects. `case.run()`
 yields a summary as it goes, and `case.update(...)` gives you a changed copy. `bores.simulation`
 also watches a run (`monitoring`) and runs many at once (`ensemble`).
 
@@ -38,7 +38,7 @@ if typing.TYPE_CHECKING:
         load_case as load_case,
     )
     from bores.simulation.case.factories import (
-        build_case as build_case,
+        make_case as make_case,
     )
     from bores.simulation.case.memory import (
         MemoryEstimate as MemoryEstimate,

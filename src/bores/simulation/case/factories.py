@@ -23,10 +23,10 @@ from bores.timestep.control import Time, Timer
 from bores.types import Number
 from bores.wells.model import WellSystem
 
-__all__ = ["build_case"]
+__all__ = ["make_case"]
 
 
-def build_case(
+def make_case(
     *,
     title: str,
     reservoir: Reservoir,

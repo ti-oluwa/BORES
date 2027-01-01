@@ -6,7 +6,7 @@ import bores
 from bores.errors import ValidationError
 
 
-class TestBuildCase:
+class TestMakeCase:
     """What is missing to make a case is said plainly."""
 
     @pytest.mark.parametrize(
@@ -20,7 +20,7 @@ class TestBuildCase:
     )
     def test_a_case_that_cannot_be_built_is_refused(self, arguments: dict, message: str) -> None:
         with pytest.raises(ValidationError, match=message):
-            bores.build_case(
+            bores.make_case(
                 title="case",
                 reservoir=None,  # type: ignore[arg-type]
                 pvt=None,  # type: ignore[arg-type]

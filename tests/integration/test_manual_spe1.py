@@ -23,7 +23,7 @@ def build_manual_spe1() -> bores.SimulationCase:
 
     # Relative permeability: water-oil against Sw, gas-oil against Sg. No capillary pressure
     oil_relperm = [1, 1, 0.997, 0.98, 0.7, 0.35, 0.2, 0.09, 0.021, 0.01, 0.001, 0.0001, 0, 0, 0]
-    satfunc = bores.build_satfunc_from_tables(
+    satfunc = bores.make_satfunc_from_tables(
         water_saturation=[
             0.12,
             0.18,
@@ -95,7 +95,7 @@ def build_manual_spe1() -> bores.SimulationCase:
         ],
         oil_gas_relperm=oil_relperm,
     )
-    reservoir = bores.build_reservoir(
+    reservoir = bores.make_reservoir(
         grid,
         porosity=0.3,
         permeability=bores.layers(grid, [500.0, 50.0, 200.0]),  # mD, y and z alike
@@ -104,7 +104,7 @@ def build_manual_spe1() -> bores.SimulationCase:
         reference_pressure=14.7,
     )
 
-    pvt = bores.build_pvt(
+    pvt = bores.make_pvt(
         oil=bores.LiveOil(
             solution_gor=[
                 0.001,
@@ -185,7 +185,7 @@ def build_manual_spe1() -> bores.SimulationCase:
 
     # Results at the end of each month, for one year
     report_times = np.cumsum([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]).tolist()
-    return bores.build_case(
+    return bores.make_case(
         title="SPE1 by hand",
         reservoir=reservoir,
         pvt=pvt,
@@ -193,7 +193,7 @@ def build_manual_spe1() -> bores.SimulationCase:
         temperature=TEMPERATURE,
         wells=wells,
         # 4800 psia at 8400 ft, oil with 1270 scf/STB, contacts outside the reservoir
-        equilibrium=bores.build_equilibrium(
+        equilibrium=bores.make_equilibrium(
             datum_depth=8400.0,
             datum_pressure=4800.0,
             woc_depth=8450.0,

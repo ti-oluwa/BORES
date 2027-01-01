@@ -37,12 +37,12 @@ import bores
 grid = bores.make_cartesian_grid(
     nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
 )
-satfunc = bores.build_satfunc_from_tables(
+satfunc = bores.make_satfunc_from_tables(
     water_saturation=[0.2, 0.5, 1.0],
     water_relperm=[0.0, 0.2, 1.0],
     oil_water_relperm=[1.0, 0.3, 0.0],
 )
-reservoir = bores.build_reservoir(
+reservoir = bores.make_reservoir(
     grid,
     porosity=0.2,
     permeability=bores.layers(grid, [200.0, 50.0]),
@@ -50,7 +50,7 @@ reservoir = bores.build_reservoir(
     rock_compressibility=3e-6,
     reference_pressure=2000.0,
 )
-pvt = bores.build_pvt(
+pvt = bores.make_pvt(
     oil=bores.DeadOil(pressure=[500.0, 5000.0], fvf=[1.2, 1.15], viscosity=[1.0, 1.1]),
     water=bores.WaterPVT(reference_pressure=2000.0, fvf=1.02, compressibility=3e-6, viscosity=0.5),
     densities=bores.SurfaceDensities(oil=53.0, water=64.0, gas=0.06),
@@ -64,14 +64,14 @@ producer = bores.make_producer(
     min_bhp=500.0,
     **bores.get_vertical_placement(grid, i=4, j=4, k=(0, 1)),
 )
-case = bores.build_case(
+case = bores.make_case(
     title="A small box",
     reservoir=reservoir,
     pvt=pvt,
     satfunc=satfunc,
     temperature=150.0,
     wells=bores.make_well_system(producer),
-    equilibrium=bores.build_equilibrium(
+    equilibrium=bores.make_equilibrium(
         datum_depth=5000.0, datum_pressure=2000.0, woc_depth=5500.0
     ),
     report_times=np.arange(1, 31),
@@ -319,7 +319,7 @@ if typing.TYPE_CHECKING:
         WetGas as WetGas,
     )
     from bores.blackoil.pvt.tabulated import (
-        build_pvt as build_pvt,
+        make_pvt as make_pvt,
     )
     from bores.blackoil.satfunc import (
         BrooksCoreyRelPermTable as BrooksCoreyRelPermTable,
@@ -340,7 +340,7 @@ if typing.TYPE_CHECKING:
         TwoPhaseRelPermTable as TwoPhaseRelPermTable,
     )
     from bores.blackoil.satfunc.factories import (
-        build_satfunc_from_tables as build_satfunc_from_tables,
+        make_satfunc_from_tables as make_satfunc_from_tables,
     )
     from bores.deck.support import (
         KeywordStrictness as KeywordStrictness,
@@ -430,10 +430,10 @@ if typing.TYPE_CHECKING:
         make_boundary_region as make_boundary_region,
     )
     from bores.reservoir.equilibrium.factories import (
-        build_equilibrium as build_equilibrium,
+        make_equilibrium as make_equilibrium,
     )
     from bores.reservoir.factories import (
-        build_reservoir as build_reservoir,
+        make_reservoir as make_reservoir,
     )
     from bores.reservoir.schedule import (
         SetCellSources as SetCellSources,
@@ -526,7 +526,7 @@ if typing.TYPE_CHECKING:
         RunCheckpoint as RunCheckpoint,
     )
     from bores.simulation.case.factories import (
-        build_case as build_case,
+        make_case as make_case,
     )
     from bores.simulation.case.memory import (
         estimate_memory as estimate_memory,

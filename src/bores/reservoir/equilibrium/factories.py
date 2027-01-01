@@ -6,10 +6,10 @@ from bores.arrays import array
 from bores.reservoir.equilibrium.regions import DepthTable, Equilibrium, EquilibriumRegion
 from bores.types import Number, UnitSystem
 
-__all__ = ["build_equilibrium"]
+__all__ = ["make_equilibrium"]
 
 
-def build_equilibrium(
+def make_equilibrium(
     *,
     datum_depth: Number,
     datum_pressure: Number,

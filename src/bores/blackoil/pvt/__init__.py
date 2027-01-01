@@ -19,7 +19,7 @@ This module provides three layers:
     are pre-built into their own tables at construction time so simulation
     evaluation is a single interpolator call.
 
-**From plain numbers** - `build_pvt`, `LiveOil`, `DryGas`, ... (`tabulated`)
+**From plain numbers** - `make_pvt`, `LiveOil`, `DryGas`, ... (`tabulated`)
     For a case built without a deck.
 
 **Region layer** - `PVT`

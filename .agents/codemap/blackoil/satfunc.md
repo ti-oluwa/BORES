@@ -30,4 +30,4 @@ Conventions: `Wettability` from `types`; phase-pair naming `oil_water`, `gas_oil
 
 Consumers: `blackoil/caches/satfunc.py`, `reservoir/rock/model.py` (endpoints), `initialization.py` (capillary inversion).
 
-From plain columns: `factories.build_satfunc_from_tables(water_saturation=, water_relperm=, oil_water_relperm=, gas_saturation=, gas_relperm=, oil_gas_relperm=, water_capillary_pressure=, gas_capillary_pressure=, mixing_rule=)` (one region; also `bores.build_satfunc_from_tables`).
+From plain columns: `factories.make_satfunc_from_tables(water_saturation=, water_relperm=, oil_water_relperm=, gas_saturation=, gas_relperm=, oil_gas_relperm=, water_capillary_pressure=, gas_capillary_pressure=, mixing_rule=)` (one region; also `bores.make_satfunc_from_tables`).

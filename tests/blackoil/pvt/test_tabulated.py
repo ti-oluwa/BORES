@@ -13,7 +13,7 @@ from bores.blackoil.pvt.tabulated import (
     SurfaceDensities,
     WaterPVT,
     WetGas,
-    build_pvt,
+    make_pvt,
 )
 from bores.deck import DeckFile
 from bores.errors import ValidationError
@@ -84,7 +84,7 @@ class TestAgainstADeck:
         pvtw = deck.get("PVTW")[0][0]
         density = deck.get_shared("DENSITY")[0][0]
         columns = ("solution_gor", "pressure", "fvf", "viscosity")
-        built = build_pvt(
+        built = make_pvt(
             oil=LiveOil(
                 **{name: [row[name] for row in pvto] for name in columns},
                 solution_gor_unit="Mscf/STB",
@@ -125,20 +125,20 @@ class TestUnits:
         shared: dict[str, typing.Any] = dict(
             water=WATER, densities=DENSITIES, temperature=TEMPERATURE
         )
-        stated = build_pvt(oil=live_oil(**oil), gas=dry_gas(**gas), **shared)
-        usual = build_pvt(oil=live_oil(), gas=dry_gas(), **shared)
+        stated = make_pvt(oil=live_oil(**oil), gas=dry_gas(**gas), **shared)
+        usual = make_pvt(oil=live_oil(), gas=dry_gas(), **shared)
         assert_same_tables(stated, usual, exact=False)
 
     def test_a_field_table_must_say_its_unit(self) -> None:
         with pytest.raises(ValidationError, match="'Mscf/STB'"):
-            build_pvt(
+            make_pvt(
                 oil=live_oil(solution_gor_unit=None),
                 densities=DENSITIES,
                 temperature=TEMPERATURE,
             )
 
     def test_a_metric_table_need_not(self) -> None:
-        pvt = build_pvt(
+        pvt = make_pvt(
             gas=dry_gas(fvf_unit=None),
             densities=DENSITIES,
             temperature=90.0,
@@ -148,7 +148,7 @@ class TestUnits:
 
     def test_a_unit_of_another_system_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="rm3/sm3"):
-            build_pvt(
+            make_pvt(
                 gas=dry_gas(),
                 densities=DENSITIES,
                 temperature=90.0,
@@ -160,7 +160,7 @@ class TestFluids:
     """Each kind of fluid builds, and gives the model its phases."""
 
     def test_wet_gas_and_live_oil_exchange_gas_and_oil(self) -> None:
-        pvt = build_pvt(
+        pvt = make_pvt(
             oil=live_oil(),
             gas=WetGas(
                 pressure=[1000, 1000, 3000, 3000],
@@ -178,7 +178,7 @@ class TestFluids:
         assert phases.dissolved_gas_in_oil and phases.vaporized_oil
 
     def test_dead_oil_and_water_need_no_gas_density(self) -> None:
-        pvt = build_pvt(
+        pvt = make_pvt(
             oil=DeadOil(pressure=(1000, 3000), fvf=(1.2, 1.1), viscosity=(1.0, 1.1)),
             water=WATER,
             densities=SurfaceDensities(oil=53.0, water=64.0),
@@ -199,7 +199,7 @@ class TestFluids:
 
     def test_a_missing_density_says_which_and_why(self) -> None:
         with pytest.raises(ValidationError, match=r"densities\.gas.*dissolved gas"):
-            build_pvt(
+            make_pvt(
                 oil=live_oil(),
                 densities=SurfaceDensities(oil=53.0),
                 temperature=TEMPERATURE,
