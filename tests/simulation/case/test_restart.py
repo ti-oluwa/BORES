@@ -89,6 +89,34 @@ class TestStartFromRestart:
         assert_close(last.reservoir, full["states"][max(full["states"])])
         assert case.has_run
 
+    def test_run_takes_the_path_as_text_and_starts_at_the_last_step(self, full: dict) -> None:
+        # The file of a run that stopped at the middle step
+        stopped = full["directory"] / "stopped"
+        case = load(full["deck"])
+        for update in case.run(yield_states=True, outputs=stopped):
+            if update.state.time >= full["times"][MIDDLE] - 1e-6:
+                break
+
+        path = next(stopped.glob("*.UNRST"))
+        first, last = run_to_end(load(full["deck"]), restart=str(path))
+
+        assert first.time == pytest.approx(full["times"][MIDDLE])
+        assert_close(last.reservoir, full["states"][max(full["states"])])
+
+    def test_checkpoint_of_a_restarted_run_continues_it_exactly(self, full: dict) -> None:
+        restart = RestartPoint(full["path"], MIDDLE)
+        _, reference = run_to_end(load(full["deck"], restart=restart))
+        run = load(full["deck"], restart=restart).run(yield_states=True)
+        for update in run:
+            if update.state.time >= full["times"][MIDDLE] + 30.0:
+                checkpoint = update.summary.capture_checkpoint()
+                break
+
+        run.close()  # type: ignore[union-attr]
+        _, last = run_to_end(load(full["deck"], restart=restart), restart=checkpoint)
+
+        np.testing.assert_array_equal(last.reservoir.pressure, reference.reservoir.pressure)  # type: ignore[attr-defined]
+
     def test_well_totals_carry_on(self, full: dict) -> None:
         totals = []
         for restart in (None, RestartPoint(full["path"], MIDDLE)):
