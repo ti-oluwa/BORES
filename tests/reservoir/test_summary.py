@@ -202,12 +202,30 @@ def test_average_pressure_weights(workspace: SimpleNamespace) -> None:
     )
 
 
-def test_hydrocarbon_average_pressure_is_nan_without_hydrocarbon(
+def test_hydrocarbon_average_pressure_is_by_pore_volume_without_hydrocarbon(
     workspace: SimpleNamespace,
 ) -> None:
+    workspace.reservoir.pressure = np.array([1000.0, 2000.0, 3000.0, 4000.0])
     workspace.reservoir.oil_saturation = np.zeros(4)
     workspace.reservoir.gas_saturation = np.zeros(4)
-    assert np.isnan(rs.FieldHydrocarbonAveragePressure()(make_model(), None))
+    model = make_model()
+
+    assert rs.FieldHydrocarbonAveragePressure()(model, None) == pytest.approx(
+        rs.FieldPoreVolumeAveragePressure()(model, None)
+    )
+
+
+def test_average_pressure_of_co2_storage_is_by_pore_volume(
+    workspace: SimpleNamespace,
+) -> None:
+    workspace.reservoir.pressure = np.array([1000.0, 2000.0, 3000.0, 4000.0])
+    model = make_model()
+    runspec = types.SimpleNamespace(phases=types.SimpleNamespace(co2_storage=True))
+    context = types.SimpleNamespace(extra={"runspec": runspec})
+
+    assert rs.FieldAveragePressure()(model, context) == pytest.approx(
+        rs.FieldPoreVolumeAveragePressure()(model, context)
+    )
 
 
 def test_region_with_no_cells_is_an_error(workspace: SimpleNamespace) -> None:
@@ -451,12 +469,14 @@ class TestPressureAndPoreVolumeMnemonics:
             (pressures[cells] * hydrocarbon).sum() / hydrocarbon.sum()
         )
 
-    def test_the_region_hydrocarbon_pressure_is_nan_without_hydrocarbon(
+    def test_the_region_hydrocarbon_pressure_is_by_pore_volume_without_hydrocarbon(
         self, workspace: SimpleNamespace
     ) -> None:
         workspace.reservoir.oil_saturation = np.zeros(4)
         workspace.reservoir.gas_saturation = np.zeros(4)
-        assert np.isnan(rs.RPRH()(make_model(), None))
+        model = make_model()
+
+        assert rs.RPRH()(model, None) == pytest.approx(rs.RPRP()(model, None))
 
     @pytest.mark.parametrize(
         ("mnemonic", "key"),

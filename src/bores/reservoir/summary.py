@@ -425,6 +425,16 @@ class CellSelection:
         return typing.cast("CellArray", ordered[self.start : self.stop])
 
 
+def is_co2_storage(context: ScheduleContext | None) -> Boolean:
+    """
+    :param context: The current moment's context, whose `extra["runspec"]` is the run's run spec.
+    :returns: Whether the run is of a CO2 storage model.
+    """
+    runspec = getattr(context, "extra", {}).get("runspec")
+    phases = getattr(runspec, "phases", None)
+    return phases is not None and phases.co2_storage
+
+
 def compute_average_pressure(
     *,
     weight: PressureWeight,
@@ -439,21 +449,25 @@ def compute_average_pressure(
     :param selection: The cells to average over.
     :param workspace: The run's workspace.
     :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
-    :returns: The weighted average pressure, or `NaN` when the cells carry no weight (for example
-        a hydrocarbon-weighted average over cells that hold no oil or gas).
+    :returns: The weighted average pressure, or `NaN` when the cells have no pore volume. A
+        hydrocarbon-weighted average over cells that hold no oil or gas is weighted by pore volume,
+        as is every average of a CO2 storage model, whose gas is what is stored and no reserve.
     """
     state = workspace.reservoir
-    if weight is PressureWeight.HYDROCARBON_PORE_VOLUME:
+    total_weight = 0.0
+    if weight is PressureWeight.HYDROCARBON_PORE_VOLUME and not is_co2_storage(selection.context):
         weights = selection.cells(
             "hydrocarbon_pore_volume",
             lambda: typing.cast(
                 "CellArray", (state.oil_saturation + state.gas_saturation) * pore_volumes
             ),
         )
-    else:
-        weights = selection.cells("pore_volumes", lambda: pore_volumes)
+        total_weight = weights.sum()
 
-    total_weight = weights.sum()
+    if total_weight <= 0.0:
+        weights = selection.cells("pore_volumes", lambda: pore_volumes)
+        total_weight = weights.sum()
+
     if total_weight <= 0.0:
         return float("nan")
     pressure = selection.cells("pressure", lambda: state.pressure)
@@ -747,8 +761,9 @@ def get_in_place_volume(
 class FieldAveragePressure(FieldVector):
     """
     Average oil phase pressure of the whole field, weighted by hydrocarbon pore volume (`FPR`), so
-    cells that hold only water, such as an aquifer's, do not pull it. `FPRP` weights by pore
-    volume instead.
+    cells that hold only water, such as an aquifer's, do not pull it. It is weighted by pore
+    volume where there is no hydrocarbon at all and in a CO2 storage model. `FPRP` always weights
+    by pore volume.
     """
 
     mnemonic = "FPR"
