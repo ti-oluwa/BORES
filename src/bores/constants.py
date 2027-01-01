@@ -1140,6 +1140,15 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "PHASE_SWITCHING_SATURATION": Constant(
+        value=1.0e-9,
+        description=(
+            "Smallest saturation that a cell can change its phase regime with. It only keeps the "
+            "equations of a regime from being singular: a cell that has taken a little oil, such "
+            "as one below the water contact, must still be able to hold it undersaturated."
+        ),
+        unit="dimensionless",
+    ),
     "OIL_PRESENCE_SATURATION": Constant(
         value=1.0e-3,
         description=(

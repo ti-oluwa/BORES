@@ -197,7 +197,7 @@ def update_variables(
         row_to_cell=row_to_cell,
         water_vapor_curve=pvt.vaporized_water_gas_ratio,  # type: ignore[arg-type]
         gas_presence_saturation=workspace.static.gas_presence_saturation,
-        oil_presence_saturation=workspace.static.oil_presence_saturation,
+        oil_presence_saturation=workspace.static.switching_saturation,
         can_dry_with_oil=can_dry_with_oil,
         out_applied=state.applied_update,
     )
@@ -273,7 +273,7 @@ def update_variables(
             allow_dry_gas=VariableTag.DRY_GAS in system.allowed_tags,
             switch_tolerance=newton_options.switch_tolerance,
             maximum_switches=newton_options.maximum_switches_per_step,
-            oil_presence_saturation=workspace.static.oil_presence_saturation,
+            oil_presence_saturation=workspace.static.switching_saturation,
             stb_to_volume_factor=workspace.static.stb_to_volume_factor,
             surface_densities=workspace.static.surface_densities,
             saturated_solution_gas_oil_ratio=rs_curve,

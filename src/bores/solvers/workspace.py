@@ -185,6 +185,12 @@ class StaticTerms(typing.NamedTuple):
     gas_presence_saturation: Number
     """Smallest gas saturation that counts as gas being present."""
 
+    switching_saturation: Number
+    """
+    Smallest saturation that a phase's row can switch regime with. Below it the row of the
+    undersaturated regime would be singular in its ratio.
+    """
+
     darcy_constant: Number
     """Turns a geometric transmissibility into a flow transmissibility."""
 
@@ -979,6 +985,7 @@ def build_solver_workspace(
             if runspec.phase_options.gas_presence_saturation is None
             else runspec.phase_options.gas_presence_saturation
         ),
+        switching_saturation=c.PHASE_SWITCHING_SATURATION,
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
         stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
