@@ -143,6 +143,15 @@ class OutputFormat(enum.Enum):
     """The same records as text, which can be read and compared as it is."""
 
 
+MAXIMUM_FAILURES: Integer = 200
+"""The most distinct failures of a run that are kept one by one. The rest are counted together."""
+
+MAXIMUM_FAILURE_CHARACTERS: Integer = 2000
+"""The most characters kept of the message of a failure."""
+
+OTHER_FAILURES = ("other files", "OutputError", "Further failures, which are not kept one by one.")
+"""What the failures past `MAXIMUM_FAILURES` are kept as."""
+
 DEFAULT_REPORTS: tuple[ReportFormat, ...] = (RunReport(), StepTable(), BalanceReport())
 """The reports a plan writes unless it is given others."""
 
@@ -1486,8 +1495,16 @@ class RunOutputs:
         :param step: The step it happened at.
         :param time: The time of that step.
         """
-        message = str(error)
-        known = self.failures.get((target, type(error).__name__, message))
+        # A message may state a number of the step, which makes it new at every step
+        message = str(error)[:MAXIMUM_FAILURE_CHARACTERS]
+        key = (target, type(error).__name__, message)
+        known = self.failures.get(key)
+        if known is None and len(self.failures) >= MAXIMUM_FAILURES:
+            key = OTHER_FAILURES
+            known = self.failures.get(key)
+            if known is None:
+                target, message = key[0], key[2]
+
         if known is not None:
             known.count += 1
             known.last_step = step
@@ -1501,7 +1518,7 @@ class RunOutputs:
             message=message,
             last_step=step,
         )
-        self.failures[target, failure.kind, message] = failure
+        self.failures[key] = failure
         self.errors.append(failure)
         logger.warning(
             "Could not write %s at step %d: %s: %s. The run goes on. That step is left out of the "

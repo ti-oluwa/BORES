@@ -10,9 +10,10 @@ import pytest
 from bores.errors import OutputFormatError, UnsafeDataError
 from bores.outputs.records import ElementType, Record, RecordFile, write_records
 from bores.outputs.records.formatted import decode_values
+from bores.outputs.reports.sinks import MAXIMUM_LINE_CHARACTERS, CappedFileSink
 from bores.outputs.restart import RestartFile
 from bores.outputs.resume import find_summary_cut
-from bores.outputs.run import OutputPlan, RunOutputs
+from bores.outputs.run import MAXIMUM_FAILURES, OutputPlan, RunOutputs
 from bores.outputs.summary import SummaryFile
 from bores.serde.limits import load_limits
 from tests.outputs.test_summary import make_report, write
@@ -249,3 +250,20 @@ class TestLinksInTheOutputDirectory:
         with pytest.raises(FileExistsError):
             RunOutputs(plan=OutputPlan(directory=tmp_path, name="CASE"))
         assert not (tmp_path / "nowhere").exists()
+
+
+class TestGrowthOverALongRun:
+    def test_failures_that_differ_every_step_are_kept_up_to_a_number(self, tmp_path: Path) -> None:
+        outputs = RunOutputs(plan=OutputPlan(directory=tmp_path))
+        for step in range(1000):
+            outputs.fail(target="file", error=OSError(f"at {step}"), step=step, time=0.0)
+        assert len(outputs.errors) == MAXIMUM_FAILURES + 1
+        assert outputs.errors[-1].count == 1000 - MAXIMUM_FAILURES
+        outputs.release()
+
+    def test_a_line_longer_than_the_limit_of_lines_is_cut(self, tmp_path: Path) -> None:
+        sink = CappedFileSink(tmp_path / "CASE.PRT", maximum_bytes=1000)
+        sink.write_line("x" * 5_000_000)
+        sink.write_last("y" * 5_000_000)
+        sink.close()
+        assert (tmp_path / "CASE.PRT").stat().st_size < 3 * MAXIMUM_LINE_CHARACTERS

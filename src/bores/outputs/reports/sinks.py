@@ -23,7 +23,20 @@ TABLE_MAXIMUM_BYTES: Integer = 256 * 1024 * 1024
 FLUSH_EVERY: Integer = 25
 """Steps between the times the report files are flushed to the system."""
 
+MAXIMUM_LINE_CHARACTERS: Integer = 64 * 1024
+"""The most characters of one line of a report."""
+
 logger = logging.getLogger(__name__)
+
+
+def cut_line(line: str) -> str:
+    """
+    :param line: A line of a report.
+    :returns: The line, cut at `MAXIMUM_LINE_CHARACTERS`.
+    """
+    if len(line) <= MAXIMUM_LINE_CHARACTERS:
+        return line
+    return f"{line[:MAXIMUM_LINE_CHARACTERS]} [cut]"
 
 
 class CappedFileSink(FileSink):
@@ -72,6 +85,8 @@ class CappedFileSink(FileSink):
         if self.stopped:
             return
 
+        # The limit is checked before a line, so a line has a limit of its own
+        line = cut_line(line)
         if not self.rotates and self._size >= self.limit:
             self.stopped = True
             super().write_line(
@@ -109,4 +124,4 @@ class CappedFileSink(FileSink):
         :param text: The lines, which may be several.
         """
         for line in text.split("\n"):
-            super().write_line(line)
+            super().write_line(cut_line(line))

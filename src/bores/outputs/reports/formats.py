@@ -60,6 +60,9 @@ TIME_UNIT_NAMES: dict[str, str] = {
 MAXIMUM_DISTINCT_WARNINGS = 200
 """How many different warnings the run report holds before it only counts the rest."""
 
+MAXIMUM_WARNING_CHARACTERS = 4000
+"""The most characters kept of one warning."""
+
 
 class ReportFormat:
     """
@@ -200,7 +203,8 @@ class RunReport(ReportFormat):
         return "\n".join(lines)
 
     def event(self, *, event: LogEvent, write: Write) -> None:
-        text = event.record.getMessage()
+        # The first line, which is what the report shows
+        text = event.record.getMessage().partition("\n")[0][:MAXIMUM_WARNING_CHARACTERS]
         if text in self.warnings:
             self.warnings[text] += 1
         elif len(self.warnings) < MAXIMUM_DISTINCT_WARNINGS:
@@ -231,7 +235,7 @@ class RunReport(ReportFormat):
             lines += ["", "WARNINGS", "--------"]
             for text, count in self.warnings.items():
                 suffix = f"  (x{count})" if count > 1 else ""
-                lines.append(f"  {text.splitlines()[0] if text else ''}{suffix}")
+                lines.append(f"  {text}{suffix}")
 
         if summary is not None and summary.profile is not None and summary.steps:
             lines += ["", "PROFILE", "-------", summary.describe_profile()]
