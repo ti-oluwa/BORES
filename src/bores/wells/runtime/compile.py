@@ -53,6 +53,7 @@ from bores.wells.controls import (
     WorkoverAction,
 )
 from bores.wells.groups import (
+    FIELD_GROUP,
     GroupControls,
     GroupInjectorControlMode,
     GroupProducerControlMode,
@@ -1565,8 +1566,9 @@ class CompiledGroupLimits(typing.NamedTuple):
 
 class CompiledGroupControls(typing.NamedTuple):
     """
-    Every group's current control target, one row per group, plus each
-    group's compiled well membership (direct or via a descendant group).
+    Every group's current control target, one row per control, plus each
+    row's compiled well membership (direct or via a descendant group). A group
+    with production and injection targets has a row for each.
 
     A compute once, patch on event quantity like `CompiledPerforations`'
     geometry, since the group hierarchy is deck-defined and doesn't change
@@ -1626,9 +1628,10 @@ class CompiledGroupControls(typing.NamedTuple):
         :raises ValidationError: If any named group isn't in this system.
         """
         if isinstance(name, str):
+            # The first of the group's rows, which is its production control if it has one
             try:
-                return name_to_row_map(self.names)[name]
-            except KeyError:
+                return self.names.index(name)
+            except ValueError:
                 raise ValidationError(
                     f"No group named {name!r} in this compiled system."
                 ) from None
@@ -2538,7 +2541,7 @@ def compile_group_controls(
     `compile_well_controls`. Membership *is* resolved through the
     hierarchy (a well belongs to a controlled group if its own group is
     that group or any descendant of it), independent of whether those
-    descendant groups have controls of their own.
+    descendant groups have controls of their own. Every well is a member of `FIELD`.
 
     :param group_controls: Source `GroupControls`, or `None`.
     :param wells: Every well in the system - `Well.group` supplies each
@@ -2548,8 +2551,8 @@ def compile_group_controls(
     :param groups: The group hierarchy, for descendant resolution. `None`
         restricts membership to a group's *direct* members only (no
         `WellGroups` to look up descendants through).
-    :returns: `CompiledGroupControls`, one row per group with a control,
-        in sorted name order; `None` if `group_controls` is `None`. Each
+    :returns: `CompiledGroupControls`, one row per group control, in sorted
+        name order with a group's production control first; `None` if `group_controls` is `None`. Each
         row's own `limits` covers that group's `GroupControl.limits`
         (deck `GECON`), an empty row range if it has none.
     :raises ValidationError: If a group's control mode isn't a recognized
@@ -2558,7 +2561,13 @@ def compile_group_controls(
     if group_controls is None:
         return None
 
-    control_names = sorted(group_controls.controls.keys())
+    # A row for each control, so a group with production and injection targets has one of each.
+    # The production control comes first, and holds the group's limits.
+    group_rows = [
+        (name, control)
+        for name in sorted(group_controls)
+        for control in group_controls.get_all(name)
+    ]
     group_kinds: list[Integer] = []
     control_modes: list[Integer] = []
     injected_phases: list[Integer] = []
@@ -2571,8 +2580,7 @@ def compile_group_controls(
     member_well_indices: list[Integer] = []
     limit_columns = LimitColumns()
 
-    for name in control_names:
-        control = group_controls[name]
+    for name, control in group_rows:
         if isinstance(control.mode, GroupInjectorControlMode):
             group_kinds.append(GroupKind.INJECTOR)
             control_modes.append(GROUP_INJECTOR_MODE_TAG[control.mode])
@@ -2590,7 +2598,10 @@ def compile_group_controls(
 
         target_rates.append(control.target_rate if control.target_rate is not None else np.nan)
 
-        if groups is None:
+        # Every well is under `FIELD`, whether or not a `GRUPTREE` places its group there
+        if name == FIELD_GROUP:
+            member_well_indices.extend(range(len(names)))
+        elif groups is None:
             member_well_indices.extend(rows_by_group.get(name, ()))
         else:
             member_well_indices.extend(
@@ -2613,7 +2624,7 @@ def compile_group_controls(
         group_limits_end_run_flags,
     ) = limit_columns.to_arrays()
     return CompiledGroupControls(
-        names=tuple(control_names),
+        names=tuple(name for name, _ in group_rows),
         group_kinds=to_int_array(group_kinds),
         control_modes=to_int_array(control_modes),
         injected_phases=to_int_array(injected_phases),

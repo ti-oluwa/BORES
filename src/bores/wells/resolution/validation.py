@@ -97,9 +97,9 @@ def validate_well_resolution(
 
         if mode == int(tags.GROUP) and group_allocated is not None and not group_allocated[row]:
             raise ValidationError(
-                f"Well {name!r}: it is under `GRUP` control. Resolve group allocation "
-                "(wells.resolution.groups.allocation) into a concrete rate/BHP target before "
-                "resolving it."
+                f"Well {name!r}: it is under `GRUP` control and no group gives it a target. Its "
+                "groups need a rate target of the well's kind and injected phase. The `VREP` and "
+                "`REIN` modes of `GCONINJE` are not supported."
             )
 
         performance = get_tubing_performance(row)

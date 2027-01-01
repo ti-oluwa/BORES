@@ -14,7 +14,7 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.types import FluidPhase, Number, UnitConversionTable, UnitSystem
+from bores.types import Boolean, FluidPhase, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
 from bores.wells.controls import EconomicLimit, ReservedLimit
@@ -377,7 +377,7 @@ class GroupControls:
     Name-keyed, mutable mapping from group name to its current `GroupControl`.
     """
 
-    __slots__ = ("controls", "unit_system")
+    __slots__ = ("_controls", "unit_system")
 
     def __init__(
         self,
@@ -386,6 +386,9 @@ class GroupControls:
     ) -> None:
         """
         Initializes the `GroupControls` object.
+
+        A group may hold a production control and an injection control for each phase it is
+        given targets for. `controls` gives one control a group, and `set` adds the others.
 
         :param controls: Mapping from group name to GroupControl.
         :param unit_system: Target unit system for every control. None
@@ -402,22 +405,44 @@ class GroupControls:
                     f"{sorted(s.value for s in systems)}."
                 )
             unit_system = systems.pop() if systems else UnitSystem.FIELD
-        else:
-            controls = {
-                name: control
-                if control.unit_system == unit_system
-                else control.convert(unit_system)
-                for name, control in controls.items()
-            }
 
-        self.controls = dict(controls)
+        self._controls: dict[str, dict[tuple[Boolean, str], GroupControl]] = {}
+        """Each group's controls, by whether it is of injection and the injected phase."""
+
         self.unit_system = unit_system
+        for name, control in controls.items():
+            self.set(name, control)
 
     def get(self, name: str) -> GroupControl | None:
-        return self.controls.get(name)
+        """
+        :param name: The group.
+        :returns: The group's production control, its first injection control if it has no
+            production control, or `None` if it has none.
+        """
+        controls = self.get_all(name)
+        return controls[0] if controls else None
+
+    def get_all(self, name: str) -> tuple[GroupControl, ...]:
+        """
+        :param name: The group.
+        :returns: Every control of the group, the production control first.
+        """
+        controls = self._controls.get(name, {})
+        return tuple(controls[slot] for slot in sorted(controls))
 
     def set(self, name: str, control: GroupControl) -> None:
-        self.controls[name] = control
+        """
+        Sets a group's control, in place of the one of the same kind and injected phase.
+
+        :param name: The group.
+        :param control: The control, converted to the unit system of the others.
+        """
+        if control.unit_system != self.unit_system:
+            control = control.convert(self.unit_system)
+        is_injection = isinstance(control.mode, GroupInjectorControlMode)
+        phase = control.injected_phase if is_injection else None
+        slot = (is_injection, "" if phase is None else phase.value)
+        self._controls.setdefault(name, {})[slot] = control
 
     @classmethod
     def from_deck(cls, deck_file: DeckFile) -> Self:
@@ -441,18 +466,18 @@ class GroupControls:
         self.set(name, control)
 
     def __delitem__(self, name: str) -> None:
-        if name not in self.controls:
+        if name not in self._controls:
             raise KeyError(f"No control set for group {name!r}.")
-        del self.controls[name]
+        del self._controls[name]
 
     def __iter__(self) -> typing.Iterator[str]:
-        return iter(self.controls)
+        return iter(self._controls)
 
     def __len__(self) -> int:
-        return len(self.controls)
+        return len(self._controls)
 
     def __contains__(self, name: object) -> bool:
-        return name in self.controls
+        return name in self._controls
 
     def convert(
         self,
@@ -471,10 +496,8 @@ class GroupControls:
         if target == self.unit_system:
             return self
         table = resolve_unit_conversion_table(table)
-        return self.__class__(
-            controls={
-                name: control.convert(target, table=table)
-                for name, control in self.controls.items()
-            },
-            unit_system=target,
-        )
+        converted = self.__class__(controls={}, unit_system=target)
+        for name in self:
+            for control in self.get_all(name):
+                converted.set(name, control.convert(target, table=table))
+        return converted

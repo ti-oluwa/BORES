@@ -379,11 +379,10 @@ def decompile_group_controls(
     """
     if group_controls is None:
         return None
-    controls = {
-        name: decompile_group_control(group_controls, row, unit_system)
-        for row, name in enumerate(group_controls.names)
-    }
-    return GroupControls(controls=controls, unit_system=unit_system)
+    controls = GroupControls(controls={}, unit_system=unit_system)
+    for row, name in enumerate(group_controls.names):
+        controls.set(name, decompile_group_control(group_controls, row, unit_system))
+    return controls
 
 
 def decompile_limit(

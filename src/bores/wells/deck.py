@@ -1839,11 +1839,8 @@ def load_group_controls_from_records(
     deck, resolved to whichever control is actually in effect for each
     group at a given point in the schedule.
 
-    A group with more than one control record over the course of the
-    schedule is changing control mode partway through the run. Only the
-    most recent one that has already taken effect is used, comparing
-    `GCONPROD` and `GCONINJE` records for the same group against each other by
-    their actual time in the schedule.
+    A group holds a production control and an injection control for each phase it is given
+    targets for, and a later record replaces only the one of its own kind and phase.
 
     :param gconprod_records: Every `GCONPROD` record in the deck.
     :param gconinje_records: Every `GCONINJE` record in the deck.
@@ -1858,39 +1855,53 @@ def load_group_controls_from_records(
         (record, False) for record in gconprod_records
     ] + [(record, True) for record in gconinje_records]
 
-    current: dict[str, tuple[typing.Mapping[str, typing.Any], bool]] = {}
-    current_times: dict[str, Number] = {}
+    def get_slot(record: typing.Mapping[str, typing.Any], is_injection: bool) -> tuple[str, str]:
+        phase = str(record.get("injector_type") or "") if is_injection else ""
+        return record["group"], f"{int(is_injection)}{phase.upper()}"
+
+    current: dict[tuple[str, str], tuple[typing.Mapping[str, typing.Any], bool]] = {}
+    current_times: dict[tuple[str, str], Number] = {}
     for record, is_injection in candidates:
         schedule_time = record.get("schedule_time", 0.0)
         if schedule_time > current_time:
             continue
-        group_name = record["group"]
-        if group_name not in current or schedule_time >= current_times[group_name]:
-            current[group_name] = (record, is_injection)
-            current_times[group_name] = schedule_time
+        slot = get_slot(record, is_injection)
+        if slot not in current or schedule_time >= current_times[slot]:
+            current[slot] = (record, is_injection)
+            current_times[slot] = schedule_time
 
-    controls: dict[str, GroupControl] = {}
-    for group_name, (record, is_injection) in current.items():
-        controls[group_name] = load_group_control_from_record(
-            record, is_injection=is_injection, unit_system=unit_system
+    controls = GroupControls(controls={}, unit_system=unit_system)
+    for (group_name, _), (record, is_injection) in current.items():
+        controls.set(
+            group_name,
+            load_group_control_from_record(
+                record, is_injection=is_injection, unit_system=unit_system
+            ),
         )
-    # A group first given a control later in the schedule has a row from the start that holds
-    # nothing until then: no production target, and no injection of its own
+    # A control first given later in the schedule has a row from the start that holds nothing
+    # until then: no production target, and no injection of its own
+    loaded = set(current)
     for record, is_injection in candidates:
-        group_name = record["group"]
-        if group_name in controls:
+        slot = get_slot(record, is_injection)
+        if slot in loaded:
             continue
+        loaded.add(slot)
         injected_phase = (
             FluidPhase(record["injector_type"].lower())
             if is_injection and record.get("injector_type")
             else None
         )
-        controls[group_name] = GroupControl(
-            mode=GroupInjectorControlMode.FIELD if is_injection else GroupProducerControlMode.NONE,
-            injected_phase=injected_phase,
-            unit_system=unit_system,
+        controls.set(
+            slot[0],
+            GroupControl(
+                mode=GroupInjectorControlMode.FIELD
+                if is_injection
+                else GroupProducerControlMode.NONE,
+                injected_phase=injected_phase,
+                unit_system=unit_system,
+            ),
         )
-    return GroupControls(controls=controls, unit_system=unit_system)
+    return controls
 
 
 def apply_guide_rates(

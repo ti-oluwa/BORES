@@ -2312,12 +2312,28 @@ class SetGroupControl(WellAction):
         """
         group_row, wells = resolve_group(model=model, group_name=self.group_name)
         controls = typing.cast("CompiledGroupControls", wells.group_controls)
+        control = self.control.convert(model.unit_system)
+        is_injector_mode = isinstance(control.mode, GroupInjectorControlMode)
+        # A group has a row for its production control and one for each injected phase
+        phase_tag = (
+            FLUID_PHASE_TAG[control.injected_phase]
+            if is_injector_mode and control.injected_phase is not None
+            else UNSET_INT
+        )
+        rows = [
+            row
+            for row, name in enumerate(controls.names)
+            if name == self.group_name
+            and is_injector_mode == (controls.group_kinds[row] == GroupKind.INJECTOR)
+        ]
+        matching = [row for row in rows if controls.injected_phases[row] == phase_tag]
+        if rows:
+            group_row = (matching or rows)[0]
+
         before = (
             read_group_controls(controls=controls, row=group_row) if is_logging_changes() else None
         )
-        control = self.control.convert(model.unit_system)
-        is_injector_mode = isinstance(control.mode, GroupInjectorControlMode)
-        if is_injector_mode != (controls.group_kinds[group_row] == GroupKind.INJECTOR):
+        if not rows:
             raise ValidationError(
                 f"Group {self.group_name!r} is "
                 f"{'an injection' if not is_injector_mode else 'a production'} group, and "
