@@ -10,6 +10,7 @@ from typing_extensions import Self, TypedDict
 
 __all__ = [
     "AnyDimension",
+    "Array1D",
     "ArrayLike",
     "CapillaryPressures",
     "Coordinates",
@@ -40,6 +41,7 @@ Tco = typing.TypeVar("Tco", covariant=True)
 S = typing.TypeVar("S")
 P = typing.ParamSpec("P")
 R = typing.TypeVar("R")
+ScalarT = typing.TypeVar("ScalarT", bound=np.generic)
 
 
 class UnitSystem(enum.Enum):
@@ -130,6 +132,9 @@ FloatOrArray: TypeAlias = Float | FloatArray[NDimension]
 
 NumberOrArray: TypeAlias = Number | FloatArray[NDimension] | IntArray[NDimension]
 """A numeric scalar or a NumPy array containing numeric values."""
+
+Array1D: TypeAlias = np.ndarray[OneDimension, np.dtype[ScalarT]]
+"""A one-dimensional array of one scalar type, `Array1D[np.bool_]` for example."""
 
 
 CellArray: typing.TypeAlias = NumberArray[OneDimension]

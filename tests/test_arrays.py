@@ -27,7 +27,7 @@ class TestArray:
         [
             ([1.0, float("nan")], "finite"),
             ([[1.0], [2.0]], "flat"),
-            (["a"], "numbers only"),
+            (["a"], "numbers or switches"),
             ([1.5], "whole"),
         ],
     )
@@ -64,3 +64,24 @@ class TestGridValues:
     def test_the_wrong_number_of_values_is_refused(self, function: object) -> None:
         with pytest.raises(ValidationError, match="values for"):
             function(make_grid(), [1.0] * 1000)  # type: ignore[operator]
+
+
+class TestTypes:
+    def test_switches_stay_switches(self) -> None:
+        grid = bores.make_cartesian_grid(nx=2, ny=1, nz=2, dx=1.0, dy=1.0, dz=1.0)
+
+        assert bores.array([True, False]).dtype == np.bool_
+        assert bores.cells(grid, True).dtype == np.bool_
+        np.testing.assert_array_equal(
+            bores.layers(grid, [True, False]), [True, True, False, False]
+        )
+        assert bores.regions(grid, 1, {1: True}).dtype == np.bool_
+
+    def test_numbers_are_float_unless_asked(self) -> None:
+        assert bores.array([1, 2]).dtype == np.float64
+        assert bores.array([1, 2], dtype=np.int32).dtype == np.int32
+        assert bores.array([0, 1], dtype=bool).dtype == np.bool_
+
+    def test_other_numbers_do_not_become_switches(self) -> None:
+        with pytest.raises(ValidationError):
+            bores.array([0, 2], dtype=bool)
