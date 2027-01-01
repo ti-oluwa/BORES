@@ -162,4 +162,7 @@ Not checked: gas rates against the reference (the two files use different units)
 | 3 half-step exit | not kept | Newton and linear counts and time unchanged on SPE9, SPE10 and 30,400 cells |
 | 5 extrapolated start | option `initial_guess`, default off | SPE10 about 21.7 to 18.0 s, Newton 1940 to 1481, linear 10,648 to 6,555; SPE9 no real gain (244 to 240 Newton) |
 
-Items 4 and 6 to 8 are not done.
+| 4 looser linear solve | default 1e-2 for decks with a 3D grid | SPE9 8.3 to 7.2 s; Norne to day 602 88 to 76 s, 91 and 92 steps, no cuts, Newton 368 to 432 |
+| 6 no Jacobian at the converging iterate | not done | needs residual-only assembly and well kernels; 3 to 5% was only an estimate |
+| 7 wells' Python work | not done | SPE10 has about 2 s in it, spread thinly over many small calls |
+| 8 properties on two threads | not done | no gain above the timing noise on SPE10 (two runs each: 20 and 28 s both ways) |

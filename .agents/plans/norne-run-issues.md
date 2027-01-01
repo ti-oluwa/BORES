@@ -154,8 +154,10 @@ directions. Not tested.
 5. `SWATINIT` not honoured in 57,943 cells is expected at and below the free water level. Water in place
    equals flow's to 2e-6.
 6. Volumes near 1e-6 for wells that never flowed are solver residue of a zero target. Report zero.
+   Done: rates at or below 1e-8 add nothing to a well's volumes.
 7. Two gas cells above the PVT table (594 bar): cells near injectors held at 600 bar. Probably goes with F5
    and F6; not checked.
+   No cell left the table in a run to day 602 after F5 and F6; later days are not checked.
 
 ## Results against flow
 
