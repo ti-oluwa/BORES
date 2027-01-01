@@ -8,8 +8,9 @@ from pathlib import Path
 import attrs
 
 from bores.errors import ValidationError
+from bores.files.names import to_path
 from bores.files.safety import check_name
-from bores.types import Boolean, Integer
+from bores.types import Boolean, Integer, PathOrStr
 
 __all__ = ["CaseFiles", "OutputFile", "SeparateFile", "to_file_text"]
 
@@ -116,7 +117,7 @@ class CaseFiles:
         check_name(self.name, what="case name")
 
     @classmethod
-    def from_path(cls, path: str | Path) -> "CaseFiles":
+    def from_path(cls, path: PathOrStr) -> "CaseFiles":
         """
         Takes the directory and the base name from the path of any file of the case.
 
@@ -124,7 +125,7 @@ class CaseFiles:
             or `run/CASE`.
         :returns: The files of the case.
         """
-        location = Path(path)
+        location = to_path(path)
         suffix = location.suffix.lstrip(".").upper()
         known = {
             extension

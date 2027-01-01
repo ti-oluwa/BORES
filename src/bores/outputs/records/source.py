@@ -2,10 +2,10 @@
 
 import os
 import typing
-from pathlib import Path
 
+from bores.files.names import to_path
 from bores.files.operations import open_regular_file
-from bores.types import Integer
+from bores.types import Integer, PathOrStr
 
 __all__ = ["PositionalFile", "positioned_read"]
 
@@ -36,13 +36,13 @@ class PositionalFile:
     goes through `read_into` or `read_bytes`, so a test can count them by wrapping those two.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: PathOrStr) -> None:
         """
         :param path: The file.
         :raises UnsafeDataError: If it is not a regular file.
         :raises OSError: If it cannot be opened.
         """
-        self.path = Path(path)
+        self.path = to_path(path)
         """The file."""
 
         self.descriptor: int | None = None

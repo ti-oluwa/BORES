@@ -13,7 +13,6 @@ import uuid
 import zlib
 from collections.abc import Mapping
 from contextlib import contextmanager
-from os import PathLike
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +27,7 @@ from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
 from bores.errors import StorageError, UnsafeDataError, ValidationError
 from bores.files.mounts import is_on_smb
+from bores.files.names import to_path
 from bores.files.operations import (
     OPEN_FILE_DELAYS,
     refresh_directory,
@@ -70,7 +70,7 @@ from bores.serde.stores.utils import (
     select_from_array,
 )
 from bores.serde.utils import AnyArray, native_ndarrays
-from bores.types import Boolean, Integer, Number
+from bores.types import Boolean, Integer, Number, PathOrStr
 
 __all__ = [
     "DEFAULT_ZARR_COMPRESSION_LEVEL",
@@ -449,7 +449,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
     def __init__(
         self,
-        store: StoreLike | PathLike | str,
+        store: StoreLike | PathOrStr,
         compressor: ZarrCompressor | Codec | None = DEFAULT_ZARR_COMPRESSOR,
         compression_level: Integer = DEFAULT_ZARR_COMPRESSION_LEVEL,
         chunks: tuple[int, ...] | None = None,
@@ -510,8 +510,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             )
         super().__init__(writer_wait=writer_wait)
         self.store = (
-            validate_path(store, is_directory=True)
-            if isinstance(store, (str, PathLike))
+            validate_path(to_path(store), is_directory=True)
+            if isinstance(store, (str, os.PathLike))
             else store
         )
         self.chunks = chunks
@@ -681,8 +681,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param mode: The mode the group is opened in.
         :returns: The store, which refuses an array that names a codec the store may not run.
         """
-        if isinstance(target, (str, PathLike)):
-            path = os.fspath(target)
+        if isinstance(target, (str, os.PathLike)):
+            path = os.fsdecode(target)
             if path.endswith(".zip"):
                 inner: typing.Any = zarr.storage.ZipStore(path, mode=mode)
             elif path.endswith(".n5"):

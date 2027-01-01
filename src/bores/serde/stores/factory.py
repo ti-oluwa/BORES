@@ -1,11 +1,11 @@
 """Chooses a store backend from a file path."""
 
 import typing
-from os import PathLike
-from pathlib import Path
 
 from bores.errors import ValidationError
+from bores.files.names import to_path
 from bores.serde.stores.base import DataStore
+from bores.types import PathOrStr
 
 __all__ = ["STORE_EXTENSIONS", "open_store"]
 
@@ -18,7 +18,7 @@ STORE_EXTENSIONS: dict[str, str] = {
 """File extension to backend name."""
 
 
-def open_store(filepath: str | PathLike[str], **options: typing.Any) -> DataStore:
+def open_store(filepath: PathOrStr, **options: typing.Any) -> DataStore:
     """
     Creates the store that matches a path's extension.
 
@@ -31,7 +31,7 @@ def open_store(filepath: str | PathLike[str], **options: typing.Any) -> DataStor
         one handle across several calls.
     :raises ValidationError: If the extension belongs to no backend.
     """
-    path = Path(filepath)
+    path = to_path(filepath)
     backend = STORE_EXTENSIONS.get(path.suffix)
     if backend is None:
         raise ValidationError(

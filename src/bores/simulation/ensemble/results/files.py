@@ -16,7 +16,7 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.files.names import is_reserved_name
+from bores.files.names import is_reserved_name, to_path
 from bores.files.operations import read_file_bytes, retry_while_open, sync_directory
 from bores.files.safety import check_name, open_new_binary_file
 from bores.serde.utils import safe_json_dumps
@@ -165,7 +165,7 @@ class EnsembleOutput:
     """
 
     directory: Path | None = attrs.field(
-        default=None, converter=attrs.converters.optional(lambda value: Path(value).absolute())
+        default=None, converter=attrs.converters.optional(lambda value: to_path(value).absolute())
     )
     """
     The results directory, made if it is missing. `None` for a temporary one, removed when the

@@ -1,6 +1,7 @@
 """Eclipse / GRDECL deck core: scanning, tokenisation, and grid dimensions."""
 
 import math
+import os
 import re
 import typing
 import warnings
@@ -9,6 +10,7 @@ from pathlib import Path, PureWindowsPath
 import numpy as np
 
 from bores.errors import UnsafeDataError, ValidationError
+from bores.files.names import to_path
 from bores.files.operations import read_regular_file
 from bores.types import FloatArray, Integer, OneDimension, TextOrPath
 
@@ -679,6 +681,10 @@ def resolve_source(
     source_dir: Path | None = None
     include_stack: tuple[Path, ...] = ()
     budget = IncludeBudget()
+
+    # Any path-like is a path, one that gives its name as bytes included
+    if isinstance(source, os.PathLike):
+        source = to_path(source)
 
     if isinstance(source, bytes):
         text = decode_deck_bytes(source, source="bytes input", encoding=encoding)

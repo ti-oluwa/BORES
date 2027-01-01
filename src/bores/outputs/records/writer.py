@@ -13,11 +13,11 @@ import io
 import os
 import time as clock
 import typing
-from pathlib import Path
 
 import attrs
 
 from bores.errors import OutputFormatError, ValidationError
+from bores.files.names import to_path
 from bores.files.operations import atomic_write
 from bores.files.safety import open_binary_file_for_update, open_new_binary_file
 from bores.outputs.records.binary import (
@@ -36,7 +36,7 @@ from bores.outputs.records.types import (
     RecordValues,
     element_bytes,
 )
-from bores.types import Boolean, Integer, Number
+from bores.types import Boolean, Integer, Number, PathOrStr
 
 __all__ = ["RecordWriter", "write_records"]
 
@@ -187,7 +187,7 @@ class RecordWriter:
 
     def __init__(
         self,
-        path: str | Path,
+        path: PathOrStr,
         *,
         formatted: Boolean = False,
         append: Boolean = False,
@@ -220,7 +220,7 @@ class RecordWriter:
         :raises ValidationError: If `keep_until` is not where a record ends.
         :raises OSError: If the file cannot be opened.
         """
-        self.path = Path(path)
+        self.path = to_path(path)
         """The file."""
 
         self.formatted = bool(formatted)
@@ -445,7 +445,7 @@ class RecordWriter:
 
 def write_records(
     *,
-    path: str | Path,
+    path: PathOrStr,
     records: typing.Iterable[Record],
     formatted: Boolean = False,
 ) -> None:
@@ -460,7 +460,7 @@ def write_records(
     :raises OSError: If the disk refuses the write.
     """
     buffers: dict[ElementType, typing.Any] = {}
-    with atomic_write(Path(path)) as handle:
+    with atomic_write(to_path(path)) as handle:
         for record in records:
             pending = prepare_record(
                 name=record.name,

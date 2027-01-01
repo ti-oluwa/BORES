@@ -3,7 +3,6 @@
 import base64
 import logging
 import typing
-from os import PathLike
 
 import numpy as np
 import numpy.typing as npt
@@ -15,7 +14,7 @@ from bores.serde.base import SerializableT
 from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT
-from bores.types import Integer, Number
+from bores.types import Integer, Number, PathOrStr
 
 __all__ = ["YAMLStore", "refuse_aliases"]
 
@@ -180,7 +179,7 @@ class YAMLStore(ListFileStore[SerializableT]):
     ```
     """
 
-    def __init__(self, filepath: PathLike | str, writer_wait: Number = DEFAULT_WRITER_WAIT):
+    def __init__(self, filepath: PathOrStr, writer_wait: Number = DEFAULT_WRITER_WAIT):
         """
         Initializes the store
 

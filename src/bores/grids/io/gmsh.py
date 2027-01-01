@@ -23,6 +23,7 @@ Gmsh ID  Name       Vertices
 Gmsh reference manual - MSH file format, v2.
 """
 
+import os
 import typing
 from pathlib import Path
 
@@ -30,6 +31,7 @@ import numpy as np
 
 from bores.constants import c
 from bores.errors import GridImportError, UnsupportedGridFormatError
+from bores.files.names import to_path
 from bores.files.operations import read_regular_file
 from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
@@ -129,6 +131,9 @@ def resolve_source(source: TextOrPath, *, encoding: str) -> str:
     :raises GridImportError: If a path cannot be read, or the bytes are not valid in `encoding`.
     :raises UnsafeDataError: If a path is not a regular file or is over `c.MAXIMUM_MESH_BYTES`.
     """
+    if isinstance(source, os.PathLike):
+        source = to_path(source)
+
     if isinstance(source, bytes):
         return decode_text(source, encoding=encoding)
     if isinstance(source, Path):

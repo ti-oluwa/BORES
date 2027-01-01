@@ -8,6 +8,7 @@ the member runs and dropped when it ends, so only running members take memory.
 
 import collections.abc
 import contextlib
+import hashlib
 import os
 import re
 import typing
@@ -19,7 +20,7 @@ import numpy as np
 from bores.deck.file import DEFAULT_KEYWORDS, DeckFile
 from bores.deck.keywords.solution import tvdpf_tracer
 from bores.errors import ValidationError
-from bores.files.names import is_reserved_name
+from bores.files.names import is_reserved_name, to_path
 from bores.grids.base import CellStatus
 from bores.reservoir.temperature import Temperature
 from bores.schedule.summary import SummaryReport
@@ -29,7 +30,7 @@ from bores.simulation.ensemble.resources.planning import (
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
 )
-from bores.types import Boolean, Integer, Number, UnitSystem
+from bores.types import Boolean, Integer, Number, TextOrPath, UnitSystem
 from bores.wells.model import TubingPerformance
 
 __all__ = ["DeckMember", "Member", "MemberSource", "count_active_cells", "estimate_memory"]
@@ -41,6 +42,10 @@ VALID_ID = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_-])?")
 ID_LENGTH_LIMIT = 200
 """Characters an id may have. A file name takes 255 bytes on most systems, and the id is part of
 paths and of run ids. It is a fact of the systems, so it is not a setting."""
+
+
+PATH_LENGTH_LIMIT = 4096
+"""A `str` at least this long is deck text, not a path."""
 
 
 class LastDeck:
@@ -59,26 +64,33 @@ class LastDeck:
         self._deck: DeckFile | None = None
 
     @staticmethod
-    def make_key(*, source: str | Path, settings: typing.Mapping[str, typing.Any]) -> tuple:
+    def make_key(*, source: TextOrPath, settings: typing.Mapping[str, typing.Any]) -> tuple:
         """
-        :param source: The path or the text of the deck.
+        :param source: The path of the deck, or its text as a `str` or `bytes`.
         :param settings: What is given to `DeckFile` besides it.
         :returns: What tells that two members read the same deck: the same file, not changed since,
-            with the same settings.
+            or the same text, with the same settings. A deck given as text is told by its length
+            and digest, so that the key does not hold a copy of it.
         """
-        stamp: tuple[int, int] | None = None
-        text = str(source)
-        if "\n" not in text and len(text) < 4096:
-            with contextlib.suppress(OSError):
-                status = Path(text).stat()
+        identity: tuple[typing.Any, ...]
+        if isinstance(source, bytes):
+            identity = ("bytes", len(source), hashlib.sha256(source).digest())
+        elif isinstance(source, str) and (
+            "\n" in source or "\r" in source or len(source) >= PATH_LENGTH_LIMIT
+        ):
+            encoded = source.encode("utf-8", "surrogatepass")
+            identity = ("text", len(encoded), hashlib.sha256(encoded).digest())
+        else:
+            name = os.fsdecode(source)
+            stamp: tuple[int | None, int | None] = (None, None)
+            # A `str` that names no file is a lone keyword or an error `DeckFile` reports
+            with contextlib.suppress(OSError, ValueError):
+                status = os.stat(name)
                 stamp = (status.st_mtime_ns, status.st_size)
-        return (
-            text,
-            stamp,
-            tuple(sorted((name, repr(value)) for name, value in settings.items())),
-        )
+            identity = ("path", name, *stamp)
+        return (identity, tuple(sorted((key, repr(value)) for key, value in settings.items())))
 
-    def load(self, *, source: str | Path, settings: typing.Mapping[str, typing.Any]) -> DeckFile:
+    def load(self, *, source: TextOrPath, settings: typing.Mapping[str, typing.Any]) -> DeckFile:
         """
         :param source: The path or the text of the deck.
         :param settings: What is given to `DeckFile` besides it.
@@ -108,6 +120,17 @@ def _rebuild_deck_member(fields: dict[str, typing.Any]) -> "DeckMember":
     return DeckMember(**fields)
 
 
+def keep_text(deck: "DeckFile | TextOrPath") -> "DeckFile | str | bytes | Path":
+    """
+    :param deck: What a `DeckMember` was given.
+    :returns: A path-like as a `Path`. A `str` or `bytes`, which may be deck text, and a
+        `DeckFile` are kept as they are.
+    """
+    if isinstance(deck, os.PathLike):
+        return to_path(deck)
+    return deck
+
+
 @attrs.frozen(kw_only=True, eq=False)
 class DeckMember:
     """
@@ -120,8 +143,8 @@ class DeckMember:
     encoding, unit system and strictness, and the deck is read again.
     """
 
-    deck: str | Path | DeckFile
-    """The deck: a path, raw text (whatever `DeckFile` takes) or a parsed `DeckFile`."""
+    deck: DeckFile | str | bytes | Path = attrs.field(converter=keep_text)
+    """The deck: a path, deck text (whatever `DeckFile` takes) or a parsed `DeckFile`."""
 
     encoding: str | None = None
     """Text encoding of the deck file, `DeckFile`'s default if not given. Not for a `DeckFile`."""
@@ -135,7 +158,9 @@ class DeckMember:
     title: str | None = None
     """Title of the case, the deck's own if not given."""
 
-    include_root: str | Path | None = None
+    include_root: Path | None = attrs.field(
+        default=None, converter=attrs.converters.optional(to_path)
+    )
     """The directory every `INCLUDE`d file of the deck has to be in, as `DeckFile` takes it. Not for
     a `DeckFile`, which has its own."""
 
@@ -198,6 +223,7 @@ class DeckMember:
                     "A deck parsed from text cannot be sent to another process. Give the member "
                     "the path of the deck, or its text."
                 )
+
             defaults = {keyword.name: keyword for keyword in DEFAULT_KEYWORDS}
             custom = sorted(
                 name
@@ -331,11 +357,11 @@ MemberSource: typing.TypeAlias = (
     | DeckMember
     | SimulationCase
     | DeckFile
-    | str
-    | Path
+    | TextOrPath
     | typing.Callable[..., SimulationCase]
 )
-"""What an `Ensemble` makes a member from. A `DeckFile` or a path is loaded with no options."""
+"""What an `Ensemble` makes a member from. A `DeckFile`, a path or deck text is loaded with no
+options."""
 
 
 def build_members(sources: typing.Iterable[MemberSource]) -> tuple[Member, ...]:
@@ -350,9 +376,9 @@ def build_members(sources: typing.Iterable[MemberSource]) -> tuple[Member, ...]:
 
     members = []
     for index, source in enumerate(sources):
-        if isinstance(source, (str, Path, DeckFile)):
+        if isinstance(source, (str, bytes, os.PathLike, DeckFile)):
             source = DeckMember(deck=source)
-        member = source if isinstance(source, Member) else Member(case=source)
+        member = source if isinstance(source, Member) else Member(case=source)  # type: ignore[arg-type]
         members.append(member if member.id is not None else attrs.evolve(member, id=str(index)))
     return tuple(members)
 

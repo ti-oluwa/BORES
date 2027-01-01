@@ -7,14 +7,13 @@ import typing
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from os import PathLike
 from pathlib import Path
 
 from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, FileLockError, StorageError
 from bores.files.locks import FileLock
-from bores.files.names import get_path_length_problem, is_reserved_name
+from bores.files.names import get_path_length_problem, is_reserved_name, to_path
 from bores.files.operations import (
     exists_now,
     keep_mode,
@@ -24,7 +23,7 @@ from bores.files.operations import (
 )
 from bores.serde.base import Serializable, SerializableT
 from bores.serde.utils import close_iterator
-from bores.types import Boolean, Number
+from bores.types import Boolean, Number, PathOrStr
 
 __all__ = ["DEFAULT_WRITER_WAIT", "DataStore", "StoreSerializable", "get_claim_path"]
 
@@ -426,7 +425,7 @@ def _check_windows_path(path: Path, *, is_directory: Boolean, platform: str) -> 
 
 
 def validate_path(
-    filepath: PathLike | str,
+    filepath: PathOrStr,
     expected_extension: str | None = None,
     is_directory: bool = False,
     platform: str = sys.platform,
@@ -445,7 +444,7 @@ def validate_path(
     :return: Validated Path object
     :raises StorageError: If filepath is invalid or has wrong extension
     """
-    path = Path(filepath)
+    path = to_path(filepath)
     if platform == "win32":
         _check_windows_path(path, is_directory=is_directory, platform=platform)
 
@@ -623,7 +622,7 @@ class StoreSerializable(Serializable):
         store.dump([self], **dump_kwargs)
 
     @classmethod
-    def from_file(cls, filepath: str | PathLike[str], **load_kwargs: typing.Any) -> Self | None:
+    def from_file(cls, filepath: PathOrStr, **load_kwargs: typing.Any) -> Self | None:
         """
         Loads an instance from a file, using the backend its extension names.
 
@@ -633,13 +632,14 @@ class StoreSerializable(Serializable):
         """
         from bores.serde.stores.factory import open_store
 
-        if not exists_now(Path(filepath)):
+        filepath = to_path(filepath)
+        if not exists_now(filepath):
             raise StorageError(f"Cannot load {cls.__name__!r}: {filepath} does not exist")
         return cls.read(open_store(filepath), **load_kwargs)
 
     def to_file(
         self,
-        filepath: str | PathLike[str],
+        filepath: PathOrStr,
         store_options: typing.Mapping[str, typing.Any] | None = None,
         **dump_kwargs: typing.Any,
     ) -> None:
@@ -651,4 +651,4 @@ class StoreSerializable(Serializable):
         """
         from bores.serde.stores.factory import open_store
 
-        self.save(open_store(filepath, **(store_options or {})), **dump_kwargs)
+        self.save(open_store(to_path(filepath), **(store_options or {})), **dump_kwargs)

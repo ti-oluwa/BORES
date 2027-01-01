@@ -3,11 +3,10 @@
 import logging
 import typing
 from collections.abc import Sequence
-from pathlib import Path
 
 from bores.outputs.reports.formats import WellTable
 from bores.outputs.restart import RestartCadence, RestartMode, RestartSchedule
-from bores.types import Boolean, Number
+from bores.types import Boolean, Number, PathOrStr
 
 if typing.TYPE_CHECKING:
     from bores.deck import DeckFile
@@ -135,7 +134,7 @@ def get_restart_schedule(
 def load_output_plan(
     *,
     deck_file: "DeckFile",
-    directory: str | Path,
+    directory: PathOrStr,
     name: str | None = None,
     options: "OutputOptions | None" = None,
     **changes: typing.Any,
@@ -164,7 +163,7 @@ def load_output_plan(
 def make_output_plan(
     *,
     options: "OutputOptions",
-    directory: str | Path,
+    directory: PathOrStr,
     name: str | None = None,
     **changes: typing.Any,
 ) -> "OutputPlan":

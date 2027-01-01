@@ -1,7 +1,6 @@
 """JSON storage backend."""
 
 import typing
-from os import PathLike
 
 import orjson
 
@@ -11,7 +10,7 @@ from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT
 from bores.serde.utils import safe_json_dumps
-from bores.types import Number
+from bores.types import Number, PathOrStr
 
 __all__ = ["JSONStore"]
 
@@ -47,7 +46,7 @@ class JSONStore(ListFileStore[SerializableT]):
 
     def __init__(
         self,
-        filepath: PathLike | str,
+        filepath: PathOrStr,
         writer_wait: Number = DEFAULT_WRITER_WAIT,
     ):
         """

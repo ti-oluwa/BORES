@@ -27,7 +27,6 @@ import logging
 import math
 import typing
 import warnings
-from pathlib import Path
 
 import attrs
 import numba
@@ -46,6 +45,7 @@ from bores.deck.core import DeckParseError, check_deck_name
 from bores.deck.file import DeckFile
 from bores.deck.precheck import find_missing
 from bores.errors import GridExportError, GridImportError
+from bores.files.names import to_path
 from bores.files.operations import atomic_write
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
@@ -732,7 +732,7 @@ def dump_grdecl(
         raise GridExportError(f"The GRDECL text cannot be encoded as {encoding!r}: {exc}") from exc
 
     # The old file stays whole until the new one is complete.
-    with atomic_write(Path(destination), mode="wb") as file:
+    with atomic_write(to_path(destination), mode="wb") as file:
         file.write(data)
     return None
 

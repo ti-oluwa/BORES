@@ -23,6 +23,7 @@ import numpy as np
 
 from bores.errors import ValidationError
 from bores.files.locks import FileLock
+from bores.files.names import to_path
 from bores.files.safety import check_name
 from bores.outputs.connections import MINIMUM_PAIR_TRANSMISSIBILITY, sort_connections
 from bores.outputs.evaluation import RowReader
@@ -85,6 +86,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    PathOrStr,
     Phases,
     UnitSystem,
 )
@@ -178,7 +180,7 @@ def resolve_output_plan(
         root = os.environ.get(OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE) or DEFAULT_OUTPUT_DIRECTORY
         directory = Path(root) / name
     else:
-        directory = Path(outputs)
+        directory = to_path(outputs)
     return make_output_plan(options=options, directory=directory, name=name)
 
 
@@ -186,7 +188,7 @@ def resolve_output_plan(
 class OutputPlan:
     """Which files a run writes, where, and how often they are forced to disk."""
 
-    directory: Path = attrs.field(converter=Path)
+    directory: Path = attrs.field(converter=to_path)
     """The directory of the files. It is made if it is not there."""
 
     name: str = DEFAULT_CASE_NAME
@@ -254,7 +256,7 @@ class OutputPlan:
         cls,
         deck_file: "DeckFile",
         *,
-        directory: "str | Path",
+        directory: "PathOrStr",
         name: str | None = None,
         **changes: typing.Any,
     ) -> "OutputPlan":
@@ -309,7 +311,7 @@ class OutputPlan:
         return CaseFiles(directory=self.directory, name=self.name)
 
 
-OutputRequest = OutputPlan | str | os.PathLike[str] | bool | None
+OutputRequest = OutputPlan | PathOrStr | bool | None
 """What a run is asked to write, see `resolve_output_plan`."""
 
 

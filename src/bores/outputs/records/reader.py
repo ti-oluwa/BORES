@@ -8,11 +8,11 @@ mapped file would end the process with a signal, and Windows could not replace a
 
 import logging
 import typing
-from pathlib import Path
 
 import numpy as np
 
 from bores.errors import OutputFormatError, UnsafeDataError, ValidationError
+from bores.files.names import to_path
 from bores.outputs.records.binary import (
     BIG_ENDIAN,
     BLOCKS_PER_BUFFER,
@@ -35,7 +35,7 @@ from bores.outputs.records.types import (
     native_dtype,
 )
 from bores.serde.limits import get_array_limit
-from bores.types import Boolean, BooleanArray, Integer, NumberArray, OneDimension
+from bores.types import Boolean, BooleanArray, Integer, NumberArray, OneDimension, PathOrStr
 
 __all__ = ["RecordFile", "RecordView"]
 
@@ -62,7 +62,7 @@ class RecordFile:
     still writing is read with `refresh`, which indexes what was added since.
     """
 
-    def __init__(self, path: str | Path, *, formatted: Boolean | None = None) -> None:
+    def __init__(self, path: PathOrStr, *, formatted: Boolean | None = None) -> None:
         """
         Opens a file and indexes its records.
 
@@ -76,7 +76,7 @@ class RecordFile:
         :raises UnsafeDataError: If the file is not a regular file.
         :raises OSError: If it cannot be opened.
         """
-        self.path = Path(path)
+        self.path = to_path(path)
         """The file."""
 
         self.source = PositionalFile(self.path)

@@ -5,13 +5,14 @@ import contextlib
 import errno
 import logging
 import os
-import pathlib
 import sys
 import typing
 from collections.abc import Callable
 
 from bores.errors import UnsafePathError
+from bores.files.names import to_path
 from bores.logs.events import LogEvent
+from bores.types import PathOrStr
 
 
 @typing.runtime_checkable
@@ -138,7 +139,7 @@ class FileSink(LineSink):
 
     def __init__(
         self,
-        path: str | pathlib.Path,
+        path: PathOrStr,
         *,
         mode: str = "a",
         encoding: str = "utf-8",
@@ -155,7 +156,7 @@ class FileSink(LineSink):
         :param backups: How many rotated files are kept.
         :param format: `"text"`, `"json"`, or `None` for the format of `configure_logging`.
         """
-        self.path = pathlib.Path(path)
+        self.path = to_path(path)
         self.mode = mode
         self.encoding = encoding
         self.maximum_bytes = maximum_bytes
@@ -306,8 +307,9 @@ def resolve_sink(spec: typing.Any) -> LogSink:
             from bores.logs.integrations.loguru import LoguruSink
 
             return LoguruSink()
+
     if isinstance(spec, (str, os.PathLike)):
-        return FileSink(os.fspath(spec))
+        return FileSink(spec)
     if callable(spec):
         return CallbackSink(spec)
     raise TypeError(f"{spec!r} is not a log sink.")

@@ -3,7 +3,6 @@
 import logging
 import typing
 from abc import abstractmethod
-from os import PathLike
 from pathlib import Path
 
 from bores.errors import StorageError
@@ -21,7 +20,7 @@ from bores.serde.stores.base import (
     validate_path,
 )
 from bores.serde.stores.utils import from_storable, to_storable
-from bores.types import Number
+from bores.types import Number, PathOrStr
 
 __all__ = ["ListFileStore"]
 
@@ -69,7 +68,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
 
     def __init__(
         self,
-        filepath: PathLike | str,
+        filepath: PathOrStr,
         *,
         expected_extension: str,
         writer_wait: Number = DEFAULT_WRITER_WAIT,

@@ -368,8 +368,9 @@ from bores.deck.keywords.summary import (
     WWPT,
 )
 from bores.deck.operators import Operation, resolve_operations
+from bores.files.names import to_path
 from bores.logs import timed
-from bores.types import Integer, Number, TextOrPath, UnitSystem
+from bores.types import Integer, Number, PathOrStr, TextOrPath, UnitSystem
 
 __all__ = ["DEFAULT_KEYWORDS", "DataFile", "DeckFile"]
 
@@ -745,7 +746,7 @@ SUMMARY_KEYWORDS = frozenset({
 })
 """The keywords of the `SUMMARY` section."""
 
-DEFAULT_KEYWORDS = (
+DEFAULT_KEYWORDS: frozenset[Keyword[typing.Any]] = (
     SECTION_KEYWORDS
     | RUNSPEC_KEYWORDS
     | GRID_KEYWORDS
@@ -772,7 +773,7 @@ def find_source_path(source: TextOrPath) -> Path | None:
     if isinstance(source, bytes):
         return None
     if isinstance(source, os.PathLike):
-        return Path(source).resolve()
+        return to_path(source).resolve()
     if isinstance(source, str) and "\n" not in source:
         try:
             candidate = Path(source)
@@ -891,7 +892,7 @@ class DeckFile:
         unit_system: UnitSystem | None = None,
         strict: bool = False,
         load_tracer_keywords: bool = True,
-        include_root: str | os.PathLike[str] | None = None,
+        include_root: PathOrStr | None = None,
         maximum_grid_cells: Integer | None = None,
         maximum_copy_operations: Integer | None = None,
     ) -> None:
@@ -949,7 +950,7 @@ class DeckFile:
         self.strict = strict
         self.maximum_copy_operations = maximum_copy_operations
         self.encoding = encoding
-        self.include_root = None if include_root is None else Path(include_root).absolute()
+        self.include_root = None if include_root is None else to_path(include_root).absolute()
         self.path = find_source_path(source)
         with timed(logger, "Parsing the deck", level=logging.INFO):
             self._deck = Deck(
@@ -1032,14 +1033,14 @@ class DeckFile:
     @classmethod
     def from_file(
         cls,
-        path: str | os.PathLike[str],
+        path: PathOrStr,
         *,
         keywords: Collection[Keyword[typing.Any]] = DEFAULT_KEYWORDS,
         encoding: str = "ascii",
         unit_system: UnitSystem | None = None,
         strict: bool = False,
         load_tracer_keywords: bool = True,
-        include_root: str | os.PathLike[str] | None = None,
+        include_root: PathOrStr | None = None,
         maximum_grid_cells: Integer | None = None,
         maximum_copy_operations: Integer | None = None,
     ) -> Self:
@@ -1058,7 +1059,7 @@ class DeckFile:
         :raises DeckParseError: If the file does not exist or cannot be read.
         """
         return cls(
-            Path(path),
+            to_path(path),
             keywords=keywords,
             encoding=encoding,
             unit_system=unit_system,

@@ -9,11 +9,11 @@ import math
 import threading
 import time as clock
 import typing
-from pathlib import Path
 
 import attrs
 
 from bores.errors import ValidationError
+from bores.files.names import to_path
 from bores.files.operations import atomic_write
 from bores.logs.utils import warn_once
 from bores.simulation.ensemble.displays import describe_counts
@@ -36,7 +36,7 @@ from bores.simulation.monitoring.safety import (
     stop_live,
     write_line,
 )
-from bores.types import Boolean, Integer, Number
+from bores.types import Boolean, Integer, Number, PathOrStr
 from bores.utils import format_duration
 
 if typing.TYPE_CHECKING:
@@ -243,7 +243,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         draws_per_second: Number = DRAWS_PER_SECOND,
         padding: tuple[Integer, Integer] = PANEL_PADDING,
         console: Console | None = None,
-        record: Path | str | None = None,
+        record: PathOrStr | None = None,
         record_interval: Number = RECORD_INTERVAL,
         maximum_record_bytes: Integer = MAXIMUM_RECORD_BYTES,
         maximum_record_members: Integer = MAXIMUM_RECORD_MEMBERS,
@@ -283,7 +283,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         """The blank lines above and below, and columns either side, of the panel's content."""
         self.console = console
         """The console drawn to, `None` for the default one."""
-        self.record = Path(record) if record is not None else None
+        self.record = None if record is None else to_path(record)
         """The file the snapshots are saved to, `None` for none."""
         self.record_interval = float(record_interval)
         """Seconds between two saved snapshots."""

@@ -22,6 +22,7 @@ import numpy as np
 
 from bores.constants import c
 from bores.errors import OutputFormatError, ValidationError
+from bores.files.names import to_path
 from bores.logs.utils import warn_once
 from bores.outputs.keywords import (
     NO_NAME,
@@ -54,6 +55,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    PathOrStr,
     TwoDimensions,
     UnitSystem,
 )
@@ -504,16 +506,21 @@ def write_summary_files(
     missing = [key for key in chosen if key not in report.key_ids]
     if missing:
         raise ValidationError(f"The report has no vector {missing[:5]}.")
+
     layout = build_layout(
-        keys=chosen, unit_system=unit_system, dimensions=dimensions, start_date=start_date
+        keys=chosen,
+        unit_system=unit_system,
+        dimensions=dimensions,
+        start_date=start_date,
     )
-    files = CaseFiles(directory=Path(directory), name=name)
+    files = CaseFiles(directory=directory, name=name)
     targets = [
         files.path(OutputFile.SMSPEC, formatted=formatted),
         files.path(OutputFile.UNSMRY, formatted=formatted),
     ]
     if column_summary:
         targets.append(files.path(OutputFile.ESMRY))
+
     if not overwrite:
         for target in targets:
             if target.exists():
@@ -536,6 +543,7 @@ def write_summary_files(
             if (row + 1) % batch == 0:
                 writer.commit()
         writer.commit()
+
     if column_summary:
         write_column_summary(
             layout=layout,
@@ -609,6 +617,7 @@ def write_column_summary(
         yield Record(name="TSTEP", element_type=ElementType.INTEGER, values=steps)
         yield Record(name="V0", element_type=ElementType.REAL, values=file_times)
         yield Record(name="V1", element_type=ElementType.REAL, values=years)
+
         for column in range(values.shape[1]):
             converted = np.nan_to_num(
                 values[:, column] * factors[column + 2], nan=0.0, posinf=np.inf, neginf=-np.inf
@@ -626,7 +635,7 @@ class SummaryFile:
     the others. Close it when done, or use it as a context manager.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: PathOrStr) -> None:
         """
         :param path: Any file of the case, such as `run/CASE.UNSMRY`, or `run/CASE` alone. An
             `.ESMRY` is read as it is. Otherwise the SMSPEC is read, with the text or binary
@@ -651,7 +660,7 @@ class SummaryFile:
         """The vectors the file holds."""
 
         try:
-            if Path(path).suffix.upper() == f".{OutputFile.ESMRY.extension}":
+            if to_path(path).suffix.upper() == f".{OutputFile.ESMRY.extension}":
                 self.open_columns()
             else:
                 self.open_steps()

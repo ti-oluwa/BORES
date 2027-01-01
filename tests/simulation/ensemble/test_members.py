@@ -1,5 +1,6 @@
 """Tests for `bores.simulation.ensemble.members`."""
 
+import os
 import pickle
 import typing
 from pathlib import Path
@@ -13,7 +14,7 @@ from bores.deck.core import DeckParseError
 from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import ValidationError
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.ensemble.members import DeckMember
+from bores.simulation.ensemble.members import DeckMember, LastDeck
 from bores.types import UnitSystem
 from tests.factories import SPE1_DECK
 
@@ -81,6 +82,77 @@ class TestDeckMember:
     ) -> None:
         with pytest.raises(ValidationError, match="encoding, strict, include_root"):
             DeckMember(deck=deck_file, encoding="utf-8", strict=True, include_root="x")
+
+
+class NamedPath(os.PathLike):
+    """A path-like that is not a `Path`, and that gives its name as `bytes`."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __fspath__(self) -> bytes:
+        return os.fsencode(self.path)
+
+
+class TestDeckKey:
+    """What tells a worker that two members read the same deck."""
+
+    DECK = "RUNSPEC\nFIELD\nDIMENS\n 1 1 1 /\n"
+
+    @pytest.fixture
+    def path(self, tmp_path: Path) -> Path:
+        path = tmp_path / "CASE.DATA"
+        path.write_text(self.DECK, encoding="ascii")
+        return path
+
+    def test_a_path_and_a_path_like_of_one_file_are_one_deck(self, path: Path) -> None:
+        keys = [
+            LastDeck.make_key(source=source, settings={})
+            for source in (path, str(path), NamedPath(path))
+        ]
+        assert keys[0] == keys[1] == keys[2]
+
+    def test_a_file_that_changed_is_another_deck(self, path: Path) -> None:
+        before = LastDeck.make_key(source=path, settings={})
+        path.write_text(self.DECK + "\n", encoding="ascii")
+        assert LastDeck.make_key(source=path, settings={}) != before
+
+    def test_text_and_bytes_are_told_apart_and_are_not_held(self, path: Path) -> None:
+        text = self.DECK * 200
+        keys = [
+            LastDeck.make_key(source=source, settings={})
+            for source in (text, text.encode(), str(text.encode()), path)
+        ]
+        assert len(set(keys)) == len(keys)
+        assert len(repr(keys[:2])) < 300
+
+    def test_short_bytes_that_name_a_file_are_text_not_a_path(self, path: Path) -> None:
+        name = str(path).encode()
+        assert LastDeck.make_key(source=name, settings={}) != LastDeck.make_key(
+            source=path, settings={}
+        )
+
+    def test_settings_are_part_of_the_key(self, path: Path) -> None:
+        assert LastDeck.make_key(source=path, settings={}) != LastDeck.make_key(
+            source=path, settings={"encoding": "utf-8"}
+        )
+
+    @pytest.mark.parametrize("kind", ["path", "string", "path-like", "text", "bytes"])
+    def test_every_kind_of_source_is_read(self, path: Path, kind: str) -> None:
+        sources = {
+            "path": path,
+            "string": str(path),
+            "path-like": NamedPath(path),
+            "text": self.DECK,
+            "bytes": self.DECK.encode(),
+        }
+        deck = DeckFile(sources[kind])
+        assert deck.dimensions is not None
+        assert (deck.path is None) == (kind in ("text", "bytes"))
+
+    def test_a_member_of_bytes_can_be_sent_to_another_process(self) -> None:
+        member = DeckMember(deck=self.DECK.encode())
+        assert pickle.loads(pickle.dumps(member)).deck == self.DECK.encode()
 
 
 @pytest.mark.integration

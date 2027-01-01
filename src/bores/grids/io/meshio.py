@@ -13,6 +13,7 @@ read too. `load_mesh` refuses those formats unless `allow_external_files=True`; 
 meshes you trust.
 """
 
+import os
 import stat
 import tempfile
 import typing
@@ -23,6 +24,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.constants import c
+from bores.files.names import to_path
 from bores.types import IntArray, Integer, NumberArray, OneDimension, UnitSystem
 
 try:
@@ -255,6 +257,9 @@ def _load(
     """
     if file_format is not None:
         _check_format_name(file_format, error=GridImportError)
+
+    if isinstance(source, os.PathLike):
+        source = to_path(source)
 
     if isinstance(source, bytes):
         if file_format is None:
@@ -673,7 +678,7 @@ def _dump(
         payload = dump_polyhedral(grid, cell_data=cell_data)
         if destination is None:
             return payload
-        with atomic_write(Path(destination)) as file:
+        with atomic_write(to_path(destination)) as file:
             file.write(payload)
         return None
 
@@ -698,12 +703,12 @@ def _dump(
             return payload
 
         # A file that holds the whole mesh is replaced whole or not at all
-        with atomic_write(Path(destination)) as file:
+        with atomic_write(to_path(destination)) as file:
             file.write(payload)
         return None
 
     # The other formats write files beside this one, which are written where they are named
-    path = Path(destination)
+    path = to_path(destination)
     try:
         meshio.write(str(path), mesh, file_format=file_format)
     except Exception as exc:

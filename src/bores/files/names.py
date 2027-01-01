@@ -5,14 +5,27 @@ import re
 import sys
 from pathlib import Path
 
-from bores.types import Boolean, Integer
+from bores.types import Boolean, Integer, PathOrStr
 
 __all__ = [
     "WINDOWS_PATH_LIMIT",
     "are_long_paths_enabled",
     "get_path_length_problem",
     "is_reserved_name",
+    "to_path",
 ]
+
+
+def to_path(path: PathOrStr) -> Path:
+    """
+    Turns a path as a caller gives it into a `Path`. Public entry points take a `str` or any
+    path-like, and everything behind them takes a `Path`, so each casts once, here.
+
+    :param path: A `str` or a path-like, one whose name is `bytes` included.
+    :returns: The path.
+    """
+    return Path(os.fsdecode(path))
+
 
 RESERVED_NAMES = re.compile(r"(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3])", re.IGNORECASE)
 """Names of devices on Windows, which are no files, with any extension or none. `aux.h5` and

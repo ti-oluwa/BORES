@@ -1,6 +1,6 @@
 import enum
+import os
 import typing
-from pathlib import Path
 from typing import TypeAlias
 
 import attrs
@@ -1009,8 +1009,8 @@ class SupportsUnitSystem(typing.Protocol):
     ) -> Self: ...
 
 
-PathOrStr = str | Path
-TextOrPath = str | bytes | Path
+PathOrStr = str | os.PathLike
+TextOrPath = str | bytes | os.PathLike
 
 
 @attrs.frozen(kw_only=True, slots=True)

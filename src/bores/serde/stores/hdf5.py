@@ -7,7 +7,6 @@ import time as clock
 import typing
 from collections.abc import Mapping
 from contextlib import contextmanager, suppress
-from os import PathLike
 from pathlib import Path
 
 import h5py  # type: ignore[import-untyped]
@@ -48,7 +47,7 @@ from bores.serde.stores.utils import (
     select_from_array,
 )
 from bores.serde.utils import AnyArray, native_ndarrays
-from bores.types import Boolean, Integer, Number
+from bores.types import Boolean, Integer, Number, PathOrStr
 
 __all__ = [
     "DEFAULT_HDF5_COMPRESSION",
@@ -292,7 +291,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
 
     def __init__(
         self,
-        filepath: PathLike | str,
+        filepath: PathOrStr,
         compression: HDF5Compression | Mapping[str, typing.Any] | None = DEFAULT_HDF5_COMPRESSION,
         compression_opts: Integer = DEFAULT_HDF5_COMPRESSION_LEVEL,
         chunks: tuple[int, ...] | None = None,

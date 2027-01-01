@@ -1,10 +1,9 @@
 """Files for text reports, which never grow without a bound and never stop a run."""
 
 import logging
-import typing
 
 from bores.logs.sinks import FileSink
-from bores.types import Boolean, Integer
+from bores.types import Boolean, Integer, PathOrStr
 
 __all__ = ["CappedFileSink"]
 
@@ -23,7 +22,7 @@ class CappedFileSink(FileSink):
 
     def __init__(
         self,
-        path: "str | typing.Any",
+        path: PathOrStr,
         *,
         maximum_bytes: Integer = DEFAULT_MAXIMUM_BYTES,
         rotate: Boolean = False,

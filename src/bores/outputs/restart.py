@@ -26,6 +26,7 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.files.names import to_path
 from bores.logs.utils import warn_once
 from bores.outputs.naming import to_file_text
 from bores.outputs.records import ElementType, RecordFile, RecordWriter
@@ -43,6 +44,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    PathOrStr,
     Phases,
     TwoDimensions,
     UnitSystem,
@@ -332,13 +334,13 @@ def get_control_code(
     """
     if is_injector:
         own = (
-            INJECTOR_RATE_CODES.get(phase, 0)
+            INJECTOR_RATE_CODES.get(int(phase), 0)
             if mode == InjectorControlModeTag.RATE
-            else INJECTOR_OTHER_CODES.get(mode, 0)
+            else INJECTOR_OTHER_CODES.get(int(mode), 0)
         )
         on_group = mode == InjectorControlModeTag.GROUP
     else:
-        own = PRODUCER_CONTROL_CODES.get(mode, 0)
+        own = PRODUCER_CONTROL_CODES.get(int(mode), 0)
         on_group = mode == ProducerControlModeTag.GROUP
 
     if limit_row != UNSET_INT:
@@ -863,7 +865,7 @@ class RestartFile:
     and the arrays of each read when they are asked for. Close it when done.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: PathOrStr) -> None:
         """
         :param path: The restart file, binary or text.
         :raises OutputFormatError: If the file is damaged or a group has no `DOUBHEAD`.
@@ -892,7 +894,7 @@ class RestartFile:
             self.ends = ends
             """The position of the last record of each group."""
 
-            suffix = Path(path).suffix[2:]
+            suffix = to_path(path).suffix[2:]
             self.sequences = np.array(
                 [
                     int(self.file.read(self.file.entries[int(at)])[0])

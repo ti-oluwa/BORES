@@ -1,7 +1,6 @@
 import logging
 import typing
 import warnings
-from os import PathLike
 
 import attrs
 import numpy as np
@@ -45,6 +44,7 @@ from bores.blackoil.pvt.water_vapor import WaterVaporTables, build_water_vapor_t
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
+from bores.files.names import to_path
 from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.temperature import Temperature
 from bores.serde.stores import StoreSerializable
@@ -58,6 +58,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    PathOrStr,
     PVTExtrapolation,
     TableQuery,
     TableResult,
@@ -222,8 +223,8 @@ def extend_pressure_rows(
     :param top_pressure: The pressure of the high row, in the unit of `pressures`.
     :returns: The pressures and values with the rows added.
     """
-    pressures = np.asarray(pressures)
-    values = np.asarray(values)
+    pressures = np.asarray(pressures)  # type: ignore[assignment]
+    values = np.asarray(values)  # type: ignore[assignment]
     base = name.removeprefix("undersaturated_")
     sloped = base in SLOPE_EXTRAPOLATED_TABLES
     ratio = base in RATIO_EXTRAPOLATED_TABLES
@@ -236,7 +237,7 @@ def extend_pressure_rows(
             floor = 0.0 if ratio else HIGH_END_FRACTION * top
             top = np.maximum(values[-1] + slope * (top_pressure - pressures[-1]), floor)
 
-        knots.append(np.array([top_pressure], dtype=pressures.dtype))
+        knots.append(np.array([top_pressure], dtype=pressures.dtype))  # type: ignore[arg-type]
         rows.append(top[None, :].astype(values.dtype, copy=False))
 
     if pressures[0] > 0:
@@ -246,9 +247,9 @@ def extend_pressure_rows(
             floor = 0.0 if ratio else LOW_END_FRACTION * bottom
             bottom = np.maximum(values[0] - slope * pressures[0], floor)
 
-        knots.insert(0, np.zeros(1, dtype=pressures.dtype))
+        knots.insert(0, np.zeros(1, dtype=pressures.dtype))  # type: ignore[arg-type]
         rows.insert(0, bottom[None, :].astype(values.dtype, copy=False))
-    return np.concatenate(knots), np.concatenate(rows)
+    return np.concatenate(knots), np.concatenate(rows)  # type: ignore[return-value]
 
 
 def build_derived_tables(data: PVTData, pvt: StaticPVT) -> PVTData:
@@ -761,7 +762,7 @@ class PVTTable(StoreSerializable):
 
     def __init__(
         self,
-        data: PVTData | PathLike[str] | str,
+        data: PVTData | PathOrStr,
         interpolation_method: InterpolationMethod = "linear",
         validate: bool = True,
         warn_on_extrapolation: bool = False,
@@ -794,7 +795,7 @@ class PVTTable(StoreSerializable):
                 f"Invalid `pvt_extrapolation` {pvt_extrapolation!r}. Must be 'linear' or 'hold'."
             )
         if not isinstance(data, PVTData):
-            pvt_data = PVTData.read(data)  # type: ignore[assignment]
+            pvt_data = PVTData.from_file(to_path(data))
             if pvt_data is None:
                 raise ValidationError(f"Invalid PVT data file {data!s}")
             data = pvt_data
@@ -955,7 +956,7 @@ class PVTTable(StoreSerializable):
                 if extends:
                     knots, values = extend_pressure_rows(
                         pressures=pressures,
-                        values=values,
+                        values=values,  # type: ignore[arg-type]
                         name=name,
                         top_pressure=top_pressure,
                     )
@@ -1006,7 +1007,7 @@ class PVTTable(StoreSerializable):
                     # The knots of the 2-D tables, which are read beside this one
                     flat_pressures, flat_values = extend_pressure_rows(
                         pressures=pressures,
-                        values=flat_values,
+                        values=flat_values,  # type: ignore[arg-type]
                         name=name,
                         top_pressure=top_pressure,
                     )
@@ -1776,7 +1777,7 @@ class PVTTable(StoreSerializable):
         if self.pvt_extrapolation == "linear" and self.interpolation_method != "cubic":
             knots, solubility_rows = extend_pressure_rows(
                 pressures=knots,
-                values=solubility_rows,
+                values=solubility_rows,  # type: ignore[arg-type]
                 name="solubility_in_water",
                 top_pressure=max(
                     EXTRAPOLATION_TOP_FACTOR * float(knots[-1]),
