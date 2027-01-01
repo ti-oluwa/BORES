@@ -376,16 +376,17 @@ UNIT_LABELS = {
 """The labels of volume, density, pressure and temperature in each unit system."""
 
 
-def log_co2_storage(case: SimulationCase, *, pvt: PVT) -> None:
+def log_co2_storage(case: SimulationCase) -> None:
     """
     Logs the size of a CO2 storage model and the surface densities it computes with.
 
     :param case: The loaded case.
-    :param pvt: Its PVT tables, in the unit system of the case.
     """
-    if not logger.isEnabledFor(logging.INFO):
+    if not logger.isEnabledFor(logging.INFO) or case.source_model is None:
         return
 
+    # The model's tables are in the units of the case, whatever those of the deck
+    pvt = case.source_model.fluid.pvt
     unit_system = case.model.reservoir.unit_system
     volume, density, pressure, temperature = UNIT_LABELS[unit_system]
     pore_volumes = case.model.reservoir.pore_volumes
@@ -1191,7 +1192,7 @@ def load_case(
         len(case.model.wells.names) if case.model.wells else 0,
         unit_system.name,
     )
-    if pvt is not None and case.runspec.phases is not None and case.runspec.phases.co2_storage:
-        log_co2_storage(case, pvt=pvt)
+    if case.runspec.phases is not None and case.runspec.phases.co2_storage:
+        log_co2_storage(case)
 
     return case

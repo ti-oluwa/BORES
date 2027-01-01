@@ -17,7 +17,7 @@ from bores.deck.support import UnsupportedKeywordError
 from bores.errors import CaseLoadError, ValidationError
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.deck import load_case, load_summary_schedule
-from bores.types import Boolean
+from bores.types import Boolean, UnitSystem
 from tests.factories import SPE1_DECK
 
 
@@ -353,3 +353,9 @@ class TestCO2StorageLog:
 
         assert "total pore volume: 300000 m3" in caplog.text
         assert "surface density of CO2 1.86818 kg/m3" in caplog.text
+
+    def test_the_units_are_those_of_the_case(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.INFO, logger="bores.simulation.case.deck"):
+            load_case("data/CO2STORE_GW.DATA", strictness="low", unit_system=UnitSystem.FIELD)
+
+        assert "surface density of CO2 0.1166267 lb/ft3" in caplog.text
