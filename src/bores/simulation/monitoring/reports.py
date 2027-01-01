@@ -61,6 +61,12 @@ class RunInfo:
     n_wells: Integer = 0
     """Wells of the run."""
 
+    dimensions: tuple[Integer, Integer, Integer] | None = None
+    """Cells of the grid along `i`, `j` and `k`, `None` for a grid with none."""
+
+    deck_path: str | None = None
+    """The deck file the case was loaded from, `None` for a case that was not loaded from one."""
+
     run_id: str = ""
     """The run's id (`RunHandle.id`), to tell runs apart. Empty if not given."""
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import datetime
 import glob
 import time as clock
 import typing
@@ -11,6 +12,7 @@ from bores.logs.attach import SinkAttachment
 from bores.logs.events import LogEvent
 from bores.outputs.naming import OutputFile
 from bores.outputs.reports.formats import ReportFormat
+from bores.outputs.reports.header import format_footer, format_header, format_resumed_header
 from bores.outputs.reports.sinks import CappedFileSink
 from bores.types import Integer
 
@@ -72,6 +74,9 @@ class ReportObserver:
 
         self.attachment: SinkAttachment | None = None
         """What listens to the log, while there is anything to listen for."""
+
+        self.started: datetime.datetime | None = None
+        """When the run started, with the time zone of the machine."""
 
         self.step = 0
         """The accepted steps so far."""
@@ -136,6 +141,21 @@ class ReportObserver:
             extension: self.outputs.resume and self.holds_text(extension)
             for extension in {report.extension for report in self.formats}
         }
+        # Once for each file, whatever number of formats write to it
+        self.started = datetime.datetime.now().astimezone()
+        for extension, holds_text in appended.items():
+            try:
+                header = (
+                    format_resumed_header(moment=self.started)
+                    if holds_text
+                    else format_header(info=info, moment=self.started)
+                )
+            except Exception as error:
+                self.outputs.fail(target="report header", error=error, step=0, time=0.0)
+                continue
+
+            self.writer(extension)(header)
+
         for report in self.formats:
             report.start(
                 info=info,
@@ -244,6 +264,13 @@ class ReportObserver:
                 self.outputs.fail(
                     target=type(report).__name__, error=failure, step=self.step, time=self.time
                 )
+
+        if self.started is not None:
+            footer = format_footer(
+                started=self.started, moment=datetime.datetime.now().astimezone()
+            )
+            for extension in tuple(self.sinks):
+                self.writer(extension, last=True)(footer)
 
         for sink in self.sinks.values():
             try:

@@ -162,6 +162,10 @@ as metric with a warning.
   `ReportObserver(outputs=)`: a run adds it to its observers when `OutputPlan.reports` is not empty. It deep-copies the formats,
   so a plan serves several runs, writes through a function that keeps a failure in `RunOutputs.errors` and never raises, and
   listens to the log through `bores.logs.attach_sinks` narrowed to `run_id=<id>`, so two runs in a process keep apart.
+  `header.py`: every report file starts with `BANNER`, then the program, the machine, the start time with its zone, the case
+  (`RunInfo.dimensions`, `deck_path` from `SimulationCase.deck_path`) and the options that are not the default; a file a run
+  continues gets one line instead; `ReportObserver.on_run_end` adds the end time and elapsed. Written once for each file, read
+  once at the start of the run; a value the system cannot give is left out.
   `OutputPlan.reports` defaults to `DEFAULT_REPORTS` (`RunReport`, `StepTable`, `BalanceReport`); `()` writes none.
   A write that the disk refuses raises from the sink (`flush`, `close`) and is kept in `RunOutputs.errors`; the observer flushes every
   `FLUSH_EVERY` steps or `plan.flush_interval` seconds, so a file has its header after the first step. A continued run appends to the

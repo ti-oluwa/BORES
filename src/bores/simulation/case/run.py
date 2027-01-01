@@ -1001,6 +1001,15 @@ def _run(
         workspace_bytes=count_bytes(solver_workspace),
         metrics=metrics,
         title=case.title,
+        dimensions=typing.cast(
+            "tuple[Integer, Integer, Integer]",
+            (
+                None
+                if case.model.reservoir.grid.dimensions is None
+                else tuple(case.model.reservoir.grid.dimensions)
+            ),
+        ),
+        deck_path=None if case.deck_path is None else str(case.deck_path),
         unit_system=case.model.unit_system.value,
         pressure_unit=PRESSURE_UNITS.get(case.model.unit_system, ""),
         n_wells=0

@@ -1,5 +1,6 @@
 """Tests for `bores.outputs.reports`: the text files a run writes."""
 
+import datetime
 import logging
 import threading
 from pathlib import Path
@@ -17,6 +18,7 @@ from bores.outputs.reports import (
     StepTable,
     WellTable,
 )
+from bores.outputs.reports.header import BANNER, format_time
 from bores.outputs.reports.tables import format_cell, format_step_header, format_well_rows
 from bores.outputs.run import OutputPlan, RunOutputs
 from bores.simulation.control import RunHandle
@@ -71,6 +73,65 @@ class TestReportsOfARun:
     def test_the_level_of_the_log_is_back_where_it_was(self, written) -> None:
         _, _, before = written
         assert logging.getLogger("bores").getEffectiveLevel() == before
+
+
+class TestReportHeader:
+    @pytest.fixture(scope="class")
+    def directory(self, tmp_path_factory: pytest.TempPathFactory) -> Path:
+        directory = tmp_path_factory.mktemp("header")
+        list(
+            run(
+                build_case(days=2.0),
+                outputs=OutputPlan(directory=directory, reports=ALL_REPORTS),
+            )
+        )
+        return directory
+
+    @pytest.mark.parametrize("extension", ["PRT", "DBG", "MSG"])
+    def test_each_report_has_one_banner_and_one_footer(
+        self, directory: Path, extension: str
+    ) -> None:
+        text = (directory / f"CASE.{extension}").read_text()
+        assert text.startswith(BANNER.strip("\n"))
+        assert text.count("Black-Oil Reservoir Simulation Framework") == 1
+        assert text.count("End of report") == 1
+        assert "Program              BORES " in text
+
+    def test_a_value_the_system_cannot_give_is_left_out(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise OSError("not here")
+
+        monkeypatch.setattr("platform.node", refuse)
+        monkeypatch.setattr("psutil.cpu_count", refuse)
+
+        list(
+            run(
+                build_case(days=2.0),
+                outputs=OutputPlan(directory=tmp_path, reports=(RunReport(),)),
+            )
+        )
+
+        text = (tmp_path / "CASE.PRT").read_text()
+        assert "Machine" not in text
+        assert "Cores" not in text
+        assert "COMPLETED" in text
+
+
+class TestFormatTime:
+    @pytest.mark.parametrize(
+        "zone, expected",
+        [
+            (datetime.timezone(datetime.timedelta(hours=1), "WAT"), "UTC+01:00 (WAT)"),
+            (datetime.timezone(datetime.timedelta(hours=-3), "-03"), "UTC-03:00"),
+        ],
+    )
+    def test_the_offset_is_given_and_a_name_where_there_is_one(
+        self, zone: datetime.timezone, expected: str
+    ) -> None:
+        moment = datetime.datetime(2027, 1, 2, 3, 4, 5, tzinfo=zone)
+        assert format_time(moment) == f"2027-01-02 03:04:05 {expected}"
 
 
 class TestAttachedSinks:

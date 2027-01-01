@@ -960,6 +960,7 @@ def load_case(
             Precision(output_precision) if output_precision is not None else get_output_precision()
         ),
         source_model=model,
+        deck_path=deck_file.path,
     )
     try:
         case.sync_timer()

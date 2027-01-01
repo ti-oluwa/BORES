@@ -2,6 +2,7 @@
 
 import typing
 import warnings
+from pathlib import Path
 
 import attrs
 import numpy.typing as npt
@@ -127,6 +128,10 @@ class SimulationCase:
     unless set) if not given. Anything `Precision` is made from is taken. It never reaches the
     solve, which is always double precision: single only halves the memory of the states kept.
     """
+
+    deck_path: Path | None = attrs.field(default=None, repr=False, eq=False)
+    """The `DATA` file the case was loaded from, which the reports of a run name. `None` for a case
+    that was not loaded from a file."""
 
     _workspace: SimulationWorkspace | None = attrs.field(default=None, init=False, repr=False)
 
@@ -392,6 +397,7 @@ class SimulationCase:
         hysteresis: Change[Hysteresis | None] | Unset = UNSET,
         source_model: Change[BlackOilModel | None] | Unset = UNSET,
         output_precision: Change[Precision | npt.DTypeLike] | Unset = UNSET,
+        deck_path: Change[Path | None] | Unset = UNSET,
     ) -> Self:
         """
         Returns a copy of the case with the fields given changed. Each is a new value, or a function
