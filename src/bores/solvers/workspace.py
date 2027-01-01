@@ -1042,8 +1042,11 @@ def build_solver_workspace(
             if options.oil_presence_saturation is None
             else options.oil_presence_saturation
         ),
+        # A state read back has flowed, so whatever free gas it holds is real, however little
         gas_presence_saturation=(
-            c.GAS_PRESENCE_SATURATION
+            0.0
+            if case.restart is not None
+            else c.GAS_PRESENCE_SATURATION
             if options.gas_presence_saturation is None
             else options.gas_presence_saturation
         ),

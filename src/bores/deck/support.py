@@ -231,13 +231,11 @@ def build_table(
     return types.MappingProxyType(table)
 
 
-ALTERNATIVES: Mapping[str, str] = {
-    "RESTART": "Give `initial_state` to `load_case`.",
-}
+ALTERNATIVES: Mapping[str, str] = {}
 """What to write or pass instead of a keyword that is not supported, where there is a way."""
 
 SUPPORTED_KEYWORDS: str = (
-    "THPRES AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFET AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
+    "RESTART SKIPREST THPRES AAQP AAQR ENDSKIP SKIP SKIP100 SKIP300 AAQT ACTNUM ADD ADDREG ANQP ANQR ANQT AQUANCON AQUFET AQUFETP AQUFLUX AQUNUM AQUTAB BGKR BGSAT "
     "BOKR BOSAT BOX BPORV BPR BPRESSUR BRS BRV BSGAS BSOIL BSWAT BWKR BWSAT CECON CO2STOR CO2STORE "
     "COMPDAT COORD COPY COPYREG CSKIN DATES DENSITY DIMENS DISGAS DISGASW DX DXV DY DYV DZ DZV EDIT EHYSTR "
     "ENDBOX EQLNUM EQUALREG EQUALS FAULTS FGIP FGIPG FGIPL FGIR FGIT FBHPDEF FGOR FGPR FGPT FIELD FIPNUM FLPR FOIP "
@@ -439,10 +437,6 @@ CRITICAL_GROUPS: tuple[tuple[str, str], ...] = (
     ),
     ("Well trajectories are not applied.", "COMPTRAJ WELTRAJ"),
     ("Satellite production and injection are not applied.", "GSATINJE GSATPROD GSATPTAB"),
-    (
-        "The state is not read from a restart file, so a deck that restarts is refused when its initial state is made, unless the case gives its own.",
-        "RESTART SKIPREST",
-    ),
     ("Hysteresis of water alternating gas injection is not supported.", "WAGHYSTR"),
 )
 """The keywords that no loader acts on and that change the results, with what is lost."""

@@ -36,6 +36,7 @@ from bores.errors import (
 )
 from bores.outputs.reports.observer import ReportObserver
 from bores.outputs.reports.tables import get_control_label, is_well_open
+from bores.outputs.restart import RestartPoint
 from bores.outputs.run import (
     OutputRequest,
     ResumePoint,
@@ -74,7 +75,12 @@ from bores.simulation.case.checkpoint import (
 from bores.simulation.case.disable import describe_disabled, strip_disabled
 from bores.simulation.case.hints import make_hints
 from bores.simulation.case.memory import start_memory_guard
-from bores.simulation.case.restart import RestartGatherer
+from bores.simulation.case.restart import (
+    RestartGatherer,
+    replay_schedule,
+    restore_run_state,
+    start_from_restart,
+)
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.states import ModelStateBuilder
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
@@ -102,6 +108,7 @@ from bores.solvers.newton.ledger import build_ledger, compute_in_place_volumes
 from bores.solvers.newton.newton import NewtonFailure, NewtonResult
 from bores.solvers.newton.quiescence import compute_quiescent_source
 from bores.solvers.newton.step import solve_timestep
+from bores.solvers.unknowns.ratio_limits import limits_active, start_step_ceilings
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time, Timer
 from bores.types import (
@@ -109,6 +116,7 @@ from bores.types import (
     FluidPhase,
     Integer,
     Number,
+    PathOrStr,
     UnitSystem,
 )
 from bores.utils import format_duration
@@ -185,7 +193,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     outputs: OutputRequest = None,
     memory_limit: Integer | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
@@ -203,7 +211,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     outputs: OutputRequest = None,
     memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
@@ -221,7 +229,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     outputs: OutputRequest = None,
     memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
@@ -239,7 +247,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     outputs: OutputRequest = None,
     memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
@@ -257,7 +265,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     outputs: OutputRequest = None,
     memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
@@ -276,7 +284,7 @@ def run_case(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     outputs: OutputRequest = None,
     memory_limit: Integer | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
@@ -322,10 +330,15 @@ def run_case(
     :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
         serves one run, and its id must differ from that of every run going. `None` (the default)
         makes one.
-    :param restart: A checkpoint of an earlier run of this case (`summary.capture_checkpoint()`)
-        to continue from. The run goes on from its time, step count and timer, with the schedule
-        not replayed and the initial state not yielded again. It gives the results the
-        uninterrupted run would have given.
+    :param restart: Where to start from in place of the beginning. A checkpoint of an earlier run
+        of this case (`summary.capture_checkpoint()`) continues it: the run goes on from its time,
+        step count and timer, with the schedule not replayed and the initial state not yielded
+        again, and gives the results the uninterrupted run would have given. A restart file, given
+        by its path (for its last report step) or a `RestartPoint(path, step)`, starts the run at
+        the date of the step with the file's state (`load_case` says what has to match): the
+        schedule is applied up to that date without time steps and the run writes its own files. A
+        restart file does not hold all that a checkpoint does, so this run is close to the
+        uninterrupted one and not the same.
     :param outputs: What to write while the run goes. `None` or `False` writes nothing and costs
         the run nothing. `True` writes the files the case asks for (for a deck, what `RPTRST`,
         `INIT`, `FMTOUT`, `MULTOUT` and the rest say) under `BORES_OUTPUT_DIR`, or `outputs` in
@@ -386,12 +399,24 @@ def run_case(
     if display_observer is not None:
         all_observers.insert(0, display_observer)
 
+    if restart is not None and not isinstance(restart, RunCheckpoint):
+        given = case
+        case = start_from_restart(case, restart)
+        # The summary is shared, and this run fills it
+        object.__setattr__(given, "_has_run", True)
+        restart = None
+
     # The schedule can change its settings on the way, which are for this run only
+    # Checked above. A case started from a restart file keeps the run spec, and so the timer
+    case_timer = typing.cast("Timer", case.runspec.timer)
     timer = (
-        attrs.evolve(case.runspec.timer)
+        attrs.evolve(case_timer)
         if restart is None
-        else Timer.load_state(restart.timer, time_targets=case.runspec.timer.time_targets)
+        else Timer.load_state(restart.timer, time_targets=case_timer.time_targets)
     )
+    if restart is None and case.restart is not None:
+        timer.elapsed_time = case.restart.time
+
     summary = RunSummary()
     # The files are claimed last, after everything that can refuse the run, so a refused run
     # leaves no claim behind
@@ -492,6 +517,7 @@ def run_case(
                 options=newton_options or case.runspec.newton_options,
                 run_id=handle.id,
             )
+
         if not failed:
             logs.log_event(
                 logger,
@@ -1034,6 +1060,7 @@ def _run(
             nonlocal restart_gatherer
             if restart_gatherer is None:
                 restart_gatherer = RestartGatherer(case=case, workspace=solver_workspace)
+
             outputs.write_restart(
                 reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
                 wells=case.model.wells if with_wells else None,
@@ -1115,6 +1142,38 @@ def _run(
         output_precision=case.output_precision.value,
     )
 
+    start_time = 0.0
+    if restart is None and case.restart is not None:
+        start_time = case.restart.time
+        replay_schedule(
+            schedule=case.schedule,
+            model=case.model,
+            until=start_time,
+            unit_system=case.model.unit_system,
+            start_date=runspec.start_date,
+            extra=schedule_extra,
+            firings=firings,
+        )
+        # The run goes on from here, as if it had advanced the schedule to this time
+        previous_time = start_time
+        solver_workspace.state.evaluated[0] = False
+        solver_workspace.state.accepted_mass_valid[0] = False
+        if limits_active(workspace=solver_workspace):
+            # The state at the start is read with each ratio as the file has it, not at its
+            # saturated value
+            start_step_ceilings(workspace=solver_workspace)
+        refresh_well_layout(
+            workspace=solver_workspace,
+            cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
+        )
+        restore_run_state(
+            start=case.restart,
+            simulation_workspace=simulation_workspace,
+            solver_workspace=solver_workspace,
+            model=case.model,
+        )
+        summary.time = start_time
+
     # The time the caller keeps the run at the first yield is held time, not the run's own
     first_item: RunSummary | RunUpdate | None = None
     if restart is not None:
@@ -1125,7 +1184,7 @@ def _run(
         not callable(yield_states) and 0 in yield_states  # type: ignore[operator]
     ):
         yielded_step = 0
-        first_item = RunUpdate(state=build_state(0.0), summary=summary)
+        first_item = RunUpdate(state=build_state(start_time), summary=summary)
     elif yield_steps:
         first_item = summary
 
@@ -1143,9 +1202,9 @@ def _run(
         )
         stopped = False
     else:
-        stopped = advance_schedule(0.0)
+        stopped = advance_schedule(start_time)
         if outputs is not None:
-            write_outputs(0.0)
+            write_outputs(start_time)
 
     scheduled_stop = stopped
     interrupted = False

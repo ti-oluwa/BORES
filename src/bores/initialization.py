@@ -4,8 +4,10 @@ Reservoir equilibrium state initialization from EQUIL, explicit deck arrays, or 
 Precedence per field is:
 
 ```
-RESTART (not yet supported but planned) -> explicit array/keyword -> EQUIL
+explicit array/keyword -> EQUIL
 ```
+
+A run that starts from a restart file gives every array from the file: see `load_case(restart=)`.
 
 References:
     The classical fourth-order Runge-Kutta method for ordinary differential equations (any
@@ -2738,12 +2740,12 @@ def get_temperature_array_from_regions(
 def resolve_temperature(
     reservoir: Reservoir,
     deck_file: DeckFile | None,
-    temperature: Temperature | Number | None,
+    temperature: Temperature | Number | CellArray | None,
     unit_system: UnitSystem | None = None,
 ) -> CellArray:
     """
     Resolves per-cell temperature. Explicit `temperature` kwarg > deck
-    `RTEMP`/`TEMPVD` > error. (Restart temperature is not yet supported.)
+    `RTEMP`/`TEMPVD` > error.
     """
     n_cells = reservoir.n_cells
 
@@ -3536,7 +3538,7 @@ def initialize_state_and_rock(
     deck_file: DeckFile | None = None,
     equilibrium: Equilibrium | None = None,
     satfunc: SatFunc | None = None,
-    temperature: Temperature | Number | None = None,
+    temperature: Temperature | Number | CellArray | None = None,
     pressure: CellArray | None = None,
     water_saturation: CellArray | None = None,
     gas_saturation: CellArray | None = None,
@@ -3655,8 +3657,6 @@ def initialize_state_and_rock(
         gas dissolved in water. Match it to `PhysicsOptions.capillary_effects_enabled`, so that
         the initial state agrees with the PVT cache of the simulation. If `False`, every phase is
         evaluated at the reference pressure.
-    :raises NotImplementedError: If `deck_file` has a `RESTART` keyword
-        (not yet supported).
     :raises ValidationError: If some field is covered by neither an
         explicit array/keyword nor `equilibrium`/`deck_file`, if `reservoir`
         and `pvt` unit systems disagree, or if `equilibrium`/`satfunc`
@@ -3674,12 +3674,6 @@ def initialize_state_and_rock(
     """
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
-    if equilibrium is None and deck_file is not None and deck_file.has("RESTART"):
-        raise NotImplementedError(
-            "Restart-file state initialization is not yet supported. "
-            "Supply `equilibrium` and/or explicit arrays instead."
-        )
-
     if phases is None and deck_file is not None and declares_phases(deck_file):
         phases = read_deck_phases(deck_file)
 

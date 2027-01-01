@@ -37,6 +37,7 @@ from bores.initialization import (
     missing_initial_state_arrays,
 )
 from bores.logs.capture import capture_messages
+from bores.outputs.restart import RestartPoint
 from bores.precision import Precision, get_output_precision
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
@@ -54,6 +55,7 @@ from bores.schedule.base import Schedule
 from bores.schedule.summary import Summary, SummaryReport, build_summary_schedule
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.memory import LoadMemoryGuard
+from bores.simulation.case.restart import load_restart_state, start_from_restart
 from bores.simulation.runspec.base import RunSpec
 from bores.simulation.runspec.deck import load_run_spec
 from bores.simulation.runspec.options.memory import MemoryOptions
@@ -69,6 +71,7 @@ from bores.types import (
     Integer,
     InterpolationMethod,
     Number,
+    PathOrStr,
     Phases,
     PVTExtrapolation,
     Spacing,
@@ -322,6 +325,52 @@ def check_deck_requirements(
         )
 
 
+def find_deck_restart(deck_file: DeckFile) -> RestartPoint | None:
+    """
+    Finds the restart file and report step a deck's `RESTART` record names. The file is looked for
+    beside the deck, or where the record's path leads from there: the unified file first and then
+    that of the one report step.
+
+    :param deck_file: The deck.
+    :returns: The step, `None` for a deck without `RESTART`.
+    :raises CaseLoadError: If there is no such file, the deck was not read from a file, or it
+        writes `TSTEP` without `SKIPREST`, whose steps would count from the restart.
+    """
+    if not deck_file.has("RESTART"):
+        return None
+
+    record = deck_file.get("RESTART")
+    assert record is not None
+    root, step = record["root_name"], record["report_step"]
+    if deck_file.path is None:
+        raise CaseLoadError(
+            f"The deck restarts from {root!r}, which is looked for beside the deck, but the deck "
+            "was not read from a file. Pass `restart=` to `load_case`."
+        )
+
+    if deck_file.has("TSTEP") and not deck_file.has("SKIPREST"):
+        raise CaseLoadError(
+            "A deck with `RESTART` and `TSTEP` but no `SKIPREST` counts its steps from the date "
+            "of the restart, which is not supported. Write the schedule from `START` with "
+            "`SKIPREST`, or give the report times as `DATES`."
+        )
+
+    base = deck_file.path.parent / root
+    names = [
+        f"{base.name}{suffix}"
+        for suffix in (".UNRST", ".FUNRST", f".X{step:04d}", f".F{step:04d}")
+    ]
+    for name in names:
+        for candidate in (base.parent / name, base.parent / name.upper()):
+            if candidate.is_file():
+                return RestartPoint(candidate, step)
+
+    raise CaseLoadError(
+        f"The deck restarts from {root!r}, but none of {', '.join(names)} is in "
+        f"{str(base.parent)!r}."
+    )
+
+
 def keeps_load_messages(
     load: typing.Callable[..., SimulationCase],
 ) -> typing.Callable[..., SimulationCase]:
@@ -360,6 +409,7 @@ def load_case(
     pvt: PVT | None = None,
     equilibrium: Equilibrium | None = None,
     initial_state: ReservoirState | None = None,
+    restart: RestartPoint | PathOrStr | None = None,
     wells: WellSystem | None = None,
     schedule: Schedule[CompiledBlackOilModel] | None = None,
     runspec: RunSpec | None = None,
@@ -432,6 +482,14 @@ def load_case(
         saturations should be consistent with the PVT tables and saturation functions the case uses.
         `equilibrium`, `hysteresis_enabled`, and `saturation_samples` are then not used. Converted
         to the deck's unit system.
+    :param restart: The restart file to start from, in place of the initial state the deck gives:
+        the path of one, for its last report step, or a `RestartPoint(path, step)`. The file has
+        to be of this grid, these active cells and phases and the case's unit system. The wells,
+        the fluids and the schedule are the deck's, and a run applies the schedule up to the date
+        of the step and goes on from there. A deck's own `RESTART` does the same, with the file
+        beside the deck, and this takes its place. A restart file does not hold all that a
+        checkpoint does, so the run is close to the uninterrupted one and not the same. Not
+        allowed together with `initial_state`.
     :param wells: The wells, their controls, and their groups to use in place of those in the deck.
         Its own tubing performance is used, so `tubing_performance` must not be given. The schedule
         is still checked for references to VFP tables this system does not have.
@@ -555,6 +613,12 @@ def load_case(
             "`equilibrium` is only used to compute the initial state, so it cannot be given "
             "together with `initial_state`."
         )
+    if initial_state is not None and restart is not None:
+        raise CaseLoadError(
+            "`initial_state` and `restart` both give the state the run starts from. Give one."
+        )
+    if restart is None and initial_state is None:
+        restart = find_deck_restart(deck_file)
     if initial_state is not None and hysteresis_enabled is not None:
         raise CaseLoadError(
             "`hysteresis_enabled` only applies to an initial state computed from the deck. "
@@ -566,6 +630,13 @@ def load_case(
     except ValidationError as exc:
         raise CaseLoadError(f"Invalid phases in deck file: {title!r}: {exc}") from exc
 
+    # Where nothing but the restart file gives the state, it is read in place of equilibration
+    state_from_restart = (
+        restart is not None
+        and equilibrium is None
+        and not deck_file.has("EQUIL")
+        and initial_state_needs_equilibration(deck_file, phases=phases)
+    )
     check_deck_requirements(
         deck_file,
         phases=phases,
@@ -577,6 +648,7 @@ def load_case(
         needs_pvt=pvt is None,
         needs_equilibrium=initial_state is None
         and equilibrium is None
+        and not state_from_restart
         and initial_state_needs_equilibration(deck_file, phases=phases),
         needs_wells=wells is None,
     )
@@ -802,6 +874,24 @@ def load_case(
 
     fluid = BlackOil(pvt=pvt, satfunc=satfunc)
 
+    if state_from_restart:
+        assert restart is not None
+        try:
+            initial_state, reservoir = load_restart_state(
+                restart,
+                reservoir=reservoir,
+                pvt=pvt,
+                satfunc=satfunc,
+                temperature=typing.cast(Temperature, temperature),
+                runspec=runspec,
+                salinity=resolved_salinity,
+            )
+            rock = reservoir.rock
+        except Exception as exc:
+            raise CaseLoadError(
+                f"Failed to read the state of deck file {title!r} from its restart file: {exc}"
+            ) from exc
+
     if initial_state is None:
         try:
             stage_started = clock.perf_counter()
@@ -991,6 +1081,14 @@ def load_case(
         source_model=model,
         deck_path=deck_file.path,
     )
+    if restart is not None:
+        try:
+            case = start_from_restart(case, restart, equilibrated=not state_from_restart)
+        except Exception as exc:
+            raise CaseLoadError(
+                f"Failed to start deck file {title!r} from its restart file: {exc}"
+            ) from exc
+
     try:
         case.sync_timer()
     except Exception as exc:

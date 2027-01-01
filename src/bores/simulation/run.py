@@ -8,6 +8,7 @@ import numpy as np
 
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import ValidationError
+from bores.outputs.restart import RestartPoint
 from bores.outputs.run import OutputRequest
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.checkpoint import RunCheckpoint
@@ -25,7 +26,7 @@ from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver, check_run_observers
 from bores.simulation.monitoring.reports import StepReport
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.types import Boolean, Integer
+from bores.types import Boolean, Integer, PathOrStr
 
 __all__ = ["run", "states_of"]
 
@@ -59,7 +60,7 @@ def run(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     outputs: OutputRequest = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -75,7 +76,7 @@ def run(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     outputs: OutputRequest = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -91,7 +92,7 @@ def run(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     outputs: OutputRequest = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -122,7 +123,7 @@ def run(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     outputs: OutputRequest = None,
-    restart: RunCheckpoint | None = None,
+    restart: RunCheckpoint | RestartPoint | PathOrStr | None = None,
     member_observers: MemberObserverFactory | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary | EnsembleUpdate, None, None]:

@@ -41,6 +41,7 @@ from bores.types import (
     Integer,
     InterpolationMethod,
     Number,
+    PathOrStr,
     PVTExtrapolation,
     Spacing,
     TextOrPath,
@@ -51,7 +52,10 @@ from bores.validation import ValidationReport, validator
 from bores.wells.model import TubingPerformance, WellSystem
 
 if typing.TYPE_CHECKING:
+    from bores.outputs.restart import RestartPoint
     from bores.outputs.run import OutputRequest
+    from bores.simulation.case.checkpoint import RunCheckpoint
+    from bores.simulation.case.restart import RestartStart
     from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
     from bores.simulation.control import RunHandle
     from bores.simulation.monitoring.displays import Display
@@ -135,6 +139,11 @@ class SimulationCase:
 
     load_messages: tuple[str, ...] = attrs.field(default=(), repr=False, eq=False)
     """The warnings of loading the case from a deck, which the reports of a run hold."""
+
+    restart: "RestartStart | None" = attrs.field(default=None, repr=False, eq=False)
+    """Where the case starts from, if it starts from a step of a restart file (`load_case` with
+    `restart=`, or a deck with `RESTART`): its run begins at that date, with the schedule up to it
+    applied. `initial_state` is then the state of the step."""
 
     _workspace: SimulationWorkspace | None = attrs.field(default=None, init=False, repr=False)
 
@@ -253,9 +262,9 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        restart: "RunCheckpoint | RestartPoint | PathOrStr | None" = None,
         outputs: "OutputRequest" = None,
     ) -> "typing.Generator[RunSummary, None, None]": ...
-
     @typing.overload
     def run(
         self,
@@ -269,9 +278,9 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        restart: "RunCheckpoint | RestartPoint | PathOrStr | None" = None,
         outputs: "OutputRequest" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
-
     @typing.overload
     def run(
         self,
@@ -285,9 +294,9 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        restart: "RunCheckpoint | RestartPoint | PathOrStr | None" = None,
         outputs: "OutputRequest" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
-
     @typing.overload
     def run(
         self,
@@ -301,6 +310,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        restart: "RunCheckpoint | RestartPoint | PathOrStr | None" = None,
         outputs: "OutputRequest" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
@@ -316,6 +326,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
+        restart: "RunCheckpoint | RestartPoint | PathOrStr | None" = None,
         outputs: "OutputRequest" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
@@ -352,6 +363,8 @@ class SimulationCase:
         :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
             serves one run, and its id must differ from that of every run going. `None` (the
             default) makes one.
+        :param restart: A checkpoint of an earlier run of this case to continue it, or a restart
+            file (its path, or a `RestartPoint(path, step)`) to start from. See `run_case`.
         :param outputs: The summary files to write while the run goes, a row for each accepted
             step (an `OutputPlan`, a directory or `True`, see `run_case`). `None` (the default)
             writes none. A write that fails does not
@@ -383,6 +396,7 @@ class SimulationCase:
             validate=validate,
             profile=profile,
             handle=handle,
+            restart=restart,
             outputs=outputs,
         )
 
