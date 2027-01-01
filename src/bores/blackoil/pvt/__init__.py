@@ -19,6 +19,9 @@ This module provides three layers:
     are pre-built into their own tables at construction time so simulation
     evaluation is a single interpolator call.
 
+**From plain numbers** - `build_pvt`, `LiveOil`, `DryGas`, ... (`tabulated`)
+    For a case built without a deck.
+
 **Region layer** - `PVT`
     `Dict[int, PVTTables]` keyed by 1-based `PVTNUM` region index.
     `from_deck` builds all regions from a parsed `DeckFile`.
@@ -52,3 +55,4 @@ from .factories import *
 from .regions import *
 from .static import *
 from .tables import *
+from .tabulated import *  # after `regions`, whose builders it uses
