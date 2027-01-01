@@ -109,15 +109,27 @@ class SummaryFile:
     the others. Close it when done, or use it as a context manager.
     """
 
-    def __init__(self, path: PathOrStr) -> None:
+    def __init__(
+        self, path: PathOrStr, *, maximum_open_files: Integer = MAXIMUM_OPEN_FILES
+    ) -> None:
         """
         :param path: Any file of the case, such as `run/CASE.UNSMRY`, or `run/CASE` alone. An
             `.ESMRY` is read as it is. Otherwise the SMSPEC is read, with the text or binary
             UNSMRY, or the files of the separate report steps if there is no UNSMRY.
+        :param maximum_open_files: The most values files kept open. A case that writes one for each
+            report step may have thousands, and those past this number are opened again for each
+            read.
+        :raises ValidationError: If `maximum_open_files` is below 1.
         :raises FileNotFoundError: If the files of the case are not there.
         :raises OutputFormatError: If a file is damaged, or the specification and the values
             disagree.
         """
+        if maximum_open_files < 1:
+            raise ValidationError(f"`maximum_open_files` is at least 1, not {maximum_open_files}.")
+
+        self.maximum_open_files = maximum_open_files
+        """The most values files kept open."""
+
         self.files = CaseFiles.from_path(path)
         """The directory and the base name of the case."""
 
@@ -226,7 +238,7 @@ class SummaryFile:
                 raise OutputFormatError(f"A PARAMS record of {str(source)!r} is not `REAL`.")
 
             self.params.append((handle, positions))
-            if number >= MAXIMUM_OPEN_FILES:
+            if number >= self.maximum_open_files:
                 handle.source.park()
 
     def open_columns(self) -> None:
@@ -310,7 +322,7 @@ class SummaryFile:
         parts = []
         for number, (handle, found) in enumerate(self.params):
             parts.append(read_params(handle=handle, positions=found, columns=columns))
-            if number >= MAXIMUM_OPEN_FILES:
+            if number >= self.maximum_open_files:
                 handle.source.park()
 
         if not parts:
@@ -352,7 +364,7 @@ class SummaryFile:
                 report = np.where(owner >= 0, stated[np.maximum(owner, 0)], 0)
                 numbers = np.where(ends, report, 0).astype(np.int32)
 
-            if number >= MAXIMUM_OPEN_FILES:
+            if number >= self.maximum_open_files:
                 handle.source.park()
             parts.append(as_whole_vector(numbers))
 

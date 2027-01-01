@@ -258,11 +258,16 @@ def write_summary_files(
     :param formatted: Whether to write the text forms of SMSPEC and UNSMRY. The ESMRY has none.
     :param column_summary: Whether to write the ESMRY too.
     :param overwrite: Whether to replace files that are there.
-    :param batch_steps: How many steps are handed to the system together.
+    :param batch_steps: How many steps are handed to the system together, at least 1. More of
+        them write faster and hold more in memory.
     :returns: The paths written: the SMSPEC, the UNSMRY, and the ESMRY if asked.
     :raises FileExistsError: If a file is there and `overwrite` is not given.
-    :raises ValidationError: If a value does not fit its field, or a key is not in the report.
+    :raises ValidationError: If a value does not fit its field, a key is not in the report, or
+        `batch_steps` is below 1.
     """
+    if batch_steps < 1:
+        raise ValidationError(f"`batch_steps` is at least 1, not {batch_steps}.")
+
     chosen = list(report.key_names if keys is None else keys)
     missing = [key for key in chosen if key not in report.key_ids]
     if missing:
@@ -295,7 +300,6 @@ def write_summary_files(
         records=layout_records(layout, formatted=formatted),
         formatted=formatted,
     )
-    batch = max(int(batch_steps), 1)
     with SummaryWriter(
         layout=layout,
         model_unit_system=unit_system,
@@ -305,7 +309,7 @@ def write_summary_files(
     ) as writer:
         for row in range(table.times.shape[0]):
             writer.add_step(time=table.times[row], values=table.values[row], commit=False)
-            if (row + 1) % batch == 0:
+            if (row + 1) % batch_steps == 0:
                 writer.commit()
         writer.commit()
 

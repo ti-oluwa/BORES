@@ -324,6 +324,27 @@ class TestSeparateFiles:
         assert oil == pytest.approx([100.0, 200.0])
 
 
+class TestBatches:
+    """Steps are handed to the system in batches."""
+
+    def test_the_size_of_a_batch_does_not_change_the_file(self, tmp_path: Path) -> None:
+        for batch_steps in (1, 256):
+            (tmp_path / str(batch_steps)).mkdir()
+            write(
+                directory=tmp_path / str(batch_steps),
+                report=make_report(),
+                batch_steps=batch_steps,
+            )
+
+        assert (tmp_path / "1" / "CASE.UNSMRY").read_bytes() == (
+            tmp_path / "256" / "CASE.UNSMRY"
+        ).read_bytes()
+
+    def test_a_batch_of_no_steps_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="at least 1"):
+            write(directory=tmp_path, report=make_report(), batch_steps=0)
+
+
 class TestAppend:
     """A run appends step by step, and a step that was cut off is dropped."""
 
