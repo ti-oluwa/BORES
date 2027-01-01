@@ -155,8 +155,8 @@ as metric with a warning.
 
 - `reports/`: `ReportFormat` (hooks `start`, `step`, `reject`, `event`, `finish`; `extension` is an `OutputFile`, `log_level`
   says which log records it wants) and the shipped `RunReport` (`.PRT`: header, warnings once each with a count, end status,
-  profile), `StepTable` (`.PRT`, one line per accepted step, heading every 50), `WellTable(every=)` (`.PRT`), `BalanceReport`
-  (`.PRT`, the ledger at the end), `ConvergenceLog` (`.DBG`, DEBUG records of the solver events) and `MessageLog` (`.MSG`, INFO and
+  profile, written by its `conclude` hook after every other format), `periods.ReportStepTable` (`.PRT`, in the defaults: by report step, a line per accepted and per cut step, well events, wells, groups, field and region tables; the wells of the last step are written when a run ends within a report step), `StepTable` (`.PRT`, one line per accepted step, heading every 50), `WellTable(every=)` (`.PRT`), `BalanceReport`
+  (`.PRT`, the ledger at the end), `ConvergenceLog` (`.DBG`, one table row per Newton iteration of each attempt at a step, from the `newton_iteration` and `linear_solve` records) and `MessageLog` (`.MSG`, INFO and
   up). Formats of one extension share a file in the order given. `tables.py` formats the lines, `sinks.py` has `CappedFileSink`
   (a `FileSink` that stops with one line saying so, or rotates; `write_last` still writes the end), and `observer.py`
   `ReportObserver(outputs=)`: a run adds it to its observers when `OutputPlan.reports` is not empty. It deep-copies the formats,
@@ -166,11 +166,12 @@ as metric with a warning.
   (`RunInfo.dimensions`, `deck_path` from `SimulationCase.deck_path`) and the options that are not the default; a file a run
   continues gets one line instead; `ReportObserver.on_run_end` adds the end time and elapsed. Written once for each file, read
   once at the start of the run; a value the system cannot give is left out.
-  `OutputPlan.reports` defaults to `DEFAULT_REPORTS` (`RunReport`, `StepTable`, `BalanceReport`); `()` writes none.
+  `OutputPlan.reports` defaults to `DEFAULT_REPORTS` (`RunReport`, `ReportStepTable`, `BalanceReport`); `()` writes none.
   A write that the disk refuses raises from the sink (`flush`, `close`) and is kept in `RunOutputs.errors`; the observer flushes every
   `FLUSH_EVERY` steps or `plan.flush_interval` seconds, so a file has its header after the first step. A continued run appends to the
   files of the run it continues: `ReportFormat.start(resumed_at=ResumePoint(time=, steps=, summary=), appended=)`; `RunReport` writes a
   "RUN CONTINUED from step N" line (no second header), the well table gives its values in the units of the files, with a units line.
+- `logs/capture.py`: `capture_messages()` collects the warnings of loading a case (`SimulationCase.load_messages`), which `RunReport` lists before the run.
 - `logs/attach.py`: `attach_sinks(sinks=, level=, match=)` / `SinkAttachment.open/close` add a second `SinkHandler` beside the
   one `configure_logging` made. The `bores` logger is lowered to the lowest level an open attachment asks for, and each handler that
   was on it is held at the level it had, so a console does not fill up. Nested attachments share the lowering, the last to close restores it.
@@ -185,6 +186,14 @@ as metric with a warning.
   (`MemberJob.case_files`, `attrs.evolve(plan, directory=..., overwrite=True)` in `executors/attempts.py`); needs a `directory`.
 - `records/shapes.py`: `as_number_vector`, `as_whole_vector`, `as_logical_vector`, `as_matrix` give an array the shape NumPy lost, so a
   value reaching a `Record` or a reader needs no cast or ignore.
+
+## RFT file
+
+- `rft.py`: `RFTSchedule(requests=, names=)` (`get_due(time=, tolerance=, is_open=)` gives the rows of the wells due at a report step, once per
+  time; modes `YES`, `REPT`, `TIMESTEP` (written at report steps), `FOPN`, `WRFT`, `NO`; `skip_to` for a continued run), `RFTWriter.add_date`
+  (per well `TIME DATE WELLETC CONIPOS CONJPOS CONKPOS HOSTGRID DEPTH PRESSURE SWAT SGAS`, open connections only), `find_rft_cut`.
+- `OutputPlan.rft`: `True` follows the deck (`RunSpec.output_options.rft_requests`, from `WRFT`/`WRFTPLT`), `False` never, or `RFTRequest`s.
+  Nothing is made for a run that asks for none. Dates and wells match flow on two small decks; Norne is not compared.
 
 ## Where a run writes, and files for each report step
 
