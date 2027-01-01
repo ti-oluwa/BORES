@@ -184,6 +184,27 @@ def get_tolerance_style(
     return "red"
 
 
+def format_convergence_error(
+    *, value: Number, tolerance: Number, relaxed_tolerance: Number = 0.0
+) -> tuple[str, str]:
+    """
+    Formats a CNV error and picks its colour, saying so where only the relaxed rule accepts it.
+
+    :param value: The CNV error.
+    :param tolerance: The tolerance it aims for.
+    :param relaxed_tolerance: The tolerance it is still accepted at, `0` if there is none.
+    :returns: The text, with the relaxed limit in use where `value` is above `tolerance` and
+        within it, and the colour of `get_tolerance_style`.
+    """
+    style = get_tolerance_style(
+        value=value, tolerance=tolerance, relaxed_tolerance=relaxed_tolerance
+    )
+    text = f"{value:.2e}"
+    if style == "yellow":
+        text += f" (relaxed <= {relaxed_tolerance:g})"
+    return text, style
+
+
 def get_load_style(
     *, value: Number, limit: Number, warn_fraction: Number, alarm_fraction: Number
 ) -> str:
@@ -721,12 +742,11 @@ class LivePanelObserver(RunObserver):
                     convergence.add_row(
                         Text(cut_note(name, limit=NAME_LIMIT)),
                         Text(
-                            f"{cnv:.2e}",
-                            style=get_tolerance_style(
+                            *format_convergence_error(
                                 value=cnv,
                                 tolerance=tolerance,
                                 relaxed_tolerance=newton_options.relaxed_newton_tolerance or 0.0,
-                            ),
+                            )
                         ),
                         Text(
                             f"{balance:.2e}",

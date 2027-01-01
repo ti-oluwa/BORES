@@ -286,6 +286,18 @@ class TestGetToleranceStyle:
         )
 
 
+class TestFormatConvergenceError:
+    @pytest.mark.parametrize(
+        ("value", "text"),
+        [(5e-4, "5.00e-04"), (5e-2, "5.00e-02 (relaxed <= 0.1)"), (0.5, "5.00e-01")],
+    )
+    def test_only_an_error_the_relaxed_rule_accepts_says_so(self, value: float, text: str) -> None:
+        from bores.simulation.monitoring.panel import format_convergence_error
+
+        shown, _ = format_convergence_error(value=value, tolerance=1e-3, relaxed_tolerance=0.1)
+        assert shown == text
+
+
 class TestGetLoadStyle:
     @pytest.mark.parametrize(
         ("value", "limit", "expected"),
