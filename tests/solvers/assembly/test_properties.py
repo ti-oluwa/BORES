@@ -172,7 +172,6 @@ class TestMassAgainstTheReservoirMasses:
             capillary_effects_enabled=inputs.capillary_effects_enabled,
             vaporized_water=carries_water_with_oil,
             held_vaporized_water_ratio=ratios[:, 3] if carries_water_with_oil else None,
-            dtype=np.float64,
         )
         # The water the gas carries: its surface volume of gas, at the volume factor the row holds,
         # times the ratio, as a mass of water

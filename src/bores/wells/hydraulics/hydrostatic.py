@@ -11,9 +11,9 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
 from bores.errors import ValidationError
+from bores.precision import COMPUTE_DTYPE
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, UnitSystem
 from bores.wells.hydraulics.base import (
     BranchTree,
@@ -383,7 +383,6 @@ def compute_perforation_pressures(
     reference_measured_depth: Number | None = None,
     branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> NumberArray[OneDimension]:
     """
     Computes the flowing pressure at each connection from the weight of the fluid between
@@ -411,8 +410,6 @@ def compute_perforation_pressures(
     :param branches: How the branches of the wellbore join. A single bore, with no laterals, if
         not given.
     :param out: Optional preallocated output array, one entry per connection.
-    :param dtype: Optional output array data type. Ignored if `out` is given. The data type of
-        `representative_depths` if not given.
     :returns: Pressure at each connection.
     :raises ValidationError: If the per-connection inputs don't all have the same length, or `out`
         is the wrong length.
@@ -432,9 +429,7 @@ def compute_perforation_pressures(
     if out is not None:
         pressures = out
     else:
-        pressures = np.empty(
-            count, dtype=np.dtype(dtype) if dtype is not None else representative_depths.dtype
-        )
+        pressures = np.empty(count, dtype=COMPUTE_DTYPE)
 
     pressures = typing.cast("NumberArray[OneDimension]", pressures)
     walk_hydrostatic_pressures(
@@ -451,7 +446,7 @@ def compute_perforation_pressures(
         connection_oil_rates=connection_oil_rates,
         connection_water_rates=connection_water_rates,
         connection_gas_rates=connection_gas_rates,
-        branches=make_single_bore_tree(dtype=pressures.dtype) if branches is None else branches,
+        branches=make_single_bore_tree() if branches is None else branches,
         pressure_per_density_and_depth=get_pressure_per_density_and_depth(unit_system),
         pressures=pressures,
     )

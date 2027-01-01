@@ -122,7 +122,6 @@ class TestReservoirStateMasses:
             gas_water_capillary_pressure=workspace.satfunc_cache.gas_water_capillary_pressure,
             vaporized_water=name == "vaporized_water",
             unit_system=UnitSystem.FIELD,
-            dtype=np.float64,
         )
         for field in reference._fields:
             np.testing.assert_allclose(

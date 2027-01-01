@@ -2,12 +2,11 @@ import typing
 
 import attrs
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     CellArray,
@@ -305,7 +304,6 @@ class Temperature:
         self,
         x_regions: IntCellArray,
         cell_depths: CellArray,
-        dtype: npt.DTypeLike = None,
     ) -> CellArray:
         """
         Broadcasts per-region temperature specifications to a per-cell array.
@@ -327,20 +325,18 @@ class Temperature:
             `unit_system` length units (positive downward). Required for
             `TemperatureGradient` and `TemperatureTable` specs; ignored
             (but still required) for scalar specs.
-        :param dtype: Output dtype; defaults to `get_compute_dtype()`.
         :returns: Shape `(n_cells,)` `CellArray` of temperature values in
             `unit_system` temperature units.
         """
         assert self.regions is not None
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         n_cells = x_regions.size
         default_spec = self.regions[-1]
 
         # Pre-fill with default
         if isinstance(default_spec, (TemperatureGradient, TemperatureTable)):
-            out = default_spec.at_depth(cell_depths).astype(dtype, copy=False)  # type: ignore[union-attr]
+            out = default_spec.at_depth(cell_depths).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[union-attr]
         else:
-            out = np.full(n_cells, default_spec, dtype=dtype)
+            out = np.full(n_cells, default_spec, dtype=COMPUTE_DTYPE)
 
         # Overwrite cells belonging to explicitly listed regions
         for region_idx, spec in self.regions.items():
@@ -351,9 +347,9 @@ class Temperature:
             if not np.any(mask):
                 continue
             if isinstance(spec, (TemperatureGradient, TemperatureTable)):
-                out[mask] = spec.at_depth(cell_depths[mask]).astype(dtype, copy=False)  # type: ignore[arg-type, union-attr]
+                out[mask] = spec.at_depth(cell_depths[mask]).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[arg-type, union-attr]
             else:
-                out[mask] = dtype.type(spec)  # type: ignore[arg-type]
+                out[mask] = COMPUTE_DTYPE.type(spec)  # type: ignore[arg-type]
 
         return typing.cast(CellArray, out)
 
@@ -396,7 +392,7 @@ class Temperature:
         return attrs.evolve(self, default=new_default, regions=new_regions, unit_system=target)
 
     @classmethod
-    def from_deck(cls, deck_file: DeckFile, *, dtype: npt.DTypeLike = None) -> Self:
+    def from_deck(cls, deck_file: DeckFile) -> Self:
         """
         Builds a `Temperature` from a parsed `DeckFile`.
 
@@ -427,7 +423,6 @@ class Temperature:
             )
 
         unit_system = deck_file.unit_system
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         tempvd_records: list[list[dict[str, typing.Any]]] | None = deck_file.get(
             "TEMPVD"
@@ -443,8 +438,8 @@ class Temperature:
                     continue
 
                 region_num = region_idx + 1  # 1-based
-                depths = np.array([row["depth"] for row in rows], dtype=dtype)
-                temperatures = np.array([row["temperature"] for row in rows], dtype=dtype)
+                depths = np.array([row["depth"] for row in rows], dtype=COMPUTE_DTYPE)
+                temperatures = np.array([row["temperature"] for row in rows], dtype=COMPUTE_DTYPE)
                 if not np.all(np.diff(depths) > 0):
                     raise ValidationError(
                         f"`TEMPVD` region {region_num}: `depth` values must be strictly increasing."

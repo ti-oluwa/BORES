@@ -36,7 +36,7 @@ from bores.blackoil.satfunc.utils import (
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     FluidPhase,
@@ -587,7 +587,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
 
     All stored arrays and all returned scalars / arrays use `dtype`. Query
     methods always cast their output to `dtype` before returning. Defaults to
-    `get_compute_dtype()` when not specified.
+    `COMPUTE_DTYPE` when not specified.
     """
 
     wetting_phase: FluidPhase | str = attrs.field(converter=FluidPhase)
@@ -682,17 +682,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     a smooth curve only.
     """
 
-    dtype: npt.DTypeLike | None = attrs.field(default=None)
-    """
-    Array dtype for all stored arrays and all query return values.
-
-    All three saturation/kr arrays are cast to this dtype in `__attrs_post_init__`.
-    Query methods (`_query`, `_d_query`) cast their outputs to this
-    dtype before returning, including the zero arrays returned for derivatives
-    outside the saturation range and for absent phases.
-
-    Defaults to `get_compute_dtype()` when `None`.
-    """
+    dtype: npt.DTypeLike = attrs.field(init=False, default=COMPUTE_DTYPE)
+    """The dtype of all arrays, which is the compute precision."""
 
     _remembered: dict[typing.Hashable, typing.Any] = attrs.field(
         init=False, repr=False, eq=False, factory=dict
@@ -727,9 +718,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
 
         validate_strictly_increasing(values=self.reference_saturation, name="reference_saturation")
 
-        # Resolve and enforce dtype on all stored arrays
-        dtype = np.dtype(self.dtype) if self.dtype is not None else get_compute_dtype()
-        object.__setattr__(self, "dtype", dtype)
+        dtype = COMPUTE_DTYPE
         object.__setattr__(
             self,
             "reference_saturation",
@@ -760,7 +749,6 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
-            dtype=dtype,
         )
         non_wetting_interp, non_wetting_d_interp = build_curve_interpolant(
             reference_saturation=self.reference_saturation,
@@ -769,7 +757,6 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
-            dtype=dtype,
         )
         object.__setattr__(self, "_wetting_interp", wetting_interp)
         object.__setattr__(self, "_wetting_d_interp", wetting_d_interp)
@@ -1709,7 +1696,6 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds a `TwoPhaseRelPermTable` for one saturation region from a `DeckFile`.
@@ -1764,12 +1750,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         :param curve_interpolation: How the curves are interpolated between the table's points.
         :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr.
         :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase kr.
-        :param dtype: Array dtype for all stored arrays and query returns.
         :returns: `TwoPhaseRelPermTable` for the specified region and system.
         :raises ValidationError: When required keywords are missing or the region
             index is out of range.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         region_index = max(satnum - 1, 0)
 
         def get_rows(keyword: str) -> list[dict[str, typing.Any]]:
@@ -1794,9 +1778,9 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             if keyword_family == "first":
                 # SWOF: (sw, krw, krow, pcow) - take sw, krw, krow
                 rows = require("SWOF")
-                sw = np.array([row["sw"] for row in rows], dtype=dtype)
-                krw = np.array([row["krw"] for row in rows], dtype=dtype)
-                krow = np.array([row["krow"] for row in rows], dtype=dtype)
+                sw = np.array([row["sw"] for row in rows], dtype=COMPUTE_DTYPE)
+                krw = np.array([row["krw"] for row in rows], dtype=COMPUTE_DTYPE)
+                krow = np.array([row["krow"] for row in rows], dtype=COMPUTE_DTYPE)
                 return cls(
                     wetting_phase=FluidPhase.WATER,
                     non_wetting_phase=FluidPhase.OIL,
@@ -1810,24 +1794,23 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
                     curve_interpolation=curve_interpolation,
-                    dtype=dtype,
                 )
             else:
                 # Second family: SWFN for krw, SOF3 (preferred) or SOF2 for krow
                 swfn_rows = require("SWFN")
-                sw = np.array([row["sw"] for row in swfn_rows], dtype=dtype)
-                krw = np.array([row["krw"] for row in swfn_rows], dtype=dtype)
+                sw = np.array([row["sw"] for row in swfn_rows], dtype=COMPUTE_DTYPE)
+                krw = np.array([row["krw"] for row in swfn_rows], dtype=COMPUTE_DTYPE)
 
                 sof3_rows = get_rows("SOF3")
                 sof2_rows = get_rows("SOF2")
 
                 if sof3_rows:
                     # SOF3: (so, krow, krog) - take krow column, invert So -> Sw
-                    so = np.array([row["so"] for row in sof3_rows], dtype=dtype)
-                    krow = np.array([row["krow"] for row in sof3_rows], dtype=dtype)
+                    so = np.array([row["so"] for row in sof3_rows], dtype=COMPUTE_DTYPE)
+                    krow = np.array([row["krow"] for row in sof3_rows], dtype=COMPUTE_DTYPE)
                 elif sof2_rows:
-                    so = np.array([row["so"] for row in sof2_rows], dtype=dtype)
-                    krow = np.array([row["kro"] for row in sof2_rows], dtype=dtype)
+                    so = np.array([row["so"] for row in sof2_rows], dtype=COMPUTE_DTYPE)
+                    krow = np.array([row["kro"] for row in sof2_rows], dtype=COMPUTE_DTYPE)
                 else:
                     raise ValidationError(
                         "Second saturation-function family requires `SOF2` or `SOF3` for "
@@ -1836,11 +1819,13 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     )
 
                 # Invert So -> Sw: Sw = 1 - So, then reverse arrays so Sw is ascending
-                sw_from_so = (dtype.type(1) - so)[::-1]  # type: ignore[attr-defined]
+                sw_from_so = (COMPUTE_DTYPE.type(1) - so)[::-1]  # type: ignore[attr-defined]
                 krow_on_sw = krow[::-1]
 
                 # Interpolate krow onto the SWFN Sw axis
-                krow_interp = np.interp(sw, sw_from_so, krow_on_sw).astype(dtype, copy=False)
+                krow_interp = np.interp(sw, sw_from_so, krow_on_sw).astype(
+                    COMPUTE_DTYPE, copy=False
+                )
                 return cls(
                     wetting_phase=FluidPhase.WATER,
                     non_wetting_phase=FluidPhase.OIL,
@@ -1854,16 +1839,15 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
                     curve_interpolation=curve_interpolation,
-                    dtype=dtype,
                 )
 
         elif system == "gas_oil":
             if keyword_family == "first":
                 # SGOF: (sg, krg, krog, pcog) - take sg, krg, krog
                 rows = require("SGOF")
-                sg = np.array([row["sg"] for row in rows], dtype=dtype)
-                krg = np.array([row["krg"] for row in rows], dtype=dtype)
-                krog = np.array([row["krog"] for row in rows], dtype=dtype)
+                sg = np.array([row["sg"] for row in rows], dtype=COMPUTE_DTYPE)
+                krg = np.array([row["krg"] for row in rows], dtype=COMPUTE_DTYPE)
+                krog = np.array([row["krog"] for row in rows], dtype=COMPUTE_DTYPE)
                 # SGOF is indexed by Sg: wetting is OIL, non-wetting is GAS,
                 # reference_phase="non_wetting" because the axis is Sg
                 return cls(
@@ -1879,20 +1863,19 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
                     curve_interpolation=curve_interpolation,
-                    dtype=dtype,
                 )
             else:
                 # Second family: SGFN for krg, SOF3 (preferred) or SOF2 for krog
                 sgfn_rows = require("SGFN")
-                sg = np.array([row["sg"] for row in sgfn_rows], dtype=dtype)
-                krg = np.array([row["krg"] for row in sgfn_rows], dtype=dtype)
+                sg = np.array([row["sg"] for row in sgfn_rows], dtype=COMPUTE_DTYPE)
+                krg = np.array([row["krg"] for row in sgfn_rows], dtype=COMPUTE_DTYPE)
 
                 sof3_rows = get_rows("SOF3")
                 sof2_rows = get_rows("SOF2")
 
                 if sof3_rows:
-                    so = np.array([row["so"] for row in sof3_rows], dtype=dtype)
-                    krog = np.array([row["krog"] for row in sof3_rows], dtype=dtype)
+                    so = np.array([row["so"] for row in sof3_rows], dtype=COMPUTE_DTYPE)
+                    krog = np.array([row["krog"] for row in sof3_rows], dtype=COMPUTE_DTYPE)
                 elif sof2_rows:
                     warnings.warn(
                         "`SOF3` not found; using `SOF2` `kro` column for `krog` in gas-oil "
@@ -1900,8 +1883,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                         UserWarning,
                         stacklevel=2,
                     )
-                    so = np.array([row["so"] for row in sof2_rows], dtype=dtype)
-                    krog = np.array([row["kro"] for row in sof2_rows], dtype=dtype)
+                    so = np.array([row["so"] for row in sof2_rows], dtype=COMPUTE_DTYPE)
+                    krog = np.array([row["kro"] for row in sof2_rows], dtype=COMPUTE_DTYPE)
                 else:
                     raise ValidationError(
                         "Second saturation-function family requires `SOF3` for the gas-oil "
@@ -1923,11 +1906,13 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                         stacklevel=2,
                     )
                     connate_water_saturation = 0.0
-                swco = dtype.type(connate_water_saturation)  # type: ignore[attr-defined]
-                sg_from_so = (dtype.type(1) - swco - so)[::-1]  # type: ignore[attr-defined]
+                swco = COMPUTE_DTYPE.type(connate_water_saturation)  # type: ignore[attr-defined]
+                sg_from_so = (COMPUTE_DTYPE.type(1) - swco - so)[::-1]  # type: ignore[attr-defined]
                 krog_on_sg = krog[::-1]
 
-                krog_interp = np.interp(sg, sg_from_so, krog_on_sg).astype(dtype, copy=False)
+                krog_interp = np.interp(sg, sg_from_so, krog_on_sg).astype(
+                    COMPUTE_DTYPE, copy=False
+                )
                 return cls(
                     wetting_phase=FluidPhase.OIL,
                     non_wetting_phase=FluidPhase.GAS,
@@ -1941,14 +1926,13 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
                     curve_interpolation=curve_interpolation,
-                    dtype=dtype,
                 )
         elif system == "gas_water":
             if aqueous_slot == "oil":
                 rows = require("SGOF")
-                sg = np.array([row["sg"] for row in rows], dtype=dtype)
-                krg = np.array([row["krg"] for row in rows], dtype=dtype)
-                krw = np.array([row["krog"] for row in rows], dtype=dtype)
+                sg = np.array([row["sg"] for row in rows], dtype=COMPUTE_DTYPE)
+                krg = np.array([row["krg"] for row in rows], dtype=COMPUTE_DTYPE)
+                krw = np.array([row["krog"] for row in rows], dtype=COMPUTE_DTYPE)
             elif keyword_family == "first":
                 raise ValidationError(
                     "The first saturation-function family (`SWOF`/`SGOF`) has no gas-water "
@@ -1957,9 +1941,9 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             else:
                 sgwfn_rows = get_rows("SGWFN")
                 if sgwfn_rows:
-                    sg = np.array([row["sg"] for row in sgwfn_rows], dtype=dtype)
-                    krg = np.array([row["krg"] for row in sgwfn_rows], dtype=dtype)
-                    krw = np.array([row["krw"] for row in sgwfn_rows], dtype=dtype)
+                    sg = np.array([row["sg"] for row in sgwfn_rows], dtype=COMPUTE_DTYPE)
+                    krg = np.array([row["krg"] for row in sgwfn_rows], dtype=COMPUTE_DTYPE)
+                    krw = np.array([row["krw"] for row in sgwfn_rows], dtype=COMPUTE_DTYPE)
                 else:
                     sgfn_rows = get_rows("SGFN")
                     swfn_rows = get_rows("SWFN")
@@ -1968,12 +1952,12 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                             "A gas-water system needs `SGWFN`, or both `SWFN` and `SGFN`, for "
                             f"saturation region {satnum}."
                         )
-                    sg = np.array([row["sg"] for row in sgfn_rows], dtype=dtype)
-                    krg = np.array([row["krg"] for row in sgfn_rows], dtype=dtype)
-                    sw = np.array([row["sw"] for row in swfn_rows], dtype=dtype)
-                    krw_on_sw = np.array([row["krw"] for row in swfn_rows], dtype=dtype)
-                    krw = np.interp(dtype.type(1) - sg, sw, krw_on_sw).astype(  # type: ignore[attr-defined]
-                        dtype, copy=False
+                    sg = np.array([row["sg"] for row in sgfn_rows], dtype=COMPUTE_DTYPE)
+                    krg = np.array([row["krg"] for row in sgfn_rows], dtype=COMPUTE_DTYPE)
+                    sw = np.array([row["sw"] for row in swfn_rows], dtype=COMPUTE_DTYPE)
+                    krw_on_sw = np.array([row["krw"] for row in swfn_rows], dtype=COMPUTE_DTYPE)
+                    krw = np.interp(COMPUTE_DTYPE.type(1) - sg, sw, krw_on_sw).astype(  # type: ignore[attr-defined]
+                        COMPUTE_DTYPE, copy=False
                     )
             return cls(
                 wetting_phase=FluidPhase.WATER,
@@ -1988,7 +1972,6 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 spacing=spacing,
                 curve_interpolation=curve_interpolation,
-                dtype=dtype,
             )
         raise ValidationError(
             f"`system` must be 'oil_water', 'gas_oil' or 'gas_water'; got {system!r}."
@@ -2382,15 +2365,6 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             self.gas_oil_table.non_wetting_phase,
         } != {FluidPhase.OIL, FluidPhase.GAS}:
             raise ValidationError("`gas_oil_table` must be between oil and gas phases.")
-
-        # Validate matching dtype between the two sub-tables
-        ow_dtype = np.dtype(self.oil_water_table.dtype)
-        go_dtype = np.dtype(self.gas_oil_table.dtype)
-        if ow_dtype != go_dtype:
-            raise ValidationError(
-                f"`oil_water_table` dtype ({ow_dtype}) and `gas_oil_table` dtype "
-                f"({go_dtype}) must match. Convert one of the tables before combining."
-            )
 
         mixing_rule = self.mixing_rule
         if isinstance(mixing_rule, str):
@@ -2943,7 +2917,6 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
-        dtype: npt.DTypeLike = None,
         stone_exponent: Number = 1.0,
     ) -> "ThreePhaseRelPermTable":
         """
@@ -2995,11 +2968,9 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             both sub-tables.
         :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase kr
             in both sub-tables.
-        :param dtype: Array dtype shared by both sub-tables and all query returns.
         :returns: `ThreePhaseRelPermTable` for the specified region.
         :raises ValidationError: When required keywords are missing.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         shared_kwargs: dict[str, typing.Any] = dict(
             satnum=satnum,
             number_of_base_points=number_of_base_points,
@@ -3008,7 +2979,6 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             curve_interpolation=curve_interpolation,
             minimum_wetting_relperm=minimum_wetting_relperm,
             minimum_non_wetting_relperm=minimum_non_wetting_relperm,
-            dtype=dtype,
         )
 
         systems = detect_saturation_systems(deck_file, satnum, keyword_family)

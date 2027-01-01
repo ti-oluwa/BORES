@@ -3,8 +3,6 @@
 import logging
 import typing
 
-import numpy.typing as npt
-
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.model import BlackOilModel
 from bores.errors import ModelCompilationError
@@ -63,7 +61,6 @@ def compile_model(
     *,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    dtype: npt.DTypeLike = None,
 ) -> CompiledBlackOilModel:
     """
     Validates and compile a `BlackOilModel` into a `CompiledBlackOilModel`.
@@ -77,8 +74,6 @@ def compile_model(
         `compile_well_system` during well-cell intersection checks.
     :param intersection_method: The grid-intersection strategy passed to
         `compile_well_system`.
-    :param dtype: NumPy dtype used when constructing compiled boundary condition
-        and well arrays.
     :returns: A compiled black-oil model containing the original reservoir and
         fluid plus any compiled wells and boundary conditions.
     :raises ModelCompilationError: If boundary condition or well syatem compilation fails.
@@ -91,7 +86,6 @@ def compile_model(
             compiled_boundary_conditions = compile_boundary_conditions(
                 boundary_conditions=model.boundary_conditions,
                 reservoir=reservoir,
-                dtype=dtype,
             )
         except Exception as exc:
             raise ModelCompilationError(
@@ -117,7 +111,6 @@ def compile_model(
                 groups=wells.groups,
                 horizontal_tolerance=horizontal_tolerance,
                 intersection_method=intersection_method,
-                dtype=dtype,
             )
         except Exception as exc:
             raise ModelCompilationError(f"Failed to compile wells for {model!r}.") from exc

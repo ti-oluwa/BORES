@@ -23,7 +23,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.solvers.assembly.properties import evaluate_properties
 from bores.solvers.unknowns.variables import (
@@ -663,7 +663,7 @@ class ReservoirStateBuilder:
         :param workspace: The solver workspace of the run.
         :param initial_state: The state the run started from.
         :param unit_system: The unit system of the states.
-        :param dtype: The dtype of the arrays of a state. `bores.precision.get_compute_dtype()` if
+        :param dtype: The dtype of the arrays of a state. `bores.precision.COMPUTE_DTYPE` if
             not given.
         :param freeze_saturation_pressure: Whether the run holds its saturation pressures fixed.
         :raises ValidationError: If an array of the workspace or of the initial state does not have
@@ -671,7 +671,7 @@ class ReservoirStateBuilder:
         """
         self.workspace = workspace
         self.unit_system = unit_system
-        self.dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
+        self.dtype = np.dtype(dtype) if dtype is not None else COMPUTE_DTYPE
         self.reporting = get_cell_reporting(
             workspace=workspace, freeze_saturation_pressure=freeze_saturation_pressure
         )
@@ -687,7 +687,7 @@ class ReservoirStateBuilder:
             )
             if self.has_inactive_cells
             else ReportedCells(
-                *([read_only(np.empty(0, dtype=self.dtype))] * len(ReportedCells._fields))
+                *([read_only(np.empty(0, dtype=self.dtype))] * len(ReportedCells._fields))  # type: ignore[arg-type]
             )
         )
         self.empty = np.empty(0, dtype=self.dtype)
@@ -768,7 +768,7 @@ class ReservoirStateBuilder:
         empty = self.empty
 
         def fresh(*, changes: Boolean = True) -> NumberArray[OneDimension]:
-            return np.empty(n_cells, dtype=dtype) if changes else empty
+            return np.empty(n_cells, dtype=dtype) if changes else empty  # type: ignore[return-value]
 
         cells = ReportedCells(
             pressure=fresh(),
@@ -897,7 +897,6 @@ class ReservoirStateBuilder:
                     solution_gas_oil_ratio=cells.solution_gor[at].astype(np.float64),  # type: ignore[arg-type]
                     pvt_region=inputs.pvt_region[at],
                     pvt=pvt,
-                    dtype=np.float64,
                 )
                 cells.oil_bubble_point_pressure[at] = bubble
 
@@ -913,7 +912,6 @@ class ReservoirStateBuilder:
                     pvt_region=inputs.pvt_region[at],
                     pvt=pvt,
                     vaporized_oil_ratio=cells.vaporized_oil_gas_ratio[at].astype(np.float64),  # type: ignore[arg-type]
-                    dtype=np.float64,
                 )
                 cells.gas_dew_point_pressure[at] = dew
 
@@ -930,6 +928,5 @@ class ReservoirStateBuilder:
                     temperature=inputs.temperature[at],  # type: ignore[arg-type]
                     gas_solubility_in_water=cells.gas_solubility_in_water[at].astype(np.float64),  # type: ignore[arg-type]
                     salinity=inputs.salinity[at] if inputs.salinity is not None else None,  # type: ignore[arg-type]
-                    dtype=np.float64,
                 )
                 cells.water_bubble_point_pressure[at] = bubble

@@ -29,7 +29,6 @@ def _tabular(entry_pressure_scale: Number = 1.0) -> ThreePhaseCapillaryPressureT
         ),
         n_points=500,
         n_endpoint_extra=0,
-        dtype=np.float64,
     )
 
 
@@ -319,7 +318,6 @@ def test_invalid_configurations_are_rejected() -> None:
         BrooksCoreyCapillaryPressureTable(**ENDPOINTS),
         n_points=100,
         n_endpoint_extra=0,
-        dtype=np.float64,
         gas_oil_wetting_phase="gas",
     )
     with pytest.raises(ValidationError):

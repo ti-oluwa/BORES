@@ -29,16 +29,14 @@ ENDPOINTS = {
 def _relperm_source(**kwargs: str) -> ThreePhaseRelPermTable:
     kwargs.setdefault("n_points", 60)
     kwargs.setdefault("n_endpoint_extra", 0)
-    return as_three_phase_relperm_table(
-        BrooksCoreyRelPermTable(**ENDPOINTS), dtype=np.float64, **kwargs
-    )
+    return as_three_phase_relperm_table(BrooksCoreyRelPermTable(**ENDPOINTS), **kwargs)
 
 
 def _capillary_source(**kwargs: str) -> ThreePhaseCapillaryPressureTable:
     kwargs.setdefault("n_points", 60)
     kwargs.setdefault("n_endpoint_extra", 0)
     return as_three_phase_capillary_pressure_table(
-        BrooksCoreyCapillaryPressureTable(**ENDPOINTS), dtype=np.float64, **kwargs
+        BrooksCoreyCapillaryPressureTable(**ENDPOINTS), **kwargs
     )
 
 
@@ -101,7 +99,9 @@ class TestTabularRelPerm:
     def test_axis_spans_source_range_and_matches_source_values(self) -> None:
         source = _relperm_source()
         result = as_three_phase_relperm_table(
-            source, n_points=120, n_endpoint_extra=0, dtype=np.float64
+            source,
+            n_points=120,
+            n_endpoint_extra=0,
         )
         for name in ("oil_water_table", "gas_oil_table"):
             new = getattr(result, name).reference_saturation
@@ -113,10 +113,14 @@ class TestTabularRelPerm:
     def test_endpoint_enrichment_is_honored(self) -> None:
         source = _relperm_source()
         plain = as_three_phase_relperm_table(
-            source, n_points=60, n_endpoint_extra=0, dtype=np.float64
+            source,
+            n_points=60,
+            n_endpoint_extra=0,
         )
         enriched = as_three_phase_relperm_table(
-            source, n_points=60, n_endpoint_extra=20, dtype=np.float64
+            source,
+            n_points=60,
+            n_endpoint_extra=20,
         )
         plain_axis = plain.oil_water_table.reference_saturation
         enriched_axis = enriched.oil_water_table.reference_saturation
@@ -133,7 +137,6 @@ class TestTabularRelPerm:
             source,
             oil_water_reference_saturation=oil_water_axis,
             gas_oil_reference_saturation=gas_oil_axis,
-            dtype=np.float64,
         )
         np.testing.assert_allclose(result.oil_water_table.reference_saturation, oil_water_axis)
         np.testing.assert_allclose(result.gas_oil_table.reference_saturation, gas_oil_axis)
@@ -144,7 +147,9 @@ class TestTabularRelPerm:
             oil_water_reference_phase="non_wetting", gas_oil_reference_phase="wetting"
         )
         result = as_three_phase_relperm_table(
-            source, n_points=70, n_endpoint_extra=0, dtype=np.float64
+            source,
+            n_points=70,
+            n_endpoint_extra=0,
         )
         for name in ("oil_water_table", "gas_oil_table"):
             assert getattr(result, name).reference_phase == getattr(source, name).reference_phase
@@ -207,8 +212,7 @@ class TestAnalyticRelPerm:
         assert result.oil_water_table.reference_phase == "wetting"
         assert result.gas_oil_table.reference_phase == "non_wetting"
 
-    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-    def test_samplers_honor_dtype(self, dtype: type[np.floating]) -> None:
+    def test_samplers_give_double_precision_values(self) -> None:
         axis = np.linspace(0.2, 0.75, 9)
         _, wetting_kr, non_wetting_kr = sample_oil_water_relative_permeabilities(
             relperm_table=BrooksCoreyRelPermTable(**ENDPOINTS),
@@ -218,10 +222,9 @@ class TestAnalyticRelPerm:
             residual_oil_saturation_water=0.25,
             model_kwargs=dict(ENDPOINTS),
             oil_water_wetting_phase=FluidPhase.WATER,
-            dtype=dtype,
         )
-        assert wetting_kr.dtype == dtype
-        assert non_wetting_kr.dtype == dtype
+        assert wetting_kr.dtype == np.float64
+        assert non_wetting_kr.dtype == np.float64
 
 
 class TestTabularCapillaryPressure:
@@ -233,10 +236,14 @@ class TestTabularCapillaryPressure:
     def test_values_match_source_and_enrichment_is_honored(self) -> None:
         source = _capillary_source()
         plain = as_three_phase_capillary_pressure_table(
-            source, n_points=60, n_endpoint_extra=0, dtype=np.float64
+            source,
+            n_points=60,
+            n_endpoint_extra=0,
         )
         enriched = as_three_phase_capillary_pressure_table(
-            source, n_points=60, n_endpoint_extra=30, dtype=np.float64
+            source,
+            n_points=60,
+            n_endpoint_extra=30,
         )
         assert len(enriched.gas_oil_table.reference_saturation) > len(
             plain.gas_oil_table.reference_saturation
@@ -248,7 +255,8 @@ class TestTabularCapillaryPressure:
         source = _capillary_source()
         axis = np.linspace(0.2, 0.75, 9)
         result = as_three_phase_capillary_pressure_table(
-            source, oil_water_reference_saturation=axis, dtype=np.float64
+            source,
+            oil_water_reference_saturation=axis,
         )
         np.testing.assert_allclose(result.oil_water_table.reference_saturation, axis)
         _assert_capillary_matches_source(result, source)
@@ -258,7 +266,9 @@ class TestTabularCapillaryPressure:
             oil_water_reference_phase="non_wetting", gas_oil_reference_phase="wetting"
         )
         result = as_three_phase_capillary_pressure_table(
-            source, n_points=70, n_endpoint_extra=0, dtype=np.float64
+            source,
+            n_points=70,
+            n_endpoint_extra=0,
         )
         for name in ("oil_water_table", "gas_oil_table"):
             assert getattr(result, name).reference_phase == getattr(source, name).reference_phase
@@ -284,10 +294,12 @@ class TestTabularCapillaryPressure:
         source = _capillary_source()
         assert source.unit_system == UnitSystem.FIELD
         same = as_three_phase_capillary_pressure_table(
-            source, n_points=50, n_endpoint_extra=0, dtype=np.float64
+            source,
+            n_points=50,
+            n_endpoint_extra=0,
         )
         converted = as_three_phase_capillary_pressure_table(
-            source, n_points=50, n_endpoint_extra=0, dtype=np.float64, unit_system=UnitSystem.SI
+            source, n_points=50, n_endpoint_extra=0, unit_system=UnitSystem.SI
         )
         assert converted.unit_system == UnitSystem.SI
         ratio = (

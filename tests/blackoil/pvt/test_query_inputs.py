@@ -20,15 +20,15 @@ COUNT = 24
 
 
 def make_oil() -> PVTTable:
-    return build_oil_table(with_undersaturated_tables=True, dtype=np.dtype(np.float64))
+    return build_oil_table(with_undersaturated_tables=True)
 
 
 def make_oil_on_compressibility() -> PVTTable:
-    return build_oil_table(with_undersaturated_tables=False, dtype=np.dtype(np.float64))
+    return build_oil_table(with_undersaturated_tables=False)
 
 
 def make_gas() -> PVTTable:
-    return build_gas_table(dtype=np.dtype(np.float64))
+    return build_gas_table()
 
 
 TABLES: dict[str, typing.Callable[[], PVTTable]] = {
@@ -243,7 +243,7 @@ class TestScalarsAndEmpty:
 
 
 def test_the_water_table_density_ignores_the_layout_of_its_inputs() -> None:
-    table = build_water_table(dtype=np.dtype(np.float64))
+    table = build_water_table()
     pressure = np.linspace(1500.0, 4500.0, 12)
     temperature = np.full(12, 200.0)
     expected = table.density(pressure, temperature)
@@ -252,7 +252,7 @@ def test_the_water_table_density_ignores_the_layout_of_its_inputs() -> None:
 
 
 def test_a_dead_oil_table_answers_per_cell() -> None:
-    table = build_dead_oil_table(np.dtype(np.float64))
+    table = build_dead_oil_table()
     pressure = np.linspace(1500.0, 4500.0, 12)
     temperature = np.full(12, 200.0)
     batch = table.formation_volume_factor(pressure, temperature)

@@ -93,9 +93,9 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 - **Deck loading**: `X.from_deck(deck_file, …)` classmethods and module-level `load_*` functions; deck-specific code
   often lives in sibling `deck.py` (wells/deck.py, timestep/deck.py, simulation/runspec/deck.py, simulation/case/deck.py, reservoir/deck.py, reservoir/boundary/deck.py).
 - **Persistence**: `Serializable` (cattrs-based) / `StoreSerializable` (adds `.save/.read` to HDF5/Zarr/JSON/YAML stores).
-- **Constants**: read via the context-aware proxy `from bores.constants import c` -> `c.SATURATION_EPSILON` (dtype-aware factories). Don't hardcode epsilons; recent commits moved them into constants.
+- **Constants**: read via the context-aware proxy `from bores.constants import c` -> `c.SATURATION_EPSILON`. Don't hardcode epsilons; recent commits moved them into constants.
 - **Units**: four systems `FIELD, METRIC, LAB, SI` (`types.UnitSystem`), converted with `build_unit_conversion_table()` / `UnitConversionTable`; `get_unit_system()` context var; most objects carry `unit_system`.
-- **Precision**: the solve is always float64 (`COMPUTE_DTYPE`, `get_compute_dtype()`). `Precision` (`SINGLE`/`DOUBLE`) with `output_precision(...)`, `get_output_precision`, `set_output_precision` sets only the default of `SimulationCase.output_precision`, the precision of yielded states.
+- **Precision**: the solve is always float64 (`COMPUTE_DTYPE`; no function or argument chooses it). `Precision` (`SINGLE`/`DOUBLE`) with `output_precision(...)`, `get_output_precision`, `set_output_precision` sets only the default of `SimulationCase.output_precision`, the precision of yielded states.
 - **Performance style**: `@numba.njit(cache=True[, parallel=True])` kernels; **J** in these maps = a numba kernel. Structure-of-Arrays "compiled" forms (CSR-ish `*_offsets` + flat arrays) for wells/BCs. Workspaces preallocate buffers reused each step.
 - **Naming** (from `structure.md`): physical fields singular (`porosity`, `pressure`), region-number fields singular (`pvt_region`, `saturation_region`), collections of tables plural (`PVTTables`, `SatFuncTables`, `RockCompressibilityTables`).
 - **Errors**: everything derives `BORESError` (see core.md). Wrap loader stages in `CaseLoadError(...) from exc`.

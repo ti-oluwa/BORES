@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError, WellConvergenceError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import FluidPhase, Number
 from bores.wells.controls import (
@@ -45,7 +45,7 @@ from tests.wells.factories import (
 def assert_same(
     actual: WellsWorkspace, expected: WellsWorkspace, *, relative_tolerance: Number | None = None
 ) -> None:
-    tolerance = 1e-10 if np.dtype(get_compute_dtype()) == np.float64 else 2e-5
+    tolerance = 1e-10 if np.dtype(COMPUTE_DTYPE) == np.float64 else 2e-5
     for field in FIELDS:
         np.testing.assert_allclose(
             getattr(actual, field),
@@ -82,7 +82,7 @@ def make_well(
         bhp=bhp,
         mode=mode,
         tubing=tubing,
-        dtype=get_compute_dtype(),
+        dtype=COMPUTE_DTYPE,
         **options,
     )
 
@@ -804,7 +804,7 @@ def make_vfp_well(
         bhp=options.pop("bhp", 1000.0 if kind == "producer" else 4500.0),
         mode=ConnectionPressureMode.HELD_HEADS,
         tubing=make_vfp_tables(datum_depth=datum_depth, artificial_lift_quantities=lifts),
-        dtype=get_compute_dtype(),
+        dtype=COMPUTE_DTYPE,
         **options,
     )
     well.system.controls.vfp_table_numbers[0] = 3 if kind == "producer" else 4

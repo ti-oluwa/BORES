@@ -505,7 +505,6 @@ class TestEquilibrium:
                 temperature=np.full(n, 200.0),
                 unit_system=UnitSystem.FIELD,
                 capillary_pressure=None,
-                dtype=np.float64,
                 active=active,
             )  # fmt: skip
             return arrays, max(deepest_endpoint)
@@ -678,7 +677,6 @@ class TestEquilibrium:
                 endpoint_depth=endpoint,
                 gradient_factor=self.gradient_factor,
                 step=1.0,
-                dtype=np.float64,
             )
             assert np.all(np.diff(depths) > 0.0)
             exact = 4800.0 * np.exp(
@@ -694,7 +692,6 @@ class TestEquilibrium:
                 endpoint_depth=8333.3,
                 gradient_factor=self.gradient_factor,
                 step=1.0,
-                dtype=np.float64,
             )
             result = integrate_hydrostatic_pressure(
                 density_fn=self.density,
@@ -703,7 +700,6 @@ class TestEquilibrium:
                 endpoint_depth=8333.3,
                 gradient_factor=self.gradient_factor,
                 step=1.0,
-                dtype=np.float64,
             )
             np.testing.assert_allclose(result[0], reference[0])
             np.testing.assert_allclose(result[1], reference[1], rtol=1e-9)
@@ -719,10 +715,9 @@ class TestEquilibrium:
                 endpoint_depth=8333.3,
                 gradient_factor=self.gradient_factor,
                 step=1.0,
-                dtype=np.float64,
             )
             bound = integrate_hydrostatic_pressure(
-                density_fn=self.density, reference_depth=9000.0, reference_pressure=4800.0, endpoint_depth=8333.3, gradient_factor=self.gradient_factor, step=1.0, dtype=np.float64,
+                density_fn=self.density, reference_depth=9000.0, reference_pressure=4800.0, endpoint_depth=8333.3, gradient_factor=self.gradient_factor, step=1.0, 
                 bind_depths=bind_depths,
             )  # fmt: skip
             np.testing.assert_array_equal(bound[0], plain[0])
@@ -732,7 +727,7 @@ class TestEquilibrium:
             with pytest.warns(UserWarning, match="hydrostatic column"):
                 integrate_hydrostatic_pressure(
                     density_fn=self.density, reference_depth=9000.0, reference_pressure=4800.0, endpoint_depth=9000.0 + 2.0 * c.MAX_PLAUSIBLE_COLUMN_SPAN,
-                    gradient_factor=self.gradient_factor, step=50.0, dtype=np.float64,
+                    gradient_factor=self.gradient_factor, step=50.0, 
                 )  # fmt: skip
 
         def test_falls_back_to_the_step_by_step_march_when_the_solve_does_not_settle(self) -> None:
@@ -743,7 +738,6 @@ class TestEquilibrium:
                 endpoint_depth=8000.0,
                 gradient_factor=self.gradient_factor,
                 step=1.0,
-                dtype=np.float64,
             )
             result = integrate_hydrostatic_pressure(
                 density_fn=self.density,
@@ -752,7 +746,6 @@ class TestEquilibrium:
                 endpoint_depth=8000.0,
                 gradient_factor=self.gradient_factor,
                 step=1.0,
-                dtype=np.float64,
                 maximum_iterations=1,
             )
             np.testing.assert_array_equal(result[1], reference[1])
@@ -810,7 +803,6 @@ class TestEquilibrium:
                 residual_oil_saturation_water=None,
                 residual_oil_saturation_gas=None,
                 residual_gas_saturation=None,
-                dtype=np.float64,
                 n_subdivisions=6,
             )  # fmt: skip
             grid = reservoir.grid
@@ -877,7 +869,6 @@ class TestEquilibrium:
                 residual_oil_saturation_water=None,
                 residual_oil_saturation_gas=None,
                 residual_gas_saturation=None,
-                dtype=np.float64,
                 n_subdivisions=20,
             )  # fmt: skip
             tilted = initialization.initialize_tilted_subdivision_equilibrium(
@@ -914,7 +905,6 @@ class TestEquilibrium:
                 capillary_pressure=LinearCapillaryPressure(),  # type: ignore[arg-type]
                 water_profile=(np.array([0.0, 10.0]), np.array([97.0, 97.0])),  # Pcow = 3
                 gas_profile=(np.array([0.0, 10.0]), np.array(gas_pressures)),
-                dtype=np.float64,
                 saturation_samples=1001,
             )
 
@@ -1102,7 +1092,6 @@ class TestEquilibrium:
                 temperature=np.full(n, 200.0),
                 unit_system=UnitSystem.FIELD,
                 capillary_pressure=None,
-                dtype=np.float64,
             )
             return arrays.pressure
 
@@ -1296,7 +1285,7 @@ class TestEquilibrium:
             from tests.blackoil.pvt.test_regions import DENSITY, PVTG, PVTO, PVTW, make_deck
 
             deck = make_deck(PVTO + PVTG + PVTW + DENSITY)
-            tables = PVT.from_deck(deck, temperature=200.0, dtype=np.float64).region(1).tables
+            tables = PVT.from_deck(deck, temperature=200.0).region(1).tables
             region = EquilibriumRegion(
                 datum_depth=8400.0,
                 datum_pressure=2000.0,
@@ -1316,7 +1305,6 @@ class TestEquilibrium:
                 rvvd_table=None,
                 temperature=np.full(5, 200.0),
                 unit_system=UnitSystem.FIELD,
-                dtype=np.float64,
             )
             return result, tables.gas, 200.0
 
@@ -1393,7 +1381,6 @@ class TestEquilibrium:
                 residual_oil_saturation_water=zeros,
                 residual_oil_saturation_gas=zeros,
                 residual_gas_saturation=zeros,
-                dtype=np.float64,
             )
             if subdivisions:
                 top = np.asarray(depths, dtype=float) - 5.0
@@ -1992,7 +1979,6 @@ class TestSharpGasWaterContact:
             temperature=np.full(depths.size, 200.0),
             unit_system=UnitSystem.FIELD,
             capillary_pressure=capillary_pressure,
-            dtype=np.float64,
         )
         return depths, arrays
 
@@ -2041,7 +2027,6 @@ class TestCapillaryInversionOfScaledCurves:
             capillary_pressure=table,
             water_profile=water_profile,
             gas_profile=None,
-            dtype=np.float64,
             scaling=scaling,  # type: ignore[arg-type]
         )
 
@@ -2100,7 +2085,6 @@ class TestScaledGasWaterCapillaryInversion:
             unit_system=UnitSystem.FIELD,
             capillary_pressure=make_gas_water("water"),
             depth_step=1.0,
-            dtype=np.float64,
             saturation_samples=64,
             scaling=scaling,
         )
@@ -2144,7 +2128,6 @@ class TestSwatinitHonoured:
             equilibrium=equilibrium,
             satfunc=satfunc,
             temperature=200.0,
-            dtype=np.float64,
         )
         wanted = np.full(reservoir.n_cells, np.nan)
         # Every cell of the first layer asks for 0.05 more water than equilibrium gave it
@@ -2160,7 +2143,6 @@ class TestSwatinitHonoured:
                 equilibrium=equilibrium,
                 satfunc=satfunc,
                 temperature=200.0,
-                dtype=np.float64,
             )
         return dict(
             wanted=wanted,
@@ -2206,7 +2188,6 @@ class TestSwatinitHonoured:
                     oil_saturation=state.oil_saturation,
                     gas_saturation=state.gas_saturation,
                     satfunc=satfunc,
-                    dtype=np.float64,
                 ).oil_water
             )
 
@@ -2234,7 +2215,6 @@ class TestSwatinitNotHonoured:
             rock=reservoir.rock,
             satfunc=case.model.fluid.satfunc,
             saturation_region=np.ones(n_cells, dtype=np.int32),
-            dtype=np.float64,
         )
 
     @pytest.mark.parametrize("target", [0.0, -2.0, float("nan")])
@@ -2262,7 +2242,6 @@ class TestSwatinitNotHonoured:
             rock=reservoir.rock,
             satfunc=capillary_case.model.fluid.satfunc,
             saturation_region=np.ones(n_cells, dtype=np.int32),
-            dtype=np.float64,
         )
         assert not [w for w in recwarn if "not honoured" in str(w.message)]
         np.testing.assert_array_equal(result.water_saturation, 1.0)
@@ -2299,7 +2278,6 @@ class TestSwatinitBelowConnate:
             rock=rock,
             satfunc=capillary_case.model.fluid.satfunc,
             saturation_region=np.ones(n_cells, dtype=np.int32),
-            dtype=np.float64,
         )
         scaled = rock_with_scaled_capillary_pressure(rock=rock, result=result)
         start = scaled.capillary_connate_water_saturation
@@ -2339,7 +2317,6 @@ class TestLeverettJInversionWithEachCellsRock:
             capillary_pressure=table,
             water_profile=water_profile,
             gas_profile=None,
-            dtype=np.float64,
             rock_overrides=rock,
         )
 
@@ -2390,7 +2367,6 @@ class TestMaximumWaterSaturation:
             # Pcow = Po - Pw is 4, 0.1 and -20: far above, near and far below the contact
             water_profile=(np.array([0.0, 5.0, 10.0]), np.array([96.0, 99.9, 120.0])),
             gas_profile=None,
-            dtype=np.float64,
             saturation_samples=1001,
             **extra,  # type: ignore[arg-type]
         )
@@ -2445,7 +2421,6 @@ class TestMaximumWaterSaturation:
             residual_oil_saturation_water=zeros,
             residual_oil_saturation_gas=zeros,
             residual_gas_saturation=zeros,
-            dtype=np.float64,
         )
         np.testing.assert_allclose(arrays.water_saturation[1:], self.MAXIMUM)
         np.testing.assert_allclose(1.0 - arrays.water_saturation[1:] - arrays.gas_saturation[1:], 1.0 - self.MAXIMUM)  # fmt: skip
@@ -2477,7 +2452,6 @@ class TestMaximumWaterSaturation:
             capillary_pressure=LinearGasWaterCapillaryPressure()
             if with_capillary_pressure
             else None,  # type: ignore[arg-type]
-            dtype=np.float64,
         )
         np.testing.assert_allclose(arrays.water_saturation[1:], 0.9)
         np.testing.assert_allclose(arrays.gas_saturation[1:], 0.1)
@@ -2568,7 +2542,6 @@ class TestCapillaryInversionAtTheTablePoints:
                 reference_saturation=self.WATER,
                 capillary_pressure=self.PRESSURE,
                 reference_phase="wetting",
-                dtype=np.float64,
             )
         else:
             oil_water = TwoPhaseCapillaryPressureTable(
@@ -2577,7 +2550,6 @@ class TestCapillaryInversionAtTheTablePoints:
                 reference_saturation=(1.0 - self.WATER)[::-1],
                 capillary_pressure=self.PRESSURE[::-1],
                 reference_phase="non_wetting",
-                dtype=np.float64,
             )
         gas_oil = TwoPhaseCapillaryPressureTable(
             wetting_phase="oil",
@@ -2585,7 +2557,6 @@ class TestCapillaryInversionAtTheTablePoints:
             reference_saturation=np.array([0.0, 0.35, 0.8]),
             capillary_pressure=np.array([0.0, 1.0, 4.0]),
             reference_phase="non_wetting",
-            dtype=np.float64,
         )
         return ThreePhaseCapillaryPressureTable(oil_water_table=oil_water, gas_oil_table=gas_oil)
 
@@ -2642,7 +2613,6 @@ class TestCapillaryInversionAtTheTablePoints:
             capillary_pressure=self.table(),
             water_profile=water_profile,
             gas_profile=None,
-            dtype=np.float64,
             saturation_samples=6,
         )
         expected = self.WATER[list(self.PRESSURE).index(target)]

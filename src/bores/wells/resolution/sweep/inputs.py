@@ -8,6 +8,7 @@ import numba
 import numpy as np
 
 from bores.constants import c
+from bores.precision import COMPUTE_DTYPE
 from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import (
     Boolean,
@@ -267,9 +268,6 @@ class CompiledVFPTables(typing.NamedTuple):
 
     bhp_offsets: IntArray[OneDimension]
     """Per table, where its bottom-hole pressures start in `bhps`. One extra entry."""
-
-    in_single_precision: IntArray[OneDimension]
-    """Per table, `1` if it is in single precision."""
 
     is_injector: IntArray[OneDimension]
     """Per table, `1` if it is an injector table."""
@@ -725,7 +723,6 @@ def build_compiled_vfp_tables(
         axis_offsets=axis_offsets,  # type: ignore[arg-type]
         bhps=join("bhps"),
         bhp_offsets=bhp_offsets,  # type: ignore[arg-type]
-        in_single_precision=np.array([grid.in_single_precision for grid in grids], dtype=np.int64),  # type: ignore[arg-type]
         is_injector=np.array([grid.is_injector for grid in grids], dtype=np.int64),  # type: ignore[arg-type]
         flow_type_codes=np.array([grid.flow_type_code for grid in grids], dtype=np.int64),  # type: ignore[arg-type]
         water_fraction_type_codes=np.array(
@@ -820,37 +817,35 @@ def build_compiled_surface_samples(
     return CompiledSurfaceSamples(*columns, available)  # type: ignore[arg-type]
 
 
-def stack_connection_fluids(
-    *, fluids: typing.Sequence[ConnectionFluids], dtype: np.dtype
-) -> ConnectionFluids:
+def stack_connection_fluids(*, fluids: typing.Sequence[ConnectionFluids]) -> ConnectionFluids:
     """
     Joins the connection fluids of several wells into one, one well after another.
 
     :param fluids: The connection fluids of each well.
-    :param dtype: Data type of the result.
     :returns: Connection fluids of every connection of every well.
     """
     return ConnectionFluids(
         *(
             typing.cast(
                 "NumberArray[OneDimension]",
-                np.concatenate([field[index] for field in fluids]).astype(dtype, copy=False),
+                np.concatenate([field[index] for field in fluids]).astype(
+                    COMPUTE_DTYPE, copy=False
+                ),
             )
             for index in range(len(ConnectionFluids._fields))
         )
     )
 
 
-def build_scratch(*, flowing_total: Integer, dtype: np.dtype) -> CompiledScratch:
+def build_scratch(*, flowing_total: Integer) -> CompiledScratch:
     """
     Allocates the buffers of a pass, one entry per flowing connection of every well.
 
     :param flowing_total: How many connections flow, over every well.
-    :param dtype: The compute precision.
     :returns: The buffers, `CompiledScratch`.
     """
     return CompiledScratch(
-        *(np.zeros(flowing_total, dtype=dtype) for _ in CompiledScratch._fields)
+        *(np.zeros(flowing_total, dtype=COMPUTE_DTYPE) for _ in CompiledScratch._fields)
     )  # type: ignore[arg-type]
 
 
@@ -887,7 +882,6 @@ def build_settings(
     *,
     compiled_system: CompiledWellSystem,
     options: WellSolveOptions,
-    dtype: np.dtype,
     relaxed: Boolean = False,
     every_thp: Boolean = False,
 ) -> CompiledSettings:
@@ -896,7 +890,6 @@ def build_settings(
 
     :param compiled_system: The compiled well system.
     :param options: Solver tunables.
-    :param dtype: The compute precision.
     :param relaxed: Whether the wells are solved to the relaxed tolerance of `options` instead of the
         strict one.
     :param every_thp: Whether a derivative pass computes the derivatives of the tubing head
@@ -914,7 +907,7 @@ def build_settings(
         max_bisections=options.maximum_well_pressure_iterations,
         producer_bhp_floor=options.producer_bhp_floor,
         injector_bracket_multiplier=typing.cast(
-            Number, np.asarray(options.injector_bhp_bracket_multiplier, dtype=dtype)[()]
+            Number, np.asarray(options.injector_bhp_bracket_multiplier, dtype=COMPUTE_DTYPE)[()]
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(compiled_system.unit_system),
         enforce_economic_limits=options.enforce_economic_limits,

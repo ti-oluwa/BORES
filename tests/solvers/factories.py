@@ -415,7 +415,6 @@ def make_tiny_case(*, name: str) -> tuple[SimulationCase, SimulationWorkspace, S
             n_wells=0,
             n_connections=0,
             runspec=case.runspec,
-            dtype=np.float64,
         )
         solver_workspace = build_solver_workspace(
             case=case, simulation_workspace=simulation_workspace
@@ -571,7 +570,6 @@ def make_bounded_case(
     compiled = compile_boundary_conditions(
         boundary_conditions=make_boundary_conditions(reservoir.grid, sides=sides),
         reservoir=reservoir,
-        dtype=np.float64,
     )
     model = case.model._replace(boundary_conditions=compiled)
     wells = model.wells
@@ -601,7 +599,7 @@ def make_bounded_case(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         if with_wells:
-            simulation_workspace = bounded.build_workspace(dtype=np.float64)
+            simulation_workspace = bounded.build_workspace()
         else:
             simulation_workspace = build_simulation_workspace(
                 reservoir=reservoir,
@@ -612,7 +610,6 @@ def make_bounded_case(
                 n_connections=0,
                 runspec=bounded.runspec,
                 boundary_conditions=compiled,
-                dtype=np.float64,
             )
         return bounded, build_solver_workspace(
             case=bounded, simulation_workspace=simulation_workspace
@@ -633,9 +630,7 @@ def make_case_with_wells(*, name: str) -> tuple[SimulationCase, SolverWorkspace]
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return case, build_solver_workspace(
-            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
-        )
+        return case, build_solver_workspace(case=case, simulation_workspace=case.build_workspace())
 
 
 def make_case_with_bhp_wells(
@@ -672,7 +667,7 @@ def make_case_with_bhp_wells(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return bounded, build_solver_workspace(
-            case=bounded, simulation_workspace=bounded.build_workspace(dtype=np.float64)
+            case=bounded, simulation_workspace=bounded.build_workspace()
         )
 
 
@@ -691,9 +686,7 @@ def make_limited_workspace(*, name: str, **limits: float | bool) -> SolverWorksp
     limited = attrs.evolve(case, runspec=attrs.evolve(case.runspec, physics_options=physics))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return build_solver_workspace(
-            case=limited, simulation_workspace=limited.build_workspace(dtype=np.float64)
-        )
+        return build_solver_workspace(case=limited, simulation_workspace=limited.build_workspace())
 
 
 def make_hysteresis_workspace(*, name: str) -> SolverWorkspace:
@@ -707,9 +700,7 @@ def make_hysteresis_workspace(*, name: str) -> SolverWorkspace:
     case, _, _ = make_tiny_case(name=name)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return build_solver_workspace(
-            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
-        )
+        return build_solver_workspace(case=case, simulation_workspace=case.build_workspace())
 
 
 class BorderedSystem(typing.NamedTuple):

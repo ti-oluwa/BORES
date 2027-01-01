@@ -266,7 +266,7 @@ def compute_perforation_pressures_from_table(
         connection_fluids=connection_fluids,
         tubing_fluid_table=wellbore.tubing_fluid_table,
         is_injector=is_injector,
-        branches=make_single_bore_tree(dtype=pressures.dtype) if branches is None else branches,
+        branches=make_single_bore_tree() if branches is None else branches,
         pressures=pressures,
     )
     return pressures

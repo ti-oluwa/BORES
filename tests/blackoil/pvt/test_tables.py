@@ -35,7 +35,6 @@ def gas_data(density: Number, unit_system: UnitSystem) -> PVTData:
         pressures=np.array([1000.0, 2000.0]),
         temperatures=np.array([100.0, 200.0]),
         density_table=np.full((2, 2), density),
-        dtype=np.float64,
         unit_system=unit_system,
     )
 
@@ -100,12 +99,12 @@ def _reference(
 
 @pytest.fixture(params=[False, True], ids=["formula", "undersaturated-tables"])
 def oil(request: pytest.FixtureRequest) -> PVTTable:
-    return build_oil_table(with_undersaturated_tables=request.param, dtype=np.dtype("float64"))
+    return build_oil_table(with_undersaturated_tables=request.param)
 
 
 @pytest.fixture
 def gas() -> PVTTable:
-    return build_gas_table(dtype=np.dtype("float64"))
+    return build_gas_table()
 
 
 class TestCheckPhysicalConsistency:
@@ -470,7 +469,6 @@ class TestDtypeSpelling:
             pressures=np.array([1000.0, 2000.0]),
             temperatures=np.array([100.0, 200.0]),
             density_table=np.full((2, 2), 5.0),
-            dtype=dtype,
             unit_system=UnitSystem.FIELD,
         )
         table = PVTTable(data, validate=False)
@@ -484,14 +482,11 @@ class TestPickling:
 
     @pytest.fixture(params=["oil", "oil-with-undersaturated-tables", "gas", "gas-in-water"])
     def table(self, request: pytest.FixtureRequest) -> PVTTable:
-        dtype = np.dtype("float64")
         if request.param == "oil":
-            return build_oil_table(with_undersaturated_tables=False, dtype=dtype)
+            return build_oil_table(with_undersaturated_tables=False)
         if request.param == "oil-with-undersaturated-tables":
-            return build_oil_table(with_undersaturated_tables=True, dtype=dtype)
-        return build_gas_table(
-            dtype=dtype, with_solubility_in_water=request.param == "gas-in-water"
-        )
+            return build_oil_table(with_undersaturated_tables=True)
+        return build_gas_table(with_solubility_in_water=request.param == "gas-in-water")
 
     def test_the_copy_reads_the_same_values_bit_for_bit(self, table: PVTTable) -> None:
         import pickle

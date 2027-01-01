@@ -708,7 +708,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             imbibition=imbibition_endpoints,
             axis_buffers=axis_buffers
             if axis_buffers is not None
-            else make_table_axis_buffers(size=int(size), dtype=np.float64),
+            else make_table_axis_buffers(size=int(size)),
         )
         if frame.axis_buffers.axis_saturation.shape[0] < size:
             raise ValidationError(

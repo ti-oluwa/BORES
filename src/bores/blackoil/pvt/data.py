@@ -9,7 +9,7 @@ from typing_extensions import Self
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     FluidPhase,
@@ -91,14 +91,14 @@ class WaterVaporData(StoreSerializable):
     excess_inverse_fvf_viscosity: NumberArray[TwoDimensions]
     """`F(P, s)`, shape `(n_p, n_s)`, in the unit of `1/(μ·Bg)`. Zero at `s = 1`."""
 
-    dtype: npt.DTypeLike = None
-    """Floating-point dtype of all arrays. Defaults to the active `BORES` precision."""
+    dtype: npt.DTypeLike = attrs.field(init=False, default=COMPUTE_DTYPE)
+    """The dtype of all arrays, which is the compute precision."""
 
     unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
     """Unit system in which the tables are expressed."""
 
     def __attrs_post_init__(self) -> None:
-        self.ensure_dtype(self.dtype, force=True)
+        self.ensure_dtype(force=True)
         n_p = len(self.pressures)
         if n_p < 2:
             raise ValidationError(f"{type(self).__name__}: needs at least two pressures.")
@@ -108,22 +108,19 @@ class WaterVaporData(StoreSerializable):
             if getattr(self, name).shape != (n_p, len(self.fractions)):
                 raise ValidationError(f"{type(self).__name__}: `{name}` must be `(n_p, n_s)`.")
 
-    def ensure_dtype(self, dtype: npt.DTypeLike = None, force: bool = True) -> None:
+    def ensure_dtype(self, force: bool = True) -> None:
         """
-        Casts every array field to `dtype`, in place (the instance is frozen, so this
+        Casts every array field to the compute precision, in place (the instance is frozen, so this
         bypasses attrs).
 
-        :param dtype: Target dtype. Defaults to the active `BORES` precision.
-        :param force: If `False`, do nothing when the data is already stored as `dtype`.
+        :param force: If `False`, do nothing when the data is already stored in it.
         """
-        if not force and self.dtype is not None and self.dtype == np.dtype(dtype):
+        if not force and self.dtype is not None and self.dtype == COMPUTE_DTYPE:
             return
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         for field in attrs.fields(type(self)):
             value = getattr(self, field.name)
-            if isinstance(value, np.ndarray) and value.dtype != dtype:
-                object.__setattr__(self, field.name, value.astype(dtype, copy=False))
-        object.__setattr__(self, "dtype", dtype)
+            if isinstance(value, np.ndarray) and value.dtype != COMPUTE_DTYPE:
+                object.__setattr__(self, field.name, value.astype(COMPUTE_DTYPE, copy=False))
 
     def convert(
         self,
@@ -389,8 +386,8 @@ class PVTData(StoreSerializable):
     `viscosity_table` is the viscosity of saturated fluid (on the bubble / dew curve).
     """
 
-    dtype: npt.DTypeLike = None
-    """Floating-point dtype of all arrays. Defaults to the active `BORES` precision."""
+    dtype: npt.DTypeLike = attrs.field(init=False, default=COMPUTE_DTYPE)
+    """The dtype of all arrays, which is the compute precision."""
 
     unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
     """
@@ -405,7 +402,7 @@ class PVTData(StoreSerializable):
 
     def __attrs_post_init__(self) -> None:
         self._check_phase_fields()
-        self.ensure_dtype(self.dtype, force=True)
+        self.ensure_dtype(force=True)
 
     def _check_phase_fields(self) -> None:
         """Warns about fields that do not apply to the phase, and require the Rs axis of a 2-D Pb table."""
@@ -453,28 +450,26 @@ class PVTData(StoreSerializable):
                 "`vaporized_oil_ratios` to be provided."
             )
 
-    def ensure_dtype(self, dtype: npt.DTypeLike = None, force: bool = True) -> None:
+    def ensure_dtype(self, force: bool = True) -> None:
         """
-        Casts every array field to `dtype`, in place (the instance is frozen, so this
+        Casts every array field to the compute precision, in place (the instance is frozen, so this
         bypasses attrs).
 
-        :param dtype: Target dtype. Defaults to the active `BORES` precision.
-        :param force: If `False`, do nothing when the data is already stored as *dtype*.
+        :param force: If `False`, do nothing when the data is already stored in it.
         """
-        if not force and self.dtype is not None and self.dtype == np.dtype(dtype):
+        if not force and self.dtype is not None and self.dtype == COMPUTE_DTYPE:
             return
 
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         for field in attrs.fields(type(self)):
             value = getattr(self, field.name)
-            if value is not None and isinstance(value, np.ndarray) and value.dtype != dtype:
-                object.__setattr__(self, field.name, value.astype(dtype, copy=False))
+            if (
+                value is not None
+                and isinstance(value, np.ndarray)
+                and value.dtype != COMPUTE_DTYPE
+            ):
+                object.__setattr__(self, field.name, value.astype(COMPUTE_DTYPE, copy=False))
         if self.water_vapor is not None:
-            self.water_vapor.ensure_dtype(dtype, force=force)
-
-        # Always store the `np.dtype`, since `np.float32 == np.dtype("float32")` but only the
-        # latter has `.type`.
-        object.__setattr__(self, "dtype", dtype)
+            self.water_vapor.ensure_dtype(force=force)
 
     def convert(
         self,

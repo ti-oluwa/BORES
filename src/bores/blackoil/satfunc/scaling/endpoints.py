@@ -11,8 +11,8 @@ import typing
 
 import attrs
 import numpy as np
-import numpy.typing as npt
 
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -187,17 +187,16 @@ class TableAxisBuffers(typing.NamedTuple):
     """The derivative of that saturation with respect to the saturation the curve is queried at."""
 
 
-def make_table_axis_buffers(*, size: Integer, dtype: npt.DTypeLike) -> TableAxisBuffers:
+def make_table_axis_buffers(*, size: Integer) -> TableAxisBuffers:
     """
     Returns axis buffers for scaling up to `size` cells at once.
 
     :param size: The largest number of cells scaled in one call.
-    :param dtype: Floating-point type of the buffers.
     :returns: The buffers.
     """
     return TableAxisBuffers(
-        axis_saturation=np.empty(size, dtype=dtype),  # type: ignore[arg-type]
-        axis_slope=np.empty(size, dtype=dtype),  # type: ignore[arg-type]
+        axis_saturation=np.empty(size, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
+        axis_slope=np.empty(size, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
     )
 
 

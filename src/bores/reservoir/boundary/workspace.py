@@ -3,9 +3,8 @@
 import typing
 
 import numpy as np
-import numpy.typing as npt
 
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.boundary.compile import CompiledAquifers
 from bores.types import Number, NumberArray, OneDimension
 
@@ -54,39 +53,37 @@ class AquiferWorkspace(typing.NamedTuple):
 
 
 def build_aquifer_workspace(
-    compiled: CompiledAquifers, dtype: npt.DTypeLike = None, start_time: Number = 0.0
+    compiled: CompiledAquifers, start_time: Number = 0.0
 ) -> AquiferWorkspace:
     """
     Builds a fresh `AquiferWorkspace` for `compiled`, every row at its
     initial (zero-influx, initial-pressure) state.
 
     :param compiled: The aquifer system to build a workspace for.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :param start_time: Simulation time the run starts at. Aquifers start responding then,
         so a run that does not start at zero does not see a large first-step influx.
     :returns: `AquiferWorkspace` with every aquifer at its starting state.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n = compiled.kinds.shape[0]
     return AquiferWorkspace(
         origin_time=typing.cast(
-            "NumberArray[OneDimension]", np.full(n, start_time, dtype=resolved_dtype)
+            "NumberArray[OneDimension]", np.full(n, start_time, dtype=COMPUTE_DTYPE)
         ),
         previous_time=typing.cast(
-            "NumberArray[OneDimension]", np.full(n, start_time, dtype=resolved_dtype)
+            "NumberArray[OneDimension]", np.full(n, start_time, dtype=COMPUTE_DTYPE)
         ),
         previous_cumulative_influx=typing.cast(
-            "NumberArray[OneDimension]", np.zeros(n, dtype=resolved_dtype)
+            "NumberArray[OneDimension]", np.zeros(n, dtype=COMPUTE_DTYPE)
         ),
         previous_boundary_pressure=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(compiled.initial_pressures, dtype=resolved_dtype).copy(),
+            np.asarray(compiled.initial_pressures, dtype=COMPUTE_DTYPE).copy(),
         ),
         previous_dimensionless_time=typing.cast(
-            "NumberArray[OneDimension]", np.zeros(n, dtype=resolved_dtype)
+            "NumberArray[OneDimension]", np.zeros(n, dtype=COMPUTE_DTYPE)
         ),
         previous_aquifer_pressure=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(compiled.initial_pressures, dtype=resolved_dtype).copy(),
+            np.asarray(compiled.initial_pressures, dtype=COMPUTE_DTYPE).copy(),
         ),
     )

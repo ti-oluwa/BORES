@@ -16,9 +16,9 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
 from bores.errors import ValidationError
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     AnyDimension,
     Boolean,
@@ -955,7 +955,6 @@ class CubicCurve:
         *,
         derivative: Boolean = False,
         bounded: Boolean = False,
-        dtype: npt.DTypeLike = np.float64,
     ) -> None:
         """
         :param knots: Positions of the data, strictly increasing.
@@ -963,7 +962,6 @@ class CubicCurve:
         :param derivative: Evaluate the slope of the cubic instead of its value.
         :param bounded: Hold the end values outside the knots, with a slope of zero there,
             instead of continuing the cubic.
-        :param dtype: Data type of the returned values.
         :raises ValidationError: If the axis is too short or does not strictly increase, or the
             data does not match it.
         """
@@ -973,7 +971,7 @@ class CubicCurve:
         """Whether the curve is the slope of the cubic."""
         self.bounded = bounded
         """Whether the end values are held outside the knots."""
-        self.dtype = np.dtype(dtype)
+        self.dtype = COMPUTE_DTYPE
         """Data type of the returned values."""
 
     def __call__(self, x: NumberArray[NDimension]) -> NumberArray[NDimension]:
@@ -1008,15 +1006,12 @@ class CubicCurve:
 def build_pchip_1d_inverse(
     knots: NumberArray[NDimension],
     values: NumberArray[NDimension],
-    *,
-    dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[NDimension]]:
     """
     Builds the inverse of a `CubicCurve` for increasing data.
 
     :param knots: Positions of the data, strictly increasing.
     :param values: The data at each knot, not decreasing. A flat stretch gives its last position.
-    :param dtype: Data type of the returned positions.
     :returns: A function `(y) -> x` that returns an array shaped like `y`. A `y` outside the data
         gives the first or last knot.
     :raises ValidationError: If the axis is too short or does not strictly increase, the data
@@ -1043,7 +1038,7 @@ def build_pchip_1d_inverse(
         )
         kernel(knots=knot_array, values=value_array, slopes=slopes, targets=flat, out=out)  # type: ignore[arg-type]
         return typing.cast(
-            "NumberArray[NDimension]", out.astype(dtype, copy=False).reshape(targets.shape)
+            "NumberArray[NDimension]", out.astype(COMPUTE_DTYPE, copy=False).reshape(targets.shape)
         )
 
     return inverse
@@ -1089,7 +1084,6 @@ def build_pchip_2d_interpolator(
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
     table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
 ) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
     """
     Builds an interpolator of a property over pressure and temperature.
@@ -1097,7 +1091,6 @@ def build_pchip_2d_interpolator(
     :param pressures: Pressure knots, strictly increasing.
     :param temperatures: Temperature knots, strictly increasing.
     :param table: The property, with shape `(n_pressures, n_temperatures)`.
-    :param dtype: Data type of the returned values.
     :returns: A function `(pressure, temperature) -> values` that returns an array shaped like
         its broadcast inputs. Outside the table, the cubic of the nearest interval is continued.
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
@@ -1136,7 +1129,8 @@ def build_pchip_2d_interpolator(
             rates=False,
         )
         return typing.cast(
-            "NumberArray[NDimension]", result.astype(dtype, copy=False).reshape(pressure.shape)
+            "NumberArray[NDimension]",
+            result.astype(COMPUTE_DTYPE, copy=False).reshape(pressure.shape),
         )
 
     return interpolator
@@ -1146,7 +1140,6 @@ def build_pchip_2d_derivative_interpolator(
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
     table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
 ) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
     """
     Builds the derivative of `build_pchip_2d_interpolator`'s result with respect to its first
@@ -1157,7 +1150,6 @@ def build_pchip_2d_derivative_interpolator(
     :param pressures: Knots of the first axis, strictly increasing.
     :param temperatures: Temperature knots, strictly increasing.
     :param table: The property, with shape `(n_pressures, n_temperatures)`.
-    :param dtype: Data type of the returned derivative.
     :returns: A function `(pressure, temperature) -> derivative` that returns an array shaped
         like its broadcast inputs.
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
@@ -1196,7 +1188,8 @@ def build_pchip_2d_derivative_interpolator(
             rates=True,
         )
         return typing.cast(
-            "NumberArray[NDimension]", rate.astype(dtype, copy=False).reshape(pressure.shape)
+            "NumberArray[NDimension]",
+            rate.astype(COMPUTE_DTYPE, copy=False).reshape(pressure.shape),
         )
 
     return derivative
@@ -1248,7 +1241,6 @@ def build_pchip_3d_interpolator(
     temperatures: NumberArray[NDimension],
     third_axis: NumberArray[NDimension],
     table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
     """
     Builds an interpolator of a property over pressure, temperature and a third quantity such as
@@ -1258,7 +1250,6 @@ def build_pchip_3d_interpolator(
     :param temperatures: Temperature knots, strictly increasing.
     :param third_axis: Knots of the third quantity, strictly increasing.
     :param table: The property, with shape `(n_pressures, n_temperatures, n_third)`.
-    :param dtype: Data type of the returned values.
     :returns: A function `(points) -> values`, where `points` has shape `(n, 3)` with columns
         pressure, temperature and the third quantity. Outside the table, the cubic of the
         nearest interval is continued.
@@ -1292,7 +1283,7 @@ def build_pchip_3d_interpolator(
             ),
             rates=False,
         )
-        return typing.cast("NumberArray[OneDimension]", result.astype(dtype, copy=False))
+        return typing.cast("NumberArray[OneDimension]", result.astype(COMPUTE_DTYPE, copy=False))
 
     return interpolator
 
@@ -1302,7 +1293,6 @@ def build_pchip_3d_derivative_interpolator(
     temperatures: NumberArray[NDimension],
     third_axis: NumberArray[NDimension],
     table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
     """
     Builds the derivative of `build_pchip_3d_interpolator`'s result with respect to pressure.
@@ -1313,7 +1303,6 @@ def build_pchip_3d_derivative_interpolator(
     :param temperatures: Temperature knots, strictly increasing.
     :param third_axis: Knots of the third quantity, strictly increasing.
     :param table: The property, with shape `(n_pressures, n_temperatures, n_third)`.
-    :param dtype: Data type of the returned derivative.
     :returns: A function `(points) -> derivative`, with `points` shaped as for
         `build_pchip_3d_interpolator`.
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
@@ -1347,7 +1336,7 @@ def build_pchip_3d_derivative_interpolator(
             ),
             rates=True,
         )
-        return typing.cast("NumberArray[OneDimension]", rate.astype(dtype, copy=False))
+        return typing.cast("NumberArray[OneDimension]", rate.astype(COMPUTE_DTYPE, copy=False))
 
     return derivative
 
@@ -2113,7 +2102,6 @@ def build_linear_2d_interpolator(
     *,
     reciprocal: Boolean = False,
     derivative: Boolean = False,
-    dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
     """
     Builds a bilinear interpolator of a table over `(pressure, temperature)`, or of its slope
@@ -2128,7 +2116,6 @@ def build_linear_2d_interpolator(
     :param reciprocal: Whether `table` holds `g = 1 / B`, for the interpolator to return `B` (or
         `∂B/∂P`).
     :param derivative: Whether to return `∂/∂P` of the function instead of the function.
-    :param dtype: The dtype of what the interpolator returns.
     :returns: A function of query pressures and temperatures (broadcast against each other) that
         returns an array of their shape.
     :raises ValidationError: If an axis is too short or does not strictly increase, or the table
@@ -2172,7 +2159,7 @@ def build_linear_2d_interpolator(
             derivative=derivative,
             out=out,  # type: ignore[arg-type]
         )
-        return out.reshape(shape).astype(dtype, copy=False)  # type: ignore[return-value]
+        return out.reshape(shape).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[return-value]
 
     interpolate.table = LinearTable(  # type: ignore[attr-defined]
         pressures=pressure_knots,  # type: ignore[arg-type]
@@ -2196,7 +2183,6 @@ def build_linear_3d_interpolator(
     along_third: Boolean = False,
     anchors: NumberArray[NDimension] | None = None,
     anchored_along: Integer = NOT_ANCHORED,
-    dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
     """
     Builds a trilinear interpolator of a table over `(pressure, temperature, third axis)`, or of
@@ -2219,7 +2205,6 @@ def build_linear_3d_interpolator(
     :param anchored_along: `ANCHORED_ALONG_PRESSURE`, with `anchors` of shape
         `(n_thirds, n_temperatures)`, `ANCHORED_ALONG_THIRD`, with `(n_pressures, n_temperatures)`,
         or `NOT_ANCHORED` for a plain trilinear table.
-    :param dtype: The dtype of what the interpolator returns.
     :returns: A function of an `(n, 3)` array of `(pressure, temperature, third)` points that
         returns the `n` values.
     :raises ValidationError: If an axis is too short or does not strictly increase, or the table
@@ -2270,7 +2255,7 @@ def build_linear_3d_interpolator(
             anchored_along=anchored_along,
             out=out,  # type: ignore[arg-type]
         )
-        return out.astype(dtype, copy=False)  # type: ignore[return-value]
+        return out.astype(COMPUTE_DTYPE, copy=False)  # type: ignore[return-value]
 
     interpolate.table = LinearTable(  # type: ignore[attr-defined]
         pressures=pressure_knots,  # type: ignore[arg-type]

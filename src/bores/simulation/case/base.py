@@ -4,7 +4,6 @@ import typing
 import warnings
 
 import attrs
-import numpy as np
 import numpy.typing as npt
 from typing_extensions import Self
 
@@ -20,7 +19,7 @@ from bores.deck.support import KeywordStrictness
 from bores.errors import CaseValidationError, ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.corner_point import InvertedCellPolicy
-from bores.precision import Precision, get_compute_dtype, get_output_precision
+from bores.precision import Precision, get_output_precision
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.equilibrium.regions import Equilibrium
 from bores.reservoir.regions import Regions
@@ -507,18 +506,14 @@ class SimulationCase:
             raise ValidationError(" ".join(problems))
         return changed
 
-    def build_workspace(
-        self, *, dtype: npt.DTypeLike = None, diagnostics: Boolean = False
-    ) -> SimulationWorkspace:
+    def build_workspace(self, *, diagnostics: Boolean = False) -> SimulationWorkspace:
         """
         Builds a workspace for the case, which a run takes its buffers from.
 
-        :param dtype: The dtype of every buffer, `float64` (the compute dtype) if not given.
         :param diagnostics: Whether to build the mobility and transmissibility caches of the
             initial state, which the solver does not read. They are `None` without it.
         :returns: The workspace.
         """
-        dtype = np.dtype(dtype) if dtype is not None else np.dtype(get_compute_dtype())
         model = self.model
         wells = model.wells
         n_wells = len(wells.names) if wells is not None else 0
@@ -539,7 +534,6 @@ class SimulationCase:
                 hysteresis = Hysteresis.from_saturation(
                     water_saturation=initial_state.water_saturation,
                     gas_saturation=initial_state.gas_saturation,
-                    dtype=dtype,
                 )
 
         return build_simulation_workspace(
@@ -554,7 +548,6 @@ class SimulationCase:
             boundary_conditions=model.boundary_conditions,
             hysteresis=hysteresis,
             salinity=self.salinity,
-            dtype=dtype,
             diagnostics=diagnostics,
         )
 

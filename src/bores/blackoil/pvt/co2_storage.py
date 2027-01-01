@@ -40,7 +40,6 @@ import typing
 import warnings
 
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.pvt.data import PVTData, PVTDataSet
 from bores.blackoil.pvt.static import StaticPVT
@@ -58,7 +57,7 @@ from bores.correlations import (
     compute_water_viscosity_batzle,
 )
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     CellArray,
@@ -96,7 +95,7 @@ def build_co2_pressure_axis(
     *,
     n_base_points: Integer = 100,
     n_critical_points: Integer = 600,
-    dtype: npt.DTypeLike = None,  # type: ignore[assignment]
+    # type: ignore[assignment]
 ) -> FloatArray[OneDimension]:
     """
     Returns the pressures the CO2 storage tables are built at.
@@ -109,11 +108,9 @@ def build_co2_pressure_axis(
     :param pressure_range: The lowest and highest pressure, in psi.
     :param n_base_points: Points spread evenly over the whole range.
     :param n_critical_points: Extra points spread evenly around the critical pressure.
-    :param dtype: Dtype of the axis. `bores.precision.get_compute_dtype()` if not given.
     :returns: Strictly increasing pressures in psi.
     :raises ValidationError: If the range is empty or not positive.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     lowest, highest = pressure_range[0], pressure_range[1]
     if not 0.0 < lowest < highest:
         raise ValidationError(
@@ -127,7 +124,7 @@ def build_co2_pressure_axis(
     axes = [np.linspace(lowest, highest, n_base_points)]
     if critical_lowest < critical_highest:
         axes.append(np.linspace(critical_lowest, critical_highest, n_critical_points))
-    return np.unique(np.concatenate(axes)).astype(dtype, copy=False)  # type: ignore[return-value]
+    return np.unique(np.concatenate(axes)).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[return-value]
 
 
 def build_co2_salinity_axis(
@@ -135,7 +132,7 @@ def build_co2_salinity_axis(
     *,
     spacing: Number | None = None,
     maximum_points: Integer = 12,
-    dtype: npt.DTypeLike = None,  # type: ignore[assignment]
+    # type: ignore[assignment]
 ) -> FloatArray[OneDimension]:
     """
     Returns the salinities the brine tables are built at, covering every salinity in `salinity`.
@@ -148,18 +145,16 @@ def build_co2_salinity_axis(
     :param spacing: The largest step of the axis, in ppm.
         Defaults to the `CO2_SALINITY_SPACING` constant.
     :param maximum_points: The most points the axis may have.
-    :param dtype: Dtype of the axis. `bores.precision.get_compute_dtype()` if not given.
     :returns: Strictly increasing salinities in ppm.
     """
     if spacing is None:
         spacing = c.CO2_SALINITY_SPACING
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     values = np.asarray(salinity, dtype=np.float64).ravel()
     lowest, highest = values.min(), values.max()
     if highest - lowest < 1.0:
-        return np.array([values.mean()], dtype=dtype)  # type: ignore[return-value]
+        return np.array([values.mean()], dtype=COMPUTE_DTYPE)  # type: ignore[return-value]
     count = min(max(int(np.ceil((highest - lowest) / spacing)) + 1, 2), maximum_points)
-    return np.linspace(lowest, highest, count, dtype=dtype)  # type: ignore[return-value]
+    return np.linspace(lowest, highest, count, dtype=COMPUTE_DTYPE)  # type: ignore[return-value]
 
 
 def compute_co2_dissolved_volume(
@@ -234,7 +229,7 @@ def build_co2_storage_tables(
     interpolation_method: InterpolationMethod = "linear",
     validate: Boolean = True,
     warn_on_extrapolation: Boolean = False,
-    dtype: npt.DTypeLike = None,  # type: ignore[assignment]
+    # type: ignore[assignment]
 ) -> tuple[StaticPVT, PVTTables]:
     """
     Returns the static properties and tables of one PVT region of a CO2 storage model, in field units.
@@ -261,12 +256,10 @@ def build_co2_storage_tables(
     :param interpolation_method: Interpolation method of the tables.
     :param validate: Whether the tables check their own data.
     :param warn_on_extrapolation: Whether the tables log a warning for a query outside their axes.
-    :param dtype: Dtype of the tables. `bores.precision.get_compute_dtype()` if not given.
     :returns: The static properties and the tables, in `UnitSystem.FIELD`, with a gas table, a
         water table and no oil table.
     :raises ValidationError: If `dissolved_gas` is set and a temperature is below 88 F.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     pressure_column = pressures.astype(np.float64)[:, np.newaxis]
     temperature_row = temperatures.astype(np.float64)[np.newaxis, :]
     pressure_grid = pressures.astype(np.float64)[:, np.newaxis, np.newaxis]
@@ -313,10 +306,10 @@ def build_co2_storage_tables(
     )
 
     def cast_2d(values: typing.Any) -> FloatArray[TwoDimensions]:
-        return typing.cast("FloatArray[TwoDimensions]", np.array(values, dtype=dtype))
+        return typing.cast("FloatArray[TwoDimensions]", np.array(values, dtype=COMPUTE_DTYPE))
 
     def cast_3d(values: typing.Any) -> FloatArray[ThreeDimensions]:
-        return typing.cast("FloatArray[ThreeDimensions]", np.array(values, dtype=dtype))
+        return typing.cast("FloatArray[ThreeDimensions]", np.array(values, dtype=COMPUTE_DTYPE))
 
     vaporized_water_ratio_table: FloatArray[TwoDimensions] | None = None
     if vaporized_water:
@@ -346,9 +339,9 @@ def build_co2_storage_tables(
             )
         )
 
-    pressure_axis = typing.cast("FloatArray[OneDimension]", pressures.astype(dtype))
-    temperature_axis = typing.cast("FloatArray[OneDimension]", temperatures.astype(dtype))
-    salinity_axis = typing.cast("FloatArray[OneDimension]", salinities.astype(dtype))
+    pressure_axis = typing.cast("FloatArray[OneDimension]", pressures.astype(COMPUTE_DTYPE))
+    temperature_axis = typing.cast("FloatArray[OneDimension]", temperatures.astype(COMPUTE_DTYPE))
+    salinity_axis = typing.cast("FloatArray[OneDimension]", salinities.astype(COMPUTE_DTYPE))
     gas_data = PVTData(
         phase=FluidPhase.GAS,
         formation_volume_factor_table=cast_2d(co2_formation_volume_factor),
@@ -359,7 +352,6 @@ def build_co2_storage_tables(
         solubility_in_water_table=solubility_in_water_table,
         vaporized_water_ratio_table=vaporized_water_ratio_table,
         salinities=salinity_axis if dissolved_gas else None,
-        dtype=dtype,
         unit_system=UnitSystem.FIELD,
         pressures=pressure_axis,
         temperatures=temperature_axis,
@@ -373,7 +365,6 @@ def build_co2_storage_tables(
         compressibility_table=cast_3d(brine_compressibility),
         gas_free_water_fvf_table=cast_2d(brine_standard_density / reference_brine_density),
         dissolved_gas_volume_table=dissolved_gas_volume_table,
-        dtype=dtype,
         unit_system=UnitSystem.FIELD,
         pressures=pressure_axis,
         temperatures=temperature_axis,
@@ -403,6 +394,5 @@ def build_co2_storage_tables(
             interpolation_method=interpolation_method,
             validate=bool(validate),
             warn_on_extrapolation=bool(warn_on_extrapolation),
-            dtype=dtype,
         )
     return static, tables

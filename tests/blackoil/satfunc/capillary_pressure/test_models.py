@@ -161,7 +161,9 @@ class TestTabularConversion:
     def test_matches_the_analytic_model(self, name: str) -> None:
         model = _model(name)
         table = as_three_phase_capillary_pressure_table(
-            model, n_points=400, n_endpoint_extra=0, dtype=np.float64
+            model,
+            n_points=400,
+            n_endpoint_extra=0,
         )
         for point in _points():
             np.testing.assert_allclose(
@@ -170,7 +172,9 @@ class TestTabularConversion:
 
     def test_pcow_depends_on_sw_only_and_pcgo_on_sg_only(self, name: str) -> None:
         table = as_three_phase_capillary_pressure_table(
-            _model(name), n_points=300, n_endpoint_extra=0, dtype=np.float64
+            _model(name),
+            n_points=300,
+            n_endpoint_extra=0,
         )
         assert _pressures(table, 0.4, 0.6, 0.0)[0] == pytest.approx(
             _pressures(table, 0.4, 0.4, 0.2)[0]
@@ -183,13 +187,14 @@ class TestTabularConversion:
         """A table is queried at its own system's saturations whatever its reference axis."""
         model = _model(name)
         default = as_three_phase_capillary_pressure_table(
-            model, n_points=500, n_endpoint_extra=0, dtype=np.float64
+            model,
+            n_points=500,
+            n_endpoint_extra=0,
         )
         reoriented = as_three_phase_capillary_pressure_table(
             model,
             n_points=500,
             n_endpoint_extra=0,
-            dtype=np.float64,
             oil_water_reference_phase="non_wetting",
             gas_oil_reference_phase="wetting",
         )
@@ -208,7 +213,7 @@ class TestTabularConversion:
             else {}
         )
         table = as_three_phase_capillary_pressure_table(
-            _model(name), n_points=500, n_endpoint_extra=0, dtype=np.float64, **options
+            _model(name), n_points=500, n_endpoint_extra=0, **options
         )
         _assert_derivatives_match_finite_differences(table, _points())
 

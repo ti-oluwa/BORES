@@ -3,14 +3,13 @@ import warnings
 
 import attrs
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.deck.precheck import find_missing
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.regions import load_region_array
 from bores.reservoir.transmissibility.edits import TransmissibilityEdits
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
@@ -30,6 +29,7 @@ from bores.types import (
     Boolean,
     CellArray,
     IntCellArray,
+    Integer,
     InterpolationMethod,
     Number,
     UnitSystem,
@@ -77,14 +77,12 @@ ROCK_POROSITY_KEYWORDS = ("PORO", "PORV")
 """The keywords that give a `Rock` its pore space: the porosity, or the pore volume directly."""
 
 
-def load_cell_array(
-    deck_file: DeckFile, keyword: str, n_cells: int, dtype: npt.DTypeLike = None
-) -> CellArray | None:
+def load_cell_array(deck_file: DeckFile, keyword: str, n_cells: Integer) -> CellArray | None:
     array = deck_file.get(keyword)
     if array is None:
         return None
 
-    array = array.astype(dtype, copy=False)
+    array = array.astype(COMPUTE_DTYPE, copy=False)
     if array.size != n_cells:
         raise ValidationError(f"{keyword} has {array.size} values; expected {n_cells}.")
     return typing.cast(CellArray, array)
@@ -197,23 +195,16 @@ class Permeability:
         )
 
     @classmethod
-    def from_deck(
-        cls,
-        deck_file: DeckFile,
-        *,
-        n_cells: int,
-        dtype: npt.DTypeLike = None,
-    ) -> Self:
+    def from_deck(cls, deck_file: DeckFile, *, n_cells: Integer) -> Self:
         unit_system = deck_file.unit_system
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
-        permx = load_cell_array(deck_file, "PERMX", n_cells, dtype=dtype)
+        permx = load_cell_array(deck_file, "PERMX", n_cells)
         if permx is None:
             raise ValidationError("`PERMX` is required but not found in the DeckFile.")
 
         # An absent `PERMY`/`PERMZ` is left out so the class gives it its own copy of `PERMX`.
-        permy = load_cell_array(deck_file, "PERMY", n_cells, dtype=dtype)
-        permz = load_cell_array(deck_file, "PERMZ", n_cells, dtype=dtype)
+        permy = load_cell_array(deck_file, "PERMY", n_cells)
+        permz = load_cell_array(deck_file, "PERMZ", n_cells)
         return cls(
             x=permx,
             **({"y": permy} if permy is not None else {}),
@@ -461,7 +452,6 @@ class Rock:
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
         unit_system: UnitSystem | None = None,
-        dtype: npt.DTypeLike = None,
     ) -> RockCompressibility:
         """
         Returns formation compressibility tensor.
@@ -469,11 +459,12 @@ class Rock:
         Units: 1/psi (FIELD), 1/bar (METRIC), 1/atm (LAB), 1/Pa (SI).
         """
         target_unit_system = unit_system if unit_system is not None else self.unit_system
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         if self.compressibility is None:
             return RockCompressibility(
                 reference_pressure=pressure,
-                compressibility=typing.cast("CellArray", np.zeros_like(pressure, dtype=dtype)),
+                compressibility=typing.cast(
+                    "CellArray", np.zeros_like(pressure, dtype=COMPUTE_DTYPE)
+                ),
                 unit_system=target_unit_system,
             )
 
@@ -481,7 +472,6 @@ class Rock:
             pressure=pressure,
             rock_region=rock_region,
             unit_system=target_unit_system,
-            dtype=dtype,
         )
         return compressibility
 
@@ -490,7 +480,6 @@ class Rock:
         *,
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
-        dtype: npt.DTypeLike = None,
     ) -> CellArray:
         """
         Returns pore volume at `pressure` divided by pore volume at the rock's reference pressure.
@@ -501,17 +490,15 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: Shape `(n_cells,)` multipliers.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if self.compressibility is None:
-            return typing.cast("CellArray", np.ones(np.shape(pressure), dtype=dtype))
+            return typing.cast("CellArray", np.ones(np.shape(pressure), dtype=COMPUTE_DTYPE))
         return typing.cast(
             "CellArray",
             self.compressibility.evaluate(
                 quantity="pore_volume_multiplier", pressure=pressure, rock_region=rock_region
-            ).astype(dtype, copy=False),
+            ).astype(COMPUTE_DTYPE, copy=False),
         )
 
     def get_pore_volume_multiplier_derivative(
@@ -519,7 +506,6 @@ class Rock:
         *,
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
-        dtype: npt.DTypeLike = None,
     ) -> CellArray:
         """
         Returns derivative of `get_pore_volume_multiplier` with respect to pressure, per unit of
@@ -527,17 +513,15 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: Shape `(n_cells,)` derivatives.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if self.compressibility is None:
-            return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=dtype))
+            return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=COMPUTE_DTYPE))
         return typing.cast(
             CellArray,
             self.compressibility.evaluate(
                 quantity="pore_volume_multiplier_dp", pressure=pressure, rock_region=rock_region
-            ).astype(dtype, copy=False),
+            ).astype(COMPUTE_DTYPE, copy=False),
         )
 
     def get_transmissibility_multiplier(
@@ -545,7 +529,6 @@ class Rock:
         *,
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
-        dtype: npt.DTypeLike = None,
         out: CellArray | None = None,
         region_cells: RegionCells | None = None,
     ) -> CellArray:
@@ -555,13 +538,11 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :param out: Array to write the values into and return, for a caller that evaluates
             every iteration. Its dtype is then the output dtype.
         :param region_cells: Where the cells of each region are kept between calls with `out`.
         :returns: Shape `(n_cells,)` multipliers.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if out is not None:
             return self.evaluate_into(
                 quantity="transmissibility_multiplier",
@@ -571,14 +552,14 @@ class Rock:
                 region_cells=region_cells,
             )
         if self.compressibility is None:
-            return typing.cast(CellArray, np.ones(np.shape(pressure), dtype=dtype))
+            return typing.cast(CellArray, np.ones(np.shape(pressure), dtype=COMPUTE_DTYPE))
         return typing.cast(
             CellArray,
             self.compressibility.evaluate(
                 quantity="transmissibility_multiplier",
                 pressure=pressure,
                 rock_region=rock_region,
-            ).astype(dtype, copy=False),
+            ).astype(COMPUTE_DTYPE, copy=False),
         )
 
     def get_transmissibility_multiplier_derivative(
@@ -586,7 +567,6 @@ class Rock:
         *,
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
-        dtype: npt.DTypeLike = None,
         out: CellArray | None = None,
         region_cells: RegionCells | None = None,
     ) -> CellArray:
@@ -596,13 +576,11 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :param out: Array to write the values into and return, for a caller that evaluates
             every iteration. Its dtype is then the output dtype.
         :param region_cells: Where the cells of each region are kept between calls with `out`.
         :returns: Shape `(n_cells,)` derivatives.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if out is not None:
             return self.evaluate_into(
                 quantity="transmissibility_multiplier_dp",
@@ -612,14 +590,14 @@ class Rock:
                 region_cells=region_cells,
             )
         if self.compressibility is None:
-            return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=dtype))
+            return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=COMPUTE_DTYPE))
         return typing.cast(
             CellArray,
             self.compressibility.evaluate(
                 quantity="transmissibility_multiplier_dp",
                 pressure=pressure,
                 rock_region=rock_region,
-            ).astype(dtype, copy=False),
+            ).astype(COMPUTE_DTYPE, copy=False),
         )
 
     def evaluate_into(
@@ -865,7 +843,6 @@ class Rock:
         satfunc: "SatFunc",
         saturation_region: IntCellArray,
         n_cells: int,
-        dtype: npt.DTypeLike,
     ) -> dict[str, CellArray]:
         """
         Derives per-cell saturation-endpoint fallbacks from each cell's
@@ -889,14 +866,14 @@ class Rock:
 
         :returns: Dictionary keyed by `Rock` field name, each shape `(n_cells,)`.
         """
-        connate_water_saturation = np.zeros(n_cells, dtype=dtype)
-        residual_oil_saturation_water = np.zeros(n_cells, dtype=dtype)
-        residual_oil_saturation_gas = np.zeros(n_cells, dtype=dtype)
-        residual_gas_saturation = np.zeros(n_cells, dtype=dtype)
-        critical_water_saturation = np.zeros(n_cells, dtype=dtype)
-        maximum_water_saturation = np.ones(n_cells, dtype=dtype)
-        connate_gas_saturation = np.zeros(n_cells, dtype=dtype)
-        maximum_gas_saturation = np.ones(n_cells, dtype=dtype)
+        connate_water_saturation = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        residual_oil_saturation_water = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        residual_oil_saturation_gas = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        residual_gas_saturation = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        critical_water_saturation = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        maximum_water_saturation = np.ones(n_cells, dtype=COMPUTE_DTYPE)
+        connate_gas_saturation = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        maximum_gas_saturation = np.ones(n_cells, dtype=COMPUTE_DTYPE)
 
         for satnum in np.unique(saturation_region):
             mask = saturation_region == satnum
@@ -927,7 +904,6 @@ class Rock:
         *,
         grid: Grid,
         net_to_gross: CellArray,
-        dtype: npt.DTypeLike = None,
     ) -> CellArray:
         """
         Returns the porosity of every cell, from `PORO` and `PORV`.
@@ -940,16 +916,14 @@ class Rock:
         :param deck_file: The deck to read.
         :param grid: The grid, for its cell volumes.
         :param net_to_gross: Net-to-gross of every cell, shape `(n_cells,)`.
-        :param dtype: Array dtype. Defaults to `bores.precision.get_compute_dtype()`.
         :returns: The porosity, shape `(n_cells,)`.
         :raises ValidationError: If neither keyword is in the deck, if `PORV` leaves a cell without
             any porosity, if a cell with no bulk volume has a pore volume, or if a `PORV` needs a
             porosity above 1.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         n_cells = grid.n_cells
-        porosity = load_cell_array(deck_file, "PORO", n_cells, dtype=dtype)
-        pore_volume = load_cell_array(deck_file, "PORV", n_cells, dtype=dtype)
+        porosity = load_cell_array(deck_file, "PORO", n_cells)
+        pore_volume = load_cell_array(deck_file, "PORV", n_cells)
         if porosity is None and pore_volume is None:
             raise ValidationError("`PORO` or `PORV` is required but neither is in the deck file.")
 
@@ -959,8 +933,8 @@ class Rock:
         if grid.cell_volumes is None:
             raise ValidationError("`PORV` needs the grid's cell volumes, which it does not have.")
 
-        bulk_volume = np.asarray(net_to_gross, dtype=dtype) * np.asarray(
-            grid.cell_volumes, dtype=dtype
+        bulk_volume = np.asarray(net_to_gross, dtype=COMPUTE_DTYPE) * np.asarray(
+            grid.cell_volumes, dtype=COMPUTE_DTYPE
         )
         assigned = ~np.isnan(pore_volume)
         if (pore_volume[assigned] < 0).any():
@@ -974,7 +948,7 @@ class Rock:
                 "volume (zero `NTG` or cell volume)."
             )
 
-        derived = np.zeros(n_cells, dtype=dtype)
+        derived = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
         np.divide(pore_volume, bulk_volume, out=derived, where=assigned & has_bulk)
         too_high = derived > 1.0 + 1e-6
         if too_high.any():
@@ -996,7 +970,7 @@ class Rock:
                 f"{int(unset.sum())} cell(s) have neither a `PORO` nor a `PORV`."
             )
         return typing.cast(
-            "CellArray", np.where(assigned, derived, porosity).astype(dtype, copy=False)
+            "CellArray", np.where(assigned, derived, porosity).astype(COMPUTE_DTYPE, copy=False)
         )
 
     @classmethod
@@ -1008,7 +982,6 @@ class Rock:
         satfunc: "SatFunc | None" = None,
         saturation_region: IntCellArray | None = None,
         interpolation_method: InterpolationMethod = "linear",
-        dtype: npt.DTypeLike = None,
         endpoint_scaling: Boolean | None = None,
         scale_critical_saturations: Boolean = False,
     ) -> Self:
@@ -1056,7 +1029,6 @@ class Rock:
         """
         unit_system = deck_file.unit_system
         n_cells = grid.n_cells
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         missing = find_missing(
             deck_file, all_of=ROCK_REQUIRED_KEYWORDS, any_of=(ROCK_POROSITY_KEYWORDS,)
@@ -1068,9 +1040,9 @@ class Rock:
             )
 
         def optional(keyword: str, default: float) -> CellArray:
-            data = load_cell_array(deck_file, keyword, n_cells, dtype=dtype)
+            data = load_cell_array(deck_file, keyword, n_cells)
             if data is None:
-                return np.full(n_cells, default, dtype=dtype)
+                return np.full(n_cells, default, dtype=COMPUTE_DTYPE)
             return data
 
         if endpoint_scaling is None:
@@ -1093,7 +1065,7 @@ class Rock:
             if not endpoint_scaling:
                 return None
             for keyword in keywords:
-                data = load_cell_array(deck_file, keyword, n_cells, dtype=dtype)
+                data = load_cell_array(deck_file, keyword, n_cells)
                 if data is not None:
                     return data
             return None
@@ -1104,7 +1076,7 @@ class Rock:
             if not unset.any():
                 return data
             return typing.cast(
-                CellArray, np.where(unset, fallback, data).astype(dtype, copy=False)
+                CellArray, np.where(unset, fallback, data).astype(COMPUTE_DTYPE, copy=False)
             )
 
         def get_saturation_endpoint(
@@ -1115,18 +1087,19 @@ class Rock:
             fallback = (
                 table_derived[field]
                 if table_derived is not None
-                else np.zeros(n_cells, dtype=dtype)
+                else np.zeros(n_cells, dtype=COMPUTE_DTYPE)
             )
             data = load_endpoint_array(*keywords)
             if data is not None:
                 return fill_unset(data, fallback)
             return fallback
 
-        permeability = Permeability.from_deck(deck_file, n_cells=n_cells, dtype=dtype)
+        permeability = Permeability.from_deck(deck_file, n_cells=n_cells)
         compressibility: RockCompressibilityTables | None = None
         if deck_file.has("ROCK") or deck_file.has("ROCKTAB"):
             compressibility = RockCompressibilityTables.from_deck(
-                deck_file, interpolation_method=interpolation_method, dtype=dtype
+                deck_file,
+                interpolation_method=interpolation_method,
             )
 
         table_derived_endpoints: dict[str, CellArray] | None = None
@@ -1138,7 +1111,6 @@ class Rock:
                     satfunc=satfunc,
                     saturation_region=saturation_region,
                     n_cells=n_cells,
-                    dtype=dtype,
                 )
             else:
                 warnings.warn(
@@ -1180,21 +1152,23 @@ class Rock:
             return table_derived_endpoints[name]
 
         connate_gas_saturation = load_optional_endpoint(
-            ("SGL",), table_endpoint("connate_gas_saturation", np.zeros(n_cells, dtype=dtype))
+            ("SGL",),
+            table_endpoint("connate_gas_saturation", np.zeros(n_cells, dtype=COMPUTE_DTYPE)),
         )
         maximum_gas_saturation = load_optional_endpoint(
             ("SGU",),
             table_endpoint(
                 "maximum_gas_saturation",
                 typing.cast(
-                    "CellArray", (1.0 - connate_water_saturation).astype(dtype, copy=False)
+                    "CellArray", (1.0 - connate_water_saturation).astype(COMPUTE_DTYPE, copy=False)
                 ),
             ),
         )
         maximum_water_saturation = load_optional_endpoint(
-            ("SWU",), table_endpoint("maximum_water_saturation", np.ones(n_cells, dtype=dtype))
+            ("SWU",),
+            table_endpoint("maximum_water_saturation", np.ones(n_cells, dtype=COMPUTE_DTYPE)),
         )
-        zeros = np.zeros(n_cells, dtype=dtype)
+        zeros = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
         capillary_connate_water_saturation = load_optional_endpoint(
             ("SWLPC",), connate_water_saturation
         )
@@ -1209,10 +1183,12 @@ class Rock:
             from bores.reservoir.rock.scaling.imbibition import ImbibitionEndpoints
 
             drainage_endpoints = DrainageEndpoints.from_deck(
-                deck_file, n_cells=n_cells, dtype=dtype
+                deck_file,
+                n_cells=n_cells,
             )
             imbibition_endpoints = ImbibitionEndpoints.from_deck(
-                deck_file, n_cells=n_cells, dtype=dtype
+                deck_file,
+                n_cells=n_cells,
             )
 
         j_function = JFunctionScaling.from_deck(deck_file)
@@ -1222,12 +1198,11 @@ class Rock:
                 deck_file,
                 grid=grid,
                 net_to_gross=net_to_gross,
-                dtype=dtype,
             ),
             absolute_permeability=permeability,
             net_to_gross=net_to_gross,
             compressibility=compressibility,
-            pore_volume_multipliers=load_cell_array(deck_file, "MULTPV", n_cells, dtype=dtype),
+            pore_volume_multipliers=load_cell_array(deck_file, "MULTPV", n_cells),
             transmissibility_edits=TransmissibilityEdits.from_deck(
                 deck_file, dimensions=deck_file.dimensions, unit_system=unit_system
             ),
@@ -1248,7 +1223,7 @@ class Rock:
             capillary_connate_water_saturation=capillary_connate_water_saturation,
             capillary_connate_gas_saturation=capillary_connate_gas_saturation,
             j_function=j_function,
-            initial_water_saturation=load_cell_array(deck_file, "SWATINIT", n_cells, dtype=dtype),
+            initial_water_saturation=load_cell_array(deck_file, "SWATINIT", n_cells),
             drainage_endpoints=drainage_endpoints,
             imbibition_endpoints=imbibition_endpoints,
             endpoint_scaling=bool(endpoint_scaling) or j_function is not None,

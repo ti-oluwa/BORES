@@ -34,7 +34,7 @@ from bores.initialization import (
     initialize_state_and_rock,
     missing_initial_state_arrays,
 )
-from bores.precision import Precision, get_compute_dtype, get_output_precision
+from bores.precision import Precision, get_output_precision
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.boundary.deck import load_boundary_conditions
@@ -465,7 +465,6 @@ def load_case(
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
 
-    dtype = get_compute_dtype()
     raw_deck_title = deck_file.get("TITLE")
     raw_deck_title = raw_deck_title.strip() if isinstance(raw_deck_title, str) else None
 
@@ -541,7 +540,7 @@ def load_case(
     if temperature is None:
         # Only the PVT tables and the initial state need a temperature.
         if pvt is None or initial_state is None:
-            temperature = Temperature.from_deck(deck_file, dtype=dtype)
+            temperature = Temperature.from_deck(deck_file)
     else:
         temperature = (
             temperature.convert(deck_unit_system)
@@ -610,7 +609,6 @@ def load_case(
                 include_capillary_pressure=include_capillary_pressure,
                 allow_two_phase=allow_two_phase_satfunc,
                 phases=phases,
-                dtype=dtype,
             )
             logger.info(
                 "Loaded satfunc in %s.", format_duration(clock.perf_counter() - stage_started)
@@ -657,7 +655,6 @@ def load_case(
                 satfunc=satfunc,
                 saturation_region=regions.saturation_region,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
                 endpoint_scaling=runspec.saturation_options.endpoint_scaling_enabled,
                 scale_critical_saturations=runspec.saturation_options.scale_critical_saturations,
             )
@@ -710,9 +707,9 @@ def load_case(
     reservoir = Reservoir(grid=grid, rock=rock, regions=regions)
 
     resolved_salinity = (
-        load_salinity(deck_file, n_cells=reservoir.n_cells, dtype=dtype)
+        load_salinity(deck_file, n_cells=reservoir.n_cells)
         if salinity is None
-        else resolve_salinity(salinity, n_cells=reservoir.n_cells, dtype=dtype)
+        else resolve_salinity(salinity, n_cells=reservoir.n_cells)
     )
 
     if pvt is None:
@@ -755,7 +752,6 @@ def load_case(
                 else runspec.saturation_options.hysteresis_enabled,
                 water_salinity=resolved_salinity,
                 saturation_samples=saturation_samples,
-                dtype=dtype,
                 oil_presence_saturation=runspec.phase_options.oil_presence_saturation,
                 gas_presence_saturation=runspec.phase_options.gas_presence_saturation,
                 free_phase_saturation=runspec.phase_options.phase_appearance_tolerance,
@@ -908,7 +904,6 @@ def load_case(
             model,
             horizontal_tolerance=horizontal_tolerance,
             intersection_method=intersection_method,
-            dtype=dtype,
         ),
         initial_state=initial_state.convert(unit_system),
         runspec=runspec,

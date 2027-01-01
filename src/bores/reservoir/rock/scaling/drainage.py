@@ -1,13 +1,11 @@
 import attrs
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
 from bores.reservoir.rock.model import load_cell_array
-from bores.types import CellArray, UnitSystem
+from bores.types import CellArray, Integer, UnitSystem
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
@@ -154,28 +152,22 @@ class DrainageEndpoints:
         )
 
     @classmethod
-    def from_deck(
-        cls,
-        deck_file: DeckFile,
-        *,
-        n_cells: int,
-        dtype: npt.DTypeLike = None,
-    ) -> Self | None:
+    def from_deck(cls, deck_file: DeckFile, *, n_cells: Integer) -> Self | None:
         """
         Loads the values from a deck, in the deck's unit system.
 
         :param deck_file: The deck to read.
         :param n_cells: Number of cells in the grid.
-        :param dtype: Floating point type of the arrays, the library default if not given.
         :returns: The values, or `None` when the deck has none of the `KR*` and `PC*` keywords.
         :raises ValidationError: If an array does not have one value per cell, or a value is out
             of range.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         arrays: dict[str, CellArray] = {}
         for keyword, field in (*RELATIVE_PERMEABILITY_FIELDS, *PRESSURE_FIELDS):
             array = load_cell_array(
-                deck_file=deck_file, keyword=keyword, n_cells=n_cells, dtype=dtype
+                deck_file=deck_file,
+                keyword=keyword,
+                n_cells=n_cells,
             )
             if array is not None:
                 arrays[field] = array

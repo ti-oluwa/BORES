@@ -226,7 +226,6 @@ def get_vfp_grid(vfps: CompiledVFPTables, index: Integer) -> VFPGrid:
         gas_fractions=gas_fractions,  # type: ignore[arg-type]
         artificial_lift_quantities=lifts,  # type: ignore[arg-type]
         bhps=bhps,
-        in_single_precision=vfps.in_single_precision[index] == 1,
         is_injector=vfps.is_injector[index] == 1,
         flow_type_code=vfps.flow_type_codes[index],
         water_fraction_type_code=vfps.water_fraction_type_codes[index],

@@ -47,7 +47,7 @@ def compile_bottom(condition: BoundaryCondition, *, nx: int = 2) -> tuple:
     conditions = make_boundary_conditions(
         grid, sides={"bottom": condition}, unit_system=UnitSystem.FIELD
     )
-    compiled = compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+    compiled = compile_boundary_conditions(conditions, reservoir)  # type: ignore[arg-type]
     return compiled, grid
 
 
@@ -144,7 +144,7 @@ class TestTotalFlux:
         conditions = make_boundary_conditions(
             grid, sides={"west": flux, "east": flux}, unit_system=UnitSystem.FIELD
         )
-        compiled = compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+        compiled = compile_boundary_conditions(conditions, reservoir)  # type: ignore[arg-type]
         assert compiled.static_flux_values.sum() == pytest.approx(1000.0)
 
     def test_the_faces_a_later_region_leaves_share_the_total(self) -> None:
@@ -163,7 +163,7 @@ class TestTotalFlux:
         compiled = compile_boundary_conditions(
             conditions.add_region(taken),
             reservoir,
-            dtype=np.float64,  # type: ignore[arg-type]
+            # type: ignore[arg-type]
         )
         others = np.setdiff1d(positions, positions[:1])
         assert compiled.static_flux_values[others].sum() == pytest.approx(1000.0)

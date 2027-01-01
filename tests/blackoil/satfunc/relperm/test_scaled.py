@@ -32,7 +32,6 @@ def make_oil_water(axis: str) -> TwoPhaseRelPermTable:
             wetting_phase_relative_permeability=krw,
             non_wetting_phase_relative_permeability=kro,
             reference_phase="wetting",
-            dtype=np.float64,
             curve_interpolation="smooth",
         )
     return TwoPhaseRelPermTable(
@@ -42,7 +41,6 @@ def make_oil_water(axis: str) -> TwoPhaseRelPermTable:
         wetting_phase_relative_permeability=krw[::-1],
         non_wetting_phase_relative_permeability=kro[::-1],
         reference_phase="non_wetting",
-        dtype=np.float64,
         curve_interpolation="smooth",
     )
 
@@ -58,7 +56,6 @@ def make_gas_oil(axis: str) -> TwoPhaseRelPermTable:
             wetting_phase_relative_permeability=kro,
             non_wetting_phase_relative_permeability=krg,
             reference_phase="non_wetting",
-            dtype=np.float64,
             curve_interpolation="smooth",
         )
     return TwoPhaseRelPermTable(
@@ -68,7 +65,6 @@ def make_gas_oil(axis: str) -> TwoPhaseRelPermTable:
         wetting_phase_relative_permeability=kro[::-1],
         non_wetting_phase_relative_permeability=krg[::-1],
         reference_phase="wetting",
-        dtype=np.float64,
         curve_interpolation="smooth",
     )
 
@@ -117,7 +113,7 @@ def make_endpoints(
     )
 
 
-SCRATCH = make_table_axis_buffers(size=64, dtype=np.float64)
+SCRATCH = make_table_axis_buffers(size=64)
 WATER_POINTS = np.linspace(0.21, 0.97, 23)
 GAS_POINTS = np.linspace(0.01, 0.78, 23)
 
@@ -428,7 +424,6 @@ def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
             wetting_phase_relative_permeability=krw,
             non_wetting_phase_relative_permeability=krg,
             reference_phase="wetting",
-            dtype=np.float64,
             curve_interpolation="smooth",
         )
     return TwoPhaseRelPermTable(
@@ -438,7 +433,6 @@ def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
         wetting_phase_relative_permeability=krw[::-1],
         non_wetting_phase_relative_permeability=krg[::-1],
         reference_phase="non_wetting",
-        dtype=np.float64,
         curve_interpolation="smooth",
     )
 
@@ -471,7 +465,6 @@ def make_system_table(system: str, axis: str) -> TwoPhaseRelPermTable:
                 ::-1
             ],
             reference_phase="wetting",
-            dtype=np.float64,
             curve_interpolation="smooth",
         )
     return {"oil_water": make_oil_water, "gas_oil": make_gas_oil, "gas_water": make_gas_water}[
@@ -642,7 +635,7 @@ class TestFusedScaledRead:
                 water_saturation=points,
                 derivative=derivative,
                 endpoints=endpoints,
-                axis_buffers=make_table_axis_buffers(size=cells, dtype=np.float64),
+                axis_buffers=make_table_axis_buffers(size=cells),
             )
         )
         for found, expected in zip(fused, parts, strict=True):
@@ -667,7 +660,7 @@ class TestFusedScaledRead:
                 connate_water_saturation=SWC,
                 derivative=derivative,
                 endpoints=endpoints,
-                axis_buffers=make_table_axis_buffers(size=cells, dtype=np.float64),
+                axis_buffers=make_table_axis_buffers(size=cells),
             )
         )
         for found, expected in zip(fused, parts, strict=True):

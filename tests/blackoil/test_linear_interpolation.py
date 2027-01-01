@@ -115,12 +115,14 @@ class TestBilinear:
     def test_scalars_arrays_and_broadcast_shapes_are_handled(self) -> None:
         table = make_table(PRESSURES.size, TEMPERATURES.size, seed=8)
         interpolate = build_linear_2d_interpolator(
-            PRESSURES, TEMPERATURES, table, dtype=np.float32
+            PRESSURES,
+            TEMPERATURES,
+            table,
         )
         assert interpolate(np.array([1000.0]), np.array([100.0])).shape == (1,)
         grid = interpolate(np.array([[500.0], [1000.0]]), np.array([[80.0, 160.0, 220.0]]))
         assert grid.shape == (2, 3)
-        assert grid.dtype == np.float32
+        assert grid.dtype == np.float64
 
     def test_a_nan_coordinate_gives_nan(self) -> None:
         table = make_table(PRESSURES.size, TEMPERATURES.size)

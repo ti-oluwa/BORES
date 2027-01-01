@@ -50,7 +50,6 @@ def build_dataset(
         stock_tank_oil_density=53.0,
         stock_tank_gas_density=0.05,
         stock_tank_water_density=62.4,
-        dtype=np.float64,
         unit_system=unit_system,
         build_oil_data=build_oil_data,
         build_gas_data=build_gas_data,
@@ -157,7 +156,6 @@ class TestOilData:
                 pressures=REVERSED_PRESSURES,
                 temperatures=TEMPERATURES,
                 gas_gravity=0.7,
-                dtype=np.float64,
             )
 
     def test_the_temperatures_must_increase(self) -> None:
@@ -166,7 +164,6 @@ class TestOilData:
                 pressures=PRESSURES,
                 temperatures=REVERSED_TEMPERATURES,
                 gas_gravity=0.7,
-                dtype=np.float64,
             )
 
 
@@ -196,14 +193,12 @@ class TestGasData:
             temperatures=TEMPERATURES,
             gas_gravity=0.6,
             stock_tank_gas_density=0.05,
-            dtype=np.float64,
         )
         heavy = build_gas_pvt_data(
             pressures=PRESSURES,
             temperatures=TEMPERATURES,
             gas_gravity=0.9,
             stock_tank_gas_density=0.05,
-            dtype=np.float64,
         )
         assert required(light.density_table).shape == required(heavy.density_table).shape
 
@@ -221,13 +216,11 @@ class TestWaterData:
             pressures=PRESSURES,
             temperatures=TEMPERATURES,
             water_salinity=5000.0,
-            dtype=np.float64,
         )
         salty = build_water_pvt_data(
             pressures=PRESSURES,
             temperatures=TEMPERATURES,
             water_salinity=200000.0,
-            dtype=np.float64,
         )
         assert (required(salty.density_table) > required(fresh.density_table)).all()
 

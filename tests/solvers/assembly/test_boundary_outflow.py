@@ -98,7 +98,7 @@ class TestBoundaryPhases:
             sides={"west": ConstantFluxBoundary(flux=5.0, phase=phase)},
             unit_system=UnitSystem.FIELD,
         )
-        return compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+        return compile_boundary_conditions(conditions, reservoir)  # type: ignore[arg-type]
 
     def test_a_gas_flux_in_an_oil_water_model_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="gas"):

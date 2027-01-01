@@ -9,7 +9,7 @@ import numpy.typing as npt
 
 from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -2107,16 +2107,15 @@ def to_int_array(
 
 
 def to_number_array(
-    values: typing.Iterable[Number], *, dtype: npt.DTypeLike
+    values: typing.Iterable[Number],
 ) -> NumberArray[OneDimension]:
     """
     Packs numeric values into a one-dimensional array.
 
     :param values: The values to pack.
-    :param dtype: Floating-point dtype of the result.
     :returns: A one-dimensional floating-point array.
     """
-    return typing.cast("NumberArray[OneDimension]", np.fromiter(values, dtype=dtype))
+    return typing.cast("NumberArray[OneDimension]", np.fromiter(values, dtype=COMPUTE_DTYPE))
 
 
 class LimitColumns:
@@ -2235,7 +2234,7 @@ class LimitColumns:
         self.offsets.append(len(kinds))
 
     def to_arrays(
-        self, *, dtype: npt.DTypeLike
+        self,
     ) -> tuple[
         IntArray[OneDimension],
         IntArray[OneDimension],
@@ -2248,7 +2247,6 @@ class LimitColumns:
         """
         Packs the columns into arrays.
 
-        :param dtype: Floating-point dtype of the bound columns.
         :returns: `(offsets, kinds, quantities, min_values, max_values,
             workover_actions, end_run_flags)`.
         """
@@ -2256,8 +2254,8 @@ class LimitColumns:
             to_int_array(self.offsets, dtype=np.int64),
             to_int_array(self.kinds),
             to_int_array(self.quantities),
-            to_number_array(self.min_values, dtype=dtype),
-            to_number_array(self.max_values, dtype=dtype),
+            to_number_array(self.min_values),
+            to_number_array(self.max_values),
             to_int_array(self.workover_actions),
             to_int_array(self.end_run_flags),
         )
@@ -2272,7 +2270,6 @@ def compile_perforations(
     net_to_gross: NumberOrArray[OneDimension] = 1.0,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    dtype: npt.DTypeLike = None,
 ) -> CompiledPerforations:
     """
     Builds `CompiledPerforations` for a set of wells, in order.
@@ -2286,7 +2283,6 @@ def compile_perforations(
     :param permeabilities: Forwarded to `build_well_index`.
     :param horizontal_tolerance: Forwarded to `build_well_index`.
     :param intersection_method: Forwarded to `build_well_index`.
-    :param dtype: Floating-point dtype of the compiled arrays.
     :returns: `CompiledPerforations`, one row per (well, perforation, cell) triple.
     :raises ValidationError: If `grid.unit_system` doesn't match `wells.unit_system`.
     """
@@ -2320,12 +2316,11 @@ def compile_perforations(
         )
         well_offsets.append(len(connections))
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     count = len(connections)
 
     def number_column(values: typing.Iterable[Number]) -> NumberArray[OneDimension]:
         return typing.cast(
-            "NumberArray[OneDimension]", np.fromiter(values, dtype=dtype, count=count)
+            "NumberArray[OneDimension]", np.fromiter(values, dtype=COMPUTE_DTYPE, count=count)
         )
 
     def int_column(values: typing.Iterable[Integer]) -> IntArray[OneDimension]:
@@ -2382,12 +2377,12 @@ def compile_perforations(
             else np.nan
             for connection in connections
         ),
-        injectivity_pressures=np.full(count, np.nan, dtype=dtype),
-        injectivity_gradients=np.full(count, np.nan, dtype=dtype),
+        injectivity_pressures=np.full(count, np.nan, dtype=COMPUTE_DTYPE),
+        injectivity_gradients=np.full(count, np.nan, dtype=COMPUTE_DTYPE),
         injectivity_modes=np.zeros(count, dtype=np.int32),
-        injectivity_peaks=np.ones(count, dtype=dtype),
-        d_coefficients=np.full(count, np.nan, dtype=dtype),
-        connection_limit_values=np.full((count, 3), np.nan, dtype=dtype),  # type: ignore[arg-type]
+        injectivity_peaks=np.ones(count, dtype=COMPUTE_DTYPE),
+        d_coefficients=np.full(count, np.nan, dtype=COMPUTE_DTYPE),
+        connection_limit_values=np.full((count, 3), np.nan, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         connection_limit_actions=np.full(count, UNSET_INT, dtype=np.int32),
     )
 
@@ -2397,7 +2392,6 @@ def compile_well_controls(
     names: typing.Sequence[str],
     controls: WellControls,
     wells: Wells,
-    dtype: npt.DTypeLike = None,
 ) -> CompiledWellControls:
     """
     Builds `CompiledWellControls` for a set of wells, in order.
@@ -2415,7 +2409,6 @@ def compile_well_controls(
     :param controls: Source `WellControls`.
     :param wells: Source `Wells`. Only `well_type` is read, to set
         `well_kinds` even for a well with no control yet.
-    :param dtype: Floating-point dtype of the compiled arrays.
     :returns: `CompiledWellControls`.
     :raises ValidationError: If a control is neither a `ProducerControl` nor `InjectorControl`.
     """
@@ -2482,7 +2475,6 @@ def compile_well_controls(
             reserved=reserved_limits.get(name, ()),
         )
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     (
         limits_well_offsets,
         limits_kinds,
@@ -2491,10 +2483,8 @@ def compile_well_controls(
         limits_max_values,
         limits_workover_actions,
         limits_end_run_flags,
-    ) = limit_columns.to_arrays(dtype=dtype)
-    observed_rates = np.full(
-        (len(target_rates), 3), np.nan, dtype=get_compute_dtype() if dtype is None else dtype
-    )
+    ) = limit_columns.to_arrays()
+    observed_rates = np.full((len(target_rates), 3), np.nan, dtype=COMPUTE_DTYPE)
     for row, name in enumerate(names):
         control = controls.get(name)
         if isinstance(control, ProducerControl):
@@ -2509,15 +2499,15 @@ def compile_well_controls(
         well_kinds=to_int_array(well_kinds),
         control_modes=to_int_array(control_modes),
         injected_phases=to_int_array(injected_phases),
-        target_rates=to_number_array(target_rates, dtype=dtype),
+        target_rates=to_number_array(target_rates),
         observed_rates=observed_rates,
         surface_rate_weights=np.ones_like(observed_rates),
-        target_bhps=to_number_array(target_bhps, dtype=dtype),
-        target_thps=to_number_array(target_thps, dtype=dtype),
-        efficiency_factors=to_number_array(efficiency_factors, dtype=dtype),
-        guide_rates=to_number_array(guide_rates, dtype=dtype),
+        target_bhps=to_number_array(target_bhps),
+        target_thps=to_number_array(target_thps),
+        efficiency_factors=to_number_array(efficiency_factors),
+        guide_rates=to_number_array(guide_rates),
         vfp_table_numbers=to_int_array(vfp_table_numbers),
-        artificial_lift_quantities=to_number_array(artificial_lift_quantities, dtype=dtype),
+        artificial_lift_quantities=to_number_array(artificial_lift_quantities),
         limits=CompiledLimits(
             well_offsets=limits_well_offsets,
             kinds=limits_kinds,
@@ -2536,7 +2526,6 @@ def compile_group_controls(
     wells: Wells,
     names: typing.Sequence[str],
     groups: WellGroups | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> CompiledGroupControls | None:
     """
     Builds `CompiledGroupControls` from a `GroupControls`, including each
@@ -2559,7 +2548,6 @@ def compile_group_controls(
     :param groups: The group hierarchy, for descendant resolution. `None`
         restricts membership to a group's *direct* members only (no
         `WellGroups` to look up descendants through).
-    :param dtype: Floating-point dtype of the compiled arrays.
     :returns: `CompiledGroupControls`, one row per group with a control,
         in sorted name order; `None` if `group_controls` is `None`. Each
         row's own `limits` covers that group's `GroupControl.limits`
@@ -2615,7 +2603,6 @@ def compile_group_controls(
         member_offsets.append(len(member_well_indices))
         limit_columns.extend(control.limits, reserved=control.reserved_limits)
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     (
         group_limits_offsets,
         group_limits_kinds,
@@ -2624,13 +2611,13 @@ def compile_group_controls(
         group_limits_max_values,
         group_limits_workover_actions,
         group_limits_end_run_flags,
-    ) = limit_columns.to_arrays(dtype=dtype)
+    ) = limit_columns.to_arrays()
     return CompiledGroupControls(
         names=tuple(control_names),
         group_kinds=to_int_array(group_kinds),
         control_modes=to_int_array(control_modes),
         injected_phases=to_int_array(injected_phases),
-        target_rates=to_number_array(target_rates, dtype=dtype),
+        target_rates=to_number_array(target_rates),
         member_offsets=to_int_array(member_offsets),
         member_well_indices=to_int_array(member_well_indices),
         limits=CompiledGroupLimits(
@@ -2722,7 +2709,6 @@ def compile_well_system(
     net_to_gross: NumberOrArray[OneDimension] = 1.0,
     group_controls: GroupControls | None = None,
     groups: WellGroups | None = None,
-    dtype: npt.DTypeLike = None,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
 ) -> CompiledWellSystem:
@@ -2749,7 +2735,6 @@ def compile_well_system(
         Forwarded to `compile_group_controls` for descendant-aware
         membership; a group control without a hierarchy still compiles,
         with membership restricted to that group's direct members.
-    :param dtype: Floating-point dtype of the compiled arrays.
     :param horizontal_tolerance: Forwarded to `compile_perforations`.
     :param intersection_method: Forwarded to `compile_perforations`.
     :returns: `CompiledWellSystem`, well rows in `wells.names` order.
@@ -2763,7 +2748,6 @@ def compile_well_system(
             "to the same unit system before compiling."
         )
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     names = wells.names
     perforations = compile_perforations(
         names=names,
@@ -2773,20 +2757,17 @@ def compile_well_system(
         net_to_gross=net_to_gross,
         horizontal_tolerance=horizontal_tolerance,
         intersection_method=intersection_method,
-        dtype=dtype,
     )
     well_controls = compile_well_controls(
         names=names,
         controls=controls,
         wells=wells,
-        dtype=dtype,
     )
     compiled_group_controls = compile_group_controls(
         group_controls=group_controls,
         wells=wells,
         names=names,
         groups=groups,
-        dtype=dtype,
     )
     if compiled_group_controls is not None:
         check_group_guide_rates(
@@ -2808,7 +2789,7 @@ def compile_well_system(
         open_statuses=to_int_array(
             get_well_open_status_tag(status=well.open_status) for well in roster
         ),
-        reference_depths=to_number_array((well.reference_depth for well in roster), dtype=dtype),
+        reference_depths=to_number_array(well.reference_depth for well in roster),
         reference_measured_depths=to_number_array(
             (
                 well.trajectory.get_measured_depth_at(well.reference_depth)
@@ -2816,11 +2797,9 @@ def compile_well_system(
                 else well.reference_depth
                 for well in roster
             ),
-            dtype=dtype,
         ),
         d_factors=to_number_array(
             (well.d_factor if well.d_factor is not None else np.nan for well in roster),
-            dtype=dtype,
         ),
         branch_offsets=to_int_array(
             np.concatenate(([0], np.cumsum([len(well.laterals) for well in roster]))),
@@ -2835,7 +2814,6 @@ def compile_well_system(
         ),
         junction_measured_depths=to_number_array(
             (lateral.junction_measured_depth for well in roster for lateral in well.laterals),
-            dtype=dtype,
         ),
         junction_depths=to_number_array(
             (
@@ -2845,7 +2823,6 @@ def compile_well_system(
                 for well in roster
                 for lateral in well.laterals
             ),
-            dtype=dtype,
         ),
         crossflow_flags=to_int_array(1 if well.allows_crossflow else 0 for well in roster),
         shut_in_tags=to_int_array(

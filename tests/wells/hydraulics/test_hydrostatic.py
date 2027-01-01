@@ -66,7 +66,7 @@ def hydrostatic_pressures(
         connection_water_rates=rates.water,
         connection_gas_rates=rates.gas,
         connection_fluids=compile_connection_fluids(
-            connection_samples=hydrostatic_samples()[:count], dtype=np.float64
+            connection_samples=hydrostatic_samples()[:count],
         ),
         unit_system=UnitSystem.FIELD,
     )
@@ -130,7 +130,7 @@ class TestHydrostaticConnectionPressures:
                 connection_water_rates=np.zeros(3),
                 connection_gas_rates=np.zeros(3),
                 connection_fluids=compile_connection_fluids(
-                    connection_samples=hydrostatic_samples()[:3], dtype=np.float64
+                    connection_samples=hydrostatic_samples()[:3],
                 ),
                 unit_system=UnitSystem.FIELD,
             )
@@ -179,7 +179,6 @@ class TestHydrostaticPressuresWithLaterals:
             connection_gas_rates=np.zeros(count),
             connection_fluids=compile_connection_fluids(
                 connection_samples=[hydrostatic_samples()[1]] * count,
-                dtype=np.float64,
             ),
             unit_system=UnitSystem.FIELD,
             branches=branches,

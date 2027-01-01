@@ -60,7 +60,7 @@ from bores.deck.file import DeckFile
 from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
 from bores.errors import ValidationError
 from bores.grids.base import CellStatus, Grid
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.equilibrium.regions import (
     DepthTable,
     Equilibrium,
@@ -192,7 +192,6 @@ def _rk4_march(
     endpoint_depth: Number,
     gradient_factor: Number,
     step: Number = 1.0,
-    dtype: npt.DTypeLike = None,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Integrates `dP/dz = gradient_factor * density_fn(pressure, depth)` from `reference_depth` to
@@ -204,16 +203,16 @@ def _rk4_march(
         `MAXIMUM_HYDROSTATIC_STEPS` steps.
     """
     if np.isclose(reference_depth, endpoint_depth):
-        return np.array([reference_depth], dtype=dtype), np.array(
-            [reference_pressure], dtype=dtype
+        return np.array([reference_depth], dtype=COMPUTE_DTYPE), np.array(
+            [reference_pressure], dtype=COMPUTE_DTYPE
         )
 
     direction = 1.0 if endpoint_depth > reference_depth else -1.0
     n_steps = count_hydrostatic_steps(reference_depth, endpoint_depth, step)
     h = direction * abs(endpoint_depth - reference_depth) / n_steps
 
-    depths = np.empty(n_steps + 1, dtype=dtype)
-    pressures = np.empty(n_steps + 1, dtype=dtype)
+    depths = np.empty(n_steps + 1, dtype=COMPUTE_DTYPE)
+    pressures = np.empty(n_steps + 1, dtype=COMPUTE_DTYPE)
     depths[0], pressures[0] = reference_depth, reference_pressure
     z, p = reference_depth, reference_pressure
     for i in range(n_steps):
@@ -238,7 +237,6 @@ def integrate_hydrostatic_pressure(
     endpoint_depth: Number,
     gradient_factor: Number,
     step: Number = 1.0,
-    dtype: npt.DTypeLike = None,
     bind_depths: DepthBinder | None = None,
     maximum_iterations: Integer | None = None,
 ) -> tuple[npt.NDArray, npt.NDArray]:
@@ -266,7 +264,6 @@ def integrate_hydrostatic_pressure(
     :raises ValidationError: If a depth is not finite or the column takes more than
         `MAXIMUM_HYDROSTATIC_STEPS` steps.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if maximum_iterations is None:
         maximum_iterations = c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS
     fallback = functools.partial(
@@ -277,7 +274,6 @@ def integrate_hydrostatic_pressure(
         endpoint_depth=endpoint_depth,
         gradient_factor=gradient_factor,
         step=step,
-        dtype=dtype,
     )
     if np.isclose(reference_depth, endpoint_depth):
         return fallback()
@@ -336,7 +332,7 @@ def integrate_hydrostatic_pressure(
             # The tolerance sits above the rounding noise of the density in the working dtype
             tolerance = (
                 16.0
-                * np.finfo(dtype).eps  # type: ignore
+                * np.finfo(COMPUTE_DTYPE).eps  # type: ignore
                 * max(  # type: ignore
                     np.ptp(updated), 1e-3 * abs(reference_pressure)
                 )
@@ -350,8 +346,8 @@ def integrate_hydrostatic_pressure(
     if not converged:
         return fallback()
 
-    depths_out = node_depths.astype(dtype)
-    pressures_out = pressures.astype(dtype)
+    depths_out = node_depths.astype(COMPUTE_DTYPE)
+    pressures_out = pressures.astype(COMPUTE_DTYPE)
     if direction < 0:
         depths_out = depths_out[::-1]
         pressures_out = pressures_out[::-1]
@@ -366,7 +362,6 @@ def _march_full_range(
     max_depth: Number,
     gradient_factor: Number,
     step: Number,
-    dtype: npt.DTypeLike,
     bind_depths: DepthBinder | None = None,
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
@@ -380,7 +375,6 @@ def _march_full_range(
         endpoint_depth=min_depth,
         gradient_factor=gradient_factor,
         step=step,
-        dtype=dtype,
         bind_depths=bind_depths,
     )
     depths_down, pressures_down = integrate_hydrostatic_pressure(
@@ -390,11 +384,10 @@ def _march_full_range(
         endpoint_depth=max_depth,
         gradient_factor=gradient_factor,
         step=step,
-        dtype=dtype,
         bind_depths=bind_depths,
     )
-    depths = np.concatenate([depths_up[:-1], depths_down], dtype=dtype)
-    pressures = np.concatenate([pressures_up[:-1], pressures_down], dtype=dtype)
+    depths = np.concatenate([depths_up[:-1], depths_down], dtype=COMPUTE_DTYPE)
+    pressures = np.concatenate([pressures_up[:-1], pressures_down], dtype=COMPUTE_DTYPE)
     return typing.cast("NumberArray[OneDimension]", depths), typing.cast(
         "NumberArray[OneDimension]", pressures
     )
@@ -652,7 +645,6 @@ def invert_curves_per_cell(
     pressure_falls_with_saturation: Boolean,
     prefer_highest_pressure_end: Boolean,
     saturation_samples: Integer,
-    dtype: npt.DTypeLike,
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
     Inverts a capillary pressure curve for every cell, evaluating each distinct curve once.
@@ -667,8 +659,8 @@ def invert_curves_per_cell(
     """
     n_cells = target_capillary_pressure.shape[0]
     n_curves = unique_endpoints[0].shape[0]
-    saturation = np.empty(n_cells, dtype=dtype)
-    capillary_pressure = np.empty(n_cells, dtype=dtype)
+    saturation = np.empty(n_cells, dtype=COMPUTE_DTYPE)
+    capillary_pressure = np.empty(n_cells, dtype=COMPUTE_DTYPE)
     # The grids of all the distinct curves are built in one go when they fit the batch size
     inversion_batch_size = c.CAPILLARY_INVERSION_BATCH_SIZE
     chunk_size = (
@@ -905,7 +897,6 @@ def get_saturations_from_capillary_pressure(
     capillary_pressure: CapillaryPressureTable,
     water_profile: tuple[npt.NDArray, npt.NDArray] | None,
     gas_profile: tuple[npt.NDArray, npt.NDArray] | None,
-    dtype: npt.DTypeLike,
     saturation_samples: Integer | None = None,
     scaling: CellEndpoints | None = None,
     rock_overrides: dict[str, CellArray] | None = None,
@@ -951,24 +942,25 @@ def get_saturations_from_capillary_pressure(
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     n = len(depths)
-    swc = np.asarray(connate_water_saturation, dtype=dtype)
+    swc = np.asarray(connate_water_saturation, dtype=COMPUTE_DTYPE)
     largest_water = np.broadcast_to(
         np.asarray(
-            1.0 if maximum_water_saturation is None else maximum_water_saturation, dtype=dtype
+            1.0 if maximum_water_saturation is None else maximum_water_saturation,
+            dtype=COMPUTE_DTYPE,
         ),
         (n,),
     )
     largest_water = np.clip(largest_water, swc, 1.0)
-    sorw = np.asarray(residual_oil_saturation_water, dtype=dtype)
-    sorg = np.asarray(residual_oil_saturation_gas, dtype=dtype)
-    sgr = np.asarray(residual_gas_saturation, dtype=dtype)
+    sorw = np.asarray(residual_oil_saturation_water, dtype=COMPUTE_DTYPE)
+    sorg = np.asarray(residual_oil_saturation_gas, dtype=COMPUTE_DTYPE)
+    sgr = np.asarray(residual_gas_saturation, dtype=COMPUTE_DTYPE)
 
     water_saturation = swc.copy()
-    gas_saturation = np.zeros(n, dtype=dtype)
-    oil_water_capillary_pressure = np.zeros(n, dtype=dtype)
-    gas_oil_capillary_pressure = np.zeros(n, dtype=dtype)
+    gas_saturation = np.zeros(n, dtype=COMPUTE_DTYPE)
+    oil_water_capillary_pressure = np.zeros(n, dtype=COMPUTE_DTYPE)
+    gas_oil_capillary_pressure = np.zeros(n, dtype=COMPUTE_DTYPE)
 
-    fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)  # type: ignore[arg-type]
+    fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=COMPUTE_DTYPE)  # type: ignore[arg-type]
     water_fractions = get_table_saturation_fractions(
         capillary_pressure=capillary_pressure,
         curve="water",
@@ -1025,7 +1017,7 @@ def get_saturations_from_capillary_pressure(
         cells = endpoints[-1].astype(np.intp)
         return dict(
             endpoints=scaling.select(cells).repeat(count),
-            axis_buffers=make_table_axis_buffers(size=len(cells) * count, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=len(cells) * count),
         )
 
     def endpoint_arguments(
@@ -1112,7 +1104,7 @@ def get_saturations_from_capillary_pressure(
             (saturation_grid, np.reshape(pcow_grid + pcgo_grid, saturation_grid.shape)),
         )
 
-    capillary_target = np.full(n, np.nan, dtype=dtype)
+    capillary_target = np.full(n, np.nan, dtype=COMPUTE_DTYPE)
     if water_profile is not None:
         water_pressure_at_depth = np.interp(depths, water_profile[0], water_profile[1])
         target_pcow = typing.cast(
@@ -1127,7 +1119,6 @@ def get_saturations_from_capillary_pressure(
             pressure_falls_with_saturation=True,
             prefer_highest_pressure_end=True,  # A cell exactly on the contact is oil-bearing
             saturation_samples=water_fractions.size,
-            dtype=dtype,
         )
 
     if gas_profile is not None:
@@ -1143,7 +1134,6 @@ def get_saturations_from_capillary_pressure(
             pressure_falls_with_saturation=False,
             prefer_highest_pressure_end=False,  # A cell exactly on the contact is oil-bearing
             saturation_samples=gas_fractions.size,
-            dtype=dtype,
         )
 
     if target_pcow is not None and target_pcgo is not None:
@@ -1166,7 +1156,6 @@ def get_saturations_from_capillary_pressure(
                 pressure_falls_with_saturation=True,
                 prefer_highest_pressure_end=True,
                 saturation_samples=water_fractions.size,
-                dtype=dtype,
             )
             water_saturation[overlapping] = water_in_gas
             gas_saturation[overlapping] = 1.0 - water_in_gas
@@ -1185,7 +1174,7 @@ def get_saturations_from_capillary_pressure(
                     dict(
                         endpoints=scaling.select(overlapping),  # type: ignore[arg-type]
                         axis_buffers=make_table_axis_buffers(
-                            size=len(overlapping), dtype=np.float64
+                            size=len(overlapping),
                         ),
                     )
                     if scaling is not None and scales_table
@@ -1223,7 +1212,6 @@ def initialize_center_point_equilibrium(
     residual_oil_saturation_gas: CellArray | None = None,
     residual_gas_saturation: CellArray | None = None,
     depth_step: Number = 1.0,
-    dtype: npt.DTypeLike = None,
     saturation_samples: Integer | None = None,
     scaling: CellEndpoints | None = None,
     rock_overrides: dict[str, CellArray] | None = None,
@@ -1268,7 +1256,6 @@ def initialize_center_point_equilibrium(
     is_wet_gas = gas_table is not None and gas_table.has("vaporized_oil_gas_ratio")
 
     gradient_factor = get_hydrostatic_gradient_factor(unit_system)
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
     goc_depth = region.goc_depth
     woc_depth = region.woc_depth
@@ -1348,7 +1335,7 @@ def initialize_center_point_equilibrium(
                     solution_gor=solution_gor_at_depth,  # type: ignore[arg-type]
                     bubble_point_pressure=bubble_point_at_depth,
                 )
-                return density.astype(dtype, copy=False)  # type: ignore[union-attr, return-value]
+                return density.astype(COMPUTE_DTYPE, copy=False)  # type: ignore[union-attr, return-value]
 
             return oil_density_at
 
@@ -1359,7 +1346,7 @@ def initialize_center_point_equilibrium(
             density = oil_table.density(  # type: ignore[union-attr]
                 pressure=pressure, temperature=temperature_at_depth, bubble_point_pressure=pressure
             )
-            return density.astype(dtype, copy=False)  # type: ignore[union-attr, return-value]
+            return density.astype(COMPUTE_DTYPE, copy=False)  # type: ignore[union-attr, return-value]
 
         return saturated_oil_density_at
 
@@ -1389,7 +1376,7 @@ def initialize_center_point_equilibrium(
                     pressure=pressure, temperature=temperature_at_depth
                 )
                 density = density + vapor_tables.water_mass * saturated_ratio / bg  # type: ignore[operator]
-            return density.astype(dtype, copy=False)  # type: ignore[union-attr, return-value]
+            return density.astype(COMPUTE_DTYPE, copy=False)  # type: ignore[union-attr, return-value]
 
         return gas_density_at
 
@@ -1399,7 +1386,7 @@ def initialize_center_point_equilibrium(
 
         def water_density_at(pressure: ColumnValues) -> ColumnValues:
             return water_table.density(pressure=pressure, temperature=temperature_at_depth).astype(  # type: ignore[union-attr, return-value]
-                dtype, copy=False
+                COMPUTE_DTYPE, copy=False
             )
 
         return water_density_at
@@ -1431,7 +1418,6 @@ def initialize_center_point_equilibrium(
             endpoint_depth=oil_zone_low,
             gradient_factor=gradient_factor,
             step=depth_step,
-            dtype=dtype,
         )
         oil_reference_depth = oil_zone_low
         oil_reference_pressure = datum_to_goc_pressures[-1] - region.pcgo_at_goc
@@ -1448,7 +1434,6 @@ def initialize_center_point_equilibrium(
             endpoint_depth=oil_zone_high,
             gradient_factor=gradient_factor,
             step=depth_step,
-            dtype=dtype,
         )
         oil_reference_depth = oil_zone_high
         oil_reference_pressure = datum_to_woc_pressures[0] + region.pcow_at_woc
@@ -1469,7 +1454,6 @@ def initialize_center_point_equilibrium(
                     endpoint_depth=contact_depth,
                     gradient_factor=gradient_factor,
                     step=depth_step,
-                    dtype=np.float64,
                 )
                 # The contact is the shallow end of the column above the reference, and the deep
                 # end of the column below it
@@ -1503,7 +1487,6 @@ def initialize_center_point_equilibrium(
         endpoint_depth=oil_zone_low,
         gradient_factor=gradient_factor,
         step=depth_step,
-        dtype=dtype,
     )
     oil_depths_down, oil_pressures_down = integrate_hydrostatic_pressure(
         density_fn=compute_oil_density,
@@ -1513,7 +1496,6 @@ def initialize_center_point_equilibrium(
         endpoint_depth=oil_zone_high,
         gradient_factor=gradient_factor,
         step=depth_step,
-        dtype=dtype,
     )
     all_depths = [oil_depths_up[:-1], oil_depths_down]
     all_pressures = [oil_pressures_up[:-1], oil_pressures_down]
@@ -1532,7 +1514,6 @@ def initialize_center_point_equilibrium(
                 endpoint_depth=min_depth,
                 gradient_factor=gradient_factor,
                 step=depth_step,
-                dtype=dtype,
             )
             oil_column_depths.insert(0, cap_depths[:-1])
             oil_column_pressures.insert(0, cap_pressures[:-1])
@@ -1546,7 +1527,6 @@ def initialize_center_point_equilibrium(
                 endpoint_depth=max_depth,
                 gradient_factor=gradient_factor,
                 step=depth_step,
-                dtype=dtype,
             )
             oil_column_depths.append(base_depths[1:])
             oil_column_pressures.append(base_pressures[1:])
@@ -1581,7 +1561,6 @@ def initialize_center_point_equilibrium(
             max_depth=max_depth,
             gradient_factor=gradient_factor,
             step=depth_step,
-            dtype=dtype,
         )
         gas_profile = (gas_depths_full, gas_pressures_full)
         in_gas_zone = gas_depths_full < goc_depth
@@ -1608,7 +1587,6 @@ def initialize_center_point_equilibrium(
             max_depth=max_depth,
             gradient_factor=gradient_factor,
             step=depth_step,
-            dtype=dtype,
         )
         water_profile = (water_depths_full, water_pressures_full)
         in_aquifer = water_depths_full > woc_depth
@@ -1616,25 +1594,25 @@ def initialize_center_point_equilibrium(
             all_depths.append(water_depths_full[in_aquifer])
             all_pressures.append(water_pressures_full[in_aquifer] + region.pcow_at_woc)
 
-    grid_depths = np.concatenate(all_depths, dtype=dtype)
-    grid_pressures = np.concatenate(all_pressures, dtype=dtype)
+    grid_depths = np.concatenate(all_depths, dtype=COMPUTE_DTYPE)
+    grid_pressures = np.concatenate(all_pressures, dtype=COMPUTE_DTYPE)
     grid_order = np.argsort(grid_depths)
     grid_depths = grid_depths[grid_order]
     grid_pressures = grid_pressures[grid_order]
 
     pressure = typing.cast(
         "CellArray",
-        np.interp(depths, grid_depths, grid_pressures).astype(dtype, copy=False),
+        np.interp(depths, grid_depths, grid_pressures).astype(COMPUTE_DTYPE, copy=False),
     )
 
     n = len(depths)
-    capillary_target = np.full(n, np.nan, dtype=dtype)
+    capillary_target = np.full(n, np.nan, dtype=COMPUTE_DTYPE)
     if capillary_pressure is not None:
         oil_pressure = np.interp(
             depths,
-            np.concatenate(oil_column_depths, dtype=dtype),
-            np.concatenate(oil_column_pressures, dtype=dtype),
-        ).astype(dtype, copy=False)
+            np.concatenate(oil_column_depths, dtype=COMPUTE_DTYPE),
+            np.concatenate(oil_column_pressures, dtype=COMPUTE_DTYPE),
+        ).astype(COMPUTE_DTYPE, copy=False)
         capillary_saturations = get_saturations_from_capillary_pressure(
             depths=depths,
             oil_pressure=typing.cast(CellArray, oil_pressure),
@@ -1642,22 +1620,21 @@ def initialize_center_point_equilibrium(
             residual_oil_saturation_water=(
                 residual_oil_saturation_water
                 if residual_oil_saturation_water is not None
-                else np.zeros(n, dtype=dtype)
+                else np.zeros(n, dtype=COMPUTE_DTYPE)
             ),
             residual_oil_saturation_gas=(
                 residual_oil_saturation_gas
                 if residual_oil_saturation_gas is not None
-                else np.zeros(n, dtype=dtype)
+                else np.zeros(n, dtype=COMPUTE_DTYPE)
             ),
             residual_gas_saturation=(
                 residual_gas_saturation
                 if residual_gas_saturation is not None
-                else np.zeros(n, dtype=dtype)
+                else np.zeros(n, dtype=COMPUTE_DTYPE)
             ),
             capillary_pressure=capillary_pressure,
             water_profile=water_profile,
             gas_profile=gas_profile,
-            dtype=dtype,
             saturation_samples=saturation_samples,
             scaling=scaling,
             rock_overrides=rock_overrides,
@@ -1684,8 +1661,8 @@ def initialize_center_point_equilibrium(
     else:
         # Sharp contact: the largest water saturation below WOC, `Sw = swc` in the oil zone,
         # `Sg = 1 - swc` above GOC. No smooth transition zone.
-        water_saturation = connate_water_saturation.astype(dtype, copy=False).copy()
-        gas_saturation = np.zeros(n, dtype=dtype)
+        water_saturation = connate_water_saturation.astype(COMPUTE_DTYPE, copy=False).copy()
+        gas_saturation = np.zeros(n, dtype=COMPUTE_DTYPE)
         if goc_depth is not None:
             in_gas_cap = depths < goc_depth
             gas_saturation[in_gas_cap] = 1.0 - connate_water_saturation[in_gas_cap]
@@ -1706,14 +1683,16 @@ def initialize_center_point_equilibrium(
     # arriving in one of them later starts from a defined, saturated state.
     solution_gor_by_depth = get_solution_gor_at(depths)
     assert solution_gor_by_depth is not None  # `Rs` comes from `RSVD`, or the contact above
-    solution_gor = solution_gor_by_depth.astype(dtype)  # type: ignore[attr-defined]
+    solution_gor = solution_gor_by_depth.astype(COMPUTE_DTYPE)  # type: ignore[attr-defined]
     oil_bubble_point = oil_table.bubble_point_pressure(
         temperature=temperature, solution_gor=solution_gor
     )
     # Dead oil (`PVDO`, `PVCDO`) dissolves no gas, so it has no bubble point: it is
     # undersaturated at every pressure, which a zero bubble point says.
     oil_bubble_point_pressure = (
-        np.zeros(n, dtype=dtype) if oil_bubble_point is None else oil_bubble_point.astype(dtype)  # type: ignore[union-attr]
+        np.zeros(n, dtype=COMPUTE_DTYPE)
+        if oil_bubble_point is None
+        else oil_bubble_point.astype(COMPUTE_DTYPE)  # type: ignore[union-attr]
     )
 
     # Oil cannot hold more gas than it dissolves at its own pressure. Where the `Rs` of the table
@@ -1726,15 +1705,15 @@ def initialize_center_point_equilibrium(
             bubble_point_pressure=pressure[supersaturated],
         )
         solution_gor[supersaturated] = np.minimum(solution_gor[supersaturated], saturated_gor)  # type: ignore[arg-type]
-        oil_bubble_point_pressure[supersaturated] = pressure[supersaturated]
+        oil_bubble_point_pressure[supersaturated] = pressure[supersaturated]  # type: ignore[index]
 
     # Vaporized oil ratio / dew-point pressure (dry gas: Rv = 0 unless RVVD). As for the oil,
     # every cell is given the gas properties of its depth and pressure.
-    vaporized_oil_gas_ratio = np.zeros(n, dtype=dtype)
-    gas_dew_point_pressure = np.zeros(n, dtype=dtype)
+    vaporized_oil_gas_ratio = np.zeros(n, dtype=COMPUTE_DTYPE)
+    gas_dew_point_pressure = np.zeros(n, dtype=COMPUTE_DTYPE)
     if has_vaporized_ratio_table or contact_vaporized_ratio:
         vaporized_oil_gas_ratio = get_vaporized_oil_ratio_at(depths).astype(  # type: ignore[union-attr]
-            dtype
+            COMPUTE_DTYPE
         )
         if gas_table is not None:
             # A 2-D `Pdew(Rv, T)` table needs the gas's Rv
@@ -1743,7 +1722,7 @@ def initialize_center_point_equilibrium(
                 vaporized_oil_ratio=vaporized_oil_gas_ratio,
             )
             if dew_point is not None:
-                gas_dew_point_pressure = dew_point.astype(dtype)  # type: ignore[union-attr]
+                gas_dew_point_pressure = dew_point.astype(COMPUTE_DTYPE)  # type: ignore[union-attr]
                 # Gas cannot hold more vaporized oil than it does at its own pressure, so where
                 # the table gives more, the gas is saturated.
                 supersaturated = gas_dew_point_pressure > pressure
@@ -1752,18 +1731,18 @@ def initialize_center_point_equilibrium(
                         pressure=pressure[supersaturated], temperature=temperature[supersaturated]
                     )
                     if saturated_rv is not None:
-                        vaporized_oil_gas_ratio[supersaturated] = np.minimum(
-                            vaporized_oil_gas_ratio[supersaturated],
+                        vaporized_oil_gas_ratio[supersaturated] = np.minimum(  # type: ignore[index]
+                            vaporized_oil_gas_ratio[supersaturated],  # type: ignore[index]
                             saturated_rv,  # type: ignore[arg-type]
                         )
-                        gas_dew_point_pressure[supersaturated] = pressure[supersaturated]
+                        gas_dew_point_pressure[supersaturated] = pressure[supersaturated]  # type: ignore[index]
     elif is_wet_gas and gas_table is not None:
         # No `RVVD`: assume saturated gas (`Pdew = P`), so `Rv = Rv_sat(P, T)`
         saturated_rv = gas_table.vaporized_oil_gas_ratio(
             pressure=pressure, temperature=temperature
         )
         if saturated_rv is not None:
-            vaporized_oil_gas_ratio = saturated_rv.astype(dtype, copy=False)  # type: ignore[union-attr]
+            vaporized_oil_gas_ratio = saturated_rv.astype(COMPUTE_DTYPE, copy=False)  # type: ignore[union-attr]
             gas_dew_point_pressure = pressure.copy()
 
     return EquilibriumArrays(
@@ -1791,7 +1770,7 @@ def initialize_gas_water_center_point_equilibrium(
     capillary_pressure: CapillaryPressureTable | None = None,
     residual_gas_saturation: CellArray | None = None,
     depth_step: Number = 1.0,
-    dtype: npt.DTypeLike = None,  # type: ignore[assignment]
+    # type: ignore[assignment]
     saturation_samples: Integer | None = None,
     active: npt.NDArray[np.bool_] | None = None,
     scaling: CellEndpoints | None = None,
@@ -1829,7 +1808,6 @@ def initialize_gas_water_center_point_equilibrium(
         region, or `None` for a sharp contact.
     :param residual_gas_saturation: Residual gas saturation of each cell, zero when `None`.
     :param depth_step: Step of the hydrostatic integration.
-    :param dtype: Dtype of the arrays. `bores.precision.get_compute_dtype()` if not given.
     :param saturation_samples: Samples on each capillary pressure curve.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param active: Which of the cells take part in the flow simulation, which set the depth range
@@ -1858,7 +1836,6 @@ def initialize_gas_water_center_point_equilibrium(
         )
 
     gradient_factor = get_hydrostatic_gradient_factor(unit_system)
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     ranged_depths = depths[active] if active is not None and active.any() else depths
     min_depth = min(ranged_depths.min(), region.datum_depth, contact_depth)
     max_depth = max(ranged_depths.max(), region.datum_depth, contact_depth)
@@ -1873,7 +1850,7 @@ def initialize_gas_water_center_point_equilibrium(
 
             def density_at(pressure: ColumnValues) -> ColumnValues:
                 return table.density(pressure=pressure, temperature=temperature_at_depth).astype(  # type: ignore[union-attr, return-value]
-                    dtype, copy=False
+                    COMPUTE_DTYPE, copy=False
                 )
 
             return density_at
@@ -1892,7 +1869,6 @@ def initialize_gas_water_center_point_equilibrium(
         max_depth=max_depth,
         gradient_factor=gradient_factor,
         step=depth_step,
-        dtype=dtype,
     )
     gas_depths, gas_pressures = _march_full_range(
         density_fn=lambda pressure, depth: bind_gas_density(depth)(pressure),
@@ -1904,9 +1880,8 @@ def initialize_gas_water_center_point_equilibrium(
         max_depth=max_depth,
         gradient_factor=gradient_factor,
         step=depth_step,
-        dtype=dtype,
     )
-    pressure = np.interp(depths, water_depths, water_pressures).astype(dtype, copy=False)
+    pressure = np.interp(depths, water_depths, water_pressures).astype(COMPUTE_DTYPE, copy=False)
     if capillary_pressure is None:
         # Without a capillary pressure curve the gas pressure is the reference pressure, so a
         # cell holding gas must carry the gas gradient to be in equilibrium.
@@ -1914,26 +1889,26 @@ def initialize_gas_water_center_point_equilibrium(
         pressure[in_gas] = np.interp(depths[in_gas], gas_depths, gas_pressures)
 
     n = len(depths)
-    swc = np.asarray(connate_water_saturation, dtype=dtype)
+    swc = np.asarray(connate_water_saturation, dtype=COMPUTE_DTYPE)
     largest_water = np.clip(
         np.broadcast_to(
             np.asarray(
                 1.0 if maximum_water_saturation is None else maximum_water_saturation,
-                dtype=dtype,
+                dtype=COMPUTE_DTYPE,
             ),
             (n,),
         ),
         swc,
         1.0,
     )
-    capillary_target = np.full(n, np.nan, dtype=dtype)
+    capillary_target = np.full(n, np.nan, dtype=COMPUTE_DTYPE)
     if capillary_pressure is not None:
         sgr = (
-            np.asarray(residual_gas_saturation, dtype=dtype)
+            np.asarray(residual_gas_saturation, dtype=COMPUTE_DTYPE)
             if residual_gas_saturation is not None
-            else np.zeros(n, dtype=dtype)
+            else np.zeros(n, dtype=COMPUTE_DTYPE)
         )
-        no_residual_oil = np.zeros(n, dtype=dtype)
+        no_residual_oil = np.zeros(n, dtype=COMPUTE_DTYPE)
         scales_table = scaling is not None and isinstance(
             capillary_pressure, TwoPhaseCapillaryPressureTable
         )
@@ -1963,7 +1938,7 @@ def initialize_gas_water_center_point_equilibrium(
             capillary_pressure=capillary_pressure,
             curve="gas_water",
             connate_water_saturation=float(swc.min()) if n else 0.0,
-            fractions=np.linspace(0.0, 1.0, saturation_samples, dtype=dtype),  # type: ignore[arg-type]
+            fractions=np.linspace(0.0, 1.0, saturation_samples, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         )
 
         def build_curves(
@@ -1981,7 +1956,7 @@ def initialize_gas_water_center_point_equilibrium(
                     endpoints=scaling.select(cells).repeat(fractions.size),
                     axis_buffers=make_table_axis_buffers(
                         size=len(cells) * fractions.size,
-                        dtype=np.float64,  # type: ignore[operator]
+                        # type: ignore[operator]
                     ),
                 )
             pcgw_grid = capillary_pressure.evaluate(
@@ -2012,15 +1987,16 @@ def initialize_gas_water_center_point_equilibrium(
             pressure_falls_with_saturation=True,
             prefer_highest_pressure_end=True,  # A cell exactly on the contact holds gas
             saturation_samples=fractions.size,
-            dtype=dtype,
         )
         gas_saturation = 1.0 - water_saturation
     else:
         below_contact = depths > contact_depth
-        water_saturation = np.where(below_contact, largest_water, swc).astype(dtype, copy=False)
-        gas_saturation = (1.0 - water_saturation).astype(dtype, copy=False)
+        water_saturation = np.where(below_contact, largest_water, swc).astype(
+            COMPUTE_DTYPE, copy=False
+        )
+        gas_saturation = (1.0 - water_saturation).astype(COMPUTE_DTYPE, copy=False)
 
-    zeros = np.zeros(n, dtype=dtype)
+    zeros = np.zeros(n, dtype=COMPUTE_DTYPE)
     return EquilibriumArrays(
         pressure=typing.cast("CellArray", pressure),
         water_saturation=typing.cast("CellArray", water_saturation),
@@ -2220,18 +2196,17 @@ def initialize_tilted_subdivision_equilibrium(
     top_depth, bottom_depth, top_area, bottom_area = grid.get_cell_top_bottom_faces(
         cell_indices=cell_indices
     )
-    dtype = kwargs["dtype"]
-    top_depth = top_depth.astype(dtype, copy=False)
-    bottom_depth = bottom_depth.astype(dtype, copy=False)
-    top_area = top_area.astype(dtype, copy=False)
-    bottom_area = bottom_area.astype(dtype, copy=False)
+    top_depth = top_depth.astype(COMPUTE_DTYPE, copy=False)
+    bottom_depth = bottom_depth.astype(COMPUTE_DTYPE, copy=False)
+    top_area = top_area.astype(COMPUTE_DTYPE, copy=False)
+    bottom_area = bottom_area.astype(COMPUTE_DTYPE, copy=False)
 
-    fractions = (np.arange(n_sub, dtype=dtype) + 0.5) / n_sub
+    fractions = (np.arange(n_sub, dtype=COMPUTE_DTYPE) + 0.5) / n_sub
     sub_depth = top_depth[:, None] + fractions[None, :] * (bottom_depth - top_depth)[:, None]
     area_weights = top_area[:, None] + fractions[None, :] * (bottom_area - top_area)[:, None]
     # Guards against a degenerate zero/negative taper (e.g. a pinched-out
     # face) collapsing the weighted average to NaN.
-    area_weights = np.clip(area_weights, np.finfo(dtype).tiny, None)
+    area_weights = np.clip(area_weights, np.finfo(COMPUTE_DTYPE).tiny, None)
 
     repeated_kwargs = {
         key: repeat_per_sample(value=value, n_cells=n_cells, count=n_sub)
@@ -2243,7 +2218,9 @@ def initialize_tilted_subdivision_equilibrium(
         **repeated_kwargs,  # type: ignore[arg-type]
     )
     return average_equilibrium_samples(
-        sample_arrays=sub_arrays, n_cells=n_cells, sample_weights=area_weights
+        sample_arrays=sub_arrays,
+        n_cells=n_cells,
+        sample_weights=area_weights,  # type: ignore[arg-type]
     )
 
 
@@ -2289,7 +2266,6 @@ def initialize_equilibrium_arrays(
     *,
     satfunc: SatFunc | None = None,
     depth_step: Number = 1.0,
-    dtype: npt.DTypeLike = None,
     saturation_samples: Integer | None = None,
     phases: DeckPhases | None = None,
 ) -> EquilibriumArrays:
@@ -2339,7 +2315,6 @@ def initialize_equilibrium_arrays(
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
 
     n_cells = reservoir.n_cells
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if pvt.unit_system != reservoir.unit_system:
         raise ValidationError(
             f"`reservoir.unit_system` ({reservoir.unit_system.value!r}) does not "
@@ -2422,7 +2397,7 @@ def initialize_equilibrium_arrays(
         None
         if single_region
         else EquilibriumArrays(
-            *(np.empty(n_cells, dtype=dtype) for _ in EquilibriumArrays._fields)
+            *(np.empty(n_cells, dtype=COMPUTE_DTYPE) for _ in EquilibriumArrays._fields)
         )
     )
 
@@ -2491,7 +2466,6 @@ def initialize_equilibrium_arrays(
             unit_system=reservoir.unit_system,
             capillary_pressure=capillary_pressure,
             depth_step=depth_step,
-            dtype=dtype,
             saturation_samples=saturation_samples,
             scaling=endpoint_scaling.select(mask) if endpoint_scaling is not None else None,
             active=active_cells[mask] if active_cells is not None else None,
@@ -2533,7 +2507,7 @@ def initialize_equilibrium_arrays(
 
         if assembled is None:
             return EquilibriumArrays(
-                *(np.asarray(array, dtype=dtype) for array in region_arrays)  # type: ignore[arg-type]
+                *(np.asarray(array, dtype=COMPUTE_DTYPE) for array in region_arrays)  # type: ignore[arg-type]
             )
         for assembled_array, region_array in zip(assembled, region_arrays, strict=True):
             assembled_array[mask] = region_array
@@ -2713,7 +2687,6 @@ def get_temperature_array_from_regions(
     temperature: Temperature,
     pvt_region_index: IntCellArray,
     depth: CellArray,
-    dtype: npt.DTypeLike = None,
 ) -> CellArray:
     """
     Evaluates a `Temperature` at every cell's depth, grouped by `PVTNUM` (the
@@ -2724,12 +2697,11 @@ def get_temperature_array_from_regions(
     with an `at_depth` method (e.g. a depth-dependent table) is evaluated
     per cell.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-    result = np.empty(len(pvt_region_index), dtype=dtype)
+    result = np.empty(len(pvt_region_index), dtype=COMPUTE_DTYPE)
     for pvtnum, mask in iterate_regions(pvt_region_index):
         spec = temperature.region(pvtnum)
         if isinstance(spec, (TemperatureGradient, TemperatureTable)):
-            result[mask] = spec.at_depth(depth[mask]).astype(dtype, copy=False)  # type: ignore[union-attr]
+            result[mask] = spec.at_depth(depth[mask]).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[union-attr]
         else:
             result[mask] = spec  # type: ignore[arg-type]
     return typing.cast(CellArray, result)
@@ -2739,7 +2711,6 @@ def resolve_temperature(
     reservoir: Reservoir,
     deck_file: DeckFile | None,
     temperature: Temperature | Number | None,
-    dtype: npt.DTypeLike = None,
     unit_system: UnitSystem | None = None,
 ) -> CellArray:
     """
@@ -2747,19 +2718,18 @@ def resolve_temperature(
     `RTEMP`/`TEMPVD` > error. (Restart temperature is not yet supported.)
     """
     n_cells = reservoir.n_cells
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
     source: Temperature | None = None
     if isinstance(temperature, Temperature):
         source = temperature
     elif temperature is not None:
-        return typing.cast(CellArray, np.full(n_cells, temperature, dtype=dtype))
+        return typing.cast(CellArray, np.full(n_cells, temperature, dtype=COMPUTE_DTYPE))
     elif deck_file is not None and (
         deck_file.has("RTEMP") or deck_file.has("TEMPVD") or deck_file.has("RTEMPVD")
     ):
         # Ensure that the load `Temperture`'s unit syatem is consistent with what we need
         unit_system = unit_system if unit_system is not None else reservoir.unit_system
-        source = Temperature.from_deck(deck_file, dtype=dtype).convert(unit_system)
+        source = Temperature.from_deck(deck_file).convert(unit_system)
     else:
         raise ValidationError(
             "No temperature source available. Pass `temperature=` explicitly "
@@ -2776,7 +2746,6 @@ def resolve_temperature(
         temperature=source,
         pvt_region_index=pvt_region_index,
         depth=reservoir.depth,
-        dtype=dtype,
     )
 
 
@@ -2800,7 +2769,6 @@ def compute_initial_capillary_pressures(
     oil_saturation: CellArray,
     gas_saturation: CellArray,
     satfunc: SatFunc | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> InitialCapillaryPressures | None:
     """
     Returns the capillary pressures of every cell at the given saturations.
@@ -2816,7 +2784,6 @@ def compute_initial_capillary_pressures(
     :param gas_saturation: Shape `(n_cells,)`.
     :param satfunc: The saturation functions. A region that has no capillary pressure has zero
         capillary pressure.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: The capillary pressures, or `None` if there are no saturation functions or none of
         their regions has capillary pressure, so that every phase sits at the reference pressure.
     """
@@ -2829,7 +2796,6 @@ def compute_initial_capillary_pressures(
     if saturation_region is None:
         saturation_region = typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     rock = reservoir.rock
     endpoint_scaling = build_endpoint_scaling(
         rock=rock, satfunc=satfunc, saturation_region=saturation_region
@@ -2841,9 +2807,9 @@ def compute_initial_capillary_pressures(
             continue
         if result is None:
             result = InitialCapillaryPressures(
-                oil_water=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
-                gas_oil=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
-                gas_water=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
+                oil_water=typing.cast(CellArray, np.zeros(n_cells, dtype=COMPUTE_DTYPE)),
+                gas_oil=typing.cast(CellArray, np.zeros(n_cells, dtype=COMPUTE_DTYPE)),
+                gas_water=typing.cast(CellArray, np.zeros(n_cells, dtype=COMPUTE_DTYPE)),
             )
         evaluated = capillary_pressure.evaluate(
             water_saturation=water_saturation[mask],  # type: ignore[arg-type]
@@ -2862,7 +2828,6 @@ def compute_initial_capillary_pressures(
                         size=int(np.count_nonzero(mask))
                         if isinstance(mask, np.ndarray)
                         else n_cells,
-                        dtype=np.float64,
                     ),
                 )
                 if endpoint_scaling is not None
@@ -2902,7 +2867,6 @@ def compute_water_phase_pressure(
         oil_saturation=state.oil_saturation,
         gas_saturation=state.gas_saturation,
         satfunc=satfunc,
-        dtype=water_pressure.dtype,
     )
     if capillary_pressures is not None:
         water_pressure -= capillary_pressures.oil_water
@@ -2919,7 +2883,6 @@ def initialize_water_gas_state(
     salinity: CellArray | None = None,
     iterations: Integer | None = None,
     supersaturation_tolerance: Number | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> tuple[CellArray, CellArray]:
     """
     Returns the initial gas dissolved in water (`Rsw`) and the water bubble-point pressure of every cell.
@@ -2955,7 +2918,6 @@ def initialize_water_gas_state(
     :param supersaturation_tolerance: Fraction of the saturated `Rsw` by which an explicit `Rsw`
         may exceed it before it is reported. Defaults to the `PRESSURE_CONSISTENCY_TOLERANCE`
         constant.
-    :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: The `Rsw` array and the water bubble-point pressure array.
     :warns UserWarning: If an explicit `Rsw` exceeds the saturated value in any cell.
     """
@@ -2970,10 +2932,9 @@ def initialize_water_gas_state(
     )
     supersaturated_cells = 0
     largest_excess = 0.0
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n_cells = len(pressure)
-    solubility = np.zeros(n_cells, dtype=dtype)
-    bubble_point = np.zeros(n_cells, dtype=dtype)
+    solubility = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    bubble_point = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
 
     for pvtnum, mask in iterate_regions(pvt_region_index):
         tables = pvt.region(pvtnum).tables
@@ -3001,7 +2962,7 @@ def initialize_water_gas_state(
             bubble_point[mask] = region_bubble_point if region_bubble_point is not None else p  # type: ignore
             continue
 
-        rsw = np.asarray(gas_solubility_in_water[mask], dtype=dtype)  # type: ignore
+        rsw = np.asarray(gas_solubility_in_water[mask], dtype=COMPUTE_DTYPE)  # type: ignore
         solubility[mask] = rsw  # type: ignore
         if saturated is None:
             bubble_point[mask] = p  # type: ignore
@@ -3014,7 +2975,7 @@ def initialize_water_gas_state(
         if np.any(excess > 0.0):
             supersaturated_cells += int(np.count_nonzero(excess > 0.0))
             largest_excess = max(largest_excess, float(np.max(rsw - saturated)))
-        search_dtype = np.result_type(p.dtype, dtype)
+        search_dtype = np.result_type(p.dtype, COMPUTE_DTYPE)
         low = np.asarray(p * 1e-3, dtype=search_dtype)
         high = np.array(p, dtype=search_dtype, copy=True)
         middle = np.empty_like(high)
@@ -3328,7 +3289,6 @@ def scale_capillary_pressure_to_initial_water(
     rock: Rock,
     satfunc: SatFunc,
     saturation_region: IntCellArray,
-    dtype: npt.DTypeLike = None,
 ) -> InitialWaterScaling:
     """
     Holds each cell at its `SWATINIT` by rescaling its oil-water capillary pressure curve, as
@@ -3356,15 +3316,13 @@ def scale_capillary_pressure_to_initial_water(
     :param rock: The rock, whose end-points scale the curves.
     :param satfunc: The saturation functions.
     :param saturation_region: Saturation region number of each cell.
-    :param dtype: Floating point type of the result.
     :returns: The saturations and what the honoured cells' curves are scaled to.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n_cells = len(water_saturation)
-    water = np.array(water_saturation, dtype=dtype)
-    gas = np.array(gas_saturation, dtype=dtype)
-    maximum_pressure = np.full(n_cells, np.nan, dtype=dtype)
-    connate = np.full(n_cells, np.nan, dtype=dtype)
+    water = np.array(water_saturation, dtype=COMPUTE_DTYPE)
+    gas = np.array(gas_saturation, dtype=COMPUTE_DTYPE)
+    maximum_pressure = np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE)
+    connate = np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE)
     honoured = np.zeros(n_cells, dtype=np.bool_)
     wanted = np.isfinite(initial_water_saturation)
     if not wanted.any():
@@ -3421,7 +3379,7 @@ def scale_capillary_pressure_to_initial_water(
                 oil_saturation=np.zeros_like(swatinit) if gas_water else 1.0 - swatinit,
                 gas_saturation=1.0 - swatinit if gas_water else np.zeros_like(swatinit),
                 endpoints=unscaled,
-                axis_buffers=make_table_axis_buffers(size=cells.size, dtype=np.float64),
+                axis_buffers=make_table_axis_buffers(size=cells.size),
             )[pressure_key],
             dtype=np.float64,
         )
@@ -3474,7 +3432,6 @@ def resolve_held_vaporized_water_ratio(
     deck_file: DeckFile | None,
     reservoir: Reservoir,
     unit_system: UnitSystem,
-    dtype: npt.DTypeLike,
 ) -> CellArray | None:
     """
     Finds the `Rvw` that the gas of a cell with no liquid water holds, from the arrays and tables
@@ -3488,7 +3445,6 @@ def resolve_held_vaporized_water_ratio(
     :param deck_file: The deck to read `RVW` and `RVWVD` from, if any.
     :param reservoir: The reservoir, for its cells' depths and equilibration regions.
     :param unit_system: Unit system of the model, which `RVW` and `RVWVD` must be given in.
-    :param dtype: Dtype of the array returned.
     :returns: Shape `(n_cells,)` ratio in the model's units, or `None` when nothing gives one.
     :raises ValidationError: If an array has the wrong shape or is not finite and non-negative, or
         the deck is in another unit system than the model, or the table an `EQUIL` record names is not in `RVWVD`.
@@ -3518,7 +3474,7 @@ def resolve_held_vaporized_water_ratio(
                 else np.ones(n_cells, dtype=np.int32)
             )
             depth = reservoir.depth
-            values = np.full(n_cells, np.nan, dtype=dtype)
+            values = np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE)
             for number in np.unique(region_index):
                 region = equilibrium.region(int(number))
                 if not region.uses_rvvd:
@@ -3534,7 +3490,7 @@ def resolve_held_vaporized_water_ratio(
             ratio = typing.cast(CellArray, values)
     if ratio is None:
         return None
-    ratio = np.asarray(ratio, dtype=dtype)  # type: ignore[assignment]
+    ratio = np.asarray(ratio, dtype=COMPUTE_DTYPE)  # type: ignore[assignment]
     if ratio.shape != (n_cells,):  # type: ignore[union-attr]
         raise ValidationError(
             f"The vaporized water-gas ratio has shape {ratio.shape}; expected ({n_cells},)."  # type: ignore[union-attr]
@@ -3564,7 +3520,6 @@ def initialize_state_and_rock(
     water_salinity: CellArray | None = None,
     depth_step: Number = 1.0,
     hysteresis_enabled: Boolean = False,
-    dtype: npt.DTypeLike = None,
     saturation_samples: Integer | None = None,
     phases: DeckPhases | None = None,
     oil_presence_saturation: Number | None = None,
@@ -3651,7 +3606,6 @@ def initialize_state_and_rock(
         later scanning-curve tracking. Works regardless of whether
         saturations came from a sharp contact or capillary-pressure
         inversion; `satfunc` is not itself required.
-    :param dtype: Preferred dtype for the returned `ReservoirState`. Defaults to `get_compute_dtype()`
     :param saturation_samples: Sample count for the capillary-pressure
         inversion grid, forwarded to `initialize_equilibrium_arrays` when
         `satfunc` is supplied.
@@ -3704,7 +3658,6 @@ def initialize_state_and_rock(
     has_oil = phases.oil if phases is not None else pvt.has_oil
 
     n_cells = reservoir.n_cells
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     unit_system = reservoir.unit_system
     if pvt.unit_system != unit_system:
         raise ValidationError(
@@ -3731,7 +3684,6 @@ def initialize_state_and_rock(
         reservoir=reservoir,
         deck_file=deck_file,
         temperature=temperature,
-        dtype=dtype,
         unit_system=unit_system,
     )
     explicit: dict[str, CellArray | None] = {
@@ -3788,9 +3740,7 @@ def initialize_state_and_rock(
     if explicit_oil_saturation is not None:
         explicit_oil_saturation = typing.cast(
             "CellArray",
-            np.asarray(
-                explicit_oil_saturation, dtype=get_compute_dtype() if dtype is None else dtype
-            ),
+            np.asarray(explicit_oil_saturation, dtype=COMPUTE_DTYPE),
         )
         has_water = phases is None or phases.water
         has_gas = phases is None or phases.gas
@@ -3836,9 +3786,13 @@ def initialize_state_and_rock(
         known_water = explicit["water_saturation"]
         known_gas = explicit["gas_saturation"]
         if not phases.gas and known_gas is None and known_water is not None:
-            explicit["gas_saturation"] = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+            explicit["gas_saturation"] = typing.cast(
+                CellArray, np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+            )
         if not phases.water and known_water is None and known_gas is not None:
-            explicit["water_saturation"] = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+            explicit["water_saturation"] = typing.cast(
+                CellArray, np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+            )
         if not phases.oil and phases.water and phases.gas:
             if known_water is not None and known_gas is None:
                 explicit["gas_saturation"] = typing.cast(
@@ -3888,7 +3842,6 @@ def initialize_state_and_rock(
             temperature=temperature_array,
             satfunc=satfunc,
             depth_step=depth_step,
-            dtype=dtype,
             saturation_samples=saturation_samples,
             phases=phases,
         )
@@ -3928,10 +3881,10 @@ def initialize_state_and_rock(
         value = explicit[field]
         if value is None and unused_fields.get(field):
             if not has_oil or equilibrium_value is None:
-                return typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
+                return typing.cast("CellArray", np.zeros(n_cells, dtype=COMPUTE_DTYPE))
             return equilibrium_value
         if value is not None:
-            array = np.asarray(value, dtype=dtype)
+            array = np.asarray(value, dtype=COMPUTE_DTYPE)
             if array.shape != (n_cells,):
                 raise ValidationError(
                     f"Explicit `{field}` has shape {array.shape}; expected ({n_cells},)."
@@ -3970,9 +3923,9 @@ def initialize_state_and_rock(
         # (assume no free gas) only where a region's table has no
         # bubble-/dew-point data of its own.
         oil_bubble_point_pressure_array = (
-            pressure_array.copy() if has_oil else np.zeros(n_cells, dtype=dtype)
+            pressure_array.copy() if has_oil else np.zeros(n_cells, dtype=COMPUTE_DTYPE)
         )
-        gas_dew_point_pressure_array = np.zeros(n_cells, dtype=dtype)
+        gas_dew_point_pressure_array = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
 
     initial_water_saturation = reservoir.rock.initial_water_saturation
     if initial_water_saturation is not None and np.isfinite(initial_water_saturation).any():
@@ -4002,7 +3955,6 @@ def initialize_state_and_rock(
                     and reservoir.regions.saturation_region is not None
                     else typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
                 ),
-                dtype=dtype,
             )
             water_saturation_array = honoured.water_saturation
             if explicit["gas_saturation"] is None:
@@ -4042,7 +3994,7 @@ def initialize_state_and_rock(
                 f"every cell, but they are off by up to {disagreement:.3e}."
             )
 
-    oil_saturation_array = np.empty(n_cells, dtype=dtype)
+    oil_saturation_array = np.empty(n_cells, dtype=COMPUTE_DTYPE)
     (
         lowest_water,
         highest_water,
@@ -4139,7 +4091,7 @@ def initialize_state_and_rock(
             solubility_in_water_input = typing.cast(CellArray, deck_solubility)
 
     if solubility_in_water_input is not None:
-        solubility_in_water_input = np.asarray(solubility_in_water_input, dtype=dtype)
+        solubility_in_water_input = np.asarray(solubility_in_water_input, dtype=COMPUTE_DTYPE)
         if solubility_in_water_input.shape != (n_cells,):
             raise ValidationError(
                 f"Explicit `gas_solubility_in_water` has shape {solubility_in_water_input.shape}; "
@@ -4153,7 +4105,7 @@ def initialize_state_and_rock(
             )
 
     if water_salinity is not None:
-        water_salinity = np.asarray(water_salinity, dtype=dtype)  # type: ignore
+        water_salinity = np.asarray(water_salinity, dtype=COMPUTE_DTYPE)  # type: ignore
         if water_salinity.shape != (n_cells,):  # type: ignore[attr-defined]
             raise ValidationError(
                 f"`water_salinity` has shape {water_salinity.shape}; expected ({n_cells},)."  # type: ignore[attr-defined]
@@ -4172,7 +4124,6 @@ def initialize_state_and_rock(
             oil_saturation=oil_saturation_array,
             gas_saturation=gas_saturation_array,
             satfunc=satfunc,
-            dtype=dtype,
         )
         if capillary_effects_enabled
         else None
@@ -4195,9 +4146,11 @@ def initialize_state_and_rock(
         **capillary_arrays,
     )
     if solubility_in_water_input is None and starts_without_dissolved_gas:
-        gas_solubility_in_water_array = typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
+        gas_solubility_in_water_array = typing.cast(
+            "CellArray", np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+        )
         water_bubble_point_pressure_array = typing.cast(
-            "CellArray", np.zeros(n_cells, dtype=dtype)
+            "CellArray", np.zeros(n_cells, dtype=COMPUTE_DTYPE)
         )
     else:
         gas_solubility_in_water_array, water_bubble_point_pressure_array = (
@@ -4208,7 +4161,6 @@ def initialize_state_and_rock(
                 temperature=temperature_array,
                 gas_solubility_in_water=typing.cast("CellArray | None", solubility_in_water_input),
                 salinity=water_salinity,
-                dtype=dtype,
             )
         )
     if phases is not None:
@@ -4225,7 +4177,6 @@ def initialize_state_and_rock(
             deck_file=deck_file,
             reservoir=reservoir,
             unit_system=unit_system,
-            dtype=dtype,
         )
         if phases is not None and phases.vaporized_water
         else None
@@ -4248,7 +4199,6 @@ def initialize_state_and_rock(
         vaporized_water=phases is not None and phases.vaporized_water,
         held_vaporized_water_ratio=held_vaporized_water_ratio,
         unit_system=unit_system,
-        dtype=dtype,
         **capillary_arrays,
     )
 
@@ -4256,7 +4206,6 @@ def initialize_state_and_rock(
         Hysteresis.from_saturation(
             water_saturation=water_saturation_array,
             gas_saturation=gas_saturation_array,
-            dtype=dtype,
         )
         if hysteresis_enabled
         else None

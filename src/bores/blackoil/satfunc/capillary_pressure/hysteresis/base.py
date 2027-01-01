@@ -3,7 +3,6 @@
 import typing
 
 import attrs
-import numpy as np
 from typing_extensions import Self
 
 from bores.blackoil.satfunc.capillary_pressure.tables import (
@@ -460,7 +459,7 @@ class HysteresisCapillaryPressureTable(CapillaryPressureTable):
             )
 
         if axis_buffers is None:
-            return make_table_axis_buffers(size=int(size), dtype=np.float64)
+            return make_table_axis_buffers(size=int(size))
         return axis_buffers
 
     def has_tabular_curves(self) -> Boolean:

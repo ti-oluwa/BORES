@@ -288,7 +288,6 @@ class Reservoir:
         multiplier = self.rock.get_pore_volume_multiplier(
             pressure=pressure,
             rock_region=self.regions.rock_region if self.regions is not None else None,
-            dtype=self.pore_volumes.dtype,
         )
         return typing.cast(CellArray, self.pore_volumes * multiplier)
 
@@ -319,14 +318,16 @@ class Reservoir:
         np.multiply(
             reference_pore_volumes,
             self.rock.get_pore_volume_multiplier(
-                pressure=pressure, rock_region=rock_region, dtype=out.dtype
+                pressure=pressure,
+                rock_region=rock_region,
             ),
             out=out,
         )
         np.multiply(
             reference_pore_volumes,
             self.rock.get_pore_volume_multiplier_derivative(
-                pressure=pressure, rock_region=rock_region, dtype=out.dtype
+                pressure=pressure,
+                rock_region=rock_region,
             ),
             out=out_derivative,
         )

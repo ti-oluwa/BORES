@@ -1,8 +1,6 @@
 import logging
 import typing
 
-import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.blackoil.satfunc.capillary_pressure.tables import (
@@ -28,7 +26,6 @@ from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.deck.file import DeckFile
 from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
 from bores.errors import NotSupportedError, ValidationError
-from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import Boolean, Integer, Number, RelPermHysteresisModel, Spacing, UnitSystem
 from bores.units import UnitConversionTable, resolve_unit_conversion_table
@@ -317,7 +314,6 @@ class SatFunc:
         include_capillary_pressure: Boolean = True,
         allow_two_phase: Boolean = False,
         phases: DeckPhases | None = None,
-        dtype: npt.DTypeLike = None,
         relperm_model: RelPermHysteresisModel | None = None,
     ) -> Self:
         """
@@ -366,7 +362,6 @@ class SatFunc:
             matching two-phase tables without `allow_two_phase`: oil-water, oil-gas, or gas-water
             (`SGWFN`, `SWFN` with `SGFN`, or `SGOF` for a CO2 storage deck whose oil slot holds
             brine). A deck that declares no phase keeps the keyword-based detection.
-        :param dtype: Array dtype shared by every region's tables.
         :param relperm_model: Hysteresis model to use instead of the one `EHYSTR` item 2 selects,
             which is how `KILLOUGH_BLENDED` is chosen for a deck. Only read when `SATOPTS` lists
             `HYSTER`.
@@ -376,7 +371,6 @@ class SatFunc:
         :raises ValidationError: If no recognised saturation-function keywords
             are found.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         hysteresis = HysteresisOptions.from_deck(deck_file, relperm_model=relperm_model)
         deck_rule = deck_mixing_rule_name(deck_file)
         if mixing_rule is not None and deck_rule is not None:
@@ -502,7 +496,6 @@ class SatFunc:
                     curve_interpolation=curve_interpolation,
                     minimum_wetting_relperm=minimum_wetting_relperm,
                     minimum_non_wetting_relperm=minimum_non_wetting_relperm,
-                    dtype=dtype,
                 )
                 if include_capillary_pressure:
                     capillary_pressure = TwoPhaseCapillaryPressureTable.from_deck(
@@ -515,7 +508,6 @@ class SatFunc:
                         number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                         spacing=spacing,
                         curve_interpolation=curve_interpolation,
-                        dtype=dtype,
                     )
             else:
                 relative_permeability = ThreePhaseRelPermTable.from_deck(
@@ -534,7 +526,6 @@ class SatFunc:
                     curve_interpolation=curve_interpolation,
                     minimum_wetting_relperm=minimum_wetting_relperm,
                     minimum_non_wetting_relperm=minimum_non_wetting_relperm,
-                    dtype=dtype,
                 )
                 if include_capillary_pressure:
                     capillary_pressure = ThreePhaseCapillaryPressureTable.from_deck(
@@ -545,7 +536,6 @@ class SatFunc:
                         number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                         spacing=spacing,
                         curve_interpolation=curve_interpolation,
-                        dtype=dtype,
                     )
 
             tables[satnum] = SatFuncTables(

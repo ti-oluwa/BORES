@@ -73,7 +73,6 @@ def build_curve_interpolant(
     number_of_endpoint_extra_points: Integer,
     spacing: Spacing,
     minimum_scale_span: Number | None = None,
-    dtype: npt.DTypeLike = np.float64,
 ) -> tuple[CubicCurve, CubicCurve]:
     """
     Builds the curve of a relative permeability or capillary pressure table and its derivative.
@@ -90,7 +89,6 @@ def build_curve_interpolant(
     :param number_of_endpoint_extra_points: Extra points in each end region of a smooth curve.
     :param spacing: Spacing of the added points of a smooth curve.
     :param minimum_scale_span: Smallest saturation span a smooth curve is expanded over.
-    :param dtype: Floating-point dtype of the added points.
     :returns: The curve and its derivative.
     :raises ValidationError: If `curve_interpolation` is not one of `CURVE_INTERPOLATIONS`.
     """
@@ -103,7 +101,6 @@ def build_curve_interpolant(
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             spacing=spacing,
             minimum_scale_span=minimum_scale_span,
-            dtype=dtype,
         )
 
     points = np.asarray(reference_saturation, dtype=np.float64)
@@ -117,5 +114,4 @@ def build_curve_interpolant(
         number_of_endpoint_extra_points=0,
         spacing=spacing,
         minimum_scale_span=minimum_scale_span,
-        dtype=dtype,
     )

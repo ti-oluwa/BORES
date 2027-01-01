@@ -80,7 +80,6 @@ def test_each_cell_gets_the_value_of_its_own_regions_tables(precomputed: bool) -
         saturation_region=region,
         satfunc=satfunc,
         region_groups=groups,
-        dtype=np.float64,
     )
     for number in (1, 2, 3):
         cells = region == number
@@ -117,7 +116,6 @@ def test_reusing_the_cache_leaves_no_value_from_the_previous_regions() -> None:
         saturation_region=with_capillary,
         satfunc=satfunc,
         region_groups=group_cells_by_region(saturation_region=with_capillary),
-        dtype=np.float64,
     )
     assert not np.isnan(cache.oil_water_capillary_pressure).any()
 
@@ -179,11 +177,10 @@ def test_a_region_without_capillary_pressure_leaves_its_phase_pressures_finite()
         gas_saturation=sg,
         saturation_region=region,
         satfunc=_satfunc(),
-        dtype=np.float64,
     )
     pvt = SingleRegionPVT(
-        oil=build_oil_table(dtype=np.dtype(np.float64)),
-        gas=build_gas_table(dtype=np.dtype(np.float64)),
+        oil=build_oil_table(),
+        gas=build_gas_table(),
     )
     cache = compute_pvt_cache(
         pressure=np.full(size, 3000.0),
@@ -194,7 +191,6 @@ def test_a_region_without_capillary_pressure_leaves_its_phase_pressures_finite()
         reference_phase=FluidPhase.OIL,
         oil_water_capillary_pressure=satfunc_cache.oil_water_capillary_pressure,
         gas_oil_capillary_pressure=satfunc_cache.gas_oil_capillary_pressure,
-        dtype=np.float64,
     )
     assert np.isfinite(cache.gas_formation_volume_factor).all()
     assert np.isfinite(cache.gas_viscosity).all()
@@ -319,7 +315,6 @@ class TestLeverettJPerCellRock:
                 satfunc=satfunc,
                 region_groups=groups,
             ),
-            dtype=np.float64,
         )
         for cell, (porosity, permeability) in enumerate([(0.1, 100.0), (0.3, 400.0)]):
             scalar = compute_satfunc_cache(
@@ -329,7 +324,6 @@ class TestLeverettJPerCellRock:
                 saturation_region=regions,
                 satfunc=self.satfunc(porosity=porosity, permeability=permeability),
                 region_groups=groups,
-                dtype=np.float64,
             )
             np.testing.assert_allclose(
                 per_cell.oil_water_capillary_pressure[cell],
@@ -370,7 +364,6 @@ def test_without_capillary_effects_the_pressures_are_not_evaluated_and_the_rest_
             saturation_region=region,
             satfunc=satfunc,
             capillary_effects_enabled=enabled,
-            dtype=np.float64,
         )
 
     on, off = evaluate(True), evaluate(False)

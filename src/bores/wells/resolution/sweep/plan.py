@@ -10,7 +10,7 @@ import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import (
     Boolean,
@@ -167,11 +167,10 @@ def select_wells(
         resolved, as `validate_well_resolution` finds.
     """
     n_wells = len(compiled_system.names)
-    dtype = np.dtype(get_compute_dtype())
-    if workspace.bhps.dtype != dtype:
+    if workspace.bhps.dtype != COMPUTE_DTYPE:
         raise ValidationError(
             f"The wells workspace is in {workspace.bhps.dtype} but the compute precision is "
-            f"{dtype}. Build the workspace in the compute precision."
+            f"{COMPUTE_DTYPE}. Build the workspace in the compute precision."
         )
 
     controls = compiled_system.controls
@@ -201,7 +200,7 @@ def select_wells(
         limits.well_offsets,
     )
     plan = plan_cache.get("plan") if plan_cache is not None else None
-    if plan is not None and plan.options == options and plan.dtype == dtype:
+    if plan is not None and plan.options == options:
         tubings_now = [get_tubing_performance(row) for row in plan.candidates]
         if not (
             all(a is b for a, b in zip(tubings_now, plan.tubings, strict=True))
@@ -218,7 +217,6 @@ def select_wells(
             compiled_system=compiled_system,
             workspace=workspace,
             options=options,
-            dtype=dtype,
             inputs_now=inputs_now,
             get_tubing_performance=get_tubing_performance,
         )
@@ -276,9 +274,6 @@ class WellPlan(typing.NamedTuple):
 
     options: WellSolveOptions
     """The tunables it was made with."""
-
-    dtype: np.dtype
-    """The compute precision it was made with."""
 
     candidates: list[int]
     """The wells that are in effect, have a flowing connection, and a control or a stop to solve."""
@@ -455,7 +450,6 @@ def gather_connections(
     name: str,
     source: npt.NDArray,
     rows: IntArray[OneDimension],
-    dtype: np.dtype,
 ) -> npt.NDArray:
     """
     Gathers a value at the flowing connections into a buffer of the plan.
@@ -464,12 +458,11 @@ def gather_connections(
     :param name: Which value this is.
     :param source: The values of every connection.
     :param rows: The flowing connections.
-    :param dtype: The type of the buffer.
     :returns: The buffer.
     """
     out = buffers.connections.get(name)
-    if out is None or out.dtype != dtype or out.shape[0] != rows.shape[0]:
-        out = np.empty(rows.shape[0], dtype=dtype)
+    if out is None or out.dtype != COMPUTE_DTYPE or out.shape[0] != rows.shape[0]:
+        out = np.empty(rows.shape[0], dtype=COMPUTE_DTYPE)
         buffers.connections[name] = out
     gather_rows(source=source, rows=rows, out=out)
     return out
@@ -480,7 +473,6 @@ def plan_wells(
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
     options: WellSolveOptions,
-    dtype: np.dtype,
     inputs_now: tuple[NumberArray[OneDimension], ...],
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
 ) -> WellPlan:
@@ -491,7 +483,6 @@ def plan_wells(
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
     :param options: Solver tunables.
-    :param dtype: The compute precision.
     :param inputs_now: The arrays this is made from, `select_wells`.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :returns: The plan.
@@ -577,7 +568,6 @@ def plan_wells(
         inputs=tuple((array.dtype, array.shape, array.tobytes()) for array in inputs_now),
         tubings=tubings,
         options=options,
-        dtype=dtype,
         candidates=candidates,
         taken=taken,
         eligible=eligible,
@@ -589,7 +579,7 @@ def plan_wells(
         has_thp_limit=has_thp_limit,  # type: ignore[arg-type]
         flowing_rows=flowing_rows,
         flowing_offsets=flowing_offsets,
-        scratch=build_scratch(flowing_total=int(flowing_offsets[-1]), dtype=dtype),
+        scratch=build_scratch(flowing_total=int(flowing_offsets[-1])),
         wellbores={},
         tubing_fluids={},
         vfps={},
@@ -699,7 +689,6 @@ def build_well_inputs(
     selection: WellSelection,
     fluid_starts: IntArray[OneDimension],
     surface_samples: CompiledSurfaceSamples,
-    dtype: np.dtype,
 ) -> CompiledWellInputs:
     """
     Puts what a compiled pass reads about every well into arrays.
@@ -708,7 +697,6 @@ def build_well_inputs(
     :param selection: The wells taken, `select_wells`.
     :param fluid_starts: Per well, where its connections start in the stacked connection fluids.
     :param surface_samples: The surface samples of every well.
-    :param dtype: The compute precision.
     :returns: The inputs. Per-connection values are of the flowing connections only.
     """
     controls = compiled_system.controls
@@ -728,9 +716,12 @@ def build_well_inputs(
         out=buffers.reports_thp,
     )
 
-    def gather(name: str, source: npt.NDArray, to: np.dtype = dtype) -> typing.Any:
+    def gather(name: str, source: npt.NDArray, to: np.dtype = COMPUTE_DTYPE) -> typing.Any:
         return gather_connections(
-            buffers=buffers, name=name, source=source, rows=flowing_rows, dtype=to
+            buffers=buffers,
+            name=name,
+            source=source,
+            rows=flowing_rows,
         )
 
     return CompiledWellInputs(
@@ -762,10 +753,11 @@ def build_well_inputs(
         branch_parents=compiled_system.branch_parents,
         junction_measured_depths=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(compiled_system.junction_measured_depths, dtype=dtype),
+            np.asarray(compiled_system.junction_measured_depths, dtype=COMPUTE_DTYPE),
         ),
         junction_depths=typing.cast(
-            "NumberArray[OneDimension]", np.asarray(compiled_system.junction_depths, dtype=dtype)
+            "NumberArray[OneDimension]",
+            np.asarray(compiled_system.junction_depths, dtype=COMPUTE_DTYPE),
         ),
         reference_depths=compiled_system.reference_depths,
         reference_measured_depths=compiled_system.reference_measured_depths,
@@ -870,7 +862,6 @@ def build_well_pass(
     :raises ValidationError: If a well cannot be resolved, the fluids are not in the compute
         precision, or a well is given other connections than the ones that flow.
     """
-    dtype = np.dtype(get_compute_dtype())
     selection = select_wells(
         compiled_system=compiled_system,
         workspace=workspace,
@@ -892,10 +883,10 @@ def build_well_pass(
     fluid_starts = buffers.fluid_starts
     fluid_starts.fill(-1)
     if stacked_fluids is not None:
-        if stacked_fluids[0].pressures.dtype != dtype:
+        if stacked_fluids[0].pressures.dtype != COMPUTE_DTYPE:
             raise ValidationError(
                 f"The connection fluids are in {stacked_fluids[0].pressures.dtype} but the "
-                f"compute precision is {dtype}. Gather them in the compute precision."
+                f"compute precision is {COMPUTE_DTYPE}. Gather them in the compute precision."
             )
         kernel_fluids = stacked_fluids[0]
         fluid_starts[taken] = stacked_fluids[1][taken]
@@ -921,10 +912,10 @@ def build_well_pass(
             gathered.append(fluids)
         if gathered:
             fluid_starts[flowing] = np.concatenate(([0], np.cumsum(counts[flowing])[:-1]))
-            kernel_fluids = stack_connection_fluids(fluids=gathered, dtype=dtype)
+            kernel_fluids = stack_connection_fluids(fluids=gathered)
         else:
             kernel_fluids = ConnectionFluids(
-                *(np.empty(0, dtype=dtype) for _ in ConnectionFluids._fields)  # type: ignore[arg-type]
+                *(np.empty(0, dtype=COMPUTE_DTYPE) for _ in ConnectionFluids._fields)  # type: ignore[arg-type]
             )
 
     relative_costs = get_relative_costs(
@@ -933,7 +924,9 @@ def build_well_pass(
         counts=counts,  # type: ignore[arg-type]
     )
     settings, relaxed_settings = get_settings(
-        compiled_system=compiled_system, plan=plan, options=options, dtype=dtype
+        compiled_system=compiled_system,
+        plan=plan,
+        options=options,
     )
     return WellPass(
         selection=selection,
@@ -942,7 +935,6 @@ def build_well_pass(
             selection=selection,
             fluid_starts=fluid_starts,
             surface_samples=surface_samples,
-            dtype=dtype,
         ),
         wellbores=get_compiled_wellbores(selection=selection),
         surface_samples=surface_samples,
@@ -1035,7 +1027,6 @@ def get_settings(
     compiled_system: CompiledWellSystem,
     plan: WellPlan,
     options: WellSolveOptions,
-    dtype: np.dtype,
 ) -> tuple[CompiledSettings, CompiledSettings]:
     """
     Gives the numbers every well of a pass shares, with the strict tolerance and with the relaxed
@@ -1045,7 +1036,6 @@ def get_settings(
     :param compiled_system: The compiled well system.
     :param plan: The plan of the wells, which keeps them.
     :param options: Solver tunables.
-    :param dtype: The compute precision.
     :returns: The settings and the relaxed settings, shared between passes. Do not write to them.
     """
     key = (
@@ -1060,17 +1050,15 @@ def get_settings(
         get_stb_to_volume_factor(compiled_system.unit_system),
         c.WELL_RATE_TARGET_WARNING_TOLERANCE,
         c.WELL_THP_TARGET_WARNING_TOLERANCE,
-        dtype,
+        COMPUTE_DTYPE,
         compiled_system.controls.surface_rate_weights.dtype,
     )
     kept = plan.memo.get("settings")
     if kept is not None and kept[0] == key:
         return kept[1]
     pair = (
-        build_settings(compiled_system=compiled_system, options=options, dtype=dtype),
-        build_settings(
-            compiled_system=compiled_system, options=options, dtype=dtype, relaxed=True
-        ),
+        build_settings(compiled_system=compiled_system, options=options),
+        build_settings(compiled_system=compiled_system, options=options, relaxed=True),
     )
     plan.memo["settings"] = (key, pair)
     return pair

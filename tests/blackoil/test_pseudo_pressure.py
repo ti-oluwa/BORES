@@ -179,7 +179,6 @@ class TestPseudoPressureTable:
             pressure_range=(100.0, 5000.0),
             points=60,
             reference_pressure=100.0,
-            dtype=np.float64,
         )
 
     @pytest.mark.parametrize("pressure", [100.0, 750.0, 2500.0, 4999.0])
@@ -247,7 +246,6 @@ class TestPseudoPressureTable:
             pressure_range=(100.0, 5000.0),
             points=60,
             reference_pressure=2500.0,
-            dtype=np.float64,
         )
         # Zero to the accuracy of the interpolant, against values of the order of 1e8
         assert table.query(2500.0) == pytest.approx(0.0, abs=1e-5 * table.query(5000.0))
@@ -328,7 +326,6 @@ class TestPseudoPressureTableConvert:
             pseudo_pressures=PRESSURES**2 / 0.02,
             reference_pressure=PRESSURES[0],
             unit_system=UnitSystem.FIELD,
-            dtype=np.float64,
         )
         back = table.convert(UnitSystem.METRIC).convert(UnitSystem.FIELD)
         assert back.pressures == pytest.approx(table.pressures)
@@ -342,7 +339,6 @@ class TestPseudoPressureTableConvert:
             points=60,
             reference_pressure=100.0,
             unit_system=UnitSystem.FIELD,
-            dtype=np.float64,
         )
         converted = table.convert(UnitSystem.METRIC)
         pressure = 2000.0
@@ -367,7 +363,6 @@ class TestBuildPseudoPressureTable:
             viscosity_func=viscosity,
             pressure_range=(100.0, 5000.0),
             points=20,
-            dtype=np.float64,
             **options,  # type: ignore[arg-type]
         )
 

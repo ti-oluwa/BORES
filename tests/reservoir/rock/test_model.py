@@ -196,7 +196,6 @@ class TestSaturationEndpointDefaults:
             satfunc=self.satfunc_with_table(),  # type: ignore[arg-type]
             saturation_region=np.array([1, 1]),
             n_cells=2,
-            dtype=np.float64,
         )
         np.testing.assert_allclose(endpoints["connate_water_saturation"], 0.2)
         np.testing.assert_allclose(endpoints["irreducible_water_saturation"], 0.3)
@@ -388,11 +387,9 @@ class TestPressureDependentMultipliers:
     ) -> None:
         compacting = rock(body)
         buffer = np.full(self.PRESSURES.shape, -7.0)
-        result = getattr(compacting, method)(pressure=self.PRESSURES, dtype=np.float64, out=buffer)
+        result = getattr(compacting, method)(pressure=self.PRESSURES, out=buffer)
         assert result is buffer
-        np.testing.assert_allclose(
-            buffer, getattr(compacting, method)(pressure=self.PRESSURES, dtype=np.float64)
-        )
+        np.testing.assert_allclose(buffer, getattr(compacting, method)(pressure=self.PRESSURES))
 
     @pytest.mark.parametrize(
         ("body", "expected"),

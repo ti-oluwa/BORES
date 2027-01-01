@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from typing_extensions import Self
 
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.state import Hysteresis, ReservoirState, advance_phase_hysteresis
 from bores.types import (
     Boolean,
@@ -104,27 +104,28 @@ class HysteresisWorkspace(typing.NamedTuple):
     """
 
     @classmethod
-    def from_state(cls, state: Hysteresis, *, dtype: npt.DTypeLike = None) -> Self:
+    def from_state(
+        cls,
+        state: Hysteresis,
+    ) -> Self:
         """
         Creates a workspace seeded from an immutable hysteresis state.
 
         :param state: The hysteresis state to seed the workspace from.
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: `HysteresisWorkspace` seeded from `state`.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         return cls(
             max_water_saturation=typing.cast(
-                "CellArray", np.array(state.max_water_saturation, dtype=dtype, copy=True)
+                "CellArray", np.array(state.max_water_saturation, dtype=COMPUTE_DTYPE, copy=True)
             ),
             max_gas_saturation=typing.cast(
-                "CellArray", np.array(state.max_gas_saturation, dtype=dtype, copy=True)
+                "CellArray", np.array(state.max_gas_saturation, dtype=COMPUTE_DTYPE, copy=True)
             ),
             min_water_saturation=typing.cast(
-                "CellArray", np.array(state.min_water_saturation, dtype=dtype, copy=True)
+                "CellArray", np.array(state.min_water_saturation, dtype=COMPUTE_DTYPE, copy=True)
             ),
             min_gas_saturation=typing.cast(
-                "CellArray", np.array(state.min_gas_saturation, dtype=dtype, copy=True)
+                "CellArray", np.array(state.min_gas_saturation, dtype=COMPUTE_DTYPE, copy=True)
             ),
             water_imbibition_flag=typing.cast(
                 "BooleanCellArray",
@@ -135,10 +136,12 @@ class HysteresisWorkspace(typing.NamedTuple):
                 np.array(state.gas_imbibition_flag, dtype=np.bool_, copy=True),
             ),
             water_reversal_saturation=typing.cast(
-                "CellArray", np.array(state.water_reversal_saturation, dtype=dtype, copy=True)
+                "CellArray",
+                np.array(state.water_reversal_saturation, dtype=COMPUTE_DTYPE, copy=True),
             ),
             gas_reversal_saturation=typing.cast(
-                "CellArray", np.array(state.gas_reversal_saturation, dtype=dtype, copy=True)
+                "CellArray",
+                np.array(state.gas_reversal_saturation, dtype=COMPUTE_DTYPE, copy=True),
             ),
         )
 
@@ -146,10 +149,10 @@ class HysteresisWorkspace(typing.NamedTuple):
         """
         Returns an independent immutable snapshot of the current history.
 
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.COMPUTE_DTYPE` if not given.
         :returns: An immutable snapshot of the current hysteresis history.
         """
-        return load_hysteresis(self, dtype=dtype)
+        return load_hysteresis(self)
 
     def update(
         self,
@@ -261,20 +264,19 @@ class ReservoirWorkspace(typing.NamedTuple):
         state: ReservoirState,
         *,
         water_vapor_volume_ratio: NumberArray[OneDimension],
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Creates a workspace seeded from an immutable reservoir state.
 
         :param state: The reservoir state to seed the workspace from.
         :param water_vapor_volume_ratio: Shape `(n_cells,)` `water_vapor_volume_ratio` of the cells.
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: `ReservoirWorkspace` seeded from `state`.
         """
         return typing.cast(
             Self,
             build_reservoir_workspace(
-                state=state, water_vapor_volume_ratio=water_vapor_volume_ratio, dtype=dtype
+                state=state,
+                water_vapor_volume_ratio=water_vapor_volume_ratio,
             ),
         )
 
@@ -283,61 +285,64 @@ def build_reservoir_workspace(
     *,
     state: ReservoirState,
     water_vapor_volume_ratio: NumberArray[OneDimension],
-    dtype: npt.DTypeLike = None,
 ) -> ReservoirWorkspace:
     """
     Builds a `ReservoirWorkspace` from a reservoir state's own primary unknowns.
 
     :param state: The reservoir state to seed the workspace from.
     :param water_vapor_volume_ratio: Shape `(n_cells,)` `water_vapor_volume_ratio` of the cells.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `ReservoirWorkspace` seeded from `state`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     return ReservoirWorkspace(
-        pressure=state.pressure.astype(dtype, copy=True),
-        oil_saturation=state.oil_saturation.astype(dtype, copy=True),
-        water_saturation=state.water_saturation.astype(dtype, copy=True),
-        gas_saturation=state.gas_saturation.astype(dtype, copy=True),
-        solution_gor=state.solution_gor.astype(dtype, copy=True),
-        oil_bubble_point_pressure=state.oil_bubble_point_pressure.astype(dtype, copy=True),
-        vaporized_oil_gas_ratio=state.vaporized_oil_gas_ratio.astype(dtype, copy=True),
-        gas_dew_point_pressure=state.gas_dew_point_pressure.astype(dtype, copy=True),
-        gas_solubility_in_water=state.gas_solubility_in_water.astype(dtype, copy=True),
-        water_bubble_point_pressure=state.water_bubble_point_pressure.astype(dtype, copy=True),
-        vaporized_water_gas_ratio=state.vaporized_water_gas_ratio.astype(dtype, copy=True),
-        water_vapor_volume_ratio=np.asarray(water_vapor_volume_ratio).astype(dtype, copy=True),  # type: ignore[arg-type]
+        pressure=state.pressure.astype(COMPUTE_DTYPE, copy=True),
+        oil_saturation=state.oil_saturation.astype(COMPUTE_DTYPE, copy=True),
+        water_saturation=state.water_saturation.astype(COMPUTE_DTYPE, copy=True),
+        gas_saturation=state.gas_saturation.astype(COMPUTE_DTYPE, copy=True),
+        solution_gor=state.solution_gor.astype(COMPUTE_DTYPE, copy=True),
+        oil_bubble_point_pressure=state.oil_bubble_point_pressure.astype(COMPUTE_DTYPE, copy=True),
+        vaporized_oil_gas_ratio=state.vaporized_oil_gas_ratio.astype(COMPUTE_DTYPE, copy=True),
+        gas_dew_point_pressure=state.gas_dew_point_pressure.astype(COMPUTE_DTYPE, copy=True),
+        gas_solubility_in_water=state.gas_solubility_in_water.astype(COMPUTE_DTYPE, copy=True),
+        water_bubble_point_pressure=state.water_bubble_point_pressure.astype(
+            COMPUTE_DTYPE, copy=True
+        ),
+        vaporized_water_gas_ratio=state.vaporized_water_gas_ratio.astype(COMPUTE_DTYPE, copy=True),
+        water_vapor_volume_ratio=np.asarray(water_vapor_volume_ratio).astype(
+            COMPUTE_DTYPE, copy=True
+        ),  # type: ignore[arg-type]
     )
 
 
-def load_hysteresis(workspace: HysteresisWorkspace, *, dtype: npt.DTypeLike = None) -> Hysteresis:
+def load_hysteresis(
+    workspace: HysteresisWorkspace,
+) -> Hysteresis:
     """
     Loads an independent immutable snapshot of the current hysteresis history from a workspace.
 
     :param workspace: The hysteresis workspace to snapshot.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: An immutable snapshot of the current hysteresis history.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     return Hysteresis(
         max_water_saturation=typing.cast(
-            "CellArray", np.array(workspace.max_water_saturation, dtype=dtype, copy=True)
+            "CellArray", np.array(workspace.max_water_saturation, dtype=COMPUTE_DTYPE, copy=True)
         ),
         max_gas_saturation=typing.cast(
-            "CellArray", np.array(workspace.max_gas_saturation, dtype=dtype, copy=True)
+            "CellArray", np.array(workspace.max_gas_saturation, dtype=COMPUTE_DTYPE, copy=True)
         ),
         min_water_saturation=typing.cast(
-            "CellArray", np.array(workspace.min_water_saturation, dtype=dtype, copy=True)
+            "CellArray", np.array(workspace.min_water_saturation, dtype=COMPUTE_DTYPE, copy=True)
         ),
         min_gas_saturation=typing.cast(
-            "CellArray", np.array(workspace.min_gas_saturation, dtype=dtype, copy=True)
+            "CellArray", np.array(workspace.min_gas_saturation, dtype=COMPUTE_DTYPE, copy=True)
         ),
         water_imbibition_flag=workspace.water_imbibition_flag.copy(),
         gas_imbibition_flag=workspace.gas_imbibition_flag.copy(),
         water_reversal_saturation=typing.cast(
-            "CellArray", np.array(workspace.water_reversal_saturation, dtype=dtype, copy=True)
+            "CellArray",
+            np.array(workspace.water_reversal_saturation, dtype=COMPUTE_DTYPE, copy=True),
         ),
         gas_reversal_saturation=typing.cast(
-            "CellArray", np.array(workspace.gas_reversal_saturation, dtype=dtype, copy=True)
+            "CellArray",
+            np.array(workspace.gas_reversal_saturation, dtype=COMPUTE_DTYPE, copy=True),
         ),
     )

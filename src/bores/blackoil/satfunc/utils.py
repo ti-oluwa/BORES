@@ -10,6 +10,7 @@ from scipy.interpolate import PchipInterpolator
 from bores.blackoil.interpolation import CubicCurve
 from bores.constants import c
 from bores.errors import ValidationError
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     Integer,
@@ -31,7 +32,6 @@ def make_saturation_field(
     min_saturation: Number = 0.0,
     max_saturation: Number = 1.0,
     spacing: Spacing = "cosine",
-    dtype: npt.DTypeLike = np.float64,
 ) -> npt.NDArray:
     """
     Builds a 1-D saturation field over `[min_saturation, max_saturation]`.
@@ -41,7 +41,6 @@ def make_saturation_field(
     :param max_saturation: Physical saturation range. Must satisfy `0 ≤ min_saturation < max_saturation ≤ 1`.
     :param spacing: `"cosine"` (default) - Chebyshev-cosine spacing, denser at the
         endpoints. `"linear"` - uniform spacing.
-    :param dtype: Floating-point dtype of the returned field.
     :return: NDArray of shape `(n_points,)` with values in `[min_saturation, max_saturation]`,
     monotonically increasing.
     """
@@ -53,14 +52,16 @@ def make_saturation_field(
         )
 
     if spacing == "cosine":
-        i = np.arange(n_points, dtype=dtype)
+        i = np.arange(n_points, dtype=COMPUTE_DTYPE)
         unit: npt.NDArray = 0.5 * (1.0 - np.cos(np.pi * i / (n_points - 1)))
     elif spacing == "linear":
-        unit = np.linspace(0.0, 1.0, n_points, dtype=dtype)
+        unit = np.linspace(0.0, 1.0, n_points, dtype=COMPUTE_DTYPE)
     else:
         raise ValueError(f"`spacing` must be 'cosine' or 'linear', got '{spacing}'")
 
-    return (min_saturation + unit * (max_saturation - min_saturation)).astype(dtype, copy=False)
+    return (min_saturation + unit * (max_saturation - min_saturation)).astype(
+        COMPUTE_DTYPE, copy=False
+    )
 
 
 def make_min_span_saturation_field(
@@ -69,7 +70,6 @@ def make_min_span_saturation_field(
     max_saturation: Number,
     spacing: Spacing,
     minimum_span: Number,
-    dtype: npt.DTypeLike = np.float64,
 ) -> npt.NDArray:
     """
     Builds a saturation grid, enforcing a floor of `minimum_span` on the
@@ -82,7 +82,6 @@ def make_min_span_saturation_field(
     :param minimum_span: Minimum permitted distance between the lower and upper
         bounds. When the natural span is smaller, the upper bound is extended to
         `min_saturation + minimum_span` and a two-point grid is returned.
-    :param dtype: Floating-point dtype of the returned grid.
     :return: 1-D array of saturation values.
     """
     if max_saturation - min_saturation < minimum_span:
@@ -91,14 +90,13 @@ def make_min_span_saturation_field(
                 min_saturation,
                 max(min_saturation + minimum_span, max_saturation),
             ],
-            dtype=dtype,
+            dtype=COMPUTE_DTYPE,
         )
     return make_saturation_field(
         n_points=number_of_points,
         min_saturation=min_saturation,
         max_saturation=max_saturation,
         spacing=spacing,
-        dtype=dtype,
     )
 
 
@@ -107,7 +105,6 @@ def pchip_resample(
     source_values: npt.NDArray,
     number_of_output_points: Integer | None = None,
     spacing: Spacing = "cosine",
-    dtype: npt.DTypeLike = np.float64,
     target_saturations: npt.ArrayLike | None = None,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
@@ -130,7 +127,6 @@ def pchip_resample(
         unless `target_saturations` is given, in which case it is ignored.
     :param spacing: Grid spacing strategy for the generated output grid. Ignored
         when `target_saturations` is given.
-    :param dtype: Floating-point dtype of the resampled saturations.
     :param target_saturations: Explicit 1-D saturation grid to evaluate at.
     :return: Two-tuple of `(resampled_saturations, resampled_values)`.
     :raises ValueError: When neither `target_saturations` nor `number_of_output_points`
@@ -138,7 +134,7 @@ def pchip_resample(
     """
     interpolant = PchipInterpolator(source_saturations, source_values)
     if target_saturations is not None:
-        resampled_saturations = np.asarray(target_saturations, dtype=dtype)
+        resampled_saturations = np.asarray(target_saturations, dtype=COMPUTE_DTYPE)
         evaluation_points = np.clip(
             resampled_saturations, source_saturations[0], source_saturations[-1]
         )
@@ -152,7 +148,6 @@ def pchip_resample(
         min_saturation=source_saturations[0],
         max_saturation=source_saturations[-1],
         spacing=spacing,
-        dtype=dtype,
     )
     return resampled_saturations, interpolant(resampled_saturations)
 
@@ -164,7 +159,6 @@ def build_saturation_reference_field(
     spacing: Spacing,
     number_of_endpoint_extra_points: Integer,
     minimum_grid_span: Number | None = None,
-    dtype: npt.DTypeLike = np.float64,
 ) -> npt.NDArray:
     """
     Builds a saturation reference field with optional endpoint refinement.
@@ -185,7 +179,6 @@ def build_saturation_reference_field(
     :param minimum_grid_span: Minimum saturation span. Below this the range is
         treated as collapsed and no refinement is added.
         Defaults to the `MINIMUM_SATURATION_SPAN` constant.
-    :param dtype: Floating-point dtype of the returned field.
     :return: Sorted 1-D array of saturation values, strictly increasing, with
         knots closer than a few ulps merged.
     """
@@ -198,7 +191,6 @@ def build_saturation_reference_field(
         max_saturation=saturation_upper_bound,
         spacing=spacing,
         minimum_span=minimum_grid_span,  # type: ignore[arg-type]
-        dtype=dtype,
     )
     saturation_span = saturation_upper_bound - saturation_lower_bound
     if saturation_span < minimum_grid_span or number_of_endpoint_extra_points <= 0:  # type: ignore[operator]
@@ -209,13 +201,13 @@ def build_saturation_reference_field(
         saturation_lower_bound,
         saturation_lower_bound + endpoint_refinement_width,
         number_of_endpoint_extra_points + 2,
-        dtype=dtype,
+        dtype=COMPUTE_DTYPE,
     )
     upper_endpoint_refinement = np.linspace(
         saturation_upper_bound - endpoint_refinement_width,
         saturation_upper_bound,
         number_of_endpoint_extra_points + 2,
-        dtype=dtype,
+        dtype=COMPUTE_DTYPE,
     )
     merged_field = np.unique(
         np.concatenate(
@@ -224,7 +216,7 @@ def build_saturation_reference_field(
                 lower_endpoint_refinement,
                 upper_endpoint_refinement,
             ),
-            dtype=dtype,
+            dtype=COMPUTE_DTYPE,
         )
     )
     # `np.unique` only drops bit-identical values. Knots produced by different
@@ -246,7 +238,6 @@ def build_pchip_interpolant(
     number_of_endpoint_extra_points: Integer,
     spacing: Spacing,
     minimum_scale_span: Number | None = None,
-    dtype: npt.DTypeLike = np.float64,
 ) -> tuple[CubicCurve, CubicCurve]:
     """
     Builds a PCHIP interpolant (and its derivative) for a two-phase kr or Pc
@@ -269,7 +260,6 @@ def build_pchip_interpolant(
     :param minimum_scale_span: Minimum saturation span required before field expansion
         is attempted. Also used as the minimum grid span of the expanded field.
         Defaults to the `MINIMUM_SATURATION_SPAN` constant.
-    :param dtype: Floating-point dtype of the expanded field.
     :return: Two-tuple `(interpolant, derivative_interpolant)` where
         `derivative_interpolant` is `interpolant.derivative()`.
     """
@@ -292,7 +282,6 @@ def build_pchip_interpolant(
             spacing=spacing,
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             minimum_grid_span=minimum_scale_span,
-            dtype=dtype,
         )
         # Fit a temporary PCHIP on the raw knots to resample onto the expanded field
         source_pchip = PchipInterpolator(saturation_field, vals)

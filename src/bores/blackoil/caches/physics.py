@@ -7,7 +7,6 @@ Bundles `PVTCache`, `SatFuncCache`, and `MobilityCache`.
 import typing
 
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
 from bores.blackoil.caches.pvt import (
@@ -19,7 +18,6 @@ from bores.blackoil.caches.pvt import (
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
-from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
@@ -85,7 +83,6 @@ def compute_physics_cache(
     pvt_region_groups: RegionGroups | None = None,
     vaporized_water_ratio: CellArray | None = None,
     out: PhysicsCache | None = None,
-    dtype: npt.DTypeLike = None,
     diagnostics: Boolean = False,
 ) -> PhysicsCache:
     """
@@ -134,9 +131,6 @@ def compute_physics_cache(
         that are for reporting (`DIAGNOSTIC_FIELDS`). The solver reads none of them.
     :param out: Previous `PhysicsCache` to overwrite in place, or `None` to
         allocate a new one.
-    :param dtype: Output array dtype for any newly allocated sub-cache.
-        `bores.precision.get_compute_dtype()` if not given. Ignored for a sub-cache
-        supplied via `out` - that sub-cache keeps its existing dtype.
     :param vaporized_oil_ratio: Optional shape `(n_cells,)` current `Rv` of the
         gas (wet gas only). Forwarded to `compute_pvt_cache`.
     :param freeze_saturation_pressure: Hold the bubble and dew points at the frozen values
@@ -198,7 +192,6 @@ def compute_physics_cache(
         endpoints=endpoints,
         leverett_rock=leverett_rock,
         out=out.satfunc if out is not None else None,
-        dtype=dtype,
     )
     pvt_cache = compute_pvt_cache(
         pressure=pressure,
@@ -212,12 +205,10 @@ def compute_physics_cache(
             if out is not None
             else make_new_cache(
                 n_cells,
-                dtype=np.dtype(dtype) if dtype is not None else get_compute_dtype(),
                 diagnostics=diagnostics,
                 water_vapor=has_water_vapor(pvt=fluid.pvt, regions=np.unique(pvt_region)),
             )
         ),
-        dtype=dtype,
         vaporized_oil_ratio=vaporized_oil_ratio,
         vaporized_water_ratio=vaporized_water_ratio,
         freeze_saturation_pressure=freeze_saturation_pressure,
@@ -242,7 +233,6 @@ def compute_physics_cache(
             pvt_cache=pvt_cache,
             satfunc_cache=satfunc_cache,
             out=out.mobility if out is not None else None,
-            dtype=dtype,
         )
         if diagnostics
         else None

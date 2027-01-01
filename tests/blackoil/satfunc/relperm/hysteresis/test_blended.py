@@ -26,7 +26,6 @@ def _tabular(rule_name: str, **options: str) -> ThreePhaseRelPermTable:
         n_points=500,
         n_endpoint_extra=0,
         mixing_rule=rule_name,
-        dtype=np.float64,
         **options,
     )
 
@@ -91,7 +90,6 @@ def test_scanning_derivatives_match_finite_differences(rule_name: str) -> None:
         n_points=400,
         n_endpoint_extra=0,
         mixing_rule=rule_name,
-        dtype=np.float64,
     )
     table = _table(base, imbibition=scaled, mixing_rule=rule_name)
     step = 1e-6
@@ -276,7 +274,6 @@ def _gas_scanning_table(
         n_points=500,
         n_endpoint_extra=0,
         mixing_rule="baker_linear_rule",
-        dtype=np.float64,
     )
     table = _table(
         base,

@@ -21,14 +21,13 @@ import typing
 import attrs
 import numba
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.keywords.schedule import VFPInjectorDeckTable, VFPProducerDeckTable
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
 from bores.types import (
@@ -484,9 +483,6 @@ class VFPGrid(typing.NamedTuple):
     bhps: NumberArray[FiveDimensions]
     """Bottom-hole pressures, indexed by flow, water fraction, gas fraction, lift and then THP."""
 
-    in_single_precision: Boolean
-    """Whether the table is in single precision, so that its interpolated values are rounded to it."""
-
     is_injector: Boolean
     """Whether this is an injector table, which has no water or gas dependence."""
 
@@ -500,15 +496,13 @@ class VFPGrid(typing.NamedTuple):
     """What the gas axis measures, as `GAS_FRACTION_TYPE_CODES` gives it."""
 
 
-def build_vfp_grid(*, data: VFPData, dtype: npt.DTypeLike) -> VFPGrid:
+def build_vfp_grid(*, data: VFPData) -> VFPGrid:
     """
     Puts a table's data into the form the compiled lookup reads.
 
     :param data: The table's axes and bottom-hole pressures.
-    :param dtype: The precision the table's values are interpolated in.
     :returns: The grid.
     """
-    dtype = np.dtype(dtype)
 
     def axis(values: NumberArray[OneDimension]) -> NumberArray[OneDimension]:
         return typing.cast(
@@ -524,10 +518,9 @@ def build_vfp_grid(*, data: VFPData, dtype: npt.DTypeLike) -> VFPGrid:
         bhps=typing.cast(
             "NumberArray[FiveDimensions]",
             np.ascontiguousarray(
-                np.moveaxis(np.asarray(data.bhps, dtype=dtype), 1, 4), dtype=np.float64
+                np.moveaxis(np.asarray(data.bhps, dtype=np.float64), 1, 4), dtype=np.float64
             ),
         ),
-        in_single_precision=dtype == np.dtype(np.float32),
         is_injector=data.well_type == WellType.INJECTOR,
         flow_type_code=FLOW_TYPE_CODES[data.flow_type],
         water_fraction_type_code=WATER_FRACTION_TYPE_CODES[data.water_fraction_type],
@@ -607,10 +600,6 @@ def blend_bhp_column(
                     ]
                     for position in range(column.shape[0]):
                         column[position] += corner[position] * weight
-
-    if grid.in_single_precision:
-        for position in range(column.shape[0]):
-            column[position] = np.float64(np.float32(column[position]))
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -734,8 +723,6 @@ def get_bhps_from_grid(
                                 ]
                                 * weight
                             )
-        if grid.in_single_precision:
-            total = np.float64(np.float32(total))
         bhps[point] = total
     return bhps
 
@@ -794,7 +781,6 @@ class VFPTable(StoreSerializable):
         data: VFPData,
         *,
         warn_on_extrapolation: bool = False,
-        dtype: npt.DTypeLike = None,
     ) -> None:
         """
         Builds a `VFPTable` from raw `VFPData`.
@@ -802,13 +788,11 @@ class VFPTable(StoreSerializable):
         :param data: The table's axes and BHP grid.
         :param warn_on_extrapolation: Log a warning when a query falls
             outside the table's bounds on any axis that varies.
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()`
-            if not given.
         :raises ValidationError: If every axis is single-valued.
         """
         self._data = data
         self.warn_on_extrapolation = warn_on_extrapolation
-        self.dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
+        self.dtype = COMPUTE_DTYPE
 
         axes = (
             data.flow_rates,
@@ -824,7 +808,7 @@ class VFPTable(StoreSerializable):
                 "to interpolate. A VFP table needs at least `flow_rates` to vary."
             )
 
-        self._grid = build_vfp_grid(data=data, dtype=self.dtype)
+        self._grid = build_vfp_grid(data=data)
         self._extrapolation_bounds: dict[str, tuple[Number, Number]] = {
             name: (axis[0], axis[-1])
             for name, axis, active in zip(AXIS_NAMES, axes, self._active, strict=True)
@@ -968,7 +952,6 @@ class VFPTable(StoreSerializable):
         return self.__class__(
             data=self._data.convert(target, table=table),
             warn_on_extrapolation=self.warn_on_extrapolation,
-            dtype=self.dtype,
         )
 
     def _warn_extrapolation(
@@ -1184,7 +1167,6 @@ class VFPTable(StoreSerializable):
         table_number: Integer,
         well_type: WellType | None = None,
         warn_on_extrapolation: bool = False,
-        dtype: npt.DTypeLike = None,
     ) -> Self: ...
     @typing.overload
     @classmethod
@@ -1195,7 +1177,6 @@ class VFPTable(StoreSerializable):
         table_number: None = None,
         well_type: WellType | None = None,
         warn_on_extrapolation: bool = False,
-        dtype: npt.DTypeLike = None,
     ) -> list[Self]: ...
 
     @classmethod
@@ -1206,7 +1187,6 @@ class VFPTable(StoreSerializable):
         table_number: Integer | None = None,
         well_type: WellType | None = None,
         warn_on_extrapolation: bool = False,
-        dtype: npt.DTypeLike = None,
     ) -> Self | list[Self]:
         """
         Constructs one or all `VFPTable` objects from a parsed `DeckFile`.
@@ -1217,7 +1197,6 @@ class VFPTable(StoreSerializable):
         :param table_number: Number of a specific table to extract, or `None` for all.
         :param well_type: Read only producer or injector tables, or both if `None`.
         :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: A single `VFPTable` if `table_number` is given, otherwise a list.
         :raises ValidationError: As for `VFPData.from_deck`.
         """
@@ -1228,7 +1207,6 @@ class VFPTable(StoreSerializable):
                 table_number=table_number,
                 well_type=well_type,
                 warn_on_extrapolation=warn_on_extrapolation,
-                dtype=dtype,
             ),
         )
 
@@ -1352,7 +1330,6 @@ class VFPTables(StoreSerializable):
         *,
         well_type: WellType | None = None,
         warn_on_extrapolation: bool = False,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Constructs a `VFPTables` collection from a parsed `DeckFile`.
@@ -1362,7 +1339,6 @@ class VFPTables(StoreSerializable):
         :param deck_file: Parsed `bores.deck.file.DeckFile`.
         :param well_type: Read only producer or injector tables, or both if `None`.
         :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: The collection.
         :raises ValidationError: If the deck has no matching table or a table cannot be mapped.
         """
@@ -1372,7 +1348,6 @@ class VFPTables(StoreSerializable):
                 deck_file,
                 well_type=well_type,
                 warn_on_extrapolation=warn_on_extrapolation,
-                dtype=dtype,
             ),
         )
 
@@ -1609,7 +1584,6 @@ def load_vfp_table(
     table_number: Integer,
     well_type: WellType | None = None,
     warn_on_extrapolation: bool = False,
-    dtype: npt.DTypeLike = None,
 ) -> VFPTable: ...
 @typing.overload
 def load_vfp_table(
@@ -1618,7 +1592,6 @@ def load_vfp_table(
     table_number: None = None,
     well_type: WellType | None = None,
     warn_on_extrapolation: bool = False,
-    dtype: npt.DTypeLike = None,
 ) -> list[VFPTable]: ...
 
 
@@ -1628,7 +1601,6 @@ def load_vfp_table(
     table_number: Integer | None = None,
     well_type: WellType | None = None,
     warn_on_extrapolation: bool = False,
-    dtype: npt.DTypeLike = None,
 ) -> VFPTable | list[VFPTable]:
     """
     Loads one or all `VFPPROD` / `VFPINJ` tables of a deck as `VFPTable`s.
@@ -1637,17 +1609,17 @@ def load_vfp_table(
     :param table_number: Number of a specific table to load, or `None` for all.
     :param well_type: Load only producer or injector tables, or both if `None`.
     :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: A single `VFPTable` if `table_number` is given, otherwise a list in deck order.
     :raises ValidationError: As for `load_vfp_data`.
     """
     data = load_vfp_data(deck_file, table_number=table_number, well_type=well_type)
     if table_number is not None:
         return VFPTable(
-            typing.cast(VFPData, data), warn_on_extrapolation=warn_on_extrapolation, dtype=dtype
+            typing.cast(VFPData, data),
+            warn_on_extrapolation=warn_on_extrapolation,
         )
     return [
-        VFPTable(item, warn_on_extrapolation=warn_on_extrapolation, dtype=dtype)
+        VFPTable(item, warn_on_extrapolation=warn_on_extrapolation)
         for item in typing.cast("list[VFPData]", data)
     ]
 
@@ -1657,7 +1629,6 @@ def load_vfp_tables(
     *,
     well_type: WellType | None = None,
     warn_on_extrapolation: bool = False,
-    dtype: npt.DTypeLike = None,
 ) -> VFPTables:
     """
     Loads the `VFPPROD` / `VFPINJ` tables of a deck into one `VFPTables` collection.
@@ -1667,7 +1638,6 @@ def load_vfp_tables(
     :param deck_file: Parsed `bores.deck.file.DeckFile`.
     :param well_type: Load only producer or injector tables, or both if `None`.
     :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: The collection.
     :raises ValidationError: If the deck has no matching table or a table cannot be mapped.
     """
@@ -1675,7 +1645,7 @@ def load_vfp_tables(
     injectors: dict[Integer, VFPTable] = {}
     for kind, record in select_vfp_records(deck_file, table_number=None, well_type=well_type):
         data = load_vfp_data_from_record(record, well_type=kind, unit_system=deck_file.unit_system)
-        vfp_table = VFPTable(data, warn_on_extrapolation=warn_on_extrapolation, dtype=dtype)
+        vfp_table = VFPTable(data, warn_on_extrapolation=warn_on_extrapolation)
         (producers if kind == WellType.PRODUCER else injectors)[data.table_number] = vfp_table
     return VFPTables(producers=producers, injectors=injectors)
 
@@ -1956,7 +1926,6 @@ def as_vfp_table(
     max_bisection_iterations: Integer = 60,
     bhp_convergence_tolerance: Number | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
-    dtype: npt.DTypeLike = None,
     warn_on_extrapolation: bool = False,
     check_accuracy: bool = False,
     accuracy_samples: Integer | None = None,
@@ -2012,7 +1981,6 @@ def as_vfp_table(
         the bisection to stop early. Defaults to the `VFP_BHP_CONVERGENCE_TOLERANCE` constant.
     :param unit_system: Unit system `flow_rates`/`thps`/etc. are already
         expressed in.
-    :param dtype: Output array dtype for the resulting `VFPTable`.
     :param warn_on_extrapolation: Forwarded to `VFPTable`.
     :param check_accuracy: Whether to estimate how closely the table follows the correlation
         between its grid nodes, which solves the correlation at extra points and so adds to the
@@ -2147,7 +2115,7 @@ def as_vfp_table(
         bhps=bhps,
         unit_system=unit_system,
     )
-    table = VFPTable(data, warn_on_extrapolation=warn_on_extrapolation, dtype=dtype)
+    table = VFPTable(data, warn_on_extrapolation=warn_on_extrapolation)
 
     if check_accuracy:
         samples = int(c.VFP_ACCURACY_SAMPLES) if accuracy_samples is None else accuracy_samples

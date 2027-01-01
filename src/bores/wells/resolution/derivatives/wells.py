@@ -16,7 +16,7 @@ import numba
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     FloatArray,
@@ -815,24 +815,25 @@ def compute_wells_derivatives_kernel(
 
 
 def stack_connection_derivatives(
-    *, derivatives: typing.Sequence[ConnectionDerivatives], dtype: np.dtype
+    *, derivatives: typing.Sequence[ConnectionDerivatives]
 ) -> ConnectionDerivatives:
     """
     Joins the derivatives of several wells' connection fluids into one, one well after another.
 
     :param derivatives: The derivatives of each well.
-    :param dtype: Data type of the result.
     :returns: Derivatives of every connection of every well.
     """
     if not derivatives:
         # No connection flows: arrays with no entries, of the shapes a connection's have
         ranks = (3, 3, 3, 3, 3, 3, 2)
         return ConnectionDerivatives(
-            *(np.zeros((0,) * 1 + (3,) * (rank - 1), dtype=dtype) for rank in ranks)  # type: ignore[arg-type]
+            *(np.zeros((0,) * 1 + (3,) * (rank - 1), dtype=COMPUTE_DTYPE) for rank in ranks)  # type: ignore[arg-type]
         )
     return ConnectionDerivatives(
         *(  # type: ignore[arg-type]
-            np.concatenate([field[index] for field in derivatives]).astype(dtype, copy=False)
+            np.concatenate([field[index] for field in derivatives]).astype(
+                COMPUTE_DTYPE, copy=False
+            )
             for index in range(len(ConnectionDerivatives._fields))
         )
     )
@@ -882,14 +883,13 @@ def compute_wells_derivatives(
     :raises ValidationError: If the derivatives are not in the compute precision.
     :raises WellConvergenceError: If the derivatives of a well are not finite.
     """
-    dtype = np.dtype(get_compute_dtype())
     if (
-        stacked_derivatives.ds_dx.dtype != dtype
-        or workspace.dq_dx_connection.dtype != dtype
-        or bhp_response.dtype != dtype
+        stacked_derivatives.ds_dx.dtype != COMPUTE_DTYPE
+        or workspace.dq_dx_connection.dtype != COMPUTE_DTYPE
+        or bhp_response.dtype != COMPUTE_DTYPE
     ):
         raise ValidationError(
-            f"The derivatives are not all in the compute precision {dtype}. Gather them, and "
+            f"The derivatives are not all in the compute precision {COMPUTE_DTYPE}. Gather them, and "
             "build the workspace, in it."
         )
 

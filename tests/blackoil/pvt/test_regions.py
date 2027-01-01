@@ -51,7 +51,7 @@ def make_deck(
 @pytest.fixture(scope="module")
 def pvt() -> PVT:
     deck = make_deck(PVTO + PVTG + PVTW + DENSITY)
-    return PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64)
+    return PVT.from_deck(deck, temperature=TEMPERATURE)
 
 
 def at(pressure: Number) -> FloatArray[OneDimension]:
@@ -171,7 +171,8 @@ class TestWetGas:
         gas = (
             PVT
             .from_deck(
-                make_deck(PVTO + pvtg + PVTW + DENSITY), temperature=TEMPERATURE, dtype=np.float64
+                make_deck(PVTO + pvtg + PVTW + DENSITY),
+                temperature=TEMPERATURE,
             )
             .region(1)
             .tables.gas
@@ -245,9 +246,7 @@ class TestWater:
     ) -> None:
         pvdo = "PVDO\n 500 1.30 1.2\n 2000 1.25 1.3\n 5000 1.20 1.5 /\n"
         deck = make_deck(pvdo + "PVTW\n 14.7 1.0 3e-6 0.5 0 /\n" + DENSITY, phases="OIL\nWATER")
-        water = (
-            PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.water
-        )
+        water = PVT.from_deck(deck, temperature=TEMPERATURE).region(1).tables.water
         assert water is not None
         x = 3e-6 * (pressure - 14.7)
         assert water.formation_volume_factor(at(pressure), T) == pytest.approx(
@@ -277,7 +276,7 @@ class TestDeadOil:
 
     def test_the_rows_are_read_with_no_dissolved_gas(self) -> None:
         deck = make_deck(self.PVDO + PVTW + DENSITY, phases="OIL\nWATER")
-        oil = PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.oil
+        oil = PVT.from_deck(deck, temperature=TEMPERATURE).region(1).tables.oil
         assert oil is not None
         assert oil.formation_volume_factor(at(2000.0), T) == pytest.approx(1.25)
         assert oil.viscosity(at(5000.0), T) == pytest.approx(1.5)
@@ -286,7 +285,7 @@ class TestDeadOil:
     def test_rows_out_of_order_are_sorted(self) -> None:
         text = "PVDO\n 5000 1.20 1.5\n 500 1.30 1.2 /\n"
         deck = make_deck(text + PVTW + DENSITY, phases="OIL\nWATER")
-        oil = PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.oil
+        oil = PVT.from_deck(deck, temperature=TEMPERATURE).region(1).tables.oil
         assert oil is not None
         assert oil.formation_volume_factor(at(500.0), T) == pytest.approx(1.30)
 
@@ -297,7 +296,7 @@ class TestDeadOil:
         deck = make_deck(
             "PVCDO\n 4000 1.35 1e-5 0.8 3e-6 /\n" + PVTW + DENSITY, phases="OIL\nWATER"
         )
-        oil = PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.oil
+        oil = PVT.from_deck(deck, temperature=TEMPERATURE).region(1).tables.oil
         assert oil is not None
         dp = pressure - 4000.0
         x = 1e-5 * dp
@@ -316,7 +315,7 @@ class TestDeadOil:
         deck = make_deck(
             "PVCDO\n 14.7 1.35 1e-5 0.8 3e-6 /\n" + PVTW + DENSITY, phases="OIL\nWATER"
         )
-        oil = PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.oil
+        oil = PVT.from_deck(deck, temperature=TEMPERATURE).region(1).tables.oil
         assert oil is not None
         x = 1e-5 * (pressure - 14.7)
         assert oil.formation_volume_factor(at(pressure), T) == pytest.approx(
@@ -360,7 +359,7 @@ class TestRegions:
         pvdo = "PVDO\n" + 2 * " 500 1.30 1.2\n 2000 1.25 1.3\n 5000 1.20 1.5 /\n"
         deck = make_deck(pvdo + water + density, phases="OIL\nWATER")
         with pytest.raises(ValidationError, match=missing):
-            PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64)
+            PVT.from_deck(deck, temperature=TEMPERATURE)
 
     def test_a_pvt_with_an_oil_table_has_oil(self, pvt: PVT) -> None:
         assert pvt.has_oil

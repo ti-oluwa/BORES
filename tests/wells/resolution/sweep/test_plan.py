@@ -276,17 +276,16 @@ class TestPlanSettings:
         cache: dict[str, typing.Any] = {}
         options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
         selection = TestWellPlan.select(cache, system, workspace, tubing=tubing, options=options)
-        dtype = np.dtype(workspace.bhps.dtype)
         plan = selection.plan
-        first = get_settings(compiled_system=system, plan=plan, options=options, dtype=dtype)
-        again = get_settings(compiled_system=system, plan=plan, options=options, dtype=dtype)
+        first = get_settings(compiled_system=system, plan=plan, options=options)
+        again = get_settings(compiled_system=system, plan=plan, options=options)
         assert again[0] is first[0]
 
         looser = WellSolveOptions(
             connection_pressure_mode=ConnectionPressureMode.HELD_HEADS,
             maximum_well_iterations=options.maximum_well_iterations + 7,
         )
-        changed = get_settings(compiled_system=system, plan=plan, options=looser, dtype=dtype)
+        changed = get_settings(compiled_system=system, plan=plan, options=looser)
         assert changed[0].max_iterations == options.maximum_well_iterations + 7
 
 

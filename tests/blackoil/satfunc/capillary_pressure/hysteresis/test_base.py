@@ -36,7 +36,6 @@ def half_oil_water() -> TwoPhaseCapillaryPressureTable:
         reference_saturation=WATER,
         capillary_pressure=0.5 * OIL_WATER_PRESSURE,
         reference_phase="wetting",
-        dtype=np.float64,
     )
 
 
@@ -78,7 +77,7 @@ def oil_water(
         scaling = dict(
             endpoints=drainage,
             imbibition_endpoints=imbibition,
-            axis_buffers=make_table_axis_buffers(size=SATURATION.size, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=SATURATION.size),
         )
     gas = np.zeros(SATURATION.size)
     values, slopes = table.evaluate_with_derivatives(

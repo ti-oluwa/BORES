@@ -30,7 +30,7 @@ from tests.blackoil.satfunc.relperm.test_scaled import make_gas_oil, make_oil_wa
 
 def make_request(tables: SatFuncTables, size: int = 50) -> FusedRequest:
     sw, so, sg = make_saturations(size)
-    cache = satfunc_cache.make_new_cache(size, dtype=np.float64)
+    cache = satfunc_cache.make_new_cache(size)
     return FusedRequest(
         tables=tables,
         cells=None,

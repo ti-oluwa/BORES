@@ -5,12 +5,11 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     IntArray,
@@ -646,17 +645,15 @@ UNKNOWN_SUFFIXES = ("p", "sw", "sg")
 
 
 def compile_connection_derivatives(
-    *, connection_samples: typing.Sequence[ConnectionSample], dtype: npt.DTypeLike = None
+    *, connection_samples: typing.Sequence[ConnectionSample]
 ) -> ConnectionDerivatives:
     """
     Compiles a well's connection samples into the derivative arrays its derivatives are computed
     from. A sample without derivatives contributes `NaN` for each.
 
     :param connection_samples: One `ConnectionSample` per connection.
-    :param dtype: Array data type. `bores.precision.get_compute_dtype()` if not given.
     :returns: The derivatives at every connection.
     """
-    resolved_dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     count = len(connection_samples)
     missing = ConnectionSampleDerivatives()
     sample_derivatives = [
@@ -665,7 +662,7 @@ def compile_connection_derivatives(
     ]
 
     def pack(prefixes: typing.Sequence[str]) -> NumberArray[ThreeDimensions]:
-        packed = np.empty((count, len(prefixes), 3), dtype=resolved_dtype)
+        packed = np.empty((count, len(prefixes), 3), dtype=COMPUTE_DTYPE)
         for index, derivatives in enumerate(sample_derivatives):
             for row, prefix in enumerate(prefixes):
                 for column, suffix in enumerate(UNKNOWN_SUFFIXES):
@@ -731,20 +728,18 @@ class BranchTree(typing.NamedTuple):
     """True vertical depth at which each lateral leaves its parent branch."""
 
 
-def make_single_bore_tree(*, dtype: npt.DTypeLike = None) -> BranchTree:
+def make_single_bore_tree() -> BranchTree:
     """
     Returns the branch tree of a well with only a main bore.
 
-    :param dtype: Floating-point dtype of the depth arrays.
     :returns: A tree with no laterals.
     """
-    resolved_dtype = get_compute_dtype() if dtype is None else dtype
     return BranchTree(
         branch_indices=np.empty(0, dtype=np.int64),
         branch_numbers=np.empty(0, dtype=np.int64),
         branch_parents=np.empty(0, dtype=np.int64),
-        junction_measured_depths=np.empty(0, dtype=resolved_dtype),
-        junction_depths=np.empty(0, dtype=resolved_dtype),
+        junction_measured_depths=np.empty(0, dtype=COMPUTE_DTYPE),
+        junction_depths=np.empty(0, dtype=COMPUTE_DTYPE),
     )
 
 
@@ -836,22 +831,20 @@ class ConnectionWalk(typing.NamedTuple):
 
 
 def compile_connection_fluids(
-    *, connection_samples: typing.Sequence[ConnectionSample], dtype: npt.DTypeLike = None
+    *, connection_samples: typing.Sequence[ConnectionSample]
 ) -> ConnectionFluids:
     """
     Compiles a well's connection samples into the arrays it is resolved against.
 
     :param connection_samples: One `ConnectionSample` per connection.
-    :param dtype: Array data type. `bores.precision.get_compute_dtype()` if not given.
     :returns: The conditions at every connection.
     """
-    resolved_dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     count = len(connection_samples)
 
     def gather(read: typing.Callable[[ConnectionSample], Number]) -> NumberArray[OneDimension]:
         return typing.cast(
             "NumberArray[OneDimension]",
-            np.fromiter((read(sample) for sample in connection_samples), resolved_dtype, count),
+            np.fromiter((read(sample) for sample in connection_samples), COMPUTE_DTYPE, count),
         )
 
     return ConnectionFluids(

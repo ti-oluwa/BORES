@@ -1,8 +1,8 @@
 """
-The precision BORES stores results in, and the fixed precision it computes in.
+Precision settings for BORES output, storage and computation.
 
-The solve is always in double precision. What can be chosen is the precision of the states that
-are kept or written, which nothing is solved from.
+The solver always uses double precision. You can choose the precision of stored or written states;
+it is not used for any part of the computation.
 """
 
 import enum
@@ -20,7 +20,6 @@ __all__ = [
     "COMPUTE_DTYPE",
     "COMPUTE_EPSILON",
     "Precision",
-    "get_compute_dtype",
     "get_output_precision",
     "output_precision",
     "set_output_precision",
@@ -86,15 +85,6 @@ COMPUTE_EPSILON: typing.Final = float(np.finfo(COMPUTE_DTYPE).eps)
 _output_precision: ContextVar[Precision] = ContextVar(
     "bores_output_precision", default=Precision.DOUBLE
 )
-
-
-def get_compute_dtype() -> npt.DTypeLike:
-    """
-    Gets the dtype everything that is solved is computed in, `COMPUTE_DTYPE`.
-
-    :returns: `float64`.
-    """
-    return COMPUTE_DTYPE
 
 
 def get_output_precision() -> Precision:

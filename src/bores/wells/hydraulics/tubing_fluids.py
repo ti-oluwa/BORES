@@ -13,11 +13,10 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     AnyDimension,
     Boolean,
@@ -715,7 +714,7 @@ def get_water_surface_density(*, water_table: "PVTTable", gas_table: "PVTTable")
 
 
 def get_pressure_axis(
-    *, min_pressure: Number, max_pressure: Number, point_count: Integer, dtype: npt.DTypeLike
+    *, min_pressure: Number, max_pressure: Number, point_count: Integer
 ) -> NumberArray[OneDimension]:
     """
     Builds an ascending pressure axis, closer together at low pressure where gas changes fastest.
@@ -723,13 +722,14 @@ def get_pressure_axis(
     :param min_pressure: Lowest pressure.
     :param max_pressure: Highest pressure.
     :param point_count: Number of pressures.
-    :param dtype: Data type of the axis.
     :returns: The pressures.
     """
     fractions = np.linspace(0.0, 1.0, point_count) ** 2
     return typing.cast(
         "NumberArray[OneDimension]",
-        (min_pressure + (max_pressure - min_pressure) * fractions).astype(dtype, copy=False),
+        (min_pressure + (max_pressure - min_pressure) * fractions).astype(
+            COMPUTE_DTYPE, copy=False
+        ),
     )
 
 
@@ -743,7 +743,6 @@ def build_tubing_fluid_table_without_oil(
     segment_count: Integer | None,
     salinity: Number | None,
     target: UnitSystem,
-    dtype: np.dtype,
 ) -> TubingFluidTable:
     """
     Builds the fluid table of a well's tubing in a model with gas and water and no oil.
@@ -764,7 +763,6 @@ def build_tubing_fluid_table_without_oil(
         `c.TUBING_SEGMENT_COUNT`.
     :param salinity: Salinity of the water, in ppm, or `None` for the default of the water table.
     :param target: The unit system of the tables and of the result.
-    :param dtype: Data type of the columns.
     :returns: The table.
     :raises ValidationError: If a table lacks a property or the gas table has no stock-tank
         density, or a column is not finite.
@@ -824,10 +822,10 @@ def build_tubing_fluid_table_without_oil(
         "oil_viscosity_pressure_coefficients": np.zeros_like(pressures),
     }
     return TubingFluidTable(
-        pressures=typing.cast("NumberArray[OneDimension]", pressures.astype(dtype)),
+        pressures=typing.cast("NumberArray[OneDimension]", pressures.astype(COMPUTE_DTYPE)),
         gas_liquid_surface_tensions=typing.cast(
             "NumberArray[OneDimension]",
-            np.full(len(pressures), gas_liquid_surface_tension).astype(dtype),
+            np.full(len(pressures), gas_liquid_surface_tension).astype(COMPUTE_DTYPE),
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(target),
         oil_surface_density=0.0,
@@ -837,7 +835,7 @@ def build_tubing_fluid_table_without_oil(
         segment_count=segment_count if segment_count is not None else int(c.TUBING_SEGMENT_COUNT),
         unit_system_tag=UNIT_SYSTEM_TAGS[target],
         **{
-            name: typing.cast("NumberArray[OneDimension]", column.astype(dtype))
+            name: typing.cast("NumberArray[OneDimension]", column.astype(COMPUTE_DTYPE))
             for name, column in {**columns, **stand_ins}.items()
         },
     )
@@ -853,7 +851,6 @@ def build_tubing_fluid_table(
     segment_count: Integer | None = None,
     salinity: Number | None = None,
     unit_system: UnitSystem | None = None,
-    dtype: npt.DTypeLike | None = None,
 ) -> TubingFluidTable:
     """
     Builds the fluid table of a well's tubing from PVT tables.
@@ -875,7 +872,6 @@ def build_tubing_fluid_table(
         `c.TUBING_SEGMENT_COUNT` if not given.
     :param salinity: Salinity of the water, in ppm. The default of the water table if not given.
     :param unit_system: Unit system to build the table in. That of `pvt_tables` if not given.
-    :param dtype: Data type of the columns. `bores.precision.get_compute_dtype()` if not given.
     :returns: The table.
     :raises ValidationError: If the PVT tables lack the gas or water table, or the pressure
         range is empty.
@@ -904,12 +900,10 @@ def build_tubing_fluid_table(
     if segment_count is not None and segment_count < 1:
         raise ValidationError("`segment_count` must be at least 1.")
 
-    resolved_dtype = np.dtype(dtype) if dtype is not None else np.dtype(get_compute_dtype())
     pressures = get_pressure_axis(
         min_pressure=min_pressure,
         max_pressure=max_pressure,
         point_count=point_count,
-        dtype=np.float64,
     )
 
     if oil_table is None or dataset.oil is None:
@@ -922,7 +916,6 @@ def build_tubing_fluid_table(
             segment_count=segment_count,
             salinity=salinity,
             target=target,
-            dtype=resolved_dtype,
         )
 
     # Dead oil (`PVDO`, `PVCDO`) has no bubble points: it holds no gas and is read at each pressure
@@ -1057,10 +1050,10 @@ def build_tubing_fluid_table(
             raise ValidationError(f"The tubing fluid column {name!r} has non-finite values.")
 
     return TubingFluidTable(
-        pressures=typing.cast("NumberArray[OneDimension]", pressures.astype(resolved_dtype)),
+        pressures=typing.cast("NumberArray[OneDimension]", pressures.astype(COMPUTE_DTYPE)),
         gas_liquid_surface_tensions=typing.cast(
             "NumberArray[OneDimension]",
-            np.full(point_count, gas_liquid_surface_tension).astype(resolved_dtype),
+            np.full(point_count, gas_liquid_surface_tension).astype(COMPUTE_DTYPE),
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(target),
         oil_surface_density=oil_surface_density,
@@ -1070,7 +1063,7 @@ def build_tubing_fluid_table(
         segment_count=segment_count if segment_count is not None else int(c.TUBING_SEGMENT_COUNT),
         unit_system_tag=UNIT_SYSTEM_TAGS[target],
         **{
-            name: typing.cast("NumberArray[OneDimension]", column.astype(resolved_dtype))
+            name: typing.cast("NumberArray[OneDimension]", column.astype(COMPUTE_DTYPE))
             for name, column in columns.items()
         },
     )

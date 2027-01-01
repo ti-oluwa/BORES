@@ -224,7 +224,7 @@ def correlation_pressures(
             depths if measured_depths is None else measured_depths
         ),
         connection_fluids=compile_connection_fluids(
-            connection_samples=hydrostatic_samples()[:count], dtype=np.float64
+            connection_samples=hydrostatic_samples()[:count],
         ),
         is_injector=is_injector,
         **kwargs,
@@ -328,7 +328,7 @@ def scenario(
         oil=(oil * rate_factor).astype(dtype),
         water=(water * rate_factor).astype(dtype),
         gas=(gas * rate_factor).astype(dtype),
-        fluids=compile_connection_fluids(connection_samples=samples, dtype=dtype),
+        fluids=compile_connection_fluids(connection_samples=samples),
         samples=samples,
         diameter=0.25 * length,
     )
@@ -596,39 +596,6 @@ class TestWellboreWalk:
             assert pressures[0] == pytest.approx(1000.0)
             assert np.all(np.diff(pressures) > 0.0)
 
-    def test_hydrostatic_pressures_keep_the_dtype_they_are_given(self) -> None:
-        from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
-
-        kwargs = dict(
-            reference_depth=100.0, reference_pressure=1000.0, unit_system=UnitSystem.FIELD
-        )
-        depths = np.array([100.0, 200.0, 400.0], dtype=np.float32)
-        rates = connection_rates(oil=(10.0, 20.0, 30.0), water=(0.0,) * 3, gas=(0.0,) * 3)
-        single = compute_perforation_pressures(
-            representative_depths=depths,
-            connection_oil_rates=rates.oil.astype(np.float32),
-            connection_water_rates=rates.water.astype(np.float32),
-            connection_gas_rates=rates.gas.astype(np.float32),
-            connection_fluids=compile_connection_fluids(
-                connection_samples=hydrostatic_samples(), dtype=np.float32
-            ),
-            dtype=np.float32,
-            **kwargs,
-        )
-        double = compute_perforation_pressures(
-            representative_depths=depths.astype(np.float64),
-            connection_oil_rates=rates.oil,
-            connection_water_rates=rates.water,
-            connection_gas_rates=rates.gas,
-            connection_fluids=compile_connection_fluids(
-                connection_samples=hydrostatic_samples(), dtype=np.float64
-            ),
-            dtype=np.float64,
-            **kwargs,
-        )
-        assert single.dtype == np.float32 and double.dtype == np.float64
-        assert single == pytest.approx(double, rel=1e-5)
-
 
 class TestRateTargetsAndGeometry:
     """Rate targets, reference depths, horizontal sections and relaxation."""
@@ -798,39 +765,6 @@ class TestRateTargetsAndGeometry:
                 unit_system=unit_system,
             )
             assert pressures[i] == pytest.approx(expected, rel=1e-9)
-
-    @pytest.mark.parametrize("module, factory", KERNELS)
-    def test_the_walk_keeps_the_precision_it_is_given(self, module: str, factory: str) -> None:
-        import importlib
-
-        target = importlib.import_module(f"bores.wells.hydraulics.{module}")
-        results = {}
-        for dtype in (np.float32, np.float64):
-            case = scenario(
-                unit_system=UnitSystem.FIELD,
-                geometry="vertical",
-                reference_kind="middle",
-                rate_kind="flowing",
-                dtype=dtype,
-            )
-            model = getattr(target, factory)(tubing_inner_diameter=case.diameter).options
-            results[dtype] = target.compute_perforation_pressures(
-                model,
-                dtype(case.reference_depth),
-                dtype(case.reference_measured_depth),
-                dtype(case.reference_pressure),
-                case.oil,
-                case.water,
-                case.gas,
-                case.depths,
-                case.measured_depths,
-                case.fluids,
-                False,
-                dtype=dtype,
-            )
-        assert results[np.float32].dtype == np.float32
-        assert results[np.float64].dtype == np.float64
-        assert results[np.float32] == pytest.approx(results[np.float64], rel=1e-4)
 
     def test_per_connection_inputs_of_different_lengths_are_rejected(self) -> None:
         from bores.wells.hydraulics.homogeneous import (

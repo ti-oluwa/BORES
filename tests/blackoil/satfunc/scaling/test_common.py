@@ -185,7 +185,7 @@ class TestAxisMap:
         axis_is_own: bool,
         complement: Number,
     ) -> TableAxisBuffers:
-        axis_buffers = make_table_axis_buffers(size=saturation.size, dtype=np.float64)
+        axis_buffers = make_table_axis_buffers(size=saturation.size)
         scaling_common.map_to_table_axis(
             curve,
             saturation,
@@ -361,7 +361,7 @@ class TestParallelAxisMap:
         saturation = random.uniform(0.0, 1.0, size)
 
         def run(kernel):
-            buffers = make_table_axis_buffers(size=size, dtype=np.float64)
+            buffers = make_table_axis_buffers(size=size)
             kernel(
                 curve=curve,
                 saturation=saturation,

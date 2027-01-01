@@ -6,7 +6,7 @@ import numpy as np
 
 from bores.constants import c
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.simulation.runspec.options.wells import (
     ConnectionPressureMode,
     UnitFactors,
@@ -250,7 +250,6 @@ class Well:
             n_wells=1,
             n_connections=n,
             well_offsets=self.system.perforations.well_offsets,
-            dtype=dtype,
         )
 
     def weigh_column(self, *, fluids: ConnectionFluids) -> FloatArray[OneDimension] | None:
@@ -319,7 +318,7 @@ class Well:
         samples = make_samples(
             pressures, water_saturations, gas_saturations, water_vapor=self.water_vapor
         )
-        fluids = compile_connection_fluids(connection_samples=samples, dtype=self.dtype)
+        fluids = compile_connection_fluids(connection_samples=samples)
         heads = (
             self.frozen_heads
             if self.frozen_heads is not None
@@ -334,9 +333,7 @@ class Well:
                 options, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS
             )
         connection_derivatives = (
-            compile_connection_derivatives(connection_samples=samples, dtype=self.dtype)
-            if derivatives
-            else None
+            compile_connection_derivatives(connection_samples=samples) if derivatives else None
         )
         resolve_wells(
             compiled_system=self.system,
@@ -522,7 +519,6 @@ class DeepWell(Well):
             n_wells=1,
             n_connections=n,
             well_offsets=self.system.perforations.well_offsets,
-            dtype=F64,
         )
 
 
@@ -556,17 +552,17 @@ FIELDS = (
 
 def make_connection_fluids(*, count: int = 3, dtype: np.dtype | None = None) -> ConnectionFluids:
     """The first `count` of the `NORMAL` connection conditions, in the compute precision."""
-    dtype = np.dtype(get_compute_dtype()) if dtype is None else dtype
+    dtype = np.dtype(COMPUTE_DTYPE) if dtype is None else dtype
     pressures, water, gas = (values[:count] for values in NORMAL)
     return compile_connection_fluids(
-        connection_samples=make_samples(pressures, water, gas), dtype=dtype
+        connection_samples=make_samples(pressures, water, gas),
     )
 
 
 def make_crossflow_fluids(*, dtype: np.dtype | None = None) -> ConnectionFluids:
     """The `CROSSFLOW` connection conditions, whose deepest connection is at a higher pressure."""
-    dtype = np.dtype(get_compute_dtype()) if dtype is None else dtype
-    return compile_connection_fluids(connection_samples=make_samples(*CROSSFLOW), dtype=dtype)
+    dtype = np.dtype(COMPUTE_DTYPE) if dtype is None else dtype
+    return compile_connection_fluids(connection_samples=make_samples(*CROSSFLOW))
 
 
 def make_mixed_wells(

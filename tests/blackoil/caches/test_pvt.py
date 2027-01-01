@@ -29,9 +29,7 @@ REGION = np.ones(6, dtype=int)
 
 @pytest.fixture(scope="module")
 def pvt() -> SingleRegionPVT:
-    return SingleRegionPVT(
-        oil=build_oil_table(dtype=np.dtype(DTYPE)), gas=build_gas_table(dtype=np.dtype(DTYPE))
-    )
+    return SingleRegionPVT(oil=build_oil_table(), gas=build_gas_table())
 
 
 def _cache(pvt: SingleRegionPVT, **options: FloatArray[OneDimension] | bool) -> PVTCache | None:
@@ -42,7 +40,6 @@ def _cache(pvt: SingleRegionPVT, **options: FloatArray[OneDimension] | bool) -> 
         REGION,
         pvt,  # type: ignore[arg-type]
         salinity=SALINITY,
-        dtype=DTYPE,
         **options,  # type: ignore[arg-type]
     )
 
@@ -62,7 +59,6 @@ def saturation_pressures(
         REGION,
         pvt,  # type: ignore[arg-type]
         vaporized_oil_ratio=VAPORIZED_OIL_RATIO,  # type: ignore[arg-type]
-        dtype=DTYPE,
     )
 
 
@@ -114,14 +110,12 @@ class TestRegionWithoutAPhase:
 
     @pytest.fixture(scope="class")
     def oil_only(self) -> PVTCache:
-        pvt = SingleRegionPVT(oil=build_oil_table(dtype=np.dtype(DTYPE)))
+        pvt = SingleRegionPVT(oil=build_oil_table())
         return _cache(pvt)  # type: ignore[return-value]
 
     @pytest.fixture(scope="class")
     def oil_and_gas(self) -> PVTCache:
-        pvt = SingleRegionPVT(
-            oil=build_oil_table(dtype=np.dtype(DTYPE)), gas=build_gas_table(dtype=np.dtype(DTYPE))
-        )
+        pvt = SingleRegionPVT(oil=build_oil_table(), gas=build_gas_table())
         return _cache(pvt, vaporized_oil_ratio=VAPORIZED_OIL_RATIO)  # type: ignore[arg-type,return-value]
 
     @pytest.mark.parametrize("phase", ["gas", "water"])
@@ -201,7 +195,6 @@ class TestFrozen:
             freeze_saturation_pressure=True,
             frozen_bubble_point_pressure=bubble_point,
             frozen_dew_point_pressure=dew_point,
-            dtype=DTYPE,
         )
         assert cache.is_saturated.all()
         # Saturated oil follows the table's own `Rs(P)` curve
@@ -224,7 +217,6 @@ def test_saturation_pressures_are_taken_from_the_state(pvt: SingleRegionPVT) -> 
         REGION,
         pvt,  # type: ignore[arg-type]
         vaporized_oil_ratio=VAPORIZED_OIL_RATIO,  # type: ignore[arg-type]
-        dtype=DTYPE,
     )
     expected_bubble_point = np.asarray(
         pvt[1].tables.oil.bubble_point_pressure(temperature=TEMPERATURE, solution_gor=SOLUTION_GOR)
@@ -236,17 +228,17 @@ def test_saturation_pressures_are_taken_from_the_state(pvt: SingleRegionPVT) -> 
         SOLUTION_GOR,  # type: ignore[arg-type]
         REGION,
         pvt,  # type: ignore[arg-type]
-        dtype=DTYPE,  # type: ignore[arg-type]
+        # type: ignore[arg-type]
     )
     assert np.isnan(without_rv).all()
 
 
 def _mobility(pvt_cache: PVTCache) -> MobilityCache:
-    satfunc = make_satfunc_cache(len(PRESSURE), DTYPE)
+    satfunc = make_satfunc_cache(len(PRESSURE))
     satfunc.water_relative_permeability[:] = 0.2
     satfunc.oil_relative_permeability[:] = 0.5
     satfunc.gas_relative_permeability[:] = 0.1
-    return compute_mobility_cache(pvt_cache, satfunc, dtype=DTYPE)
+    return compute_mobility_cache(pvt_cache, satfunc)
 
 
 class TestMobility:
@@ -274,7 +266,7 @@ class TestTransmissibility:
         geometric = np.array([2.0, 3.0], dtype=DTYPE)
         # Pressure falls along the cells, so the first cell of each face is upstream
         falling = np.array([4000.0, 3000.0, 2000.0], dtype=DTYPE)
-        cache = transmissibility_module.make_new_cache(2, DTYPE)
+        cache = transmissibility_module.make_new_cache(2)
         transmissibility_module.update_transmissibility_cache(
             owners,  # type: ignore[arg-type]
             neighbours,  # type: ignore[arg-type]
@@ -318,13 +310,12 @@ class TestEndToEnd:
             pvt,  # type: ignore[arg-type]
             salinity=np.full(2, 35000.0, dtype=DTYPE),
             vaporized_oil_ratio=vaporized_oil_ratio,
-            dtype=DTYPE,
         )
-        satfunc = make_satfunc_cache(2, DTYPE)
+        satfunc = make_satfunc_cache(2)
         satfunc.water_relative_permeability[:] = 0.2
         satfunc.oil_relative_permeability[:] = 0.5
         satfunc.gas_relative_permeability[:] = 0.1
-        return compute_mobility_cache(pvt_cache, satfunc, dtype=DTYPE)
+        return compute_mobility_cache(pvt_cache, satfunc)
 
     def test_oil_mobility_derivative_with_respect_to_rs(self, pvt: SingleRegionPVT) -> None:
         step = 1e-3 * self.SOLUTION_GOR

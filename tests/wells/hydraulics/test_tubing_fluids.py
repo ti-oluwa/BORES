@@ -179,7 +179,7 @@ class TestDeadOil:
 
     @pytest.fixture(scope="class")
     def table(self) -> TubingFluidTable:
-        pvt = PVT.from_deck(DeckFile(DEAD_OIL_DECK), temperature=200.0, dtype=np.float64)
+        pvt = PVT.from_deck(DeckFile(DEAD_OIL_DECK), temperature=200.0)
         return build_tubing_fluid_table(
             pvt_tables=pvt.region(1).tables, temperature=200.0, gas_liquid_surface_tension=20.0
         )

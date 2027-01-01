@@ -45,7 +45,7 @@ from bores.blackoil.pvt.water_vapor import WaterVaporTables, build_water_vapor_t
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.temperature import Temperature
 from bores.serde.stores import StoreSerializable
 from bores.types import (
@@ -77,7 +77,6 @@ INTERPOLATION_DEGREES: dict[str, int] = {"linear": 1, "cubic": 3}
 def clip_compressibility(
     values: NumberArray[NDimension],
     *,
-    dtype: npt.DTypeLike,
     unit_system: UnitSystem = UnitSystem.FIELD,
     pressure: NumberArray[NDimension] | None = None,
     max_value: Number | None = None,
@@ -98,7 +97,6 @@ def clip_compressibility(
     on loudly instead of silently absorbed.
 
     :param values: Raw compressibility array before clipping.
-    :param dtype: Output dtype.
     :param unit_system: Unit system `values` are expressed in. The default ceiling
         (`c.DEFAULT_MAX_COMPRESSIBILITY`, 1/psi) is converted to it with
         `get_conversion_factors`.
@@ -143,7 +141,7 @@ def clip_compressibility(
             UserWarning,
             stacklevel=3,
         )
-    return np.clip(values, 0.0, ceiling, dtype=dtype, out=values)
+    return np.clip(values, 0.0, ceiling, dtype=COMPUTE_DTYPE, out=values)
 
 
 TWO_DIMENSIONAL_TABLES = (
@@ -253,7 +251,7 @@ def extend_pressure_rows(
     return np.concatenate(knots), np.concatenate(rows)
 
 
-def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = None) -> PVTData:
+def build_derived_tables(data: PVTData, pvt: StaticPVT) -> PVTData:
     """
     Builds `density_table` and `compressibility_table` if absent.
 
@@ -297,12 +295,12 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
                 stock_tank_oil_density
                 + solution_gor_table * stock_tank_gas_density / stb_to_volume
             ) / oil_fvf_table
-            updates["density_table"] = density_table.astype(dtype, copy=False)
+            updates["density_table"] = density_table.astype(COMPUTE_DTYPE, copy=False)
 
         # Compressibility: co = -(1/Bo)·(∂Bo/∂P)
         if data.compressibility_table is None and oil_fvf_table is not None:
             # Build dBo/dP via PCHIP derivative at each temperature column
-            dbo_dp = np.empty((n_p, n_t), dtype=dtype)
+            dbo_dp = np.empty((n_p, n_t), dtype=COMPUTE_DTYPE)
             for j in range(n_t):
                 d = PchipInterpolator(pressures, oil_fvf_table[:, j]).derivative(1)
                 dbo_dp[:, j] = d(pressures)
@@ -310,11 +308,12 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
             oil_compressibility_table = -(1.0 / oil_fvf_table) * dbo_dp
             clip_compressibility(
                 oil_compressibility_table,
-                dtype=dtype,
                 unit_system=data.unit_system,
                 context="PVT table derived oil compressibility",
             )
-            updates["compressibility_table"] = oil_compressibility_table.astype(dtype, copy=False)
+            updates["compressibility_table"] = oil_compressibility_table.astype(
+                COMPUTE_DTYPE, copy=False
+            )
 
     # Gas Phase
     elif phase == FluidPhase.GAS:
@@ -336,12 +335,12 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
                 ) / gas_fvf_table
             else:
                 density = stock_tank_gas_density / gas_fvf_table
-            updates["density_table"] = density.astype(dtype, copy=False)
+            updates["density_table"] = density.astype(COMPUTE_DTYPE, copy=False)
 
         # Compressibility: cg = 1/P - (1/z)·(∂z/∂P)
         if data.compressibility_table is None:
             if compressibility_factor_table is not None:
-                dz_dp = np.empty((n_p, n_t), dtype=dtype)
+                dz_dp = np.empty((n_p, n_t), dtype=COMPUTE_DTYPE)
                 for j in range(n_t):
                     d = PchipInterpolator(
                         pressures, compressibility_factor_table[:, j]
@@ -353,18 +352,17 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
                 )
                 clip_compressibility(
                     gas_compressibility_table,
-                    dtype=dtype,
                     unit_system=data.unit_system,
                     pressure=pressure_table,
                     context="PVT table derived gas compressibility",
                 )
                 updates["compressibility_table"] = gas_compressibility_table.astype(
-                    dtype, copy=False
+                    COMPUTE_DTYPE, copy=False
                 )
 
             elif gas_fvf_table is not None:
                 # Fallback: cg ≈ -(1/Bg)·(∂Bg/∂P)
-                dbg_dp = np.empty((n_p, n_t), dtype=dtype)
+                dbg_dp = np.empty((n_p, n_t), dtype=COMPUTE_DTYPE)
                 for j in range(n_t):
                     d = PchipInterpolator(pressures, gas_fvf_table[:, j]).derivative(1)
                     dbg_dp[:, j] = d(pressures)
@@ -372,13 +370,12 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
                 gas_compressibility_table = -(1.0 / gas_fvf_table) * dbg_dp
                 clip_compressibility(
                     gas_compressibility_table,
-                    dtype=dtype,
                     unit_system=data.unit_system,
                     pressure=pressure_table,
                     context="PVT table derived gas compressibility",
                 )
                 updates["compressibility_table"] = gas_compressibility_table.astype(
-                    dtype, copy=False
+                    COMPUTE_DTYPE, copy=False
                 )
 
     # Water Phase
@@ -395,7 +392,7 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
             salinities = data.salinities
             if salinities is not None:
                 n_s = len(salinities)
-                density_3d_table = np.empty((n_p, n_t, n_s), dtype=dtype)
+                density_3d_table = np.empty((n_p, n_t, n_s), dtype=COMPUTE_DTYPE)
                 for s_idx in range(n_s):
                     # Use gas solubility in water (Rsw) if available,
                     # otherwise fall back to gas-free approximation (Rsw = 0)
@@ -412,11 +409,11 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
                         density_3d_table[:, :, s_idx] = (
                             stock_tank_water_density / gas_free_water_fvf_table
                         )
-                updates["density_table"] = density_3d_table.astype(dtype, copy=False)
+                updates["density_table"] = density_3d_table.astype(COMPUTE_DTYPE, copy=False)
 
         # Compressibility: cw = -(1/Bw_gf)·(∂Bw_gf/∂P) [undersaturated]
         if data.compressibility_table is None and gas_free_water_fvf_table is not None:
-            dbw_dp = np.empty((n_p, n_t), dtype=dtype)
+            dbw_dp = np.empty((n_p, n_t), dtype=COMPUTE_DTYPE)
             for j in range(n_t):
                 d = PchipInterpolator(pressures, gas_free_water_fvf_table[:, j]).derivative(1)
                 dbw_dp[:, j] = d(pressures)
@@ -424,7 +421,6 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
             water_compressibility_2d_table = -(1.0 / gas_free_water_fvf_table) * dbw_dp
             clip_compressibility(
                 water_compressibility_2d_table,
-                dtype=dtype,
                 unit_system=data.unit_system,
                 context="PVT table derived water compressibility",
             )
@@ -435,7 +431,7 @@ def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = N
                     (n_p, n_t, n_s),
                 ).copy()
                 updates["compressibility_table"] = water_compressibility_3d_table.astype(
-                    dtype, copy=False
+                    COMPUTE_DTYPE, copy=False
                 )
 
     if not updates:
@@ -770,7 +766,6 @@ class PVTTable(StoreSerializable):
         validate: bool = True,
         warn_on_extrapolation: bool = False,
         pvt: StaticPVT | None = None,
-        dtype: npt.DTypeLike = None,
         pvt_extrapolation: PVTExtrapolation = "linear",
     ) -> None:
         """
@@ -788,8 +783,6 @@ class PVTTable(StoreSerializable):
             density above the bubble point. Converted to `data.unit_system` if they differ.
         :param pvt_extrapolation: What the linear tables do outside their pressures, see
             `bores.types.PVTExtrapolation`. The cubic tables are not continued.
-        :param dtype: Floating-point dtype of the tables and interpolators. Defaults to the
-            dtype of `data`, or the active `BORES` precision.
         """
         if interpolation_method not in INTERPOLATION_DEGREES:
             raise ValidationError(
@@ -860,15 +853,8 @@ class PVTTable(StoreSerializable):
             and len(data.salinities) == 1
         )
 
-        if dtype is None:
-            if data.dtype is not None:
-                self.dtype = np.dtype(data.dtype)
-            else:
-                self.dtype = get_compute_dtype()
-                data.ensure_dtype(self.dtype, force=True)
-        else:
-            self.dtype = np.dtype(dtype)
-            data.ensure_dtype(self.dtype, force=False)
+        self.dtype = COMPUTE_DTYPE
+        data.ensure_dtype(force=False)
 
         # Potentially augment data with derived tables before building interpolators
         self._pvt: StaticPVT | None = None
@@ -884,7 +870,7 @@ class PVTTable(StoreSerializable):
             self._stock_tank_oil_density = pvt.stock_tank_oil_density
             self._stock_tank_gas_density = pvt.stock_tank_gas_density
             self._stock_tank_water_density = pvt.stock_tank_water_density
-            data = build_derived_tables(data, pvt, self.dtype)
+            data = build_derived_tables(data, pvt)
 
         self._data = data
         self._interpolatants: dict[str, typing.Any] = {}
@@ -952,10 +938,14 @@ class PVTTable(StoreSerializable):
             values = 1.0 / table if reciprocal else table
             if use_pchip:
                 interpolant = build_pchip_2d_interpolator(
-                    pressures, temperatures, values, dtype=self.dtype
+                    pressures,
+                    temperatures,
+                    values,
                 )
                 derivative = build_pchip_2d_derivative_interpolator(
-                    pressures, temperatures, values, dtype=self.dtype
+                    pressures,
+                    temperatures,
+                    values,
                 )
                 if reciprocal:
                     interpolant, derivative = invert_interpolators(interpolant, derivative)
@@ -970,7 +960,10 @@ class PVTTable(StoreSerializable):
                         top_pressure=top_pressure,
                     )
                 interpolant = build_linear_2d_interpolator(
-                    knots, temperatures, values, reciprocal=reciprocal, dtype=self.dtype
+                    knots,
+                    temperatures,
+                    values,
+                    reciprocal=reciprocal,
                 )
                 derivative = build_linear_2d_interpolator(
                     knots,
@@ -978,7 +971,6 @@ class PVTTable(StoreSerializable):
                     values,
                     reciprocal=reciprocal,
                     derivative=True,
-                    dtype=self.dtype,
                 )
             self._interpolatants[name] = interpolant
             self._derivative_interpolatants[name] = derivative
@@ -1020,10 +1012,14 @@ class PVTTable(StoreSerializable):
                     )
                 if use_pchip:
                     flat = build_pchip_2d_interpolator(
-                        pressures, temperatures, flat_values, dtype=self.dtype
+                        pressures,
+                        temperatures,
+                        flat_values,
                     )
                     flat_derivative = build_pchip_2d_derivative_interpolator(
-                        pressures, temperatures, flat_values, dtype=self.dtype
+                        pressures,
+                        temperatures,
+                        flat_values,
                     )
                     if reciprocal:
                         flat, flat_derivative = invert_interpolators(flat, flat_derivative)
@@ -1033,7 +1029,6 @@ class PVTTable(StoreSerializable):
                         temperatures,
                         flat_values,
                         reciprocal=reciprocal,
-                        dtype=self.dtype,
                     )
                     flat_derivative = build_linear_2d_interpolator(
                         flat_pressures,
@@ -1041,7 +1036,6 @@ class PVTTable(StoreSerializable):
                         flat_values,
                         reciprocal=reciprocal,
                         derivative=True,
-                        dtype=self.dtype,
                     )
 
                 def over_points(
@@ -1063,10 +1057,16 @@ class PVTTable(StoreSerializable):
                 # PCHIP for the values too, so they are consistent with the derivative
                 # (`RegularGridInterpolator("cubic")` is a different, tensor-product spline).
                 interpolant = build_pchip_3d_interpolator(
-                    pressures, temperatures, third_axis, values, dtype=self.dtype
+                    pressures,
+                    temperatures,
+                    third_axis,
+                    values,
                 )
                 derivative = build_pchip_3d_derivative_interpolator(
-                    pressures, temperatures, third_axis, values, dtype=self.dtype
+                    pressures,
+                    temperatures,
+                    third_axis,
+                    values,
                 )
                 if reciprocal:
                     interpolant, derivative = invert_interpolators(interpolant, derivative)
@@ -1082,7 +1082,6 @@ class PVTTable(StoreSerializable):
                     third_axis,
                     values,
                     reciprocal=reciprocal,
-                    dtype=self.dtype,
                     **anchoring,  # type: ignore[arg-type]
                 )
                 derivative = build_linear_3d_interpolator(
@@ -1092,7 +1091,6 @@ class PVTTable(StoreSerializable):
                     values,
                     reciprocal=reciprocal,
                     derivative=True,
-                    dtype=self.dtype,
                     **anchoring,  # type: ignore[arg-type]
                 )
                 if branches:
@@ -1104,7 +1102,6 @@ class PVTTable(StoreSerializable):
                         reciprocal=reciprocal,
                         derivative=True,
                         along_third=True,
-                        dtype=self.dtype,
                         **anchoring,  # type: ignore[arg-type]
                     )
             self._interpolatants[name] = interpolant
@@ -1203,7 +1200,6 @@ class PVTTable(StoreSerializable):
                                 solution_gors,
                                 temperatures,
                                 bubble_point_array,  # type: ignore
-                                dtype=self.dtype,
                             )
                         )
                         self._derivative_interpolatants["dpb_drs"] = (
@@ -1211,7 +1207,6 @@ class PVTTable(StoreSerializable):
                                 solution_gors,
                                 temperatures,
                                 bubble_point_array,  # type: ignore
-                                dtype=self.dtype,
                             )
                         )
                     else:
@@ -1220,7 +1215,6 @@ class PVTTable(StoreSerializable):
                                 solution_gors,
                                 temperatures,
                                 bubble_point_array,
-                                dtype=self.dtype,
                             )
                         )
                         self._derivative_interpolatants["dpb_drs"] = build_linear_2d_interpolator(
@@ -1228,7 +1222,6 @@ class PVTTable(StoreSerializable):
                             temperatures,
                             bubble_point_array,
                             derivative=True,
-                            dtype=self.dtype,
                         )
 
         if phase == FluidPhase.GAS:
@@ -1268,11 +1261,12 @@ class PVTTable(StoreSerializable):
                             rv_axis,
                             temperatures,
                             dp,  # type: ignore
-                            dtype=self.dtype,
                         )
                     else:
                         self._interpolatants["dew_point_pressure"] = build_linear_2d_interpolator(
-                            rv_axis, temperatures, dp, dtype=self.dtype
+                            rv_axis,
+                            temperatures,
+                            dp,
                         )
 
         if phase == FluidPhase.WATER:
@@ -1409,7 +1403,6 @@ class PVTTable(StoreSerializable):
             validate=False,  # already validated at construction
             warn_on_extrapolation=self.warn_on_extrapolation,
             pvt=self._pvt.convert(target, table=table) if self._pvt is not None else None,
-            dtype=self.dtype,
             pvt_extrapolation=self.pvt_extrapolation,
         )
 
@@ -5017,7 +5010,6 @@ class PVTTables(StoreSerializable):
         validate: bool = True,
         warn_on_extrapolation: bool = False,
         pvt: StaticPVT | None = None,
-        dtype: npt.DTypeLike = None,
         pvt_extrapolation: PVTExtrapolation = "linear",
     ) -> Self:
         """
@@ -5029,7 +5021,6 @@ class PVTTables(StoreSerializable):
         :param warn_on_extrapolation: Log warnings when queries exceed table bounds.
         :param pvt: Reference densities for derived table construction
             (`stock_tank_oil_density`, `stock_tank_gas_density`, `stock_tank_water_density`).
-        :param dtype: Floating-point dtype of the tables.
         :param pvt_extrapolation: What the linear tables do outside their pressures, see
             `bores.types.PVTExtrapolation`.
         :returns: `PVTTables` ready for simulation.
@@ -5039,7 +5030,6 @@ class PVTTables(StoreSerializable):
             validate=validate,
             warn_on_extrapolation=warn_on_extrapolation,
             pvt=pvt,
-            dtype=dtype,
             pvt_extrapolation=pvt_extrapolation,
         )
         oil_table = PVTTable(dataset.oil, **base_kwargs) if dataset.oil is not None else None
@@ -5057,7 +5047,6 @@ class PVTTables(StoreSerializable):
         interpolation_method: InterpolationMethod = "linear",
         validate: bool = True,
         warn_on_extrapolation: bool = False,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds `PVTTables` for a single PVT region from a parsed `DeckFile`.
@@ -5073,7 +5062,6 @@ class PVTTables(StoreSerializable):
         :param interpolation_method: `"linear"` or `"cubic"`.
         :param validate: Run physical-consistency checks.
         :param warn_on_extrapolation: Log warnings on extrapolation.
-        :param dtype: Floating-point dtype of the tables.
         :returns: `PVTTables` for the specified region.
         """
         from bores.blackoil.pvt.regions import PVT
@@ -5084,7 +5072,6 @@ class PVTTables(StoreSerializable):
             interpolation_method=interpolation_method,
             validate=validate,
             warn_on_extrapolation=warn_on_extrapolation,
-            dtype=dtype,
         )
         return typing.cast(Self, regions.region(pvtnum).tables)
 

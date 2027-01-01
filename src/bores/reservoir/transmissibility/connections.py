@@ -15,11 +15,10 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.grids.base import Grid
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.transmissibility.edits import (
     edit_connections,
     replace_face_transmissibilities,
@@ -120,7 +119,6 @@ def compute_connection_transmissibilities(
     regions: "Regions | None" = None,
     net_to_gross: NumberOrArray[OneDimension] | None = None,
     unit_system: UnitSystem | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> ConnectionTransmissibilities:
     """
     Computes TPFA transmissibilities for all connections in an unstructured grid.
@@ -161,11 +159,9 @@ def compute_connection_transmissibilities(
     :param regions: Optional regions. Their `MULTREGT` multipliers, if any, scale the interior
         faces and the NNCs.
     :param net_to_gross: Optional override for the NTG array.
-    :param dtype: NumPy floating dtype for output arrays. Defaults to `bores.get_compute_dtype()`.
     :returns: `ConnectionTransmissibilities` named tuple.
     :raises ValueError: If permeability or NTG array lengths do not match `grid.n_cells`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     target_unit_system = unit_system if unit_system is not None else grid.unit_system
     unit_conversion_table: UnitConversionTable | None = None
     if target_unit_system != grid.unit_system:
@@ -176,10 +172,12 @@ def compute_connection_transmissibilities(
     # Normalise rock to the target unit system (if needed).
     rock = rock.convert(target_unit_system, table=unit_conversion_table)
 
-    kx = rock.absolute_permeability.x.astype(dtype, copy=False)
-    ky = rock.absolute_permeability.y.astype(dtype, copy=False)
-    kz = rock.absolute_permeability.z.astype(dtype, copy=False)
-    ntg = np.asarray(rock.net_to_gross if net_to_gross is None else net_to_gross, dtype=dtype)
+    kx = rock.absolute_permeability.x.astype(COMPUTE_DTYPE, copy=False)
+    ky = rock.absolute_permeability.y.astype(COMPUTE_DTYPE, copy=False)
+    kz = rock.absolute_permeability.z.astype(COMPUTE_DTYPE, copy=False)
+    ntg = np.asarray(
+        rock.net_to_gross if net_to_gross is None else net_to_gross, dtype=COMPUTE_DTYPE
+    )
 
     n_cells = grid.n_cells
     for name, array in (("Kx", kx), ("Ky", ky), ("Kz", kz), ("NTG", ntg)):
@@ -221,7 +219,6 @@ def compute_connection_transmissibilities(
         face_side_offsets=side_offsets,
         n_columns=n_columns,
         n_rows=n_rows,
-        dtype=dtype,
     )
 
     boundary_transmissibilities = compute_boundary_half_transmissibilities(
@@ -235,7 +232,6 @@ def compute_connection_transmissibilities(
         effective_ky=effective_ky,  # type: ignore[arg-type]
         effective_kz=effective_kz,  # type: ignore[arg-type]
         face_side_offsets=side_offsets,
-        dtype=dtype,
     )
 
     if grid.has_transmissibility_multipliers:
@@ -259,7 +255,8 @@ def compute_connection_transmissibilities(
     nnc_transmissibilities: NumberArray[OneDimension] | None = None
     if grid.n_nnc > 0 and grid.nnc_transmissibilities is not None:
         nnc_transmissibilities = typing.cast(
-            "NumberArray[OneDimension]", grid.nnc_transmissibilities.astype(dtype, copy=True)
+            "NumberArray[OneDimension]",
+            grid.nnc_transmissibilities.astype(COMPUTE_DTYPE, copy=True),
         )
 
     # Apply `MULTFLT` to face-based connections
@@ -282,7 +279,7 @@ def compute_connection_transmissibilities(
                 "`TRANX`, `TRANY`, `TRANZ`, `EDITNNC` and `EDITNNCR` need a grid whose cell index "
                 "is `i + j * nx + k * nx * ny`, and this grid's dimensions do not say so."
             )
-        interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
+        interior_transmissibilities = interior_transmissibilities.astype(COMPUTE_DTYPE, copy=False)
         # `EDITNNC` and `EDITNNCR` come before `MULTREGT`, which then multiplies the edited
         # value once, as it multiplies any connection.
         edit_connections(
@@ -297,7 +294,7 @@ def compute_connection_transmissibilities(
         )
 
     if regions is not None and regions.transmissibility_multipliers:
-        interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
+        interior_transmissibilities = interior_transmissibilities.astype(COMPUTE_DTYPE, copy=False)
         apply_region_multipliers(
             tables=regions.transmissibility_multipliers,
             regions=regions,
@@ -327,8 +324,8 @@ def compute_connection_transmissibilities(
         )
 
     return ConnectionTransmissibilities(
-        interior=interior_transmissibilities.astype(dtype, copy=False),
-        boundary=boundary_transmissibilities.astype(dtype, copy=False),
+        interior=interior_transmissibilities.astype(COMPUTE_DTYPE, copy=False),
+        boundary=boundary_transmissibilities.astype(COMPUTE_DTYPE, copy=False),
         nnc=nnc_transmissibilities,
         unit_system=target_unit_system,
     )
@@ -486,7 +483,6 @@ def compute_interior_tpfa_transmissibilities(
     face_side_offsets: NumberArray[ThreeDimensions],
     n_columns: Integer,
     n_rows: Integer,
-    dtype: npt.DTypeLike,
 ) -> NumberArray[OneDimension]:
     """
     Returns harmonic-mean TPFA transmissibilities for all interior faces.
@@ -510,11 +506,10 @@ def compute_interior_tpfa_transmissibilities(
         centre of its own side that holds the face, or shape `(0, 2, 3)` for none.
     :param n_columns: Cells in x, or zero when the cell index is not `i + j * nx + k * nx * ny`.
     :param n_rows: Cells in y.
-    :param dtype: Output dtype.
     :returns: Shape `(n_interior,)` transmissibility array.
     """
     n_interior = interior_face_indices.shape[0]
-    transmissibilities = np.zeros(n_interior, dtype=dtype)
+    transmissibilities = np.zeros(n_interior, dtype=COMPUTE_DTYPE)
 
     for idx in numba.prange(n_interior):  # type: ignore
         face_idx = interior_face_indices[idx]
@@ -617,7 +612,6 @@ def compute_boundary_half_transmissibilities(
     effective_ky: NumberArray[OneDimension],
     effective_kz: NumberArray[OneDimension],
     face_side_offsets: NumberArray[ThreeDimensions],
-    dtype: npt.DTypeLike,
 ) -> NumberArray[OneDimension]:
     """
     Returns owner half-transmissibilities for all boundary faces.
@@ -637,11 +631,10 @@ def compute_boundary_half_transmissibilities(
     :param effective_kz: Shape `(n_cells,)`.
     :param face_side_offsets: Shape `(n_faces, 2, 3)` vector from each cell's centre to the
         centre of its own side that holds the face, or shape `(0, 2, 3)` for none.
-    :param dtype: Output dtype.
     :returns: Shape `(n_boundary,)` half-transmissibility array.
     """
     n_boundary = boundary_face_indices.shape[0]
-    transmissibilities = np.zeros(n_boundary, dtype=dtype)
+    transmissibilities = np.zeros(n_boundary, dtype=COMPUTE_DTYPE)
 
     for idx in numba.prange(n_boundary):  # type: ignore
         face_idx = boundary_face_indices[idx]

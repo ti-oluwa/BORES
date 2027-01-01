@@ -412,7 +412,7 @@ class TestHeadAcrossABendWithTubingFluids:
                 representative_depths=np.array([1500.0]),
                 representative_measured_depths=np.array([measured_depth]),
                 connection_fluids=compile_connection_fluids(
-                    connection_samples=hydrostatic_samples()[:1], dtype=np.float64
+                    connection_samples=hydrostatic_samples()[:1],
                 ),
                 tubing_fluid_table=tubing_fluids,
                 is_injector=False,
@@ -481,7 +481,7 @@ class TestPerforationPressuresFromTable:
         walk_perforation_pressures_from_table(
             model=model.options,
             tubing_fluid_table=table,
-            branches=make_single_bore_tree(dtype=np.float64),
+            branches=make_single_bore_tree(),
             pressures=expected,
             **arguments,
         )

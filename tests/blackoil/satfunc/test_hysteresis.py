@@ -82,7 +82,7 @@ def _deck(
 
 
 def _satfunc(**options: str) -> SatFunc:
-    return SatFunc.from_deck(_deck(**options), dtype=np.float64)
+    return SatFunc.from_deck(_deck(**options))
 
 
 def _history(
@@ -285,7 +285,7 @@ class TestHysteresisAssembly:
         self,
         model: RelPermHysteresisModel | None,
     ) -> None:
-        satfunc = SatFunc.from_deck(_deck(), dtype=np.float64, relperm_model=model)
+        satfunc = SatFunc.from_deck(_deck(), relperm_model=model)
         size = 6
         saturation_region = np.array([1, 1, 2, 2, 1, 2], dtype=np.int32)
         imbibition_region = np.array([2, 2, 1, 1, 2, 1], dtype=np.int32)
@@ -301,7 +301,6 @@ class TestHysteresisAssembly:
             saturation_region=saturation_region,
             satfunc=satfunc,
             region_groups=groups,
-            dtype=np.float64,
             **history,
         )
         for pair in ((1, 2), (2, 1)):
@@ -335,7 +334,6 @@ class TestHysteresisAssembly:
             gas_saturation=gas,
             saturation_region=saturation_region,
             satfunc=satfunc,
-            dtype=np.float64,
             **history,
         )
         groups = Regions(
@@ -358,7 +356,6 @@ class TestHysteresisAssembly:
             oil_saturation=1.0 - water - gas,
             gas_saturation=gas,
             saturation_region=saturation_region,
-            dtype=np.float64,
         )
         without_history = compute_satfunc_cache(
             **arguments, satfunc=satfunc, imbibition_region=imbibition_region

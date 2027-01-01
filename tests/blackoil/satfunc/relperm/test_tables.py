@@ -38,7 +38,6 @@ class TestTabularCurveBehaviour:
             wetting_phase_relative_permeability=self.WATER,
             non_wetting_phase_relative_permeability=self.OIL,
             reference_phase="wetting",
-            dtype=np.float64,
         )
 
     def test_it_passes_through_every_row_of_both_curves(self) -> None:

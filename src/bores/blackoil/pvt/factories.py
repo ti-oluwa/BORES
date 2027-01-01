@@ -22,7 +22,6 @@ import typing
 import warnings
 
 import numpy as np
-import numpy.typing as npt
 from scipy.interpolate import RectBivariateSpline  # type: ignore[import-untyped]
 
 from bores import correlations
@@ -31,7 +30,7 @@ from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_facto
 from bores.blackoil.pvt.tables import PVTTable
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     FluidPhase,
     NDimension,
@@ -116,7 +115,6 @@ def get_gas_tables_from_pvt_table(
     pvt_table: PVTTable,
     pressure: NumberArray[NDimension],
     temperature: NumberArray[NDimension],
-    dtype: npt.DTypeLike = None,
 ) -> dict[str, NumberArray[NDimension] | None]:
     """
     Evaluates a gas `PVTTable` on a `(P, T)` meshgrid.
@@ -140,7 +138,7 @@ def get_gas_tables_from_pvt_table(
             return None
         return typing.cast(
             "NumberArray[NDimension]",
-            np.asarray(result).reshape(shape).astype(dtype, copy=False),
+            np.asarray(result).reshape(shape).astype(COMPUTE_DTYPE, copy=False),
         )
 
     return {
@@ -168,7 +166,6 @@ def build_oil_pvt_data(
     solution_gas_to_oil_ratio_table: NumberArray[TwoDimensions] | None = None,
     stock_tank_oil_density: Number | None = None,
     stock_tank_gas_density: Number | None = None,
-    dtype: npt.DTypeLike = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     **kwargs: typing.Any,
 ) -> PVTData:
@@ -214,13 +211,12 @@ def build_oil_pvt_data(
 
     n_p = len(pressures)
     n_t = len(temperatures)
-    dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
 
     _, gas_gravity, pvt_table = _resolve_gas(gas, gas_gravity)
     assert gas_gravity is not None
 
     pressure_table, temperature_table = np.meshgrid(pressures, temperatures, indexing="ij")
-    gas_gravity_table = np.full((n_p, n_t), gas_gravity, dtype=dtype)
+    gas_gravity_table = np.full((n_p, n_t), gas_gravity, dtype=COMPUTE_DTYPE)
 
     # Gas FVF grid for compressibility calculation
     gas_fvf_table: NumberArray[TwoDimensions] | None = None
@@ -229,7 +225,6 @@ def build_oil_pvt_data(
             pvt_table,
             pressure=pressure_table,
             temperature=temperature_table,
-            dtype=dtype,
         )
         gas_fvf_table = typing.cast(
             "NumberArray[TwoDimensions] | None",
@@ -258,17 +253,19 @@ def build_oil_pvt_data(
         Number,
         correlations.compute_oil_api_gravity(oil_specific_gravity=oil_specific_gravity),
     )
-    oil_api_gravity_table = np.full((n_p, n_t), oil_api_gravity, dtype=dtype)
-    specific_gravity_table = np.full((n_p, n_t), oil_specific_gravity, dtype=dtype)
+    oil_api_gravity_table = np.full((n_p, n_t), oil_api_gravity, dtype=COMPUTE_DTYPE)
+    specific_gravity_table = np.full((n_p, n_t), oil_specific_gravity, dtype=COMPUTE_DTYPE)
 
     if bubble_point_pressures is None:
-        gas_gravity_1d = np.full(n_t, gas_gravity, dtype=dtype)
+        gas_gravity_1d = np.full(n_t, gas_gravity, dtype=COMPUTE_DTYPE)
         oil_api_gravity_1d = typing.cast(
             "NumberArray[OneDimension]",
-            correlations.compute_oil_api_gravity(np.full(n_t, oil_specific_gravity, dtype=dtype)),
+            correlations.compute_oil_api_gravity(
+                np.full(n_t, oil_specific_gravity, dtype=COMPUTE_DTYPE)
+            ),
         )
         if solution_gas_to_oil_ratios is not None:
-            gas_to_oil_ratios = np.asarray(solution_gas_to_oil_ratios, dtype=dtype)
+            gas_to_oil_ratios = np.asarray(solution_gas_to_oil_ratios, dtype=COMPUTE_DTYPE)
             table_shape = (len(gas_to_oil_ratios), n_t)
             bubble_point_pressures = np.asarray(
                 correlations.compute_oil_bubble_point_pressure(
@@ -279,7 +276,7 @@ def build_oil_pvt_data(
                         gas_to_oil_ratios[:, np.newaxis], table_shape
                     ),
                 ),
-                dtype=dtype,
+                dtype=COMPUTE_DTYPE,
             )
         else:
             if estimated_solution_gor is None:
@@ -299,7 +296,7 @@ def build_oil_pvt_data(
                     gas_gravity=gas_gravity_1d,
                     oil_api_gravity=oil_api_gravity_1d,
                     temperature=temperatures,
-                    gas_to_oil_ratio=np.full(n_t, estimated_solution_gor, dtype=dtype),
+                    gas_to_oil_ratio=np.full(n_t, estimated_solution_gor, dtype=COMPUTE_DTYPE),
                 ),
             )
 
@@ -337,7 +334,7 @@ def build_oil_pvt_data(
             pb_interp
             .ev(solution_gas_to_oil_ratio_table.ravel(), temperatures_flat.ravel())
             .reshape(n_p, n_t)
-            .astype(dtype)
+            .astype(COMPUTE_DTYPE)
         )
 
     if solution_gas_to_oil_ratio_table is None:
@@ -367,7 +364,7 @@ def build_oil_pvt_data(
     )
 
     if needs_fvf and needs_co:
-        estimated_oil_compressibility = np.full((n_p, n_t), 1e-5, dtype=dtype)
+        estimated_oil_compressibility = np.full((n_p, n_t), 1e-5, dtype=COMPUTE_DTYPE)
         max_delta = 0.0
         for _ in range(10):
             formation_volume_factor_table = typing.cast(
@@ -449,7 +446,7 @@ def build_oil_pvt_data(
                     + solution_gas_to_oil_ratio_table * stock_tank_gas_density / stb_to_volume
                 )
                 / formation_volume_factor_table  # type: ignore
-            ).astype(dtype)
+            ).astype(COMPUTE_DTYPE)
         else:
             assert formation_volume_factor_table is not None
             density_table = typing.cast(
@@ -485,7 +482,6 @@ def build_oil_pvt_data(
         formation_volume_factor_table=formation_volume_factor_table,
         compressibility_table=compressibility_table,
         solution_gor_table=solution_gas_to_oil_ratio_table,
-        dtype=dtype,
         unit_system=UnitSystem.FIELD,
     ).convert(unit_system)
 
@@ -507,7 +503,6 @@ def build_gas_pvt_data(
     stock_tank_gas_density: Number | None = None,
     stock_tank_oil_density: Number | None = None,
     vaporized_oil_ratio_table: NumberArray[TwoDimensions] | None = None,
-    dtype: npt.DTypeLike = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     **kwargs: typing.Any,
 ) -> PVTData:
@@ -552,7 +547,6 @@ def build_gas_pvt_data(
     gas_name, gas_gravity, pvt_table = _resolve_gas(gas, gas_gravity)
     assert gas_gravity is not None
 
-    dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n_p = len(pressures)
     n_t = len(temperatures)
 
@@ -563,7 +557,6 @@ def build_gas_pvt_data(
             pvt_table,
             pressure=pressure_table,
             temperature=temperature_table,
-            dtype=dtype,
         )
 
         if viscosity_table is None:
@@ -592,7 +585,7 @@ def build_gas_pvt_data(
                 gas_tables.get("compressibility_factor_table"),
             )
 
-    gas_gravity_table = np.full((n_p, n_t), gas_gravity, dtype=dtype)
+    gas_gravity_table = np.full((n_p, n_t), gas_gravity, dtype=COMPUTE_DTYPE)
 
     if molecular_weight is None:
         molecular_weight_table = typing.cast(
@@ -600,7 +593,7 @@ def build_gas_pvt_data(
             correlations.compute_gas_molecular_weight(gas_gravity=gas_gravity_table),
         )
     else:
-        molecular_weight_table = np.full((n_p, n_t), molecular_weight, dtype=dtype)
+        molecular_weight_table = np.full((n_p, n_t), molecular_weight, dtype=COMPUTE_DTYPE)
 
     if compressibility_factor_table is None:
         compressibility_factor_table = typing.cast(
@@ -644,12 +637,12 @@ def build_gas_pvt_data(
                         + vaporized_oil_ratio_table * stock_tank_oil_density * stb_to_volume
                     )
                     / formation_volume_factor_table
-                ).astype(dtype, copy=False)
+                ).astype(COMPUTE_DTYPE, copy=False)
             else:
                 density_table = typing.cast(
                     "NumberArray[TwoDimensions]",
                     (stock_tank_gas_density / formation_volume_factor_table).astype(
-                        dtype, copy=False
+                        COMPUTE_DTYPE, copy=False
                     ),
                 )
         else:
@@ -700,7 +693,6 @@ def build_gas_pvt_data(
         compressibility_factor_table=compressibility_factor_table,
         solubility_in_water_table=solubility_in_water_table,
         vaporized_oil_ratio_table=vaporized_oil_ratio_table,
-        dtype=dtype,
         unit_system=UnitSystem.FIELD,
     ).convert(unit_system)
 
@@ -719,7 +711,6 @@ def build_water_pvt_data(
     bubble_point_pressure_table: NumberArray[ThreeDimensions] | None = None,
     gas_free_water_fvf_table: NumberArray[TwoDimensions] | None = None,
     stock_tank_water_density: Number | None = None,
-    dtype: npt.DTypeLike = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     **kwargs: typing.Any,
 ) -> PVTData:
@@ -756,13 +747,14 @@ def build_water_pvt_data(
     if temperatures.ndim != 1 or not np.all(np.diff(temperatures) > 0):
         raise ValidationError("`temperatures` must be a strictly increasing 1-D array.")
 
-    dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n_p = len(pressures)
     n_t = len(temperatures)
 
     if salinities is None:
         salinity = water_salinity if water_salinity is not None else c.DEFAULT_WATER_SALINITY_PPM
-        salinities = typing.cast("NumberArray[OneDimension]", np.array([salinity], dtype=dtype))
+        salinities = typing.cast(
+            "NumberArray[OneDimension]", np.array([salinity], dtype=COMPUTE_DTYPE)
+        )
 
     gas, gas_gravity, pvt_table = _resolve_gas(gas, gas_gravity)
     assert gas_gravity is not None
@@ -777,7 +769,9 @@ def build_water_pvt_data(
     # Gas Bg (2-D) for water compressibility liberation correction
     if pvt_table is not None:
         gas_tables = get_gas_tables_from_pvt_table(
-            pvt_table, pressure_table_2d, temperature_table_2d, dtype=dtype
+            pvt_table,
+            pressure_table_2d,
+            temperature_table_2d,
         )
         gas_fvf_table_2d = typing.cast(
             "NumberArray[TwoDimensions] | None",
@@ -788,14 +782,14 @@ def build_water_pvt_data(
                 gas_fvf_table_2d[:, :, np.newaxis], (n_p, n_t, n_s)
             ).copy()
         else:
-            gas_fvf_table_3d = np.ones((n_p, n_t, n_s), dtype=dtype)
+            gas_fvf_table_3d = np.ones((n_p, n_t, n_s), dtype=COMPUTE_DTYPE)
     else:
         z_factor_table_2d = typing.cast(
             "NumberArray[TwoDimensions]",
             correlations.compute_gas_compressibility_factor(
                 pressure=pressure_table_2d,
                 temperature=temperature_table_2d,
-                gas_gravity=np.full((n_p, n_t), gas_gravity, dtype=dtype),
+                gas_gravity=np.full((n_p, n_t), gas_gravity, dtype=COMPUTE_DTYPE),
             ),
         )
         gas_fvf_table_2d = typing.cast(
@@ -810,7 +804,7 @@ def build_water_pvt_data(
             gas_fvf_table_2d[:, :, np.newaxis], (n_p, n_t, n_s)
         ).copy()
 
-    gas_gravity_table_3d = np.full((n_p, n_t, n_s), gas_gravity, dtype=dtype)
+    gas_gravity_table_3d = np.full((n_p, n_t, n_s), gas_gravity, dtype=COMPUTE_DTYPE)
 
     if gas_free_water_fvf_table is None:
         gas_free_water_fvf_table = typing.cast(
@@ -869,7 +863,7 @@ def build_water_pvt_data(
     if density_table is None:
         if stock_tank_water_density is not None:
             density_table = (stock_tank_water_density / gas_free_fvf_table_3d).astype(  # type: ignore[assignment]
-                dtype
+                COMPUTE_DTYPE
             )
         else:
             density_table = typing.cast(
@@ -916,7 +910,6 @@ def build_water_pvt_data(
         compressibility_table=compressibility_table,
         bubble_point_pressure_table=bubble_point_pressure_table,
         gas_free_water_fvf_table=gas_free_water_fvf_table,
-        dtype=dtype,
         unit_system=UnitSystem.FIELD,
     ).convert(unit_system)
 
@@ -938,7 +931,6 @@ def build_pvt_dataset(
     stock_tank_oil_density: Number | None = None,
     stock_tank_gas_density: Number | None = None,
     stock_tank_water_density: Number | None = None,
-    dtype: npt.DTypeLike = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     **kwargs: typing.Any,
 ) -> PVTDataSet:
@@ -981,7 +973,6 @@ def build_pvt_dataset(
     gas_kwargs: dict[str, typing.Any] = {}
     water_kwargs: dict[str, typing.Any] = {}
     shared_kwargs: dict[str, typing.Any] = {
-        "dtype": dtype,
         "unit_system": unit_system,
     }
 

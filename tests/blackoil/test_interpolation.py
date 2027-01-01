@@ -103,7 +103,7 @@ QUERIES = np.array([
 @pytest.mark.parametrize("n_temperatures", [2, 3, 5])
 def test_2d_values_match_scipy(kind: str, n_temperatures: int) -> None:
     temperatures, table = tables(kind, np.random.default_rng(0), n_temperatures)
-    interpolate = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float64)
+    interpolate = build_pchip_2d_interpolator(PRESSURES, temperatures, table)
     for pressure, temperature in QUERIES:
         assert float(interpolate(pressure, temperature)) == pytest.approx(
             reference_2d(PRESSURES, temperatures, table, pressure, temperature),
@@ -117,7 +117,7 @@ def test_2d_values_match_scipy(kind: str, n_temperatures: int) -> None:
 def test_3d_values_match_scipy(kind: str, n_third: int) -> None:
     rng = np.random.default_rng(1)
     temperatures, third, table = tables(kind, rng, 4, n_third)
-    interpolate = build_pchip_3d_interpolator(PRESSURES, temperatures, third, table, np.float64)
+    interpolate = build_pchip_3d_interpolator(PRESSURES, temperatures, third, table)
     points = np.column_stack([QUERIES, rng.uniform(0.0, 900.0, len(QUERIES))])
     for pressure, temperature, value in points:
         expected = reference_3d(
@@ -139,8 +139,8 @@ def central_difference(
 @pytest.mark.parametrize("kind", ["smooth", "kinked", "non_monotone", "flat_runs"])
 def test_2d_derivative_is_the_slope_of_the_interpolated_surface(kind: str) -> None:
     temperatures, table = tables(kind, np.random.default_rng(0), 5)
-    value = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float64)
-    derivative = build_pchip_2d_derivative_interpolator(PRESSURES, temperatures, table, np.float64)
+    value = build_pchip_2d_interpolator(PRESSURES, temperatures, table)
+    derivative = build_pchip_2d_derivative_interpolator(PRESSURES, temperatures, table)
     # Away from nodes, where the surface is smooth enough for a difference to be a fair reference
     for pressure, temperature in [
         (1234.5, 173.0),
@@ -158,10 +158,8 @@ def test_2d_derivative_is_the_slope_of_the_interpolated_surface(kind: str) -> No
 def test_3d_derivative_is_the_slope_of_the_interpolated_surface(kind: str) -> None:
     rng = np.random.default_rng(2)
     temperatures, third, table = tables(kind, rng, 5, 9)
-    value = build_pchip_3d_interpolator(PRESSURES, temperatures, third, table, np.float64)
-    derivative = build_pchip_3d_derivative_interpolator(
-        PRESSURES, temperatures, third, table, np.float64
-    )
+    value = build_pchip_3d_interpolator(PRESSURES, temperatures, third, table)
+    derivative = build_pchip_3d_derivative_interpolator(PRESSURES, temperatures, third, table)
     for pressure, temperature, quantity in [
         (1234.5, 173.0, 333.0),
         (4321.0, 226.0, 71.0),
@@ -177,12 +175,12 @@ def test_3d_derivative_is_the_slope_of_the_interpolated_surface(kind: str) -> No
         ) == pytest.approx(expected, rel=1e-6, abs=1e-12)
 
 
-def test_results_take_the_shape_of_the_query_and_the_requested_dtype() -> None:
+def test_results_take_the_shape_of_the_query_in_double_precision() -> None:
     temperatures, table = tables("smooth", np.random.default_rng(0), 5)
-    interpolate = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float32)
+    interpolate = build_pchip_2d_interpolator(PRESSURES, temperatures, table)
     pressure = np.full((3, 4), 2000.0)
     result = interpolate(pressure, np.full((3, 4), 190.0))
-    assert result.shape == (3, 4) and result.dtype == np.float32
+    assert result.shape == (3, 4) and result.dtype == np.float64
     assert np.shape(interpolate(2000.0, 190.0)) == ()
     assert interpolate(np.array([2000.0, 3000.0]), 190.0).shape == (2,)
 
@@ -190,11 +188,11 @@ def test_results_take_the_shape_of_the_query_and_the_requested_dtype() -> None:
 def test_axes_must_be_increasing_and_the_table_must_fit_them() -> None:
     temperatures, table = tables("smooth", np.random.default_rng(0), 5)
     with pytest.raises(ValidationError, match="strictly increasing"):
-        build_pchip_2d_interpolator(PRESSURES[::-1], temperatures, table, np.float64)
+        build_pchip_2d_interpolator(PRESSURES[::-1], temperatures, table)
     with pytest.raises(ValidationError, match="at least two"):
-        build_pchip_2d_interpolator(PRESSURES, temperatures[:1], table[:, :1], np.float64)
+        build_pchip_2d_interpolator(PRESSURES, temperatures[:1], table[:, :1])
     with pytest.raises(ValidationError, match="shape"):
-        build_pchip_2d_interpolator(PRESSURES, temperatures, table[:, :3], np.float64)
+        build_pchip_2d_interpolator(PRESSURES, temperatures, table[:, :3])
 
 
 class TestCubicRuns:
@@ -204,10 +202,8 @@ class TestCubicRuns:
         rng = np.random.default_rng(3)
         temperatures = np.array([60.0, 120.0, 200.0, 300.0])
         table = np.cumsum(rng.uniform(0.1, 1.0, (PRESSURES.size, temperatures.size)), axis=0)
-        value = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float64)
-        derivative = build_pchip_2d_derivative_interpolator(
-            PRESSURES, temperatures, table, np.float64
-        )
+        value = build_pchip_2d_interpolator(PRESSURES, temperatures, table)
+        derivative = build_pchip_2d_derivative_interpolator(PRESSURES, temperatures, table)
         count = PARALLEL_THRESHOLD + 33
         pressure = rng.uniform(0.0, 5000.0, count)
         temperature = rng.uniform(0.0, 400.0, count)
@@ -231,10 +227,8 @@ class TestCubicRuns:
             rng.uniform(40.0, 250.0, 50),
             rng.uniform(-1.0, 4.0, 50),
         ])
-        value = build_pchip_3d_interpolator(PRESSURES, temperatures, thirds, table, np.float64)
-        derivative = build_pchip_3d_derivative_interpolator(
-            PRESSURES, temperatures, thirds, table, np.float64
-        )
+        value = build_pchip_3d_interpolator(PRESSURES, temperatures, thirds, table)
+        derivative = build_pchip_3d_derivative_interpolator(PRESSURES, temperatures, thirds, table)
         step = 1e-5
         shift = np.array([step, 0.0, 0.0])
         numerical = (value(points + shift) - value(points - shift)) / (2 * step)

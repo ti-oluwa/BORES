@@ -205,7 +205,7 @@ def scenario(
         oil=(oil * rate_factor).astype(dtype),
         water=(water * rate_factor).astype(dtype),
         gas=(gas * rate_factor).astype(dtype),
-        fluids=compile_connection_fluids(connection_samples=samples, dtype=dtype),
+        fluids=compile_connection_fluids(connection_samples=samples),
         samples=samples,
         diameter=0.25 * length,
     )

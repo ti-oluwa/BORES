@@ -303,7 +303,6 @@ class Hysteresis(StoreSerializable):
         *,
         water_saturation: npt.ArrayLike,
         gas_saturation: npt.ArrayLike,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Loads a `Hysteresis` from saturation arrays.
@@ -316,9 +315,8 @@ class Hysteresis(StoreSerializable):
         :param gas_saturation: Array-like (n_cells,) - gas saturation per cell (fraction).
         :returns: Initialised `Hysteresis`.
         """
-        dtype = np.dtype(dtype) if dtype is not None else COMPUTE_DTYPE
-        sw = np.asarray(water_saturation, dtype=dtype)
-        sg = np.asarray(gas_saturation, dtype=dtype)
+        sw = np.asarray(water_saturation, dtype=COMPUTE_DTYPE)
+        sg = np.asarray(gas_saturation, dtype=COMPUTE_DTYPE)
         return cls(
             max_water_saturation=typing.cast(CellArray, sw.copy()),
             max_gas_saturation=typing.cast(CellArray, sg.copy()),
@@ -342,7 +340,6 @@ class Hysteresis(StoreSerializable):
         water_imbibition_when_increasing: Boolean,
         gas_imbibition_when_increasing: Boolean,
         tolerance: Number | None = None,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Returns a new `Hysteresis` updated for the current timestep's saturations.
@@ -373,11 +370,10 @@ class Hysteresis(StoreSerializable):
             `HYSTERESIS_SATURATION_TOLERANCE` if not given.
         :returns: New `Hysteresis` reflecting this timestep.
         """
-        dtype = np.dtype(dtype) if dtype is not None else COMPUTE_DTYPE
-        sw = np.asarray(water_saturation, dtype=dtype)
-        sg = np.asarray(gas_saturation, dtype=dtype)
-        previous_sw = np.asarray(previous_water_saturation, dtype=dtype)
-        previous_sg = np.asarray(previous_gas_saturation, dtype=dtype)
+        sw = np.asarray(water_saturation, dtype=COMPUTE_DTYPE)
+        sg = np.asarray(gas_saturation, dtype=COMPUTE_DTYPE)
+        previous_sw = np.asarray(previous_water_saturation, dtype=COMPUTE_DTYPE)
+        previous_sg = np.asarray(previous_gas_saturation, dtype=COMPUTE_DTYPE)
 
         new_min_water_saturation = np.empty_like(self.min_water_saturation)
         new_min_gas_saturation = np.empty_like(self.min_gas_saturation)

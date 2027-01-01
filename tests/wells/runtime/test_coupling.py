@@ -65,7 +65,8 @@ class TestFlowingLayout:
     def test_each_wells_slots_are_its_flowing_connection_rows(self) -> None:
         compiled = make_system()
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=cell_depths(compiled), dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=cell_depths(compiled),
         )
         for well_row in range(N_WELLS):
             start, stop = buffers.flowing_offsets[well_row : well_row + 2]
@@ -80,7 +81,8 @@ class TestFlowingLayout:
         compiled = make_system()
         depths = cell_depths(compiled)
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=depths, dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=depths,
         )
         slots_before = int(buffers.flowing_offsets[-1])
         fluid_identity = id(buffers.fluids.pressures)
@@ -102,7 +104,8 @@ class TestGather:
     def test_slots_hold_the_conditions_and_derivatives_of_their_cells(self) -> None:
         compiled = make_system()
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=cell_depths(compiled), dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=cell_depths(compiled),
         )
         fluids, derivatives = make_cell_data(len(cell_depths(compiled)))
         gather(buffers, fluids, derivatives)
@@ -125,7 +128,8 @@ class TestGather:
     def test_a_well_gets_views_not_copies(self) -> None:
         compiled = make_system()
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=cell_depths(compiled), dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=cell_depths(compiled),
         )
         view = get_well_connection_fluids(buffers, well_row=2)
         derivative_view = get_well_connection_derivatives(buffers, well_row=2)
@@ -148,7 +152,8 @@ class TestConnectionPressure:
         perforations.representative_depths[first + 1] = 130.0
         depths = cell_depths(compiled)
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=depths, dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=depths,
         )
         fluids, derivatives = make_cell_data(len(depths))
         gather(buffers, fluids, derivatives)
@@ -168,7 +173,8 @@ class TestConnectionPressure:
         depths = cell_depths(compiled)
         perforations.representative_depths[:] = depths[perforations.cell_indices]
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=depths, dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=depths,
         )
         fluids, derivatives = make_cell_data(len(depths))
         gather(buffers, fluids, derivatives)
@@ -191,7 +197,8 @@ class TestGatherWritesEverySlot:
         compiled = make_system()
         depths = cell_depths(compiled)
         buffers = build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=depths, dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=depths,
         )
         for array in (*buffers.fluids, *buffers.derivatives):
             array[...] = np.nan

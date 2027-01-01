@@ -185,7 +185,6 @@ def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
             wetting_phase_relative_permeability=krw,
             non_wetting_phase_relative_permeability=krg,
             reference_phase="wetting",
-            dtype=np.float64,
         )
     return TwoPhaseRelPermTable(
         wetting_phase=FluidPhase.WATER,
@@ -194,7 +193,6 @@ def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
         wetting_phase_relative_permeability=krw[::-1],
         non_wetting_phase_relative_permeability=krg[::-1],
         reference_phase="non_wetting",
-        dtype=np.float64,
     )
 
 
@@ -323,7 +321,6 @@ def make_gas_water_capillary_pressure(axis: str) -> TwoPhaseCapillaryPressureTab
             reference_saturation=water,
             capillary_pressure=pressure,
             reference_phase="wetting",
-            dtype=np.float64,
         )
     return TwoPhaseCapillaryPressureTable(
         wetting_phase=FluidPhase.WATER,
@@ -331,7 +328,6 @@ def make_gas_water_capillary_pressure(axis: str) -> TwoPhaseCapillaryPressureTab
         reference_saturation=typing.cast("FloatArray[OneDimension]", (1.0 - water)[::-1]),
         capillary_pressure=typing.cast("FloatArray[OneDimension]", pressure[::-1]),
         reference_phase="non_wetting",
-        dtype=np.float64,
     )
 
 

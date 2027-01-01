@@ -27,7 +27,7 @@ from bores.blackoil.satfunc.utils import (
 )
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     CapillaryPressureDerivatives,
@@ -203,7 +203,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
 
     All stored arrays and all returned scalars / arrays use `dtype`. Query
     methods always cast their output to `dtype` before returning. Defaults to
-    `get_compute_dtype()` when not specified.
+    `COMPUTE_DTYPE` when not specified.
 
     **unit_system**:
 
@@ -305,16 +305,8 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
     (and the derivative interpolant) to another `UnitSystem`.
     """
 
-    dtype: npt.DTypeLike | None = attrs.field(default=None)
-    """
-    Array dtype for all stored arrays and all query return values.
-
-    Both `reference_saturation` and `capillary_pressure` are cast to this
-    dtype in `__attrs_post_init__`. Query methods (`_query`,
-    `_d_query`) cast their outputs to this dtype before returning.
-
-    Defaults to `get_compute_dtype()` when `None`.
-    """
+    dtype: npt.DTypeLike = attrs.field(init=False, default=COMPUTE_DTYPE)
+    """The dtype of all arrays, which is the compute precision."""
 
     _interp: CubicCurve = attrs.field(init=False, repr=False)
     _d_interp: CubicCurve = attrs.field(init=False, repr=False)
@@ -336,9 +328,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
 
         validate_strictly_increasing(values=self.reference_saturation, name="reference_saturation")
 
-        # Resolve and enforce dtype on both stored arrays
-        dtype = np.dtype(self.dtype) if self.dtype is not None else get_compute_dtype()
-        object.__setattr__(self, "dtype", dtype)
+        dtype = COMPUTE_DTYPE
         object.__setattr__(
             self,
             "reference_saturation",
@@ -360,7 +350,6 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
-            dtype=dtype,
         )
         object.__setattr__(self, "_interp", interp)
         object.__setattr__(self, "_d_interp", d_interp)
@@ -922,7 +911,6 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             spacing=self.spacing,
             curve_interpolation=self.curve_interpolation,
             unit_system=target,
-            dtype=self.dtype,
         )
 
     @classmethod
@@ -938,7 +926,6 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
         curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds a `TwoPhaseCapillaryPressureTable` for one saturation region from a `DeckFile`.
@@ -985,12 +972,10 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
         :param curve_interpolation: How the curves are interpolated between the table's points.
-        :param dtype: Array dtype for all stored arrays and query returns.
         :returns: `TwoPhaseCapillaryPressureTable` for the specified region and system.
         :raises ValidationError: When the required keyword is missing or the region
             index is out of range.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         region_index = max(satnum - 1, 0)
         unit_system = deck_file.unit_system
 
@@ -1012,8 +997,8 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         if system == "oil_water":
             keyword = "SWOF" if keyword_family == "first" else "SWFN"
             rows = require(keyword)
-            sw = np.array([row["sw"] for row in rows], dtype=dtype)
-            pcow = np.array([row["pcow"] for row in rows], dtype=dtype)
+            sw = np.array([row["sw"] for row in rows], dtype=COMPUTE_DTYPE)
+            pcow = np.array([row["pcow"] for row in rows], dtype=COMPUTE_DTYPE)
             return cls(
                 wetting_phase=FluidPhase.WATER,
                 non_wetting_phase=FluidPhase.OIL,
@@ -1025,14 +1010,13 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                 spacing=spacing,
                 curve_interpolation=curve_interpolation,
                 unit_system=unit_system,
-                dtype=dtype,
             )
 
         elif system == "gas_oil":
             keyword = "SGOF" if keyword_family == "first" else "SGFN"
             rows = require(keyword)
-            sg = np.array([row["sg"] for row in rows], dtype=dtype)
-            pcog = np.array([row["pcog"] for row in rows], dtype=dtype)
+            sg = np.array([row["sg"] for row in rows], dtype=COMPUTE_DTYPE)
+            pcog = np.array([row["pcog"] for row in rows], dtype=COMPUTE_DTYPE)
             return cls(
                 wetting_phase=FluidPhase.OIL,
                 non_wetting_phase=FluidPhase.GAS,
@@ -1044,7 +1028,6 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                 spacing=spacing,
                 curve_interpolation=curve_interpolation,
                 unit_system=unit_system,
-                dtype=dtype,
             )
 
         elif system == "gas_water":
@@ -1067,8 +1050,8 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                     rows = require("SGFN")
 
             pressure_column = "pcgw" if "pcgw" in rows[0] else "pcog"
-            sg = np.array([row["sg"] for row in rows], dtype=dtype)
-            pcgw = np.array([row[pressure_column] for row in rows], dtype=dtype)
+            sg = np.array([row["sg"] for row in rows], dtype=COMPUTE_DTYPE)
+            pcgw = np.array([row[pressure_column] for row in rows], dtype=COMPUTE_DTYPE)
             return cls(
                 wetting_phase=FluidPhase.WATER,
                 non_wetting_phase=FluidPhase.GAS,
@@ -1080,7 +1063,6 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                 spacing=spacing,
                 curve_interpolation=curve_interpolation,
                 unit_system=unit_system,
-                dtype=dtype,
             )
 
         raise ValidationError(
@@ -1282,15 +1264,6 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
                 "Wetting phase of `oil_water_table` cannot be the same as non-wetting phase of `gas_oil_table`."
             )
 
-        # Validate matching dtype between the two sub-tables
-        ow_dtype = np.dtype(self.oil_water_table.dtype)
-        go_dtype = np.dtype(self.gas_oil_table.dtype)
-        if ow_dtype != go_dtype:
-            raise ValidationError(
-                f"`oil_water_table` dtype ({ow_dtype}) and `gas_oil_table` dtype "
-                f"({go_dtype}) must match. Convert one of the tables before combining."
-            )
-
         # Validate matching unit_system between the two sub-tables
         if self.oil_water_table.unit_system != self.gas_oil_table.unit_system:
             raise ValidationError(
@@ -1453,7 +1426,6 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
         curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds a `ThreePhaseCapillaryPressureTable` for one saturation region from
@@ -1491,11 +1463,9 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
         :param curve_interpolation: How the curves are interpolated between the table's points.
-        :param dtype: Array dtype shared by both sub-tables and all query returns.
         :returns: `ThreePhaseCapillaryPressureTable` for the specified region.
         :raises ValidationError: When required keywords are missing.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         region_index = max(satnum - 1, 0)
 
         def has(keyword: str) -> bool:
@@ -1510,7 +1480,6 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             spacing=spacing,
             curve_interpolation=curve_interpolation,
-            dtype=dtype,
         )
 
         family: typing.Literal["first", "second"]

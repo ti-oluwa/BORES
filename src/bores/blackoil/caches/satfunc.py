@@ -6,7 +6,6 @@ cache for black-oil simulation.
 import typing
 
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     HysteresisCapillaryPressureTable,
@@ -19,7 +18,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTabl
 from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.blackoil.satfunc.scaling.factories import is_scalable
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.types import (
     Boolean,
@@ -129,8 +128,8 @@ CAPILLARY_PRESSURE_FIELDS: tuple[str, ...] = (
 )
 
 
-def make_new_cache(n_cells: int, dtype: npt.DTypeLike) -> SatFuncCache:
-    fields = {name: np.full(n_cells, np.nan, dtype=dtype) for name in CACHE_NAN_FIELDS}
+def make_new_cache(n_cells: int) -> SatFuncCache:
+    fields = {name: np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE) for name in CACHE_NAN_FIELDS}
     return SatFuncCache(
         **fields,
         saturation_region=np.zeros(n_cells, dtype=np.int32),
@@ -180,7 +179,6 @@ def compute_satfunc_cache(
     leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None = None,
     capillary_effects_enabled: Boolean = True,
     out: SatFuncCache | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> SatFuncCache:
     """
     Builds (or refresh, in place) a `SatFuncCache` from current
@@ -259,8 +257,7 @@ def compute_satfunc_cache(
             )
         cache = out
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-        cache = make_new_cache(n_cells, dtype=dtype)
+        cache = make_new_cache(n_cells)
 
     cache.saturation_region[:] = saturation_region
     if region_groups is None:

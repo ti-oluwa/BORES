@@ -33,7 +33,7 @@ from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTables
 from bores.blackoil.pvt.water_vapor import WaterVaporFields, apply_water_vapor
 from bores.constants import c
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.regions import RegionGroups
 from bores.types import (
     Boolean,
@@ -339,7 +339,6 @@ def has_water_vapor(pvt: PVT, regions: typing.Iterable[Integer]) -> Boolean:
 
 def make_new_cache(
     n_cells: Integer,
-    dtype: npt.DTypeLike,
     diagnostics: Boolean = True,
     water_vapor: Boolean = False,
 ) -> PVTCache:
@@ -347,7 +346,6 @@ def make_new_cache(
     Allocates a `PVTCache` of `NaN`.
 
     :param n_cells: Number of cells.
-    :param dtype: Array dtype.
     :param diagnostics: Whether to hold the fields for reporting (`DIAGNOSTIC_FIELDS`).
     :param water_vapor: Whether to hold the derivatives with respect to `Rvw` (see
         `has_water_vapor`).
@@ -357,12 +355,12 @@ def make_new_cache(
         name: (
             None
             if not diagnostics and name in DIAGNOSTIC_FIELDS
-            else np.full(n_cells, np.nan, dtype=dtype)
+            else np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE)
         )
         for name in CACHE_NAN_FIELDS
     }
     vapor_fields = {
-        name: np.full(n_cells if water_vapor else 0, np.nan, dtype=dtype)
+        name: np.full(n_cells if water_vapor else 0, np.nan, dtype=COMPUTE_DTYPE)
         for name in WATER_VAPOR_FIELDS
     }
     return PVTCache(
@@ -796,7 +794,6 @@ def compute_pvt_cache(
     pvt: PVT,
     salinity: CellArray | None = None,
     out: PVTCache | None = None,
-    dtype: npt.DTypeLike = None,
     vaporized_oil_ratio: CellArray | None = None,
     freeze_saturation_pressure: Boolean = False,
     frozen_bubble_point_pressure: CellArray | None = None,
@@ -872,8 +869,6 @@ def compute_pvt_cache(
         `None` uses each table's own default salinity throughout.
     :param out: Previous `PVTCache` to overwrite in place, or `None` to
         allocate a new one.
-    :param dtype: Output array dtype for a newly allocated cache.
-        `bores.precision.get_compute_dtype()` if not given.
     :param vaporized_oil_ratio: Optional shape `(n_cells,)` current `Rv`, the
         wet-gas counterpart of `solution_gas_oil_ratio`: authoritative for
         undersaturated gas, capped at `Rv_sat(P, T)` for saturated gas. Gas
@@ -977,10 +972,8 @@ def compute_pvt_cache(
             for name in WATER_VAPOR_FIELDS:
                 getattr(cache, name).fill(np.nan)
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         cache = make_new_cache(
             n_cells,
-            dtype=dtype,
             water_vapor=has_water_vapor(pvt=pvt, regions=np.unique(pvt_region)),
         )
 
@@ -1535,7 +1528,6 @@ def compute_saturation_pressures(
     pvt_region: npt.NDArray[np.integer],
     pvt: PVT,
     vaporized_oil_ratio: CellArray | None = None,
-    dtype: npt.DTypeLike | None = None,
 ) -> tuple[CellArray, CellArray]:
     """
     Returns bubble-point and dew-point pressure of every cell at the given state, for use as the
@@ -1550,14 +1542,12 @@ def compute_saturation_pressures(
     :param pvt: `PVT` to evaluate against.
     :param vaporized_oil_ratio: Optional shape `(n_cells,)` `Rv`. Without it there is no dew
         point (`NaN`).
-    :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
     :return: Two-tuple of the bubble-point and dew-point pressure arrays, `NaN` where a cell
         has no such pressure (no oil or gas table, or no saturation-pressure table).
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n_cells = len(temperature)
-    bubble_point = np.full(n_cells, np.nan, dtype=dtype)
-    dew_point = np.full(n_cells, np.nan, dtype=dtype)
+    bubble_point = np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE)
+    dew_point = np.full(n_cells, np.nan, dtype=COMPUTE_DTYPE)
     for region in np.unique(pvt_region):
         mask = pvt_region == region
         tables = pvt.region(region).tables

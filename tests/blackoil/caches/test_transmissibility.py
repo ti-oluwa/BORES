@@ -66,14 +66,14 @@ def make_caches(
     gas_density: Number,
     n_cells: int = 3,
 ) -> tuple[PVTCache, MobilityCache]:
-    pvt = pvt_module.make_new_cache(n_cells, dtype=DTYPE)
+    pvt = pvt_module.make_new_cache(n_cells)
     pvt.water_density[:] = water_density
     pvt.oil_density[:] = oil_density
     pvt.gas_density[:] = gas_density
     pvt.water_viscosity[:] = 1.0
     pvt.oil_viscosity[:] = 2.0
     pvt.gas_viscosity[:] = 0.02
-    mobility = mobility_module.make_new_cache(n_cells, dtype=DTYPE)
+    mobility = mobility_module.make_new_cache(n_cells)
     mobility.water_mobility[:] = 1.0 * np.arange(1, n_cells + 1)
     mobility.oil_mobility[:] = 10.0 * np.arange(1, n_cells + 1)
     mobility.gas_mobility[:] = 100.0 * np.arange(1, n_cells + 1)
@@ -99,7 +99,6 @@ def compute(
         oil_water_capillary_pressure=zero,
         gas_oil_capillary_pressure=zero,
         gas_water_capillary_pressure=zero,
-        dtype=DTYPE,
         **options,  # type: ignore[arg-type]
     )
 
@@ -198,7 +197,6 @@ class TestUpwinding:
             gas_oil_capillary_pressure=zero,
             gas_water_capillary_pressure=zero,
             gravity_enabled=False,
-            dtype=DTYPE,
         )
         assert list(cache.water_upstream_cell) == [1, 2]
         assert cache.water_face_viscosity == pytest.approx([1.1, 1.2])
@@ -224,7 +222,6 @@ class TestUpwinding:
             gas_oil_capillary_pressure=zero,
             gas_water_capillary_pressure=zero,
             gravity_enabled=False,
-            dtype=DTYPE,
         )
         assert cache.water_transmissibility == pytest.approx([5.0 * 1.0, 5.0 * 2.0])
 
@@ -246,7 +243,6 @@ class TestCapillaryPressure:
             oil_water_capillary_pressure=pcow,  # type: ignore[arg-type]
             gas_oil_capillary_pressure=zero,
             gas_water_capillary_pressure=zero,
-            dtype=DTYPE,
         )
         # Pw = Po - Pcow: the middle cell's water is at 2990
         assert cache.water_potential_difference == pytest.approx([10.0, -10.0])
@@ -266,7 +262,6 @@ class TestCapillaryPressure:
             gas_oil_capillary_pressure=zero,
             gas_water_capillary_pressure=zero,
             capillary_effects_enabled=False,
-            dtype=DTYPE,
         )
         assert cache.water_potential_difference == pytest.approx([0.0, 0.0])
 
@@ -289,7 +284,6 @@ class TestReuse:
             gas_water_capillary_pressure=zero,
             gravity_enabled=False,
             out=first,
-            dtype=DTYPE,
         )
         assert again is first
         assert list(first.oil_upstream_cell) == [1, 2]
@@ -310,5 +304,4 @@ class TestReuse:
                 gas_oil_capillary_pressure=zero,
                 gas_water_capillary_pressure=zero,
                 out=wrong,
-                dtype=DTYPE,
             )

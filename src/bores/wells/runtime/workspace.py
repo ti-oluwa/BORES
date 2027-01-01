@@ -5,10 +5,9 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     IntArray,
@@ -599,7 +598,6 @@ def build_wells_workspace(
     n_wells: Integer,
     n_connections: Integer,
     well_offsets: IntArray[OneDimension] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> WellsWorkspace:
     """
     Builds an empty `WellsWorkspace` for a system of `n_wells` wells with
@@ -613,11 +611,9 @@ def build_wells_workspace(
     :param well_offsets: Shape `(n_wells + 1,)`. Where each well's connections start, as
         `CompiledPerforations.well_offsets` gives it. Sizes the stored well derivatives. Without
         it no derivatives can be stored.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `WellsWorkspace` with every row `NaN`/`UNSET_INT`/`0`.
     :raises ValidationError: If `well_offsets` does not match `n_wells` and `n_connections`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if well_offsets is None:
         derivative_offsets = np.zeros(n_wells + 1, dtype=np.int64)
     else:
@@ -631,47 +627,49 @@ def build_wells_workspace(
 
     n_block_entries = int(derivative_offsets[-1])
     return WellsWorkspace(
-        bhps=np.full(n_wells, np.nan, dtype=dtype),
-        oil_rates=np.full(n_wells, np.nan, dtype=dtype),
-        water_rates=np.full(n_wells, np.nan, dtype=dtype),
-        gas_rates=np.full(n_wells, np.nan, dtype=dtype),
-        surface_oil_rates=np.full(n_wells, np.nan, dtype=dtype),
-        surface_water_rates=np.full(n_wells, np.nan, dtype=dtype),
-        surface_gas_rates=np.full(n_wells, np.nan, dtype=dtype),
-        thps=np.full(n_wells, np.nan, dtype=dtype),
+        bhps=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        oil_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        water_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        gas_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        surface_oil_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        surface_water_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        surface_gas_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
+        thps=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
         active_limit_rows=np.full(n_wells, UNSET_INT, dtype=np.int32),
         economic_shutins=np.zeros(n_wells, dtype=np.int32),
-        connection_pressures=np.full(n_connections, np.nan, dtype=dtype),
-        connection_oil_rates=np.full(n_connections, np.nan, dtype=dtype),
-        connection_water_rates=np.full(n_connections, np.nan, dtype=dtype),
-        connection_gas_rates=np.full(n_connections, np.nan, dtype=dtype),
+        connection_pressures=np.full(n_connections, np.nan, dtype=COMPUTE_DTYPE),
+        connection_oil_rates=np.full(n_connections, np.nan, dtype=COMPUTE_DTYPE),
+        connection_water_rates=np.full(n_connections, np.nan, dtype=COMPUTE_DTYPE),
+        connection_gas_rates=np.full(n_connections, np.nan, dtype=COMPUTE_DTYPE),
         derivative_offsets=typing.cast("IntArray[OneDimension]", derivative_offsets),
-        dq_dx_connection=np.full(n_block_entries, np.nan, dtype=dtype),
-        dqs_dx_connection=np.full(n_block_entries, np.nan, dtype=dtype),
+        dq_dx_connection=np.full(n_block_entries, np.nan, dtype=COMPUTE_DTYPE),
+        dqs_dx_connection=np.full(n_block_entries, np.nan, dtype=COMPUTE_DTYPE),
         dq_dbhp_connection=typing.cast(
-            "NumberArray[TwoDimensions]", np.full((n_connections, 3), np.nan, dtype=dtype)
+            "NumberArray[TwoDimensions]", np.full((n_connections, 3), np.nan, dtype=COMPUTE_DTYPE)
         ),
         dqs_dbhp_connection=typing.cast(
-            "NumberArray[TwoDimensions]", np.full((n_connections, 3), np.nan, dtype=dtype)
+            "NumberArray[TwoDimensions]", np.full((n_connections, 3), np.nan, dtype=COMPUTE_DTYPE)
         ),
         dq_dx_well=typing.cast(
-            "NumberArray[ThreeDimensions]", np.full((n_connections, 3, 3), np.nan, dtype=dtype)
+            "NumberArray[ThreeDimensions]",
+            np.full((n_connections, 3, 3), np.nan, dtype=COMPUTE_DTYPE),
         ),
         dqs_dx_well=typing.cast(
-            "NumberArray[ThreeDimensions]", np.full((n_connections, 3, 3), np.nan, dtype=dtype)
+            "NumberArray[ThreeDimensions]",
+            np.full((n_connections, 3, 3), np.nan, dtype=COMPUTE_DTYPE),
         ),
         dq_dbhp_well=typing.cast(
-            "NumberArray[TwoDimensions]", np.full((n_wells, 3), np.nan, dtype=dtype)
+            "NumberArray[TwoDimensions]", np.full((n_wells, 3), np.nan, dtype=COMPUTE_DTYPE)
         ),
         dqs_dbhp_well=typing.cast(
-            "NumberArray[TwoDimensions]", np.full((n_wells, 3), np.nan, dtype=dtype)
+            "NumberArray[TwoDimensions]", np.full((n_wells, 3), np.nan, dtype=COMPUTE_DTYPE)
         ),
-        dthp_dbhp=np.full(n_wells, np.nan, dtype=dtype),
+        dthp_dbhp=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
         dthp_dx=typing.cast(
-            "NumberArray[TwoDimensions]", np.full((n_connections, 3), np.nan, dtype=dtype)
+            "NumberArray[TwoDimensions]", np.full((n_connections, 3), np.nan, dtype=COMPUTE_DTYPE)
         ),
         group_control_modes=np.full(n_wells, UNSET_INT, dtype=np.int32),
-        group_target_rates=np.full(n_wells, np.nan, dtype=dtype),
+        group_target_rates=np.full(n_wells, np.nan, dtype=COMPUTE_DTYPE),
         cumulative_oil_volumes=np.zeros(n_wells, dtype=np.float64),
         cumulative_water_volumes=np.zeros(n_wells, dtype=np.float64),
         cumulative_gas_volumes=np.zeros(n_wells, dtype=np.float64),

@@ -8,12 +8,11 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.caches.mobility import MobilityCache
 from bores.blackoil.caches.pvt import PVTCache
 from bores.blackoil.pressure import compute_phase_pressures
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.model import Reservoir
 from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, Number
 from bores.units import get_hydrostatic_gradient_factor
@@ -125,8 +124,10 @@ CACHE_FLOAT_FIELDS = tuple(
 )
 
 
-def make_new_cache(n_interior_faces: int, dtype: npt.DTypeLike) -> TransmissibilityCache:
-    float_fields = {name: np.zeros(n_interior_faces, dtype=dtype) for name in CACHE_FLOAT_FIELDS}
+def make_new_cache(n_interior_faces: int) -> TransmissibilityCache:
+    float_fields = {
+        name: np.zeros(n_interior_faces, dtype=COMPUTE_DTYPE) for name in CACHE_FLOAT_FIELDS
+    }
     int_fields = {name: np.full(n_interior_faces, -1, dtype=np.int32) for name in CACHE_INT_FIELDS}
     return TransmissibilityCache(**float_fields, **int_fields)  # type: ignore[arg-type]
 
@@ -296,7 +297,6 @@ def compute_transmissibility_cache(
     gravity_enabled: Boolean = True,
     capillary_effects_enabled: Boolean = True,
     out: TransmissibilityCache | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> TransmissibilityCache:
     """
     Builds (or refresh, in place) a `TransmissibilityCache` for every interior
@@ -346,8 +346,7 @@ def compute_transmissibility_cache(
             )
         cache = out
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-        cache = make_new_cache(n_interior_faces, dtype=dtype)
+        cache = make_new_cache(n_interior_faces)
 
     owner_indices = grid.face_cell_indices[grid.interior_face_indices, 0]
     neighbour_indices = grid.face_cell_indices[grid.interior_face_indices, 1]

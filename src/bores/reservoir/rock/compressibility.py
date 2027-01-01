@@ -33,7 +33,7 @@ from typing_extensions import Self
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     CellArray,
@@ -240,7 +240,7 @@ class RockCompressibilityTable(StoreSerializable):
     **dtype**
 
     All stored arrays and all returned scalars / arrays use `dtype`.
-    Defaults to `get_compute_dtype()` when not specified.
+    Defaults to `COMPUTE_DTYPE` when not specified.
     """
 
     __abstract_serializable__ = True
@@ -254,7 +254,6 @@ class RockCompressibilityTable(StoreSerializable):
         *,
         interpolation_method: InterpolationMethod = "linear",
         unit_system: UnitSystem = UnitSystem.FIELD,
-        dtype: npt.DTypeLike = None,
         validate: bool = True,
     ) -> None:
         """
@@ -274,7 +273,6 @@ class RockCompressibilityTable(StoreSerializable):
             preserves monotonicity; linear is faster.
         :param unit_system: Unit system for all pressure inputs and outputs.
             Defaults to `FIELD` (psi).
-        :param dtype: Array dtype. Defaults to `get_compute_dtype()`.
         :param validate: Run physical-consistency checks on construction.
         """
         if interpolation_method not in ("linear", "cubic"):
@@ -283,7 +281,7 @@ class RockCompressibilityTable(StoreSerializable):
                 "Must be 'linear' or 'cubic'."
             )
 
-        self.dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
+        self.dtype = COMPUTE_DTYPE
         self.pressures = typing.cast(
             "NumberArray[OneDimension]", pressures.astype(self.dtype, copy=False)
         )
@@ -510,7 +508,6 @@ class RockCompressibilityTable(StoreSerializable):
             reference_pressure=scale(self.reference_pressure, pressure_factor),  # type: ignore[arg-type, operator]
             interpolation_method=self.interpolation_method,
             unit_system=target,
-            dtype=self.dtype,
             validate=False,  # already validated at construction
         )
 
@@ -565,7 +562,6 @@ class RockCompressibilityTable(StoreSerializable):
             "reference_pressure": self.reference_pressure,
             "interpolation_method": self.interpolation_method,
             "unit_system": self.unit_system.value,
-            "dtype": np.dtype(self.dtype).str,
         }
 
     @classmethod
@@ -582,7 +578,6 @@ class RockCompressibilityTable(StoreSerializable):
             reference_pressure=float(data["reference_pressure"]),
             interpolation_method=data.get("interpolation_method", "linear"),
             unit_system=UnitSystem(data.get("unit_system", "field")),
-            dtype=np.dtype(data["dtype"]) if "dtype" in data else None,
             validate=False,
         )
 
@@ -607,7 +602,6 @@ class RockCompressibilityTable(StoreSerializable):
         pressure_range_factor: Number | None = None,
         interpolation_method: InterpolationMethod = "linear",
         unit_system: UnitSystem = UnitSystem.FIELD,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds a `RockCompressibilityTable` from a `ROCK` scalar record.
@@ -634,7 +628,6 @@ class RockCompressibilityTable(StoreSerializable):
             and below `reference_pressure`. Defaults to the `ROCK_PRESSURE_RANGE_FACTOR` constant.
         :param interpolation_method: `"linear"` or `"cubic"`.
         :param unit_system: Unit system for pressures.
-        :param dtype: Array dtype.
         :returns: `RockCompressibilityTable` with all-ones transmissibility.
         :raises ValidationError: If inputs are physically invalid.
         """
@@ -665,14 +658,13 @@ class RockCompressibilityTable(StoreSerializable):
         )
         max_pressure = reference_pressure * pressure_range_factor  # type: ignore[operator]
 
-        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         pressures = np.union1d(  # type: ignore[arg-type]
             np.linspace(min_pressure, max_pressure, n_pressure_points),
             [reference_pressure],  # type: ignore[arg-type]
-        ).astype(dtype)
+        ).astype(COMPUTE_DTYPE)
         delta_p = pressures - reference_pressure
-        pore_volume_multipliers = np.exp(rock_compressibility * delta_p).astype(dtype)
-        transmissibility_multipliers = np.ones(pressures.shape[0], dtype=dtype)
+        pore_volume_multipliers = np.exp(rock_compressibility * delta_p).astype(COMPUTE_DTYPE)
+        transmissibility_multipliers = np.ones(pressures.shape[0], dtype=COMPUTE_DTYPE)
 
         return cls(
             pressures=typing.cast("FloatArray[OneDimension]", pressures),
@@ -685,7 +677,6 @@ class RockCompressibilityTable(StoreSerializable):
             reference_pressure=reference_pressure,
             interpolation_method=interpolation_method,
             unit_system=unit_system,
-            dtype=dtype,
         )
 
     @classmethod
@@ -695,7 +686,6 @@ class RockCompressibilityTable(StoreSerializable):
         *,
         interpolation_method: InterpolationMethod = "linear",
         unit_system: UnitSystem = UnitSystem.FIELD,
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds a `RockCompressibilityTable` from parsed `ROCKTAB` records.
@@ -708,7 +698,6 @@ class RockCompressibilityTable(StoreSerializable):
             `"pore_volume_multiplier"`, and optionally `"transmissibility_multiplier"` (default 1.0 when absent).
         :param interpolation_method: `"linear"` or `"cubic"`.
         :param unit_system: Unit system for the pressures in `rocktab_records`.
-        :param dtype: Array dtype.
         :returns: `RockCompressibilityTable`.
         :raises ValidationError: If fewer than 2 rows or non-monotone pressures.
         """
@@ -717,15 +706,14 @@ class RockCompressibilityTable(StoreSerializable):
                 f"`ROCKTAB` requires at least 2 rows; got {len(rocktab_records)}."
             )
 
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         rows = sorted(rocktab_records, key=lambda row: row["pressure"])
 
-        pressures = np.array([row["pressure"] for row in rows], dtype=dtype)
+        pressures = np.array([row["pressure"] for row in rows], dtype=COMPUTE_DTYPE)
         pore_volume_multipliers = np.array(
-            [row["pore_volume_multiplier"] for row in rows], dtype=dtype
+            [row["pore_volume_multiplier"] for row in rows], dtype=COMPUTE_DTYPE
         )
         transmissibility_multipliers = np.array(
-            [row.get("transmissibility_multiplier", 1.0) for row in rows], dtype=dtype
+            [row.get("transmissibility_multiplier", 1.0) for row in rows], dtype=COMPUTE_DTYPE
         )
 
         # Reference pressure: row where pore_volume_multiplier is nearest to 1.0
@@ -753,7 +741,6 @@ class RockCompressibilityTable(StoreSerializable):
             reference_pressure=reference_pressure,
             interpolation_method=interpolation_method,
             unit_system=unit_system,
-            dtype=dtype,
         )
 
     @classmethod
@@ -765,7 +752,6 @@ class RockCompressibilityTable(StoreSerializable):
         n_pressure_points: int = 50,
         pressure_range_factor: float = 10,
         interpolation_method: InterpolationMethod = "linear",
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds a `RockCompressibilityTable` for one region from a `DeckFile`.
@@ -776,7 +762,6 @@ class RockCompressibilityTable(StoreSerializable):
         :param deck_file: Parsed `DeckFile`.
         :param region_index: 0-based region index (default 0 -> region 1).
         :param interpolation_method: `"linear"` or `"cubic"`.
-        :param dtype: Array dtype.
         :returns: `RockCompressibilityTable` for the specified region.
         :raises ValidationError: If neither `ROCK` nor `ROCKTAB` is found, or
             the region index is out of range.
@@ -792,7 +777,6 @@ class RockCompressibilityTable(StoreSerializable):
                     rocktab_records=records,
                     interpolation_method=interpolation_method,
                     unit_system=unit_system,
-                    dtype=dtype,
                 )
 
         if rock_all is not None and region_index < len(rock_all):
@@ -806,7 +790,6 @@ class RockCompressibilityTable(StoreSerializable):
                     pressure_range_factor=pressure_range_factor,
                     interpolation_method=interpolation_method,
                     unit_system=unit_system,
-                    dtype=dtype,
                 )
 
         raise ValidationError(
@@ -930,7 +913,6 @@ class RockCompressibilityTables(StoreSerializable):
         deck_file: DeckFile,
         *,
         interpolation_method: InterpolationMethod = "linear",
-        dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Builds all rock compressibility regions' tables from a `DeckFile`.
@@ -941,14 +923,12 @@ class RockCompressibilityTables(StoreSerializable):
 
         :param deck_file: Parsed `DeckFile` containing PROPS-section keywords.
         :param interpolation_method: `"linear"` or `"cubic"`.
-        :param dtype: Array dtype; defaults to `get_compute_dtype()`.
         :returns: `RockCompressibilityTables` keyed by 1-based `ROCKNUM` index.
         :raises ValidationError: If neither `ROCK` nor `ROCKTAB` is found.
         """
         tables = load_rock_compressibility_tables(
             deck_file=deck_file,
             interpolation_method=interpolation_method,
-            dtype=dtype,
         )
         return cls(tables=tables)
 
@@ -1002,7 +982,6 @@ class RockCompressibilityTables(StoreSerializable):
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
         unit_system: UnitSystem | None = None,
-        dtype: npt.DTypeLike = None,
     ) -> RockCompressibility:
         """
         Derives per-cell `RockCompressibility` from this `RockCompressibilityTables`.
@@ -1022,10 +1001,9 @@ class RockCompressibilityTables(StoreSerializable):
         """
         n_cells = len(pressure)
         first_table = self.tables[next(iter(self.tables))]
-        dtype = np.dtype(first_table.dtype) if dtype is None else dtype
         target_unit_system = unit_system if unit_system is not None else first_table.unit_system
-        effective_compressibility = np.empty(n_cells, dtype=dtype)
-        reference_pressure = np.empty(n_cells, dtype=dtype)
+        effective_compressibility = np.empty(n_cells, dtype=COMPUTE_DTYPE)
+        reference_pressure = np.empty(n_cells, dtype=COMPUTE_DTYPE)
 
         if rock_region is None:
             table = self.region(1)
@@ -1044,7 +1022,7 @@ class RockCompressibilityTables(StoreSerializable):
                 region_pressures = pressure[mask]
                 region_compressibility = table.effective_compressibility(region_pressures)  # type: ignore[arg-type]
                 region_reference_pressure = np.full(
-                    region_pressures.shape[0], table.reference_pressure, dtype=dtype
+                    region_pressures.shape[0], table.reference_pressure, dtype=COMPUTE_DTYPE
                 )
 
                 if target_unit_system != table.unit_system:
@@ -1061,10 +1039,10 @@ class RockCompressibilityTables(StoreSerializable):
 
         return RockCompressibility(
             reference_pressure=typing.cast(
-                CellArray, reference_pressure.astype(dtype, copy=False)
+                CellArray, reference_pressure.astype(COMPUTE_DTYPE, copy=False)
             ),
             compressibility=typing.cast(
-                CellArray, effective_compressibility.astype(dtype, copy=False)
+                CellArray, effective_compressibility.astype(COMPUTE_DTYPE, copy=False)
             ),
             unit_system=target_unit_system,
         )
@@ -1122,7 +1100,6 @@ def load_rock_compressibility_tables(
     deck_file: DeckFile,
     *,
     interpolation_method: InterpolationMethod = "linear",
-    dtype: npt.DTypeLike = None,
 ) -> dict[Integer, RockCompressibilityTable]:
     """
     Builds a `{rocknum: RockCompressibilityTable}` dict from a `DeckFile`.
@@ -1134,7 +1111,6 @@ def load_rock_compressibility_tables(
 
     :param deck_file: Parsed `DeckFile` containing PROPS-section keywords.
     :param interpolation_method: `"linear"` or `"cubic"`.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: Dict keyed by 1-based `ROCKNUM` index.
     :raises ValidationError: If neither `ROCK` nor `ROCKTAB` is found or
         no valid regions could be built.
@@ -1162,7 +1138,6 @@ def load_rock_compressibility_tables(
                     rocktab_records=records,
                     interpolation_method=interpolation_method,
                     unit_system=unit_system,
-                    dtype=dtype,
                 )
                 logger.debug(
                     "Rock region %d: built from `ROCKTAB` (%d rows, %s)",
@@ -1182,7 +1157,6 @@ def load_rock_compressibility_tables(
                     rock_compressibility=float(record["compressibility"]),
                     interpolation_method=interpolation_method,
                     unit_system=unit_system,
-                    dtype=dtype,
                 )
                 logger.debug(
                     "Rock region %d: built from `ROCK` (p_ref=%.2f, cr=%.3e, %s)",

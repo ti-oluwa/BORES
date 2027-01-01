@@ -188,7 +188,6 @@ def resolve_wells(
                     for row in wells_pass.selection.taken
                     if counts[row] > 0
                 ],
-                dtype=workspace.bhps.dtype,
             )
         if bhp_response is None:
             bhp_response = np.zeros((compiled_system.perforations.cell_indices.shape[0], 3))

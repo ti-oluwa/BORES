@@ -774,9 +774,7 @@ class TestFrozenConnectionHeads:
 
     def test_a_well_held_to_a_tubing_head_pressure_limit_still_meets_it(self) -> None:
         case = make_case_with_tubing_limit(thp=1500.0)
-        workspace = build_solver_workspace(
-            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
-        )
+        workspace = build_solver_workspace(case=case, simulation_workspace=case.build_workspace())
         terms = workspace.wells
         assert terms is not None
         assemble(workspace)
@@ -1276,9 +1274,7 @@ class TestConnectionsInCellsWithoutARow:
 
     def test_the_wells_in_removed_cells_have_no_flowing_connection(self) -> None:
         case = self.make_case_without_the_injectors_layer()
-        workspace = build_solver_workspace(
-            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
-        )
+        workspace = build_solver_workspace(case=case, simulation_workspace=case.build_workspace())
         terms = workspace.wells
         assert terms is not None
         rows = workspace.topology.active.cell_to_row[terms.compiled.perforations.cell_indices]
@@ -1290,9 +1286,7 @@ class TestConnectionsInCellsWithoutARow:
 
     def test_a_schedule_opening_cannot_bring_them_back(self) -> None:
         case = self.make_case_without_the_injectors_layer()
-        workspace = build_solver_workspace(
-            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
-        )
+        workspace = build_solver_workspace(case=case, simulation_workspace=case.build_workspace())
         terms = workspace.wells
         assert terms is not None
         perforations = terms.compiled.perforations

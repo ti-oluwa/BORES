@@ -3,7 +3,6 @@
 import typing
 
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.caches.physics import PhysicsCache, compute_physics_cache
 from bores.blackoil.caches.pvt import compute_saturation_pressures
@@ -19,7 +18,6 @@ from bores.blackoil.satfunc.scaling.factories import (
     build_endpoint_scaling,
     get_leverett_rock_arguments_by_group,
 )
-from bores.precision import get_compute_dtype
 from bores.reservoir.boundary.compile import CompiledBoundaryConditions
 from bores.reservoir.boundary.workspace import AquiferWorkspace, build_aquifer_workspace
 from bores.reservoir.model import Reservoir
@@ -147,7 +145,6 @@ def build_simulation_workspace(
     hysteresis: Hysteresis | HysteresisWorkspace | None = None,
     salinity: CellArray | None = None,
     start_time: Number = 0.0,
-    dtype: npt.DTypeLike = None,
     diagnostics: Boolean = False,
 ) -> SimulationWorkspace:
     """
@@ -165,14 +162,12 @@ def build_simulation_workspace(
         gives it. Gives the wells' workspace room for their derivatives. Without it none can be stored.
     :param boundary_conditions: The run's compiled boundary conditions, if any.
     :param start_time: Simulation time the run starts at. Aquifers start responding then.
-    :param dtype: Output array dtype for every buffer. `bores.precision.get_compute_dtype()` if not given.
     :param diagnostics: Whether to build the mobility and transmissibility caches, which are for
         inspecting the initial state and are not read by the solver. They are `None` without it.
     :returns: The assembled `SimulationWorkspace`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if isinstance(hysteresis, Hysteresis):
-        hysteresis = HysteresisWorkspace.from_state(hysteresis, dtype=dtype)
+        hysteresis = HysteresisWorkspace.from_state(hysteresis)
 
     n_cells = reservoir.grid.n_cells
     pvt_region = (
@@ -193,7 +188,6 @@ def build_simulation_workspace(
             pvt_region=pvt_region,
             pvt=fluid.pvt,
             vaporized_oil_ratio=initial_state.vaporized_oil_gas_ratio,
-            dtype=dtype,
         )
 
     # The curves of every cell are scaled to its own end-points, or read as they are when none
@@ -247,7 +241,6 @@ def build_simulation_workspace(
         ),
         reference_phase=reference_phase,
         capillary_effects_enabled=capillary_effects_enabled,
-        dtype=dtype,
         diagnostics=diagnostics,
     )
     transmissibility_cache = (
@@ -262,7 +255,6 @@ def build_simulation_workspace(
             gas_water_capillary_pressure=physics_cache.satfunc.gas_water_capillary_pressure,
             gravity_enabled=runspec.physics_options.gravity_enabled,
             capillary_effects_enabled=capillary_effects_enabled,
-            dtype=dtype,
         )
         if diagnostics and physics_cache.mobility is not None
         else None
@@ -272,18 +264,15 @@ def build_simulation_workspace(
         water_vapor_volume_ratio=get_water_vapor_volume_ratios(
             pvt=fluid.pvt, pvt_region=pvt_region, unit_system=reservoir.unit_system
         ),
-        dtype=dtype,
     )
     wells_workspace = build_wells_workspace(
         n_wells=n_wells,
         n_connections=n_connections,
         well_offsets=well_offsets,
-        dtype=dtype,
     )
     aquifer_workspace = (
         build_aquifer_workspace(
             compiled=boundary_conditions.aquifers,
-            dtype=dtype,
             start_time=start_time,
         )
         if boundary_conditions is not None

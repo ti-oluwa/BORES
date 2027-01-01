@@ -13,7 +13,9 @@ from tests.blackoil.pvt.synthetic_tables import build_gas_table
 
 TEMPERATURE = 200.0
 TABLE_OPTIONS = dict(
-    temperature=TEMPERATURE, pressure_range=(500.0, 6000.0), points=30, dtype=np.float64
+    temperature=TEMPERATURE,
+    pressure_range=(500.0, 6000.0),
+    points=30,
 )
 
 
@@ -32,7 +34,7 @@ def empty_cache() -> None:
 
 @pytest.fixture(scope="module")
 def gas_table() -> PVTTable:
-    return build_gas_table(dtype=np.dtype(np.float64))
+    return build_gas_table()
 
 
 class TestFluid:

@@ -74,9 +74,7 @@ def _oil_density_at_saturation(
     )
 
 
-def build_oil_table(
-    with_undersaturated_tables: bool = False, dtype: np.dtype | None = None
-) -> PVTTable:
+def build_oil_table(with_undersaturated_tables: bool = False) -> PVTTable:
     """
     An oil table. With `with_undersaturated_tables` the undersaturated `Bo` and `μo` are read
     from 3-D `(P, T, Rs)` tables, otherwise they come from the bubble-point value and the
@@ -96,7 +94,6 @@ def build_oil_table(
         "solution_gor_table": solution_gor_at_saturation(pressure_grid, temperature_grid),
         "compressibility_table": np.full_like(pressure_grid, 1.5e-5),
         "density_table": _oil_density_at_saturation(pressure_grid, temperature_grid),
-        "dtype": dtype,
     }
     if with_undersaturated_tables:
         fvf = np.zeros((len(PRESSURES), len(TEMPERATURES), len(RS_AXIS)))
@@ -160,7 +157,7 @@ def gas_solubility_in_water(pressure: Number) -> Number:
     return 5.0 + 4e-3 * pressure
 
 
-def build_water_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_water_table() -> PVTTable:
     """
     A water table whose water swells with dissolved gas: `Bw = Bw_gf + Rsw·DV/f` with
     `DV = 0.02 + 1e-6·P`. The viscosity does not depend on the dissolved gas, as in the model.
@@ -181,7 +178,6 @@ def build_water_table(dtype: np.dtype | None = None) -> PVTTable:
         compressibility_table=np.full(over_salinity, 3e-6),
         gas_free_water_fvf_table=gas_free,
         dissolved_gas_volume_table=0.02 + 1e-6 * pressure_grid,
-        dtype=dtype,
     )
     static = StaticPVT(
         stock_tank_oil_density=53.0,
@@ -191,9 +187,7 @@ def build_water_table(dtype: np.dtype | None = None) -> PVTTable:
     return PVTTable(data=data, pvt=static, validate=False)
 
 
-def build_gas_table(
-    dtype: np.dtype | None = None, z_slope: float = 4e-5, with_solubility_in_water: bool = False
-) -> PVTTable:
+def build_gas_table(z_slope: float = 4e-5, with_solubility_in_water: bool = False) -> PVTTable:
     """A wet-gas table whose undersaturated `Bg` and `μg` come from 3-D `(P, T, Rv)` tables."""
     pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
     fvf = np.zeros((len(PRESSURES), len(TEMPERATURES), len(RV_AXIS)))
@@ -221,7 +215,6 @@ def build_gas_table(
         "density_table": _gas_density_at_saturation(pressure_grid, temperature_grid),
         "undersaturated_formation_volume_factor_table": fvf,
         "undersaturated_viscosity_table": viscosity,
-        "dtype": dtype,
     }
     if with_solubility_in_water:
         data["salinities"] = SALINITIES
@@ -231,7 +224,7 @@ def build_gas_table(
     return PVTTable(data=PVTData(**data), pvt=_static_pvt(), validate=False)
 
 
-def build_dead_oil_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_dead_oil_table() -> PVTTable:
     """An oil table with no dissolved gas: `Bo`, `μo` and `ρo` read off pressure and temperature."""
     pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
     data = PVTData(
@@ -241,12 +234,11 @@ def build_dead_oil_table(dtype: np.dtype | None = None) -> PVTTable:
         viscosity_table=_oil_viscosity_at_saturation(pressure_grid, temperature_grid),
         formation_volume_factor_table=_oil_fvf_at_saturation(pressure_grid, temperature_grid),
         density_table=_oil_density_at_saturation(pressure_grid, temperature_grid),
-        dtype=dtype,
     )
     return PVTTable(data=data, pvt=_static_pvt(), validate=False)
 
 
-def build_deck_dead_oil_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_deck_dead_oil_table() -> PVTTable:
     """A dead oil as a deck's `PVDO` builds it, with an `Rs` table of zeros."""
     records = [
         {
@@ -261,12 +253,11 @@ def build_deck_dead_oil_table(dtype: np.dtype | None = None) -> PVTTable:
         density_record={"oil": 53.0},
         temperature=200.0,
         unit_system=UnitSystem.FIELD,
-        dtype=dtype,
     )
     return PVTTable(data=data, pvt=_static_pvt(), validate=False)
 
 
-def build_dry_gas_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_dry_gas_table() -> PVTTable:
     """A gas table with no vaporized oil: `Bg`, `μg` and `ρg` read off pressure and temperature."""
     pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
     data = PVTData(
@@ -277,12 +268,11 @@ def build_dry_gas_table(dtype: np.dtype | None = None) -> PVTTable:
         formation_volume_factor_table=_gas_fvf_dry(pressure_grid, temperature_grid),
         density_table=_gas_density_at_saturation(pressure_grid, temperature_grid),
         compressibility_factor_table=0.95 - 4e-5 * pressure_grid,
-        dtype=dtype,
     )
     return PVTTable(data=data, pvt=_static_pvt(), validate=False)
 
 
-def build_constant_salinity_water_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_constant_salinity_water_table() -> PVTTable:
     """A water table of one salinity, with no dissolved gas to swell it."""
     pressure_grid, _ = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
     gas_free = 1.02 * np.exp(-3e-6 * (pressure_grid - 14.7))
@@ -296,7 +286,6 @@ def build_constant_salinity_water_table(dtype: np.dtype | None = None) -> PVTTab
         formation_volume_factor_table=gas_free[..., None],
         density_table=(WATER_STOCK_TANK_DENSITY / gas_free)[..., None],
         compressibility_table=np.full(shape, 3e-6),
-        dtype=dtype,
     )
     static = StaticPVT(
         stock_tank_oil_density=53.0,
@@ -306,7 +295,7 @@ def build_constant_salinity_water_table(dtype: np.dtype | None = None) -> PVTTab
     return PVTTable(data=data, pvt=static, validate=False)
 
 
-def build_swelling_water_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_swelling_water_table() -> PVTTable:
     """
     A water table of one salinity that swells with dissolved gas, as `build_water_table` does,
     and so has a fused form beside a gas that dissolves in it.
@@ -325,7 +314,6 @@ def build_swelling_water_table(dtype: np.dtype | None = None) -> PVTTable:
         compressibility_table=np.full(shape, 3e-6),
         gas_free_water_fvf_table=gas_free,
         dissolved_gas_volume_table=0.02 + 1e-6 * pressure_grid,
-        dtype=dtype,
     )
     static = StaticPVT(
         stock_tank_oil_density=53.0,
@@ -335,9 +323,7 @@ def build_swelling_water_table(dtype: np.dtype | None = None) -> PVTTable:
     return PVTTable(data=data, pvt=static, validate=False)
 
 
-def build_dry_gas_in_water_table(
-    dtype: np.dtype | None = None, *, with_vaporized_water: bool = True
-) -> PVTTable:
+def build_dry_gas_in_water_table(*, with_vaporized_water: bool = True) -> PVTTable:
     """
     A dry gas that dissolves in water of one salinity (`Rsw`) and carries water as vapor (`Rvw`),
     which is a CO2 and brine pair's gas.
@@ -357,7 +343,6 @@ def build_dry_gas_in_water_table(
         vaporized_water_ratio_table=1e-6
         * (1.0 + 1e-4 * pressure_grid)
         * (1.0 + 0.002 * (temperature_grid - 150.0)),
-        dtype=dtype,
     )
     return PVTTable(data=data, pvt=_static_pvt(), validate=False)
 

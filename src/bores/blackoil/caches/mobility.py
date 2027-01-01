@@ -4,11 +4,10 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.caches.pvt import PVTCache
 from bores.blackoil.caches.satfunc import SatFuncCache
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import CellArray
 
 __all__ = ["MobilityCache", "compute_mobility_cache"]
@@ -111,8 +110,8 @@ class MobilityCache(typing.NamedTuple):
 CACHE_FIELDS: tuple[str, ...] = MobilityCache._fields
 
 
-def make_new_cache(n_cells: int, dtype: npt.DTypeLike) -> MobilityCache:
-    return MobilityCache(**{name: np.zeros(n_cells, dtype=dtype) for name in CACHE_FIELDS})
+def make_new_cache(n_cells: int) -> MobilityCache:
+    return MobilityCache(**{name: np.zeros(n_cells, dtype=COMPUTE_DTYPE) for name in CACHE_FIELDS})
 
 
 @numba.njit(cache=True, parallel=True)
@@ -252,7 +251,6 @@ def compute_mobility_cache(
     pvt_cache: PVTCache,
     satfunc_cache: SatFuncCache,
     out: MobilityCache | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> MobilityCache:
     """
     Builds (or refresh, in place) a `MobilityCache` from a `PVTCache` and a
@@ -288,8 +286,7 @@ def compute_mobility_cache(
             )
         cache = out
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
-        cache = make_new_cache(n_cells, dtype=dtype)
+        cache = make_new_cache(n_cells)
 
     update_mobility_cache(pvt_cache=pvt_cache, satfunc_cache=satfunc_cache, out=cache)
     return cache

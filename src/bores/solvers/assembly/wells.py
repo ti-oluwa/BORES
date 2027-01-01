@@ -348,7 +348,6 @@ def build_well_terms(
         coupling=build_well_coupling_buffers(
             compiled_system=compiled,
             cell_center_depths=cell_center_depths,
-            dtype=np.float64,
         ),
         hydrostatic_scale=hydrostatic_scale,
         get_tubing_performance=get_tubing,

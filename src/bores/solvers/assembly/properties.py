@@ -156,7 +156,6 @@ def evaluate_properties(
             leverett_rock=inputs.leverett_rock,
             capillary_effects_enabled=inputs.capillary_effects_enabled,
             out=workspace.satfunc_cache,
-            dtype=np.float64,
         )
     )
     pvt_arguments = dict(
@@ -167,7 +166,6 @@ def evaluate_properties(
         pvt=inputs.fluid.pvt,
         salinity=inputs.salinity,
         out=workspace.pvt_cache,
-        dtype=np.float64,
         vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
         freeze_saturation_pressure=inputs.freeze_saturation_pressure,
         frozen_bubble_point_pressure=inputs.frozen_bubble_point_pressure,
@@ -568,14 +566,12 @@ def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:
     multipliers = rock.get_transmissibility_multiplier(
         pressure=state.pressure,
         rock_region=rock_region,
-        dtype=np.float64,
         out=inputs.transmissibility_multiplier_buffer,
         region_cells=inputs.rock_region_cells,
     )
     derivatives = rock.get_transmissibility_multiplier_derivative(
         pressure=state.pressure,
         rock_region=rock_region,
-        dtype=np.float64,
         out=inputs.transmissibility_multiplier_derivative_buffer,
         region_cells=inputs.rock_region_cells,
     )

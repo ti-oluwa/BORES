@@ -175,7 +175,6 @@ class TestParametricOverrides:
             satfunc=satfunc,
             region_groups=groups,
             endpoints=endpoints,
-            dtype=np.float64,
         )
         return (
             dict(
@@ -251,7 +250,6 @@ class TestParametricMaxima:
             satfunc=satfunc,
             region_groups=groups,
             endpoints=scaling.for_groups(region_groups=groups, satfunc=satfunc),
-            dtype=np.float64,
         )
         for i, krw_max in enumerate([0.4, 0.5, 0.6, 0.7]):
             expected = BrooksCoreyRelPermTable(

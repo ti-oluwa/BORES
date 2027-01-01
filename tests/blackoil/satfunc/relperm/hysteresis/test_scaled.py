@@ -44,7 +44,6 @@ def _imbibition_table() -> ThreePhaseRelPermTable:
         n_points=500,
         n_endpoint_extra=0,
         mixing_rule="baker_linear_rule",
-        dtype=np.float64,
     )
 
 

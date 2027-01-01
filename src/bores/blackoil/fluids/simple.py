@@ -15,6 +15,7 @@ from bores.blackoil.pseudo_pressure import (
 from bores.blackoil.pvt.tables import PVTTable, PVTTables
 from bores.constants import c
 from bores.errors import ValidationError
+from bores.precision import COMPUTE_DTYPE
 from bores.types import FluidPhase, Number, UnitSystem
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,6 @@ class Fluid:
         number_of_base_points: int = 500,
         number_of_endpoint_extra_points: int = 20,
         pvt_tables: PVTTables | None = None,
-        dtype: npt.DTypeLike = None,
         unit_system: UnitSystem = UnitSystem.FIELD,
         fingerprint: tuple[Number, ...] = (),
     ) -> tuple[typing.Any, ...]:
@@ -175,7 +175,7 @@ class Fluid:
             number_of_endpoint_extra_points,
             pvt_hash,
             global_pvt_hash,
-            dtype,
+            COMPUTE_DTYPE,
             unit_system,
             fingerprint,
         )
@@ -189,7 +189,6 @@ class Fluid:
         number_of_base_points: int = 500,
         number_of_endpoint_extra_points: int = 20,
         pvt_tables: PVTTables | None = None,
-        dtype: npt.DTypeLike = None,
         unit_system: UnitSystem = UnitSystem.FIELD,
         use_cache: bool = True,
     ) -> PseudoPressureTable:
@@ -358,7 +357,6 @@ class Fluid:
                 number_of_base_points=number_of_base_points,
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 pvt_tables=pvt_tables,
-                dtype=dtype,
                 unit_system=unit_system,
                 fingerprint=fingerprint_gas_properties(
                     z_factor_func=z_factor_func,  # type: ignore[arg-type]
@@ -375,6 +373,5 @@ class Fluid:
             number_of_base_points=number_of_base_points,
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             cache_key=cache_key,
-            dtype=dtype,
             unit_system=unit_system,
         )

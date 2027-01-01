@@ -1,6 +1,5 @@
 """Tests for two-phase saturation function loading from a deck."""
 
-import numpy as np
 import pytest
 
 from bores.blackoil.satfunc.regions import SatFunc
@@ -24,11 +23,11 @@ def deck(body: str) -> DeckFile:
 def test_gas_oil_only_deck_is_rejected_by_default() -> None:
     with pytest.raises(ValidationError, match="allow_two_phase"):
         with pytest.warns(UserWarning):
-            SatFunc.from_deck(deck(SGOF), dtype=np.float64)
+            SatFunc.from_deck(deck(SGOF))
 
 
 def test_gas_oil_only_deck_builds_a_two_phase_table_when_allowed() -> None:
-    satfunc = SatFunc.from_deck(deck(SGOF), allow_two_phase=True, dtype=np.float64)
+    satfunc = SatFunc.from_deck(deck(SGOF), allow_two_phase=True)
     relperm = satfunc[1].relative_permeability
     assert isinstance(relperm, TwoPhaseRelPermTable)
     result = relperm.evaluate(0.2, 0.5, 0.3)
@@ -38,7 +37,7 @@ def test_gas_oil_only_deck_builds_a_two_phase_table_when_allowed() -> None:
 
 
 def test_oil_water_only_deck_builds_a_two_phase_table_when_allowed() -> None:
-    satfunc = SatFunc.from_deck(deck(SWOF), allow_two_phase=True, dtype=np.float64)
+    satfunc = SatFunc.from_deck(deck(SWOF), allow_two_phase=True)
     relperm = satfunc[1].relative_permeability
     assert isinstance(relperm, TwoPhaseRelPermTable)
     result = relperm.evaluate(0.5, 0.5, 0.0)
@@ -47,7 +46,7 @@ def test_oil_water_only_deck_builds_a_two_phase_table_when_allowed() -> None:
 
 
 def test_complete_deck_is_unaffected_by_the_flag() -> None:
-    satfunc = SatFunc.from_deck(deck(SWOF + SGOF), allow_two_phase=True, dtype=np.float64)
+    satfunc = SatFunc.from_deck(deck(SWOF + SGOF), allow_two_phase=True)
     assert isinstance(satfunc[1].relative_permeability, ThreePhaseRelPermTable)
 
 
@@ -69,7 +68,7 @@ class TestDeckMixingRuleChoice:
 
     @staticmethod
     def rule_of(body: str, **kwargs: str) -> object:
-        satfunc = SatFunc.from_deck(deck(body + SWOF + SGOF), dtype=np.float64, **kwargs)
+        satfunc = SatFunc.from_deck(deck(body + SWOF + SGOF), **kwargs)
         return satfunc[1].relative_permeability.mixing_rule
 
     @pytest.mark.parametrize(
@@ -102,9 +101,7 @@ class TestDeckStoneExponent:
 
     @staticmethod
     def exponents(body: str, regions: int = 1, **kwargs: object) -> list[float]:
-        satfunc = SatFunc.from_deck(
-            deck(body + SWOF * regions + SGOF * regions), dtype=np.float64, **kwargs
-        )
+        satfunc = SatFunc.from_deck(deck(body + SWOF * regions + SGOF * regions), **kwargs)
         return [satfunc[n].relative_permeability.stone_exponent for n in range(1, regions + 1)]
 
     def test_each_region_gets_its_own_exponent(self) -> None:
@@ -118,7 +115,7 @@ class TestDeckStoneExponent:
 
     def test_the_exponent_changes_the_oil_relative_permeability(self) -> None:
         def oil(body: str) -> float:
-            satfunc = SatFunc.from_deck(deck(body + SWOF + SGOF), dtype=np.float64)
+            satfunc = SatFunc.from_deck(deck(body + SWOF + SGOF))
             return float(satfunc[1].relative_permeability.evaluate(0.4, 0.4, 0.2)["oil"])
 
         assert oil("STONE1\nSTONE1EX\n 2 /\n") != pytest.approx(oil("STONE1\n"), rel=1e-3)

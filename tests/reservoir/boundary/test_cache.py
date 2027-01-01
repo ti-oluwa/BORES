@@ -41,7 +41,7 @@ def compile_side(condition: object, *, default: object | None = None):
         default=default,  # type: ignore[arg-type]
         unit_system=UnitSystem.FIELD,
     )
-    return compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+    return compile_boundary_conditions(conditions, reservoir)  # type: ignore[arg-type]
 
 
 class TestFluxSign:
@@ -56,10 +56,9 @@ class TestFluxSign:
         pressure = np.array([2500.0, 2500.0])
         cache = compute_boundary_cache(
             compiled=compiled,
-            aquifer_workspace=build_aquifer_workspace(compiled.aquifers, dtype=np.float64),
+            aquifer_workspace=build_aquifer_workspace(compiled.aquifers),
             pressure=pressure,
             time=1.0,
-            dtype=np.float64,
         )
         face = compiled.productivity_indices.face_positions[0]
         assert cache.flux_values[face] == PRODUCTIVITY_INDEX * (BOUNDARY_PRESSURE - 2500.0)
@@ -75,13 +74,12 @@ class TestFluxSign:
                 aquifer_compressibility=3e-6,
             )
         )
-        workspace = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        workspace = build_aquifer_workspace(compiled.aquifers)
         cache = compute_boundary_cache(
             compiled=compiled,
             aquifer_workspace=workspace,
             pressure=np.array([2000.0, 2000.0]),
             time=1.0,
-            dtype=np.float64,
         )
         face = compiled.aquifers.face_positions[0]
         assert cache.flux_values[face] > 0.0
@@ -107,10 +105,9 @@ class TestPhasePressures:
         phase_pressures = np.array([[2500.0, 2400.0, 2300.0], [2500.0, 2400.0, 2300.0]])
         cache = compute_boundary_cache(
             compiled=compiled,
-            aquifer_workspace=build_aquifer_workspace(compiled.aquifers, dtype=np.float64),
+            aquifer_workspace=build_aquifer_workspace(compiled.aquifers),
             pressure=phase_pressures[:, 0],
             time=1.0,
-            dtype=np.float64,
             phase_pressures=phase_pressures,
         )
         face = compiled.productivity_indices.face_positions[0]
@@ -128,10 +125,9 @@ class TestPhasePressures:
         )
         cache = compute_boundary_cache(
             compiled=compiled,
-            aquifer_workspace=build_aquifer_workspace(compiled.aquifers, dtype=np.float64),
+            aquifer_workspace=build_aquifer_workspace(compiled.aquifers),
             pressure=np.array([2500.0, 2500.0]),
             time=1.0,
-            dtype=np.float64,
         )
         face = compiled.productivity_indices.face_positions[0]
         assert cache.flux_values[face] == PRODUCTIVITY_INDEX * (BOUNDARY_PRESSURE - 2500.0)
@@ -180,7 +176,7 @@ class TestAquiferPhasePressure:
                 aquifer_compressibility=3e-6,
             )
         )
-        workspace = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        workspace = build_aquifer_workspace(compiled.aquifers)
         oil_pressure = np.full(2, 2000.0)
         phase_pressures = np.column_stack([oil_pressure, oil_pressure + 150.0, oil_pressure])
         face = compiled.aquifers.face_positions[0]
@@ -191,7 +187,6 @@ class TestAquiferPhasePressure:
                 aquifer_workspace=workspace,
                 pressure=oil_pressure,
                 time=1.0,
-                dtype=np.float64,
                 phase_pressures=pressures,
             )
             return float(cache.flux_values[face])
@@ -209,7 +204,7 @@ class TestPhasePressuresDefault:
             )
         )
         pressure = np.array([2437.5, 2611.25])
-        workspace = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        workspace = build_aquifer_workspace(compiled.aquifers)
 
         def flux(*, phase_pressures: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
             cache = compute_boundary_cache(
@@ -217,7 +212,6 @@ class TestPhasePressuresDefault:
                 aquifer_workspace=workspace,
                 pressure=pressure,
                 time=1.0,
-                dtype=np.float64,
                 phase_pressures=phase_pressures,
             )
             return cache.flux_values, cache.flux_derivatives
@@ -250,13 +244,13 @@ class TestCommit:
             sides={"west": self.FETKOVICH, "east": self.CARTER_TRACY},  # type: ignore[dict-item]
             unit_system=UnitSystem.FIELD,
         )
-        compiled = compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+        compiled = compile_boundary_conditions(conditions, reservoir)  # type: ignore[arg-type]
         assert compiled.aquifers.kinds.shape[0] == 2
         return compiled
 
     def test_every_aquifer_row_takes_what_the_step_evaluates(self) -> None:
         compiled = self.compile_aquifers()
-        workspace = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        workspace = build_aquifer_workspace(compiled.aquifers)
         expected = []
         for row in range(2):
             boundary_pressure = self.PRESSURE[compiled.aquifers.owner_cells[row]]
@@ -277,12 +271,12 @@ class TestCommit:
         self,
     ) -> None:
         compiled = self.compile_aquifers()
-        stepped = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        stepped = build_aquifer_workspace(compiled.aquifers)
         for time in (1.0, 2.0, 3.0):
             commit_boundary_conditions(
                 compiled=compiled, aquifer_workspace=stepped, pressure=self.PRESSURE, time=time
             )
-        whole = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+        whole = build_aquifer_workspace(compiled.aquifers)
         commit_boundary_conditions(
             compiled=compiled, aquifer_workspace=whole, pressure=self.PRESSURE, time=3.0
         )

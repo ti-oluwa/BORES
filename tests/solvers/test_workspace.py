@@ -268,7 +268,6 @@ class TestRestrictedSaturationFunctionInputs:
                 gas_saturation=state.gas_saturation,
                 saturation_region=inputs.saturation_region,
                 satfunc=inputs.fluid.satfunc,
-                dtype=np.float64,
                 **grouping,  # type: ignore[arg-type]
             )
 

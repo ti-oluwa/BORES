@@ -152,7 +152,6 @@ def _hysteresis_pair(
         n_points=400,
         n_endpoint_extra=0,
         mixing_rule=rule_name,
-        dtype=np.float64,
     )
     options = {}
     if with_imbibition:
@@ -431,7 +430,10 @@ def test_water_wet_model_matches_its_tabular_conversion(kind: str, rule_name: st
     """Same two-phase curves and same rule, so the two representations must agree."""
     model = _model(kind, Wettability.WATER_WET, rule_name)
     table = as_three_phase_relperm_table(
-        model, n_points=400, n_endpoint_extra=0, mixing_rule=rule_name, dtype=np.float64
+        model,
+        n_points=400,
+        n_endpoint_extra=0,
+        mixing_rule=rule_name,
     )
     for sw, so, sg in _points():
         np.testing.assert_allclose(
@@ -457,7 +459,6 @@ def test_tabular_derivatives_match_finite_differences(rule_name: str) -> None:
         n_points=400,
         n_endpoint_extra=0,
         mixing_rule=rule_name,
-        dtype=np.float64,
     )
     _assert_derivatives_match_finite_differences(table, _points(), tolerance=1e-5)
 
@@ -470,14 +471,16 @@ def test_tabular_orientation_does_not_change_three_phase_results(rule_name: str)
     """
     model = _model("let", Wettability.WATER_WET, rule_name)
     default = as_three_phase_relperm_table(
-        model, n_points=500, n_endpoint_extra=0, mixing_rule=rule_name, dtype=np.float64
+        model,
+        n_points=500,
+        n_endpoint_extra=0,
+        mixing_rule=rule_name,
     )
     reoriented = as_three_phase_relperm_table(
         model,
         n_points=500,
         n_endpoint_extra=0,
         mixing_rule=rule_name,
-        dtype=np.float64,
         oil_water_reference_phase="non_wetting",
         gas_oil_reference_phase="wetting",
     )

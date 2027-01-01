@@ -115,7 +115,6 @@ class TestTables:
             non_wetting_phase_relative_permeability=self.NON_WETTING,
             reference_phase="wetting",
             curve_interpolation=curve_interpolation,
-            dtype=np.float64,
         )
 
     def capillary(self, curve_interpolation: CurveInterpolation) -> TwoPhaseCapillaryPressureTable:
@@ -126,7 +125,6 @@ class TestTables:
             capillary_pressure=self.PRESSURE,
             reference_phase="wetting",
             curve_interpolation=curve_interpolation,
-            dtype=np.float64,
         )
 
     def test_a_linear_relperm_table_equals_linear_interpolation_of_its_rows(self) -> None:
@@ -171,7 +169,7 @@ class TestTables:
                 capillary_connate_water=0.2,
                 maximum_water=0.9,
             ),
-            axis_buffers=make_table_axis_buffers(size=64, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=64),
         )
         np.testing.assert_allclose(result, np.interp(grid, self.WATER, self.PRESSURE), atol=1e-6)
 
@@ -200,7 +198,6 @@ class TestFromDeck:
         satfunc = SatFunc.from_deck(
             DeckFile("METRIC\n" + SWOF + SGOF + "\n"),
             curve_interpolation=curve_interpolation,
-            dtype=np.float64,
         )
         relperm = satfunc[1].relative_permeability
         capillary = satfunc[1].capillary_pressure
@@ -215,7 +212,6 @@ class TestFromDeck:
         satfunc = SatFunc.from_deck(
             DeckFile("METRIC\n" + SWOF + SGOF + "\n"),
             curve_interpolation="linear",
-            dtype=np.float64,
         )
         relperm = satfunc[1].relative_permeability
         assert isinstance(relperm, ThreePhaseRelPermTable)
@@ -229,7 +225,7 @@ class TestFromDeck:
     def test_a_deck_without_the_option_has_the_default(self) -> None:
         from bores.blackoil.satfunc.curves import DEFAULT_CURVE_INTERPOLATION
 
-        satfunc = SatFunc.from_deck(DeckFile("METRIC\n" + SWOF + SGOF + "\n"), dtype=np.float64)
+        satfunc = SatFunc.from_deck(DeckFile("METRIC\n" + SWOF + SGOF + "\n"))
         relperm = satfunc[1].relative_permeability
         assert isinstance(relperm, ThreePhaseRelPermTable)
         assert relperm.oil_water_table.curve_interpolation == DEFAULT_CURVE_INTERPOLATION

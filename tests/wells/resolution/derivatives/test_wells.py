@@ -226,7 +226,6 @@ def run(
         n_wells=n_wells,
         n_connections=len(perforations.well_indices),
         well_offsets=perforations.well_offsets,
-        dtype=np.float64,
     )
     fluids: list[ConnectionFluids] = []
     derivatives: list[ConnectionDerivatives] = []
@@ -234,10 +233,8 @@ def run(
         samples = make_samples(*scenario.states[row])
         flowing = system.get_flowing_connection_rows(well_row=row)
         samples = [samples[index] for index in range(len(flowing))]
-        fluids.append(compile_connection_fluids(connection_samples=samples, dtype=np.float64))
-        derivatives.append(
-            compile_connection_derivatives(connection_samples=samples, dtype=np.float64)
-        )
+        fluids.append(compile_connection_fluids(connection_samples=samples))
+        derivatives.append(compile_connection_derivatives(connection_samples=samples))
     counts = np.array([len(f.pressures) for f in fluids])
     starts = np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.int64)
     response = np.zeros((len(perforations.well_indices), 3))
@@ -252,7 +249,7 @@ def run(
         get_connection_derivatives=lambda row: derivatives[row],
         only_binding_thp=True,
         stacked_fluids=(
-            stack_connection_fluids(fluids=fluids, dtype=np.dtype(np.float64)),
+            stack_connection_fluids(fluids=fluids),
             starts,
         ),
         stacked_derivatives=stack_derivatives(parts=derivatives),
@@ -272,13 +269,12 @@ def run_with_a_non_finite_derivative(scenario: Scenario) -> None:
         n_wells=n_wells,
         n_connections=len(perforations.well_indices),
         well_offsets=perforations.well_offsets,
-        dtype=np.float64,
     )
     fluids, derivatives = [], []
     for row in range(n_wells):
         samples = make_samples(*scenario.states[row])
-        fluids.append(compile_connection_fluids(connection_samples=samples, dtype=np.float64))
-        derivative = compile_connection_derivatives(connection_samples=samples, dtype=np.float64)
+        fluids.append(compile_connection_fluids(connection_samples=samples))
+        derivative = compile_connection_derivatives(connection_samples=samples)
         if row == 0:
             derivative.dʎ_dx[:] = np.nan
         derivatives.append(derivative)
@@ -294,7 +290,7 @@ def run_with_a_non_finite_derivative(scenario: Scenario) -> None:
         get_connection_derivatives=lambda row: derivatives[row],
         only_binding_thp=True,
         stacked_fluids=(
-            stack_connection_fluids(fluids=fluids, dtype=np.dtype(np.float64)),
+            stack_connection_fluids(fluids=fluids),
             starts,
         ),
         stacked_derivatives=stack_derivatives(parts=derivatives),

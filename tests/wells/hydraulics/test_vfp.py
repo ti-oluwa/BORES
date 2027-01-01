@@ -473,7 +473,6 @@ class TestVfpThpAndSampling:
 
 def full_table(
     *,
-    dtype: type[np.floating],
     rising: bool = True,
     water_count: int = 3,
     gas_count: int = 3,
@@ -512,7 +511,6 @@ def full_table(
             artificial_lift_quantities=lifts,
             bhps=bhps,
         ),
-        dtype=dtype,
     )
 
 
@@ -563,17 +561,14 @@ def invert_with_the_interpolator(table: VFPTable, *, bhp: Number, **point: Numbe
 class TestCompiledBhpLookup:
     """The table's own BHP lookup gives what SciPy's linear interpolator gives, bit for bit."""
 
-    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
     @pytest.mark.parametrize(
         ("water_count", "gas_count", "lift_count"),
         [(3, 3, 2), (1, 3, 2), (3, 1, 2), (3, 3, 1), (1, 1, 1), (2, 1, 1)],
     )
     def test_points_inside_on_the_nodes_and_beyond_the_axes_give_the_same_bhp(
-        self, dtype: type[np.floating], water_count: int, gas_count: int, lift_count: int
+        self, water_count: int, gas_count: int, lift_count: int
     ) -> None:
-        table = full_table(
-            dtype=dtype, water_count=water_count, gas_count=gas_count, lift_count=lift_count
-        )
+        table = full_table(water_count=water_count, gas_count=gas_count, lift_count=lift_count)
         rng = np.random.default_rng(17)
         count = 400
         choices = {
@@ -598,7 +593,7 @@ class TestCompiledBhpLookup:
         expected = query_with_scipy(table, **point)
         actual = table.query(**point)
         assert actual.dtype == expected.dtype
-        if (water_count, gas_count, lift_count) == (1, 1, 1) and dtype == np.float64:
+        if (water_count, gas_count, lift_count) == (1, 1, 1):
             # SciPy evaluates a two-axis table with its own formula, which orders the products
             # differently, so the two agree to the last digit or two but not bit for bit
             np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0.0)
@@ -608,7 +603,7 @@ class TestCompiledBhpLookup:
     def test_a_scalar_point_gives_a_scalar_and_a_broadcast_one_gives_the_broadcast_shape(
         self,
     ) -> None:
-        table = full_table(dtype=np.float64)
+        table = full_table()
         scalar = table.query(flow_rate=120.0, thp=250.0, water_fraction=0.1)
         assert isinstance(scalar, float)
         assert scalar == query_with_scipy(table, flow_rate=120.0, thp=250.0, water_fraction=0.1)[0]
@@ -619,7 +614,7 @@ class TestCompiledBhpLookup:
         assert np.array_equal(grid, query_with_scipy(table, flow_rate=flows, thp=thps))
 
     def test_a_value_given_for_a_single_valued_axis_is_ignored(self) -> None:
-        table = full_table(dtype=np.float64, water_count=1)
+        table = full_table(water_count=1)
         with_value = table.query(flow_rate=120.0, thp=250.0, water_fraction=0.7)
         without = table.query(flow_rate=120.0, thp=250.0)
         assert with_value == without
@@ -643,11 +638,10 @@ class TestCompiledThpLookup:
             for flow in flows
         ]
 
-    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
     def test_the_thp_matches_the_interpolator_bit_for_bit_inside_and_outside_the_table(
-        self, dtype: type[np.floating]
+        self,
     ) -> None:
-        table = full_table(dtype=dtype)
+        table = full_table()
         rng = np.random.default_rng(5)
         for point in self.points(count=150):
             for bhp in rng.uniform(300.0, 3500.0, 3):
@@ -658,18 +652,18 @@ class TestCompiledThpLookup:
     def test_a_table_whose_bhp_falls_with_thp_is_refused_with_the_error_naming_the_point(
         self,
     ) -> None:
-        table = full_table(dtype=np.float64, rising=False)
+        table = full_table(rising=False)
         with pytest.raises(ValidationError, match="does not increase strictly"):
             table.get_thp(bhp=1000.0, flow_rate=100.0)
 
     def test_a_point_that_makes_the_extrapolated_bhp_stop_rising_is_refused(self) -> None:
-        table = full_table(dtype=np.float64)
+        table = full_table()
         with pytest.raises(ValidationError, match="does not increase strictly"):
             # Past the last flow rate the THP slope falls linearly, and goes negative
             table.get_thp(bhp=1000.0, flow_rate=1e5)
 
     def test_a_table_that_warns_on_extrapolation_still_gives_the_same_thp(self) -> None:
-        table = full_table(dtype=np.float64)
+        table = full_table()
         warning_table = VFPTable(table._data, warn_on_extrapolation=True)
         point = {"flow_rate": 100.0, "gas_fraction": 500.0, "water_fraction": 0.3}
         assert warning_table.get_thp(bhp=900.0, **point) == table.get_thp(bhp=900.0, **point)
@@ -744,7 +738,7 @@ class TestCompiledLookupVariables:
         well_type: WellType,
         flow_type: VFPFlowType,
     ) -> None:
-        base = full_table(dtype=np.float64)
+        base = full_table()
         table = VFPTable(
             attrs.evolve(
                 base._data,

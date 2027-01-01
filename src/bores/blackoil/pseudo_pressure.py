@@ -31,7 +31,7 @@ from bores.blackoil.interpolation import (
 )
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     FloatArray,
     NDimension,
@@ -207,7 +207,6 @@ def compute_pseudo_pressures_vectorized(
     z_factor_func: typing.Callable[[NumberOrArray[NDimension]], NumberOrArray[NDimension]],
     viscosity_func: typing.Callable[[NumberOrArray[NDimension]], NumberOrArray[NDimension]],
     reference_pressure: Number,
-    dtype: npt.DTypeLike = None,
 ) -> NumberArray[NDimension]:
     """
     Builds entire pseudo-pressure table values using vectorized operations.
@@ -280,7 +279,7 @@ def compute_pseudo_pressures_vectorized(
         )
     pseudo_pressures = cumulative - offset
 
-    return np.ascontiguousarray(pseudo_pressures, dtype=dtype)  # type: ignore[return-value]
+    return np.ascontiguousarray(pseudo_pressures, dtype=COMPUTE_DTYPE)  # type: ignore[return-value]
 
 
 def compute_pseudo_pressures_scalar(
@@ -289,7 +288,6 @@ def compute_pseudo_pressures_scalar(
     viscosity_func: typing.Callable[[Number], Number],
     reference_pressure: Number,
     max_workers: int,
-    dtype: npt.DTypeLike = None,
 ) -> NumberArray[NDimension]:
     """
     Builds pseudo-pressure table values using threaded scalar computation.
@@ -314,7 +312,7 @@ def compute_pseudo_pressures_scalar(
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         pseudo_pressures = list(executor.map(compute, pressures))
-    return np.ascontiguousarray(pseudo_pressures, dtype=dtype)  # type: ignore[return-value]
+    return np.ascontiguousarray(pseudo_pressures, dtype=COMPUTE_DTYPE)  # type: ignore[return-value]
 
 
 def compute_pseudo_pressures(
@@ -322,7 +320,6 @@ def compute_pseudo_pressures(
     z_factor_func: typing.Callable[[NumberOrArray[NDimension]], NumberOrArray[NDimension]],
     viscosity_func: typing.Callable[[NumberOrArray[NDimension]], NumberOrArray[NDimension]],
     reference_pressure: Number,
-    dtype: npt.DTypeLike = None,
 ) -> NumberArray[NDimension]:
     """
     Builds pseudo-pressure table values with automatic vectorization detection.
@@ -347,7 +344,6 @@ def compute_pseudo_pressures(
                 z_factor_func=z_factor_func,
                 viscosity_func=viscosity_func,
                 reference_pressure=reference_pressure,
-                dtype=dtype,
             )
         except Exception as exc:
             logger.warning(
@@ -365,7 +361,6 @@ def compute_pseudo_pressures(
         viscosity_func=viscosity_func,  # type: ignore
         reference_pressure=reference_pressure,
         max_workers=max_workers,
-        dtype=dtype,
     )
 
 
@@ -375,7 +370,6 @@ def build_pchip_interpolants_from_points(
     number_of_base_points: int,
     number_of_endpoint_extra_points: int,
     minimum_scale_span: Number = 1.0,
-    dtype: npt.DTypeLike = np.float64,
 ) -> tuple[PchipInterpolator, PchipInterpolator]:
     """
     Builds a PCHIP interp (and its analytical derivative) from arbitrary
@@ -417,10 +411,10 @@ def build_pchip_interpolants_from_points(
                 np.log10(xs[0]),
                 np.log10(xs[-1]),
                 number_of_base_points,
-                dtype=dtype,
+                dtype=COMPUTE_DTYPE,
             )
         else:
-            base = np.linspace(xs[0], xs[-1], number_of_base_points, dtype=dtype)
+            base = np.linspace(xs[0], xs[-1], number_of_base_points, dtype=COMPUTE_DTYPE)
 
         # Inject extra knots into each boundary decade
         if number_of_endpoint_extra_points > 0:
@@ -429,16 +423,16 @@ def build_pchip_interpolants_from_points(
                 xs[0],
                 xs[0] + decade_width,
                 number_of_endpoint_extra_points + 2,
-                dtype=dtype,
+                dtype=COMPUTE_DTYPE,
             )
             upper_refinement = np.linspace(
                 xs[-1] - decade_width,
                 xs[-1],
                 number_of_endpoint_extra_points + 2,
-                dtype=dtype,
+                dtype=COMPUTE_DTYPE,
             )
             base = np.unique(
-                np.concatenate((base, lower_refinement, upper_refinement), dtype=dtype)
+                np.concatenate((base, lower_refinement, upper_refinement), dtype=COMPUTE_DTYPE)
             )
 
         source_interp = PchipInterpolator(xs, vals)
@@ -487,7 +481,6 @@ class PseudoPressureTable:
         reference_pressure: Number | None = ...,
         number_of_base_points: int = ...,
         number_of_endpoint_extra_points: int = ...,
-        dtype: npt.DTypeLike | None = ...,
         unit_system: UnitSystem = ...,
     ) -> None: ...
     @typing.overload
@@ -499,7 +492,6 @@ class PseudoPressureTable:
         reference_pressure: Number | None = ...,
         number_of_base_points: int = ...,
         number_of_endpoint_extra_points: int = ...,
-        dtype: npt.DTypeLike | None = ...,
         unit_system: UnitSystem = ...,
     ) -> None: ...
 
@@ -516,7 +508,6 @@ class PseudoPressureTable:
         reference_pressure: Number | None = None,
         number_of_base_points: int = 500,
         number_of_endpoint_extra_points: int = 20,
-        dtype: npt.DTypeLike = None,
         unit_system: UnitSystem = UnitSystem.FIELD,
     ):
         """
@@ -582,7 +573,7 @@ class PseudoPressureTable:
         )
         self.number_of_base_points = number_of_base_points
         self.number_of_endpoint_extra_points = number_of_endpoint_extra_points
-        self.dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
+        self.dtype = COMPUTE_DTYPE
         self.unit_system = unit_system
 
         if value_mode:
@@ -600,8 +591,8 @@ class PseudoPressureTable:
                     f"Need at least 2 points for interpolation, got {len(pressures)}"
                 )
 
-            self.pressures = np.ascontiguousarray(pressures, dtype=dtype)
-            self.pseudo_pressures = np.ascontiguousarray(pseudo_pressures, dtype=dtype)
+            self.pressures = np.ascontiguousarray(pressures, dtype=COMPUTE_DTYPE)
+            self.pseudo_pressures = np.ascontiguousarray(pseudo_pressures, dtype=COMPUTE_DTYPE)
             self.z_factor_func = None  # type: ignore[assignment]
             self.viscosity_func = None  # type: ignore[assignment]
 
@@ -626,7 +617,7 @@ class PseudoPressureTable:
             )
             n_points = typing.cast(int, points or c.GAS_PSEUDO_PRESSURE_POINTS)
             self.pressures = np.logspace(
-                np.log10(min_pressure), np.log10(max_pressure), n_points, dtype=dtype
+                np.log10(min_pressure), np.log10(max_pressure), n_points, dtype=COMPUTE_DTYPE
             )
 
             logger.info("Building pseudo-pressure table with %d points...", n_points)
@@ -635,7 +626,6 @@ class PseudoPressureTable:
                 z_factor_func=self.z_factor_func,  # type: ignore[arg-type]
                 viscosity_func=self.viscosity_func,  # type: ignore[arg-type]
                 reference_pressure=self.reference_pressure,
-                dtype=dtype,
             )
             logger.debug(
                 "Pseudo-pressure table built: P ∈ [%.4f, %.4f] psi",
@@ -651,15 +641,14 @@ class PseudoPressureTable:
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             minimum_scale_span=1.0,
-            dtype=dtype,
         )
         knots = np.asarray(fitted.x, dtype=np.float64)
         knot_values = np.asarray(fitted(knots), dtype=np.float64)
         self._min_pressure = knots[0]
         self._max_pressure = knots[-1]
-        self._p_interp = CubicCurve(knots, knot_values, dtype=dtype)
-        self._dp_interp = CubicCurve(knots, knot_values, derivative=True, dtype=dtype)
-        self._inverse_interp = build_pchip_1d_inverse(knots, knot_values, dtype=dtype)
+        self._p_interp = CubicCurve(knots, knot_values)
+        self._dp_interp = CubicCurve(knots, knot_values, derivative=True)
+        self._inverse_interp = build_pchip_1d_inverse(knots, knot_values)
 
     def query(self, pressure: NumberOrArray[NDimension]) -> NumberOrArray[NDimension]:
         """
@@ -768,7 +757,6 @@ class PseudoPressureTable:
             reference_pressure=scale(self.reference_pressure, pressure_factor),
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
-            dtype=self.dtype,
             unit_system=target,
         )
 
@@ -788,7 +776,6 @@ def build_pseudo_pressure_table(
     points: int | None = None,
     number_of_base_points: int = 500,
     number_of_endpoint_extra_points: int = 20,
-    dtype: npt.DTypeLike = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     cache_key: typing.Hashable | None = None,
 ) -> PseudoPressureTable:
@@ -872,7 +859,6 @@ def build_pseudo_pressure_table(
         points=points,
         number_of_base_points=number_of_base_points,
         number_of_endpoint_extra_points=number_of_endpoint_extra_points,
-        dtype=dtype,
         unit_system=unit_system,
     )
 

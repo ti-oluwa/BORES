@@ -66,7 +66,6 @@ def pvt_cache(
         pvt_region=np.ones(count, dtype=int),
         pvt=case.model.fluid.pvt,
         salinity=np.full(count, SALINITY),
-        dtype=np.float64,
     )
 
 

@@ -91,7 +91,7 @@ def load(pvtgw: str, *, unit: str = "FIELD") -> PVT:
         f"RUNSPEC\n{unit}\nOIL\nGAS\nWATER\nDISGAS\nVAPOIL\nVAPWAT\nGRID\nPROPS\n"
         f"{PVTO}{PVTG}{pvtgw}{PVTW}{DENSITY}"
     )
-    return PVT.from_deck(deck, temperature=200.0, dtype=np.float64, phases=PHASES)
+    return PVT.from_deck(deck, temperature=200.0, phases=PHASES)
 
 
 def water_vapor(pvt: PVT) -> WaterVaporData:
@@ -187,7 +187,7 @@ def evaluate(
     :param rv: `Rv` of an undersaturated gas, or `None` for gas on its dew curve.
     :param rvw: `Rvw`, or `None` for gas saturated with water.
     """
-    cache = make_new_cache(n_cells=1, dtype=np.float64, diagnostics=diagnostics, water_vapor=True)
+    cache = make_new_cache(n_cells=1, diagnostics=diagnostics, water_vapor=True)
     ones = np.ones(1)
     return compute_pvt_cache(
         pressure=ones * pressure,
@@ -196,7 +196,6 @@ def evaluate(
         pvt_region=np.ones(1, dtype=np.int32),
         pvt=pvt,
         out=cache,
-        dtype=np.float64,
         vaporized_oil_ratio=ones * (0.0 if rv is None else rv),
         vaporized_water_ratio=ones * (np.nan if rvw is None else rvw),
         oil_is_saturated=np.array([True]),
@@ -343,12 +342,10 @@ class TestGasAndWaterVaporPass:
         deck = DeckFile(
             f"RUNSPEC\nFIELD\nGAS\nWATER\nVAPWAT\nGRID\nPROPS\n{make_pvtgw()}{PVTW}{DENSITY}"
         )
-        return PVT.from_deck(
-            deck, temperature=TEMPERATURE, dtype=np.float64, phases=GAS_WATER_PHASES
-        )
+        return PVT.from_deck(deck, temperature=TEMPERATURE, phases=GAS_WATER_PHASES)
 
     def evaluate_gas(self, pvt: PVT, *, pressure: Number, rvw: Number) -> PVTCache:
-        cache = make_new_cache(n_cells=1, dtype=np.float64, water_vapor=True)
+        cache = make_new_cache(n_cells=1, water_vapor=True)
         ones = np.ones(1)
         return compute_pvt_cache(
             pressure=ones * pressure,
@@ -357,7 +354,6 @@ class TestGasAndWaterVaporPass:
             pvt_region=np.ones(1, dtype=np.int32),
             pvt=pvt,
             out=cache,
-            dtype=np.float64,
             vaporized_water_ratio=ones * rvw,
             gas_is_saturated=np.array([True]),
             water_is_saturated=np.array([True]),

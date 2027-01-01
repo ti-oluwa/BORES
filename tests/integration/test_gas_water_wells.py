@@ -61,7 +61,7 @@ def resolve(
         well.system.controls.target_rates[0] = target_rate
     if bhp is not None:
         well.system.controls.target_bhps[0] = bhp
-    fluids = compile_connection_fluids(connection_samples=gas_water_samples(), dtype=np.float64)
+    fluids = compile_connection_fluids(connection_samples=gas_water_samples())
     resolve_well_workspace(well, fluids=fluids)
     return well.workspace
 

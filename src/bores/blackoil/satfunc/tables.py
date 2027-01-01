@@ -23,7 +23,7 @@ from bores.blackoil.satfunc.utils import (
     pchip_resample,
 )
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.types import (
     Boolean,
     FluidPhase,
@@ -369,7 +369,6 @@ def _build_tabular_reference_saturations(
     n_points: int,
     n_endpoint_extra: int,
     spacing: Spacing,
-    dtype: npt.DTypeLike,
 ) -> npt.NDArray:
     """
     Builds the saturation axis a tabular source is resampled onto.
@@ -382,18 +381,16 @@ def _build_tabular_reference_saturations(
     :param n_points: Number of base points.
     :param n_endpoint_extra: Extra knots in each end region of the range.
     :param spacing: Grid spacing strategy.
-    :param dtype: Floating-point dtype of the axis.
     :return: Strictly increasing 1-D saturation axis.
     """
     if custom_saturations is not None:
-        return np.asarray(custom_saturations, dtype=dtype)
+        return np.asarray(custom_saturations, dtype=COMPUTE_DTYPE)
     return build_saturation_reference_field(
         number_of_base_points=n_points,
         saturation_lower_bound=source_saturations[0],
         saturation_upper_bound=source_saturations[-1],
         spacing=spacing,
         number_of_endpoint_extra_points=n_endpoint_extra,
-        dtype=dtype,
     )
 
 
@@ -401,7 +398,6 @@ def _resample_tabular_relperm(
     *,
     source_table: TwoPhaseRelPermTable,
     reference_saturations: npt.NDArray,
-    dtype: npt.DTypeLike,
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Returns PCHIP-evaluate a tabular two-phase relative permeability table on a new axis.
@@ -409,20 +405,17 @@ def _resample_tabular_relperm(
     :param source_table: Two-phase sub-table to resample.
     :param reference_saturations: Saturation axis to evaluate on. Values outside the
         source range take the nearest end value.
-    :param dtype: Floating-point dtype of the returned saturations.
     :return: Three-tuple of `(reference_saturations, wetting_phase_kr, non_wetting_phase_kr)`.
     """
     resampled_saturations, wetting_phase_kr = pchip_resample(
         source_saturations=source_table.reference_saturation,
         source_values=source_table.wetting_phase_relative_permeability,
         target_saturations=reference_saturations,
-        dtype=dtype,
     )
     _, non_wetting_phase_kr = pchip_resample(
         source_saturations=source_table.reference_saturation,
         source_values=source_table.non_wetting_phase_relative_permeability,
         target_saturations=reference_saturations,
-        dtype=dtype,
     )
     return resampled_saturations, wetting_phase_kr, non_wetting_phase_kr
 
@@ -431,7 +424,6 @@ def _resample_tabular_capillary_pressure(
     *,
     source_table: TwoPhaseCapillaryPressureTable,
     reference_saturations: npt.NDArray,
-    dtype: npt.DTypeLike,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Returns PCHIP-evaluate a tabular two-phase capillary pressure table on a new axis.
@@ -439,14 +431,12 @@ def _resample_tabular_capillary_pressure(
     :param source_table: Two-phase sub-table to resample.
     :param reference_saturations: Saturation axis to evaluate on. Values outside the
         source range take the nearest end value.
-    :param dtype: Floating-point dtype of the returned saturations.
     :return: Two-tuple of `(reference_saturations, capillary_pressure_values)`.
     """
     return pchip_resample(
         source_saturations=source_table.reference_saturation,
         source_values=source_table.capillary_pressure,
         target_saturations=reference_saturations,
-        dtype=dtype,
     )
 
 
@@ -459,7 +449,6 @@ def sample_oil_water_relative_permeabilities(
     residual_oil_saturation_water: Number,
     model_kwargs: dict[str, typing.Any],
     oil_water_wetting_phase: FluidPhase,
-    dtype: npt.DTypeLike,
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Samples oil-water relative permeability values across the oil-water saturation range.
@@ -474,11 +463,12 @@ def sample_oil_water_relative_permeabilities(
     :param residual_oil_saturation_water: Residual oil saturation in a waterflood (sorw).
     :param model_kwargs: Extra keyword arguments forwarded to every table evaluation call.
     :param oil_water_wetting_phase: Wetting phase for the oil-water system.
-    :param dtype: Floating-point dtype of the returned arrays.
     :return: Three-tuple of `(reference_saturations, wetting_phase_kr, non_wetting_phase_kr)`.
     """
-    water_relative_permeability = np.empty(len(oil_water_reference_saturations), dtype=dtype)
-    oil_relative_permeability = np.empty(len(oil_water_reference_saturations), dtype=dtype)
+    water_relative_permeability = np.empty(
+        len(oil_water_reference_saturations), dtype=COMPUTE_DTYPE
+    )
+    oil_relative_permeability = np.empty(len(oil_water_reference_saturations), dtype=COMPUTE_DTYPE)
 
     for index, reference_saturation_value in enumerate(oil_water_reference_saturations):
         if sweep_axis_is_water_saturation:
@@ -530,7 +520,6 @@ def sample_gas_oil_relative_permeabilities(
     residual_gas_saturation: Number,
     model_kwargs: dict[str, typing.Any],
     gas_oil_wetting_phase: FluidPhase,
-    dtype: npt.DTypeLike,
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Samples gas-oil relative permeability values across the gas-oil saturation range.
@@ -546,11 +535,10 @@ def sample_gas_oil_relative_permeabilities(
     :param residual_gas_saturation: Residual gas saturation (sgr).
     :param model_kwargs: Extra keyword arguments forwarded to every table evaluation call.
     :param gas_oil_wetting_phase: Wetting phase for the gas-oil system.
-    :param dtype: Floating-point dtype of the returned arrays.
     :return: Three-tuple of `(reference_saturations, wetting_phase_kr, non_wetting_phase_kr)`.
     """
-    gas_relative_permeability = np.empty(len(gas_oil_reference_saturations), dtype=dtype)
-    oil_relative_permeability = np.empty(len(gas_oil_reference_saturations), dtype=dtype)
+    gas_relative_permeability = np.empty(len(gas_oil_reference_saturations), dtype=COMPUTE_DTYPE)
+    oil_relative_permeability = np.empty(len(gas_oil_reference_saturations), dtype=COMPUTE_DTYPE)
 
     for index, reference_saturation_value in enumerate(gas_oil_reference_saturations):
         if sweep_axis_is_gas_saturation:
@@ -602,7 +590,6 @@ def sample_oil_water_capillary_pressure(
     irreducible_water_saturation: Number,
     residual_oil_saturation_water: Number,
     model_kwargs: dict[str, typing.Any],
-    dtype: npt.DTypeLike,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Samples oil-water capillary pressure values across the oil-water saturation range.
@@ -617,10 +604,9 @@ def sample_oil_water_capillary_pressure(
     :param residual_oil_saturation_water: Residual oil saturation in a waterflood (sorw).
     :param model_kwargs: Extra keyword arguments forwarded to every table
         evaluation call.
-    :param dtype: Floating-point dtype of the returned arrays.
     :return: Two-tuple of `(reference_saturations, capillary_pressure_values)`.
     """
-    capillary_pressure_values = np.empty(len(oil_water_reference_saturations), dtype=dtype)
+    capillary_pressure_values = np.empty(len(oil_water_reference_saturations), dtype=COMPUTE_DTYPE)
     for index, reference_saturation_value in enumerate(oil_water_reference_saturations):
         if sweep_axis_is_water_saturation:
             water_saturation, oil_saturation, gas_saturation = (
@@ -659,7 +645,6 @@ def sample_gas_oil_capillary_pressure(
     residual_oil_saturation_gas: Number,
     residual_gas_saturation: Number,
     model_kwargs: dict[str, typing.Any],
-    dtype: npt.DTypeLike,
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Samples gas-oil capillary pressure values across the gas-oil saturation range.
@@ -674,10 +659,9 @@ def sample_gas_oil_capillary_pressure(
     :param residual_oil_saturation_gas: Residual oil saturation in a gas flood (sorg).
     :param residual_gas_saturation: Residual gas saturation (sgr).
     :param model_kwargs: Extra keyword arguments forwarded to every table evaluation call.
-    :param dtype: Floating-point dtype of the returned arrays.
     :return: Two-tuple of `(reference_saturations, capillary_pressure_values)`.
     """
-    capillary_pressure_values = np.empty(len(gas_oil_reference_saturations), dtype=dtype)
+    capillary_pressure_values = np.empty(len(gas_oil_reference_saturations), dtype=COMPUTE_DTYPE)
     for index, reference_saturation_value in enumerate(gas_oil_reference_saturations):
         if sweep_axis_is_gas_saturation:
             water_saturation, oil_saturation, gas_saturation = (
@@ -721,7 +705,6 @@ def _resample_three_phase_relperm_table(
     oil_water_reference_saturation: npt.ArrayLike | None,
     gas_oil_reference_saturation: npt.ArrayLike | None,
     mixing_rule: MixingRule | str | None,
-    dtype: np.dtype,
     curve_interpolation: CurveInterpolation,
 ) -> ThreePhaseRelPermTable:
     """
@@ -762,9 +745,7 @@ def _resample_three_phase_relperm_table(
             n_points=n_points,
             n_endpoint_extra=n_endpoint_extra,
             spacing=spacing,
-            dtype=dtype,
         ),
-        dtype=dtype,
     )
     gas_oil_axis, gas_oil_wetting_kr, gas_oil_non_wetting_kr = _resample_tabular_relperm(
         source_table=gas_oil_source,
@@ -774,9 +755,7 @@ def _resample_three_phase_relperm_table(
             n_points=n_points,
             n_endpoint_extra=n_endpoint_extra,
             spacing=spacing,
-            dtype=dtype,
         ),
-        dtype=dtype,
     )
 
     oil_water_table = TwoPhaseRelPermTable(
@@ -792,7 +771,6 @@ def _resample_three_phase_relperm_table(
         reference_phase=oil_water_reference,
         minimum_wetting_relperm=oil_water_source.minimum_wetting_relperm,
         minimum_non_wetting_relperm=oil_water_source.minimum_non_wetting_relperm,
-        dtype=dtype,
         curve_interpolation=curve_interpolation,
     )
     gas_oil_table = TwoPhaseRelPermTable(
@@ -808,7 +786,6 @@ def _resample_three_phase_relperm_table(
         reference_phase=gas_oil_reference,
         minimum_wetting_relperm=gas_oil_source.minimum_wetting_relperm,
         minimum_non_wetting_relperm=gas_oil_source.minimum_non_wetting_relperm,
-        dtype=dtype,
         curve_interpolation=curve_interpolation,
     )
     return ThreePhaseRelPermTable(
@@ -837,7 +814,6 @@ def as_three_phase_relperm_table(
     oil_water_reference_saturation: npt.ArrayLike | None = None,
     gas_oil_reference_saturation: npt.ArrayLike | None = None,
     mixing_rule: MixingRule | str | None = None,
-    dtype: npt.DTypeLike = None,
     curve_interpolation: CurveInterpolation = "smooth",
 ) -> ThreePhaseRelPermTable:
     """
@@ -878,13 +854,10 @@ def as_three_phase_relperm_table(
     :param gas_oil_reference_saturation: Custom saturation axis for the gas-oil
         sub-table. Overrides the auto-generated field when supplied.
     :param mixing_rule: Three-phase oil relative permeability mixing rule.
-    :param dtype: Floating-point dtype of the returned table. Defaults to the source
-        table's dtype, else the global dtype.
     :param curve_interpolation: How the sub-tables are interpolated between their points.
         The sampled curves are dense, so `"smooth"` follows the source's own.
     :return: `ThreePhaseRelPermTable` with piecewise-linear sub-tables.
     """
-    dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_compute_dtype()))
     if isinstance(table, ThreePhaseRelPermTable):
         return _resample_three_phase_relperm_table(
             table,
@@ -898,7 +871,6 @@ def as_three_phase_relperm_table(
             oil_water_reference_saturation=oil_water_reference_saturation,
             gas_oil_reference_saturation=gas_oil_reference_saturation,
             mixing_rule=mixing_rule,
-            dtype=dtype,
             curve_interpolation=curve_interpolation,
         )
 
@@ -970,7 +942,9 @@ def as_three_phase_relperm_table(
     )
 
     if oil_water_reference_saturation is not None:
-        oil_water_reference_saturations = np.asarray(oil_water_reference_saturation, dtype=dtype)
+        oil_water_reference_saturations = np.asarray(
+            oil_water_reference_saturation, dtype=COMPUTE_DTYPE
+        )
     else:
         if sweep_oil_water_axis_is_water_saturation:
             oil_water_lower_bound = resolved_irreducible_water_saturation
@@ -984,11 +958,12 @@ def as_three_phase_relperm_table(
             saturation_upper_bound=oil_water_upper_bound,
             spacing=spacing,
             number_of_endpoint_extra_points=n_endpoint_extra,
-            dtype=dtype,
         )
 
     if gas_oil_reference_saturation is not None:
-        gas_oil_reference_saturations = np.asarray(gas_oil_reference_saturation, dtype=dtype)
+        gas_oil_reference_saturations = np.asarray(
+            gas_oil_reference_saturation, dtype=COMPUTE_DTYPE
+        )
     else:
         if sweep_gas_oil_axis_is_gas_saturation:
             gas_oil_lower_bound = resolved_residual_gas_saturation
@@ -1006,7 +981,6 @@ def as_three_phase_relperm_table(
             saturation_upper_bound=gas_oil_upper_bound,
             spacing=spacing,
             number_of_endpoint_extra_points=n_endpoint_extra,
-            dtype=dtype,
         )
 
     (
@@ -1021,7 +995,6 @@ def as_three_phase_relperm_table(
         residual_oil_saturation_water=resolved_residual_oil_saturation_water,
         model_kwargs=model_kwargs,
         oil_water_wetting_phase=oil_water_wetting_phase_resolved,
-        dtype=dtype,
     )
 
     (
@@ -1037,7 +1010,6 @@ def as_three_phase_relperm_table(
         residual_gas_saturation=resolved_residual_gas_saturation,
         model_kwargs=model_kwargs,
         gas_oil_wetting_phase=gas_oil_wetting_phase_resolved,
-        dtype=dtype,
     )
 
     oil_water_table = TwoPhaseRelPermTable(
@@ -1053,7 +1025,6 @@ def as_three_phase_relperm_table(
             "NumberArray[OneDimension]", oil_water_non_wetting_phase_kr
         ),
         reference_phase=oil_water_reference_phase,
-        dtype=dtype,
         curve_interpolation=curve_interpolation,
     )
     gas_oil_table = TwoPhaseRelPermTable(
@@ -1069,7 +1040,6 @@ def as_three_phase_relperm_table(
             "NumberArray[OneDimension]", gas_oil_non_wetting_phase_kr
         ),
         reference_phase=gas_oil_reference_phase,
-        dtype=dtype,
         curve_interpolation=curve_interpolation,
     )
 
@@ -1096,7 +1066,6 @@ def _resample_three_phase_capillary_pressure_table(
     spacing: Spacing,
     oil_water_reference_saturation: npt.ArrayLike | None,
     gas_oil_reference_saturation: npt.ArrayLike | None,
-    dtype: np.dtype,
 ) -> ThreePhaseCapillaryPressureTable:
     """
     Resamples a tabular `ThreePhaseCapillaryPressureTable` onto a new saturation field.
@@ -1136,9 +1105,7 @@ def _resample_three_phase_capillary_pressure_table(
             n_points=n_points,
             n_endpoint_extra=n_endpoint_extra,
             spacing=spacing,
-            dtype=dtype,
         ),
-        dtype=dtype,
     )
     gas_oil_axis, gas_oil_values = _resample_tabular_capillary_pressure(
         source_table=gas_oil_source,
@@ -1148,9 +1115,7 @@ def _resample_three_phase_capillary_pressure_table(
             n_points=n_points,
             n_endpoint_extra=n_endpoint_extra,
             spacing=spacing,
-            dtype=dtype,
         ),
-        dtype=dtype,
     )
 
     return ThreePhaseCapillaryPressureTable(
@@ -1160,7 +1125,6 @@ def _resample_three_phase_capillary_pressure_table(
             reference_saturation=typing.cast("NumberArray[OneDimension]", oil_water_axis),
             capillary_pressure=typing.cast("NumberArray[OneDimension]", oil_water_values),
             reference_phase=oil_water_reference,
-            dtype=dtype,
             unit_system=current_unit_system,
         ),
         gas_oil_table=TwoPhaseCapillaryPressureTable(
@@ -1169,7 +1133,6 @@ def _resample_three_phase_capillary_pressure_table(
             reference_saturation=typing.cast("NumberArray[OneDimension]", gas_oil_axis),
             capillary_pressure=typing.cast("NumberArray[OneDimension]", gas_oil_values),
             reference_phase=gas_oil_reference,
-            dtype=dtype,
             unit_system=current_unit_system,
         ),
     )
@@ -1193,7 +1156,6 @@ def as_three_phase_capillary_pressure_table(
     oil_water_reference_saturation: npt.ArrayLike | None = None,
     gas_oil_reference_saturation: npt.ArrayLike | None = None,
     unit_system: UnitSystem | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> ThreePhaseCapillaryPressureTable:
     """
     Converts any `CapillaryPressureTable` to a `ThreePhaseCapillaryPressureTable`
@@ -1235,11 +1197,8 @@ def as_three_phase_capillary_pressure_table(
         sub-table. Overrides the auto-generated field when supplied.
     :param unit_system: Unit system to convert the result to. When omitted the result
         stays in the source table's unit system.
-    :param dtype: Floating-point dtype of the returned table. Defaults to the source
-        table's dtype, else the global dtype.
     :return: `ThreePhaseCapillaryPressureTable` backed by piecewise-linear sub-tables.
     """
-    dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_compute_dtype()))
     current_unit_system = table.unit_system
     if current_unit_system is None:
         raise ValidationError(
@@ -1260,7 +1219,6 @@ def as_three_phase_capillary_pressure_table(
             spacing=spacing,
             oil_water_reference_saturation=oil_water_reference_saturation,
             gas_oil_reference_saturation=gas_oil_reference_saturation,
-            dtype=dtype,
         )
         if should_convert:
             return resampled_table.convert(unit_system)  # type: ignore[arg-type]
@@ -1334,7 +1292,9 @@ def as_three_phase_capillary_pressure_table(
     )
 
     if oil_water_reference_saturation is not None:
-        oil_water_reference_saturations = np.asarray(oil_water_reference_saturation, dtype=dtype)
+        oil_water_reference_saturations = np.asarray(
+            oil_water_reference_saturation, dtype=COMPUTE_DTYPE
+        )
     else:
         if sweep_oil_water_axis_is_water_saturation:
             oil_water_lower_bound = resolved_irreducible_water_saturation
@@ -1348,11 +1308,12 @@ def as_three_phase_capillary_pressure_table(
             saturation_upper_bound=oil_water_upper_bound,
             spacing=spacing,
             number_of_endpoint_extra_points=n_endpoint_extra,
-            dtype=dtype,
         )
 
     if gas_oil_reference_saturation is not None:
-        gas_oil_reference_saturations = np.asarray(gas_oil_reference_saturation, dtype=dtype)
+        gas_oil_reference_saturations = np.asarray(
+            gas_oil_reference_saturation, dtype=COMPUTE_DTYPE
+        )
     else:
         if sweep_gas_oil_axis_is_gas_saturation:
             gas_oil_lower_bound = resolved_residual_gas_saturation
@@ -1370,7 +1331,6 @@ def as_three_phase_capillary_pressure_table(
             saturation_upper_bound=gas_oil_upper_bound,
             spacing=spacing,
             number_of_endpoint_extra_points=n_endpoint_extra,
-            dtype=dtype,
         )
 
     (
@@ -1383,7 +1343,6 @@ def as_three_phase_capillary_pressure_table(
         irreducible_water_saturation=resolved_irreducible_water_saturation,
         residual_oil_saturation_water=resolved_residual_oil_saturation_water,
         model_kwargs=model_kwargs,
-        dtype=dtype,
     )
 
     (
@@ -1397,7 +1356,6 @@ def as_three_phase_capillary_pressure_table(
         residual_oil_saturation_gas=resolved_residual_oil_saturation_gas,
         residual_gas_saturation=resolved_residual_gas_saturation,
         model_kwargs=model_kwargs,
-        dtype=dtype,
     )
 
     oil_water_table = TwoPhaseCapillaryPressureTable(
@@ -1410,7 +1368,6 @@ def as_three_phase_capillary_pressure_table(
             "NumberArray[OneDimension]", oil_water_capillary_pressure_values
         ),
         reference_phase=oil_water_reference_phase,
-        dtype=dtype,
         unit_system=current_unit_system,
     )
     gas_oil_table = TwoPhaseCapillaryPressureTable(
@@ -1423,7 +1380,6 @@ def as_three_phase_capillary_pressure_table(
             "NumberArray[OneDimension]", gas_oil_capillary_pressure_values
         ),
         reference_phase=gas_oil_reference_phase,
-        dtype=dtype,
         unit_system=current_unit_system,
     )
     three_phase_table = ThreePhaseCapillaryPressureTable(

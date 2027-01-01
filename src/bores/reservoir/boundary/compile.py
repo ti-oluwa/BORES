@@ -12,11 +12,10 @@ import typing
 import warnings
 
 import numpy as np
-import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.boundary.aquifers.carter_tracy import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
 from bores.reservoir.boundary.base import FluxBasis
@@ -365,7 +364,6 @@ def resolve_owner_cells(
 def compile_boundary_conditions(
     boundary_conditions: BoundaryConditions,
     reservoir: Reservoir,
-    dtype: npt.DTypeLike = None,
 ) -> CompiledBoundaryConditions:
     """
     Compiles a rich `BoundaryConditions` into flat, array-based
@@ -380,10 +378,8 @@ def compile_boundary_conditions(
     :param boundary_conditions: The rich boundary condition set to compile. Converted to
         the reservoir's unit system first when the two differ.
     :param reservoir: Supplies `.grid`, for resolving owner cells once.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `CompiledBoundaryConditions`.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     if boundary_conditions.unit_system != reservoir.unit_system:
         boundary_conditions = boundary_conditions.convert(reservoir.unit_system)
 
@@ -422,8 +418,8 @@ def compile_boundary_conditions(
     interior_owners = all_owners[first_naming[naming_order]]
     face_indices = np.concatenate([reservoir.grid.boundary_face_indices, interior_faces])
     n_faces = n_boundary_faces + len(pair_keys)
-    static_pressure_values = np.zeros(n_faces, dtype=resolved_dtype)
-    static_flux_values = np.zeros(n_faces, dtype=resolved_dtype)
+    static_pressure_values = np.zeros(n_faces, dtype=COMPUTE_DTYPE)
+    static_flux_values = np.zeros(n_faces, dtype=COMPUTE_DTYPE)
     static_is_dirichlet = np.zeros(n_faces, dtype=np.bool_)
     static_flux_phases = np.full(n_faces, NO_PHASE_TAG, dtype=np.int8)
     static_flux_surface = np.zeros(n_faces, dtype=np.bool_)
@@ -560,10 +556,10 @@ def compile_boundary_conditions(
             "IntArray[OneDimension]", np.asarray(pi_row_of_face, dtype=np.int64)
         ),
         pressure_boundary=typing.cast(
-            "NumberArray[OneDimension]", np.asarray(pi_pressure_boundary, dtype=resolved_dtype)
+            "NumberArray[OneDimension]", np.asarray(pi_pressure_boundary, dtype=COMPUTE_DTYPE)
         ),
         productivity_index=typing.cast(
-            "NumberArray[OneDimension]", np.asarray(pi_productivity_index, dtype=resolved_dtype)
+            "NumberArray[OneDimension]", np.asarray(pi_productivity_index, dtype=COMPUTE_DTYPE)
         ),
         phases=typing.cast("IntArray[OneDimension]", np.asarray(pi_phases, dtype=np.int8)),
     )
@@ -668,9 +664,9 @@ def compile_boundary_conditions(
                 aquifer_pd_coefficients.append(condition.pd_coefficients)
                 aquifer_pd_prime_coefficients.append(condition.pd_prime_coefficients)
             else:
-                aquifer_bessel_roots.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
-                aquifer_pd_coefficients.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
-                aquifer_pd_prime_coefficients.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
+                aquifer_bessel_roots.append(np.zeros(n_terms, dtype=COMPUTE_DTYPE))  # type: ignore[arg-type]
+                aquifer_pd_coefficients.append(np.zeros(n_terms, dtype=COMPUTE_DTYPE))  # type: ignore[arg-type]
+                aquifer_pd_prime_coefficients.append(np.zeros(n_terms, dtype=COMPUTE_DTYPE))  # type: ignore[arg-type]
 
             aquifer_linear_coefficients.append(condition.linear_coefficient)
             aquifer_constant_coefficients.append(condition.constant_coefficient)
@@ -683,9 +679,9 @@ def compile_boundary_conditions(
             aquifer_dimensionless_time_scales.append(np.nan)
             aquifer_bounded.append(False)
             aquifer_dimensionless_radius_ratios.append(np.nan)
-            aquifer_bessel_roots.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
-            aquifer_pd_coefficients.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
-            aquifer_pd_prime_coefficients.append(np.zeros(n_terms, dtype=resolved_dtype))  # type: ignore[arg-type]
+            aquifer_bessel_roots.append(np.zeros(n_terms, dtype=COMPUTE_DTYPE))  # type: ignore[arg-type]
+            aquifer_pd_coefficients.append(np.zeros(n_terms, dtype=COMPUTE_DTYPE))  # type: ignore[arg-type]
+            aquifer_pd_prime_coefficients.append(np.zeros(n_terms, dtype=COMPUTE_DTYPE))  # type: ignore[arg-type]
             aquifer_linear_coefficients.append(0.0)
             aquifer_constant_coefficients.append(0.0)
             aquifer_productivity_indices.append(condition.productivity_index)
@@ -702,40 +698,40 @@ def compile_boundary_conditions(
         region_offsets=np.asarray(aquifer_region_offsets, dtype=np.int64),  # type: ignore[arg-type]
         owner_cells=np.asarray(aquifer_owner_cells, dtype=np.int64),  # type: ignore[arg-type]
         face_positions=np.asarray(aquifer_face_positions, dtype=np.int64),  # type: ignore[arg-type]
-        face_weights=np.asarray(aquifer_face_weights, dtype=resolved_dtype),  # type: ignore[arg-type]
-        initial_pressures=np.asarray(aquifer_initial_pressures, dtype=resolved_dtype),  # type: ignore[arg-type]
+        face_weights=np.asarray(aquifer_face_weights, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
+        initial_pressures=np.asarray(aquifer_initial_pressures, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         influence_table_offsets=np.asarray(aquifer_influence_table_offsets, dtype=np.int64),  # type: ignore[arg-type]
-        influence_table_times=np.asarray(aquifer_influence_table_times, dtype=resolved_dtype),  # type: ignore[arg-type]
+        influence_table_times=np.asarray(aquifer_influence_table_times, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         influence_table_pressures=np.asarray(  # type: ignore[arg-type]
-            aquifer_influence_table_pressures, dtype=resolved_dtype
+            aquifer_influence_table_pressures, dtype=COMPUTE_DTYPE
         ),
-        aquifer_constants=np.asarray(aquifer_aquifer_constants, dtype=resolved_dtype),  # type: ignore[arg-type]
+        aquifer_constants=np.asarray(aquifer_aquifer_constants, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         dimensionless_time_scales=np.asarray(  # type: ignore[arg-type]
-            aquifer_dimensionless_time_scales, dtype=resolved_dtype
+            aquifer_dimensionless_time_scales, dtype=COMPUTE_DTYPE
         ),
         bounded=np.asarray(aquifer_bounded, dtype=np.bool_),  # type: ignore[arg-type]
         dimensionless_radius_ratios=np.asarray(  # type: ignore[arg-type]
-            aquifer_dimensionless_radius_ratios, dtype=resolved_dtype
+            aquifer_dimensionless_radius_ratios, dtype=COMPUTE_DTYPE
         ),
         bessel_roots=(  # type: ignore[arg-type]
-            np.stack(aquifer_bessel_roots).astype(resolved_dtype)
+            np.stack(aquifer_bessel_roots).astype(COMPUTE_DTYPE)
             if aquifer_bessel_roots
-            else np.zeros((0, n_terms), dtype=resolved_dtype)
+            else np.zeros((0, n_terms), dtype=COMPUTE_DTYPE)
         ),
         pd_coefficients=(  # type: ignore[arg-type]
-            np.stack(aquifer_pd_coefficients).astype(resolved_dtype)
+            np.stack(aquifer_pd_coefficients).astype(COMPUTE_DTYPE)
             if aquifer_pd_coefficients
-            else np.zeros((0, n_terms), dtype=resolved_dtype)
+            else np.zeros((0, n_terms), dtype=COMPUTE_DTYPE)
         ),
         pd_prime_coefficients=(  # type: ignore[arg-type]
-            np.stack(aquifer_pd_prime_coefficients).astype(resolved_dtype)
+            np.stack(aquifer_pd_prime_coefficients).astype(COMPUTE_DTYPE)
             if aquifer_pd_prime_coefficients
-            else np.zeros((0, n_terms), dtype=resolved_dtype)
+            else np.zeros((0, n_terms), dtype=COMPUTE_DTYPE)
         ),
-        linear_coefficients=np.asarray(aquifer_linear_coefficients, dtype=resolved_dtype),  # type: ignore[arg-type]
-        constant_coefficients=np.asarray(aquifer_constant_coefficients, dtype=resolved_dtype),  # type: ignore[arg-type]
-        productivity_indices=np.asarray(aquifer_productivity_indices, dtype=resolved_dtype),  # type: ignore[arg-type]
-        encroachable_waters=np.asarray(aquifer_encroachable_waters, dtype=resolved_dtype),  # type: ignore[arg-type]
+        linear_coefficients=np.asarray(aquifer_linear_coefficients, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
+        constant_coefficients=np.asarray(aquifer_constant_coefficients, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
+        productivity_indices=np.asarray(aquifer_productivity_indices, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
+        encroachable_waters=np.asarray(aquifer_encroachable_waters, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
     )
     compiled = CompiledBoundaryConditions(
         n_faces=n_faces,
@@ -760,7 +756,7 @@ def compile_boundary_conditions(
     return compiled._replace(
         static_flux_values=share_total_fluxes(
             compiled, usable=np.ones(n_faces, dtype=np.bool_)
-        ).astype(resolved_dtype)
+        ).astype(COMPUTE_DTYPE)
     )
 
 

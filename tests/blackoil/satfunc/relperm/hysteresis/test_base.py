@@ -77,7 +77,7 @@ def evaluate(
         scaling = dict(
             endpoints=drainage,
             imbibition_endpoints=imbibition,
-            axis_buffers=make_table_axis_buffers(size=water.size, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=water.size),
         )
     values, slopes = table.evaluate_with_derivatives(
         water_saturation=water,
@@ -237,7 +237,7 @@ class TestScaledImbibitionCriticalGas:
             1.0 - water - gas,
             gas,
             endpoints=cell_drainage,
-            axis_buffers=make_table_axis_buffers(size=2, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=2),
         )["gas"]
         assert on_drainage[1] != pytest.approx(
             drainage.evaluate(water, 1.0 - water - gas, gas)["gas"][1]
@@ -303,7 +303,7 @@ class TestScaledDerivatives:
                 **history,
                 endpoints=cell_drainage,
                 imbibition_endpoints=cell_imbibition,
-                axis_buffers=make_table_axis_buffers(size=sw.size, dtype=np.float64),
+                axis_buffers=make_table_axis_buffers(size=sw.size),
             )
 
         _, slopes = evaluate(

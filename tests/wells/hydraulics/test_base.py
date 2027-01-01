@@ -240,7 +240,7 @@ class TestFrictionDirectionAlongTheWalk:
             representative_depths=np.array([depth]),
             representative_measured_depths=np.array([self.REFERENCE_MEASURED_DEPTH + self.LENGTH]),
             connection_fluids=compile_connection_fluids(
-                connection_samples=hydrostatic_samples()[:1], dtype=np.float64
+                connection_samples=hydrostatic_samples()[:1],
             ),
             is_injector=is_injector,
         )
@@ -432,7 +432,6 @@ class TestHeadAcrossABend:
             connection_fluids=compile_connection_fluids(
                 # Static and flowing fluid both weigh 40 lb/ft3
                 connection_samples=hydrostatic_samples(oil_densities=(40.0, 40.0)[:count]),
-                dtype=np.float64,
             ),
             is_injector=is_injector,
         )
@@ -519,7 +518,7 @@ class TestPressuresWithLaterals:
             representative_depths=np.full(count, 1000.0),
             representative_measured_depths=np.array([1100.0, 1300.0, 1250.0, 1350.0][:count]),
             connection_fluids=compile_connection_fluids(
-                connection_samples=[hydrostatic_samples()[1]] * count, dtype=np.float64
+                connection_samples=[hydrostatic_samples()[1]] * count,
             ),
             is_injector=False,
             branches=branches,

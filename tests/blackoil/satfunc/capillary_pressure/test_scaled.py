@@ -14,7 +14,7 @@ from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, make_table_a
 from bores.types import Number, NumberArray, OneDimension
 
 SWC = 0.2
-SCRATCH = make_table_axis_buffers(size=64, dtype=np.float64)
+SCRATCH = make_table_axis_buffers(size=64)
 WATER = np.linspace(0.2, 0.95, 16)
 GAS = np.linspace(0.0, 0.75, 16)
 OIL_WATER_PRESSURE = 12.0 * (1.0 - (WATER - 0.2) / 0.75) ** 2 - 1.0
@@ -29,7 +29,6 @@ def make_oil_water(axis: str) -> TwoPhaseCapillaryPressureTable:
             reference_saturation=WATER,
             capillary_pressure=OIL_WATER_PRESSURE,
             reference_phase="wetting",
-            dtype=np.float64,
         )
     return TwoPhaseCapillaryPressureTable(
         wetting_phase="water",
@@ -37,7 +36,6 @@ def make_oil_water(axis: str) -> TwoPhaseCapillaryPressureTable:
         reference_saturation=(1.0 - WATER)[::-1],
         capillary_pressure=OIL_WATER_PRESSURE[::-1],
         reference_phase="non_wetting",
-        dtype=np.float64,
     )
 
 
@@ -49,7 +47,6 @@ def make_gas_oil(axis: str) -> TwoPhaseCapillaryPressureTable:
             reference_saturation=GAS,
             capillary_pressure=GAS_OIL_PRESSURE,
             reference_phase="non_wetting",
-            dtype=np.float64,
         )
     return TwoPhaseCapillaryPressureTable(
         wetting_phase="oil",
@@ -57,7 +54,6 @@ def make_gas_oil(axis: str) -> TwoPhaseCapillaryPressureTable:
         reference_saturation=(1.0 - SWC - GAS)[::-1],
         capillary_pressure=GAS_OIL_PRESSURE[::-1],
         reference_phase="wetting",
-        dtype=np.float64,
     )
 
 
@@ -275,7 +271,6 @@ def make_gas_water(axis: str) -> TwoPhaseCapillaryPressureTable:
             reference_saturation=GAS_WATER_GAS,
             capillary_pressure=GAS_WATER_PRESSURE,
             reference_phase="non_wetting",
-            dtype=np.float64,
         )
     return TwoPhaseCapillaryPressureTable(
         wetting_phase="water",
@@ -283,7 +278,6 @@ def make_gas_water(axis: str) -> TwoPhaseCapillaryPressureTable:
         reference_saturation=(1.0 - GAS_WATER_GAS)[::-1],
         capillary_pressure=GAS_WATER_PRESSURE[::-1],
         reference_phase="wetting",
-        dtype=np.float64,
     )
 
 

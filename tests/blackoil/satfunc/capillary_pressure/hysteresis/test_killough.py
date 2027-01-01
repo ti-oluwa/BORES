@@ -24,7 +24,6 @@ def _tabular(**options: str) -> ThreePhaseCapillaryPressureTable:
         BrooksCoreyCapillaryPressureTable(**ENDPOINTS),
         n_points=500,
         n_endpoint_extra=0,
-        dtype=np.float64,
         **options,
     )
 

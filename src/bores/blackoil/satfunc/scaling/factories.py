@@ -163,7 +163,7 @@ class EndpointScaling:
             relperm_overrides=tuple(relperm_overrides),
             capillary_overrides=tuple(capillary_overrides),
             imbibition_overrides=tuple(imbibition_overrides),
-            axis_buffers=make_table_axis_buffers(size=largest, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=largest),
         )
 
 

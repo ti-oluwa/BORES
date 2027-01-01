@@ -36,7 +36,6 @@ class TestTabularCurveBehaviour:
             reference_saturation=self.SATURATIONS,
             capillary_pressure=self.PRESSURES,
             reference_phase="wetting",
-            dtype=np.float64,
         )
 
     def test_it_passes_through_every_row_of_the_table(self) -> None:

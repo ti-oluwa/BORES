@@ -813,7 +813,6 @@ def make_column_fluids_getter(
                     # Weighing a column does not read the surface tension
                     gas_liquid_surface_tension=DEFAULT_GAS_LIQUID_SURFACE_TENSION,
                     salinity=salinity,
-                    dtype=FLOAT,
                 )
             except ValidationError as error:
                 logger.warning(
@@ -845,7 +844,7 @@ def build_solver_workspace(
     :raises ValidationError: If the case has options the solver does not support.
     """
     if simulation_workspace is None:
-        simulation_workspace = case.build_workspace(dtype=np.float64)
+        simulation_workspace = case.build_workspace()
 
     runspec = case.runspec
     reservoir = case.model.reservoir

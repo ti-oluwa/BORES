@@ -102,7 +102,8 @@ def make_reservoir_state(
     )
     if hysteresis:
         tracked = Hysteresis.from_saturation(
-            water_saturation=water, gas_saturation=gas, dtype=dtype
+            water_saturation=water,
+            gas_saturation=gas,
         )
         state = state.evolve(hysteresis=tracked)
     return state

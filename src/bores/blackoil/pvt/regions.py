@@ -31,7 +31,7 @@ from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
 from bores.deck.precheck import find_missing
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.salinity import load_salinity
 from bores.reservoir.temperature import (
     Temperature,
@@ -258,7 +258,6 @@ class PVT:
         interpolation_method: InterpolationMethod = "linear",
         validate: Boolean = True,
         warn_on_extrapolation: Boolean = False,
-        dtype: npt.DTypeLike = None,
         phases: Phases | None = None,
         salinity: Number | CellArray | None = None,
         pressure_range: tuple[Number, Number] | None = None,
@@ -295,7 +294,6 @@ class PVT:
             interpolation_method=interpolation_method,
             validate=validate,
             warn_on_extrapolation=warn_on_extrapolation,
-            dtype=dtype,
             phases=phases,
             salinity=salinity,
             pressure_range=pressure_range,
@@ -365,9 +363,7 @@ def get_min_temperature_points(interpolation_method: InterpolationMethod) -> int
     return 4 if interpolation_method == "cubic" else 2
 
 
-def ensure_strictly_increasing(
-    values: npt.NDArray[typing.Any], min_points: int, dtype: npt.DTypeLike
-) -> npt.NDArray:
+def ensure_strictly_increasing(values: npt.NDArray[typing.Any], min_points: int) -> npt.NDArray:
     """
     Deduplicates, sort, and pad *values* so the result is strictly increasing
     and has at least *min_points* entries (both required by `PVTTable`).
@@ -376,22 +372,21 @@ def ensure_strictly_increasing(
     rather than fabricating unrelated ones, so the physical range of the
     axis is preserved.
     """
-    values = np.unique(values.astype(dtype, copy=False))
+    values = np.unique(values.astype(COMPUTE_DTYPE, copy=False))
     if len(values) == 1:
         # Degenerate (isothermal) case - bracket it with a tiny symmetric span.
         min_value, max_value = values[0] - 1.0, values[0] + 1.0
-        values = np.linspace(min_value, max_value, max(min_points, 2), dtype=dtype)
+        values = np.linspace(min_value, max_value, max(min_points, 2), dtype=COMPUTE_DTYPE)
     elif len(values) < min_points:
         # Preserve the real knots exactly; fill in between them to satisfy
         # the interpolator's minimum-point requirement.
-        filler = np.linspace(values[0], values[-1], min_points, dtype=dtype)
-        values = np.unique(np.concatenate([values, filler])).astype(dtype, copy=False)
+        filler = np.linspace(values[0], values[-1], min_points, dtype=COMPUTE_DTYPE)
+        values = np.unique(np.concatenate([values, filler])).astype(COMPUTE_DTYPE, copy=False)
     return values
 
 
 def generate_temperature_axis(
     temperature: TemperatureSpec,
-    dtype: npt.DTypeLike,
     *,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
@@ -424,7 +419,6 @@ def generate_temperature_axis(
       preserved) to keep the resulting PVT table size bounded.
 
     :param temperature: Reservoir temperature spec for this region.
-    :param dtype: Output dtype.
     :param interpolation_method: `"linear"` or `"cubic"` - determines the
         minimum number of axis points required downstream.
     :param depth_range: Optional `(min_depth, max_depth)` of the cells this
@@ -436,7 +430,6 @@ def generate_temperature_axis(
     :param max_points: Cap on axis length for `TemperatureTable` downsampling.
     :returns: 1-D strictly increasing array, dtype *dtype*.
     """
-    dtype = np.dtype(dtype)
     min_points = get_min_temperature_points(interpolation_method)
 
     if isinstance(temperature, TemperatureGradient):
@@ -445,7 +438,7 @@ def generate_temperature_axis(
             min_value, max_value = sorted((depth_range[0], depth_range[1]))
             if max_value <= min_value:
                 max_value = min_value + 1.0
-            depths = np.linspace(min_value, max_value, count, dtype=dtype)
+            depths = np.linspace(min_value, max_value, count, dtype=COMPUTE_DTYPE)
         else:
             warnings.warn(
                 "`TemperatureGradient` without a `depth_range`. Falling back to a "
@@ -457,22 +450,25 @@ def generate_temperature_axis(
             )
             reference_depth = temperature.reference_depth
             depths = np.linspace(
-                reference_depth - 1.0, reference_depth + 1.0, max(min_points, 2), dtype=dtype
+                reference_depth - 1.0,
+                reference_depth + 1.0,
+                max(min_points, 2),
+                dtype=COMPUTE_DTYPE,
             )
-        temperatures = temperature.at_depth(depths).astype(dtype, copy=False)  # type: ignore[arg-type]
-        return ensure_strictly_increasing(temperatures, min_points, dtype)
+        temperatures = temperature.at_depth(depths).astype(COMPUTE_DTYPE, copy=False)  # type: ignore[arg-type]
+        return ensure_strictly_increasing(temperatures, min_points)
 
     if isinstance(temperature, TemperatureTable):
-        knots = np.unique(temperature.temperatures.astype(dtype, copy=False))
+        knots = np.unique(temperature.temperatures.astype(COMPUTE_DTYPE, copy=False))
         if len(knots) > max_points:
             # Downsample onto an evenly spaced grid spanning the same range;
             # endpoints (and thus the full physical range) are preserved.
-            knots = np.linspace(knots[0], knots[-1], max_points, dtype=dtype)
-        return ensure_strictly_increasing(knots, min_points, dtype)
+            knots = np.linspace(knots[0], knots[-1], max_points, dtype=COMPUTE_DTYPE)
+        return ensure_strictly_increasing(knots, min_points)
 
     # Scalar Number - unchanged behavior, generalized to respect min_points.
     count = n_points or min_points
-    return np.linspace(temperature - 1.0, temperature + 1.0, max(count, 2), dtype=dtype)
+    return np.linspace(temperature - 1.0, temperature + 1.0, max(count, 2), dtype=COMPUTE_DTYPE)
 
 
 def _broadcast_to_2d(values_1d: npt.NDArray, n_t: int = 2) -> npt.NDArray:
@@ -492,8 +488,6 @@ def _broadcast_to_2d(values_1d: npt.NDArray, n_t: int = 2) -> npt.NDArray:
 def compute_fvf_compressibility(
     pressures: FloatArray[OneDimension],
     fvf_2d: FloatArray[TwoDimensions],
-    *,
-    dtype: npt.DTypeLike,
 ) -> FloatArray[TwoDimensions]:
     """
     Returns compressibility `-(1/B)·(∂B/∂P)` of a formation volume factor table, from the PCHIP
@@ -501,12 +495,12 @@ def compute_fvf_compressibility(
 
     :param pressures: Pressure of each row, shape `(n_pressures,)`.
     :param fvf_2d: Formation volume factor, shape `(n_pressures, n_temperatures)`.
-    :param dtype: Floating-point dtype of the result.
     :returns: Compressibility with the shape of `fvf_2d`.
     """
     derivative = PchipInterpolator(pressures, fvf_2d, axis=0).derivative(1)(pressures)
     return typing.cast(
-        "FloatArray[TwoDimensions]", (-(1.0 / fvf_2d) * derivative).astype(dtype, copy=False)
+        "FloatArray[TwoDimensions]",
+        (-(1.0 / fvf_2d) * derivative).astype(COMPUTE_DTYPE, copy=False),
     )
 
 
@@ -517,7 +511,6 @@ def build_oil_data_from_pvto(
     unit_system: UnitSystem,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds oil `PVTData` from a parsed `PVTO` record set.
@@ -549,10 +542,8 @@ def build_oil_data_from_pvto(
     :param density_record: `DENSITY` record dict with `"oil"` and `"gas"` keys
         (lbm/ft³ at standard conditions).
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     # A FIELD deck gives Rs in Mscf/STB (see PVTO's deck docs);
     # internally we standardize on SCF/STB, matching the `gas_oil_ratio`
     # convention `get_conversion_factors` assumes. METRIC/LAB decks already
@@ -562,7 +553,6 @@ def build_oil_data_from_pvto(
 
     temperatures = generate_temperature_axis(
         temperature,
-        dtype=dtype,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
     )
@@ -585,13 +575,13 @@ def build_oil_data_from_pvto(
         key: sorted(solution_gor_to_rows[key], key=lambda row: row["pressure"])
         for key in solution_gor_keys
     }
-    solution_gor_values = np.array(solution_gor_keys, dtype=dtype)
+    solution_gor_values = np.array(solution_gor_keys, dtype=COMPUTE_DTYPE)
     n_rs = len(solution_gor_values)
 
     # Saturated branch: lowest-pressure row in each Rs group = bubble point
-    bubble_point_pressure_values = np.empty(n_rs, dtype=dtype)
-    saturated_oil_fvf = np.empty(n_rs, dtype=dtype)
-    saturated_oil_viscosity = np.empty(n_rs, dtype=dtype)
+    bubble_point_pressure_values = np.empty(n_rs, dtype=COMPUTE_DTYPE)
+    saturated_oil_fvf = np.empty(n_rs, dtype=COMPUTE_DTYPE)
+    saturated_oil_viscosity = np.empty(n_rs, dtype=COMPUTE_DTYPE)
 
     for i, solution_gor_key in enumerate(solution_gor_keys):
         rows = rows_by_solution_gor[solution_gor_key]
@@ -611,14 +601,15 @@ def build_oil_data_from_pvto(
         float(bubble_point_pressure_values[-1]),
         max_pressure,
         max(10, n_rs),
-        dtype=dtype,
+        dtype=COMPUTE_DTYPE,
     )
     row_pressures = np.array(
-        [row["pressure"] for rows in solution_gor_to_rows.values() for row in rows], dtype=dtype
+        [row["pressure"] for rows in solution_gor_to_rows.values() for row in rows],
+        dtype=COMPUTE_DTYPE,
     )
     pressures = np.unique(
         np.concatenate([bubble_point_pressure_values, row_pressures, extension])
-    ).astype(dtype)
+    ).astype(COMPUTE_DTYPE)
 
     # Reference undersaturated branch: most decks only attach an
     # undersaturated (>1 row) branch to the highest Rs value - all other Rs
@@ -640,9 +631,13 @@ def build_oil_data_from_pvto(
             "single-row Rs groups."
         )
 
-    reference_pressure_array = np.array([row["pressure"] for row in reference_rows], dtype=dtype)
-    reference_oil_fvf_array = np.array([row["fvf"] for row in reference_rows], dtype=dtype)
-    reference_viscosity_array = np.array([row["viscosity"] for row in reference_rows], dtype=dtype)
+    reference_pressure_array = np.array(
+        [row["pressure"] for row in reference_rows], dtype=COMPUTE_DTYPE
+    )
+    reference_oil_fvf_array = np.array([row["fvf"] for row in reference_rows], dtype=COMPUTE_DTYPE)
+    reference_viscosity_array = np.array(
+        [row["viscosity"] for row in reference_rows], dtype=COMPUTE_DTYPE
+    )
     reference_delta_pressure = reference_pressure_array - reference_pressure_array[0]
     reference_delta_oil_fvf = reference_oil_fvf_array - reference_oil_fvf_array[0]
     reference_viscosity_ratio = reference_viscosity_array / reference_viscosity_array[0]
@@ -672,9 +667,9 @@ def build_oil_data_from_pvto(
 
     for solution_gor_key in solution_gor_keys:
         rows = rows_by_solution_gor[solution_gor_key]
-        pressure_array = np.array([row["pressure"] for row in rows], dtype=dtype)
-        oil_fvf_array = np.array([row["fvf"] for row in rows], dtype=dtype)
-        oil_viscosity_array = np.array([row["viscosity"] for row in rows], dtype=dtype)
+        pressure_array = np.array([row["pressure"] for row in rows], dtype=COMPUTE_DTYPE)
+        oil_fvf_array = np.array([row["fvf"] for row in rows], dtype=COMPUTE_DTYPE)
+        oil_viscosity_array = np.array([row["viscosity"] for row in rows], dtype=COMPUTE_DTYPE)
 
         if len(rows) < 2:
             # No explicit undersaturated branch for this Rs value, so borrow
@@ -684,7 +679,7 @@ def build_oil_data_from_pvto(
             # pressure points for interp1d/PCHIP.
             extra_dp = reference_delta_pressure[reference_delta_pressure > 0]
             if len(extra_dp) == 0:
-                extra_dp = np.array([1.0], dtype=dtype)
+                extra_dp = np.array([1.0], dtype=COMPUTE_DTYPE)
             extra_pressures = pressure_array[0] + extra_dp
             extra_oil_fvf = oil_fvf_array[0] + delta_oil_fvf_of_dp(extra_dp)
             extra_viscosity = oil_viscosity_array[0] * viscosity_ratio_of_dp(extra_dp)
@@ -726,21 +721,23 @@ def build_oil_data_from_pvto(
         group_viscosity=group_viscosity,
         pressures=pressures,
     )
-    oil_fvf_2d = _broadcast_to_2d(envelope_fvf.astype(dtype, copy=False), n_t)
-    oil_viscosity_2d = _broadcast_to_2d(envelope_viscosity.astype(dtype, copy=False), n_t)
-    solution_gor_2d = _broadcast_to_2d(envelope_solution_gor.astype(dtype, copy=False), n_t)
+    oil_fvf_2d = _broadcast_to_2d(envelope_fvf.astype(COMPUTE_DTYPE, copy=False), n_t)
+    oil_viscosity_2d = _broadcast_to_2d(envelope_viscosity.astype(COMPUTE_DTYPE, copy=False), n_t)
+    solution_gor_2d = _broadcast_to_2d(
+        envelope_solution_gor.astype(COMPUTE_DTYPE, copy=False), n_t
+    )
     # Undersaturated branches (one per Rs); isothermal, so broadcast over the temperature axis
     undersaturated_fvf_3d = np.repeat(branch_fvf[:, np.newaxis, :], n_t, axis=1).astype(
-        dtype, copy=False
+        COMPUTE_DTYPE, copy=False
     )
     undersaturated_viscosity_3d = np.repeat(
         branch_viscosity[:, np.newaxis, :], n_t, axis=1
-    ).astype(dtype, copy=False)
+    ).astype(COMPUTE_DTYPE, copy=False)
 
     # Bubble-point table: Pb(Rs, T) - 2-D, one Pb per Rs per temperature
     bubble_point_pressure_2d = np.tile(
         bubble_point_pressure_values[:, np.newaxis], (1, n_t)
-    ).astype(dtype, copy=False)
+    ).astype(COMPUTE_DTYPE, copy=False)
 
     # Resolve reference densities: pvt takes precedence over `DENSITY` record
     stock_tank_oil_density: Number | None = None
@@ -756,14 +753,13 @@ def build_oil_data_from_pvto(
         oil_density_2d = (
             (stock_tank_oil_density + solution_gor_2d * stock_tank_gas_density / stb_to_volume)
             / oil_fvf_2d
-        ).astype(dtype, copy=False)
+        ).astype(COMPUTE_DTYPE, copy=False)
 
     # Compressibility: co = -(1/Bo)·(∂Bo/∂P) via PCHIP derivative
-    oil_compressibility_2d = compute_fvf_compressibility(pressures, oil_fvf_2d, dtype=dtype)  # type: ignore[arg-type]
+    oil_compressibility_2d = compute_fvf_compressibility(pressures, oil_fvf_2d)  # type: ignore[arg-type]
     # Compressibility must be non-negative; clamp to physical range
     clip_compressibility(
         oil_compressibility_2d,
-        dtype=dtype,
         unit_system=unit_system,
         context="`PVTO` oil compressibility",
     )
@@ -786,7 +782,6 @@ def build_oil_data_from_pvto(
         if oil_density_2d is not None
         else None,
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", oil_compressibility_2d),
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -798,7 +793,6 @@ def build_oil_data_from_pvdo(
     unit_system: UnitSystem,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds dead-oil `PVTData` from a parsed `PVDO` record set.
@@ -811,13 +805,10 @@ def build_oil_data_from_pvdo(
         `"viscosity"`.
     :param density_record: `DENSITY` record; `"oil"` key used for ρo,SC.
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
-        dtype=dtype,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
     )
@@ -827,9 +818,9 @@ def build_oil_data_from_pvdo(
     if len(rows) < 2:
         raise ValidationError(f"`PVDO` table requires at least 2 rows; got {len(rows)}.")
 
-    pressures = np.array([row["pressure"] for row in rows], dtype=dtype)
-    oil_fvf_1d = np.array([row["fvf"] for row in rows], dtype=dtype)
-    oil_viscosity_1d = np.array([row["viscosity"] for row in rows], dtype=dtype)
+    pressures = np.array([row["pressure"] for row in rows], dtype=COMPUTE_DTYPE)
+    oil_fvf_1d = np.array([row["fvf"] for row in rows], dtype=COMPUTE_DTYPE)
+    oil_viscosity_1d = np.array([row["viscosity"] for row in rows], dtype=COMPUTE_DTYPE)
     n_p = len(pressures)
 
     if not np.all(np.diff(pressures) > 0):
@@ -842,7 +833,7 @@ def build_oil_data_from_pvdo(
     oil_fvf_2d = _broadcast_to_2d(oil_fvf_1d, n_t)
     oil_viscosity_2d = _broadcast_to_2d(oil_viscosity_1d, n_t)
     # Dead oil: Rs = 0 everywhere
-    solution_gor_2d = np.zeros((n_p, n_t), dtype=dtype)
+    solution_gor_2d = np.zeros((n_p, n_t), dtype=COMPUTE_DTYPE)
 
     stock_tank_oil_density: Number | None = None
     if density_record is not None:
@@ -851,13 +842,12 @@ def build_oil_data_from_pvdo(
     # Density: ρo = ρo,SC / Bo (dead oil - Rs = 0)
     oil_density_2d: npt.NDArray | None = None
     if stock_tank_oil_density is not None:
-        oil_density_2d = (stock_tank_oil_density / oil_fvf_2d).astype(dtype, copy=False)
+        oil_density_2d = (stock_tank_oil_density / oil_fvf_2d).astype(COMPUTE_DTYPE, copy=False)
 
     # Compressibility: co = -(1/Bo)·(∂Bo/∂P)
-    oil_compressibility_2d = compute_fvf_compressibility(pressures, oil_fvf_2d, dtype=dtype)  # type: ignore[arg-type]
+    oil_compressibility_2d = compute_fvf_compressibility(pressures, oil_fvf_2d)  # type: ignore[arg-type]
     clip_compressibility(
         oil_compressibility_2d,
-        dtype=dtype,
         unit_system=unit_system,
         context="`PVDO` oil compressibility",
     )
@@ -873,7 +863,6 @@ def build_oil_data_from_pvdo(
         if oil_density_2d is not None
         else None,
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", oil_compressibility_2d),
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -885,7 +874,6 @@ def build_analytic_pressure_axis(
     n_points: int,
     lower_fraction: Number,
     upper_multiple: Number,
-    dtype: npt.DTypeLike = None,
 ) -> FloatArray[OneDimension]:
     """
     Builds the pressure grid of a table evaluated from an analytic `PVTW` or `PVCDO` record.
@@ -902,7 +890,6 @@ def build_analytic_pressure_axis(
     :param lower_fraction: Lowest pressure as a fraction of the reference pressure.
     :param upper_multiple: Highest pressure as a multiple of the reference pressure, when that
         is higher than the fixed ceiling.
-    :param dtype: Data type of the grid. Double precision if not given.
     :returns: Strictly increasing pressures, `n_points` of them and one more where standard
         pressure is added below.
     """
@@ -911,7 +898,7 @@ def build_analytic_pressure_axis(
     standard = c.STANDARD_PRESSURE_PSI * to_unit_system
     lowest = max(0.0, lower_fraction * reference_pressure)
     highest = max(upper_multiple * reference_pressure, ceiling)
-    axis = np.linspace(lowest, highest, n_points, dtype=dtype or np.float64)
+    axis = np.linspace(lowest, highest, n_points, dtype=COMPUTE_DTYPE)
     if lowest > standard:
         axis = np.concatenate((np.asarray([standard], dtype=axis.dtype), axis))
     return axis  # type: ignore[return-value]
@@ -925,7 +912,6 @@ def build_oil_data_from_pvcdo(
     n_pressure_points: int = 100,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds dead-oil `PVTData` from a `PVCDO` analytical record.
@@ -946,7 +932,6 @@ def build_oil_data_from_pvcdo(
     :param density_record: `DENSITY` record; `"oil"` key used for ρo,SC.
     :param temperature: Reservoir temperature.
     :param n_pressure_points: Points in the synthetic pressure grid.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
     reference_pressure = pvcdo_record["reference_pressure"]
@@ -986,7 +971,6 @@ def build_oil_data_from_pvcdo(
         unit_system=unit_system,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
-        dtype=dtype,
     )
 
 
@@ -999,7 +983,6 @@ def build_oil_data_from_pvco(
     pressure_span_factor: Number | None = None,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds live-oil `PVTData` from a parsed `PVCO` record set.
@@ -1026,7 +1009,6 @@ def build_oil_data_from_pvco(
     :param n_undersaturated_points: Undersaturated pressure points generated per bubble point.
     :param pressure_span_factor: The undersaturated branches extend to this multiple of the
         highest bubble-point pressure. Defaults to the `PVCO_PRESSURE_SPAN_FACTOR` constant.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
     if pressure_span_factor is None:
@@ -1079,7 +1061,6 @@ def build_oil_data_from_pvco(
         unit_system=unit_system,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
-        dtype=dtype,
     )
 
 
@@ -1090,7 +1071,6 @@ def build_gas_data_from_pvdg(
     unit_system: UnitSystem,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds dry-gas `PVTData` from a parsed `PVDG` record set.
@@ -1103,13 +1083,10 @@ def build_gas_data_from_pvdg(
         `"viscosity"`.
     :param density_record: `DENSITY` record; `"gas"` key used for ρg,SC.
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the gas phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
-        dtype=dtype,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
     )
@@ -1119,14 +1096,16 @@ def build_gas_data_from_pvdg(
     if len(rows) < 2:
         raise ValidationError(f"`PVDG` table requires at least 2 rows; got {len(rows)}.")
 
-    pressures = np.array([row["pressure"] for row in rows], dtype=dtype)
+    pressures = np.array([row["pressure"] for row in rows], dtype=COMPUTE_DTYPE)
     # A deck gives Bg in rb/Mscf under FIELD units only; METRIC/LAB decks
     # already report Bg in rm³/sm³ / rcc/scc, matching our internal `gas_fvf`
     # convention, so the rescale only applies to FIELD.
     bbl_to_ft3 = c.BARRELS_TO_CUBIC_FEET if unit_system == UnitSystem.FIELD else 1.0
     mscf_to_scf = c.MSCF_TO_SCF if unit_system == UnitSystem.FIELD else 1.0
-    gas_fvf_1d = np.array([row["fvf"] * bbl_to_ft3 / mscf_to_scf for row in rows], dtype=dtype)
-    gas_viscosity_1d = np.array([row["viscosity"] for row in rows], dtype=dtype)
+    gas_fvf_1d = np.array(
+        [row["fvf"] * bbl_to_ft3 / mscf_to_scf for row in rows], dtype=COMPUTE_DTYPE
+    )
+    gas_viscosity_1d = np.array([row["viscosity"] for row in rows], dtype=COMPUTE_DTYPE)
 
     if not np.all(np.diff(pressures) > 0):
         raise ValidationError("`PVDG` pressures must be strictly increasing.")
@@ -1145,13 +1124,12 @@ def build_gas_data_from_pvdg(
     # Density: ρg = ρg,SC / Bg
     gas_density_2d: npt.NDArray | None = None
     if stock_tank_gas_density is not None:
-        gas_density_2d = (stock_tank_gas_density / gas_fvf_2d).astype(dtype, copy=False)
+        gas_density_2d = (stock_tank_gas_density / gas_fvf_2d).astype(COMPUTE_DTYPE, copy=False)
 
     # Compressibility: cg ≈ -(1/Bg)·(∂Bg/∂P)
-    gas_compressibility_2d = compute_fvf_compressibility(pressures, gas_fvf_2d, dtype=dtype)  # type: ignore[arg-type]
+    gas_compressibility_2d = compute_fvf_compressibility(pressures, gas_fvf_2d)  # type: ignore[arg-type]
     clip_compressibility(
         gas_compressibility_2d,
-        dtype=dtype,
         unit_system=unit_system,
         pressure=pressures[:, np.newaxis],
         context="`PVDG` gas compressibility",
@@ -1167,7 +1145,6 @@ def build_gas_data_from_pvdg(
         if gas_density_2d is not None
         else None,
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", gas_compressibility_2d),
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -1222,7 +1199,6 @@ def build_gas_data_from_pvtg(
     unit_system: UnitSystem,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds wet-gas `PVTData` from a parsed `PVTG` record set.
@@ -1248,13 +1224,10 @@ def build_gas_data_from_pvtg(
         `"fvf"`, `"viscosity"`.
     :param density_record: `DENSITY` record; `"gas"` and `"oil"` keys used.
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the gas phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
-        dtype=dtype,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
     )
@@ -1278,7 +1251,7 @@ def build_gas_data_from_pvtg(
         )
 
     pressure_keys = sorted(pressure_to_rows.keys())
-    pressure_values = np.array(pressure_keys, dtype=dtype)
+    pressure_values = np.array(pressure_keys, dtype=COMPUTE_DTYPE)
     n_p = len(pressure_values)
 
     if not np.all(np.diff(pressure_values) > 0):
@@ -1289,7 +1262,7 @@ def build_gas_data_from_pvtg(
     if len(all_rv) < 1:
         raise ValidationError("`PVTG` table contains no Rv values.")
 
-    rv_values = np.array(all_rv, dtype=dtype)
+    rv_values = np.array(all_rv, dtype=COMPUTE_DTYPE)
     n_rv = len(rv_values)
     # A deck gives Bg in rb/Mscf under FIELD units only; METRIC/LAB decks
     # already report Bg in rm³/sm³ / rcc/scc, matching our internal `gas_fvf`
@@ -1303,11 +1276,11 @@ def build_gas_data_from_pvtg(
 
     for pressure_key in pressure_keys:
         rows = sorted(pressure_to_rows[pressure_key], key=lambda row: row["vaporized_ogr"])
-        rv_array = np.array([row["vaporized_ogr"] for row in rows], dtype=dtype)
+        rv_array = np.array([row["vaporized_ogr"] for row in rows], dtype=COMPUTE_DTYPE)
         gas_fvf_array = np.array(
-            [row["fvf"] * bbl_to_ft3 / mscf_to_scf for row in rows], dtype=dtype
+            [row["fvf"] * bbl_to_ft3 / mscf_to_scf for row in rows], dtype=COMPUTE_DTYPE
         )
-        gas_viscosity_array = np.array([row["viscosity"] for row in rows], dtype=dtype)
+        gas_viscosity_array = np.array([row["viscosity"] for row in rows], dtype=COMPUTE_DTYPE)
 
         if np.any(gas_fvf_array <= 0):
             raise ValidationError(
@@ -1333,8 +1306,8 @@ def build_gas_data_from_pvtg(
     # its pressures: a value held flat there would meet the next group's table with a jump where a
     # cell crosses the dew curve. Floored, so a far extrapolation stays positive. A table with no
     # undersaturated row at all has no slope, and stays flat in Rv.
-    gas_fvf_2d = np.empty((n_p, n_rv), dtype=dtype)
-    gas_viscosity_2d = np.empty((n_p, n_rv), dtype=dtype)
+    gas_fvf_2d = np.empty((n_p, n_rv), dtype=COMPUTE_DTYPE)
+    gas_viscosity_2d = np.empty((n_p, n_rv), dtype=COMPUTE_DTYPE)
     for i in range(n_p):
         gas_fvf_2d[i, :], gas_viscosity_2d[i, :] = interpolate_fvf_viscosity(
             rv_values,
@@ -1356,7 +1329,7 @@ def build_gas_data_from_pvtg(
             max(row["vaporized_ogr"] for row in pressure_to_rows[pressure_key])
             for pressure_key in pressure_keys
         ],
-        dtype=dtype,
+        dtype=COMPUTE_DTYPE,
     )
     saturated_column = np.searchsorted(rv_values, max_rv_per_pressure)
     pressure_index = np.arange(n_p)
@@ -1380,7 +1353,7 @@ def build_gas_data_from_pvtg(
     )
     dew_point_pressure_of_rv = np.interp(rv_values, rv_envelope, pressure_values[first_index])
     dew_point_pressure_2d = np.tile(dew_point_pressure_of_rv[:, np.newaxis], (1, n_t)).astype(
-        dtype, copy=False
+        COMPUTE_DTYPE, copy=False
     )
 
     # Resolve reference densities
@@ -1403,16 +1376,17 @@ def build_gas_data_from_pvtg(
             ) / saturated_gas_fvf
         else:
             saturated_gas_density = stock_tank_gas_density / saturated_gas_fvf
-        gas_density_2d = _broadcast_to_2d(saturated_gas_density.astype(dtype, copy=False), n_t)
+        gas_density_2d = _broadcast_to_2d(
+            saturated_gas_density.astype(COMPUTE_DTYPE, copy=False), n_t
+        )
 
     # Compressibility along the dew curve: cg = -(1/Bg_sat)·(dBg_sat/dP)
     dbg_dp = PchipInterpolator(pressure_values, saturated_gas_fvf).derivative(1)(pressure_values)
     gas_compressibility_2d = _broadcast_to_2d(
-        (-(1.0 / saturated_gas_fvf) * dbg_dp).astype(dtype, copy=False), n_t
+        (-(1.0 / saturated_gas_fvf) * dbg_dp).astype(COMPUTE_DTYPE, copy=False), n_t
     )
     clip_compressibility(
         gas_compressibility_2d,
-        dtype=dtype,
         unit_system=unit_system,
         pressure=pressure_values[:, np.newaxis],
         context="`PVTG` gas compressibility",
@@ -1446,7 +1420,6 @@ def build_gas_data_from_pvtg(
         else None,
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", gas_compressibility_2d),
         dew_point_pressures=typing.cast("FloatArray[TwoDimensions]", dew_point_pressure_2d),
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -1458,7 +1431,6 @@ def build_gas_data_from_pvtgw(
     unit_system: UnitSystem,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds the `PVTData` of a gas that carries water as vapor from a parsed `PVTGW` record set.
@@ -1479,15 +1451,12 @@ def build_gas_data_from_pvtgw(
     :param density_record: `DENSITY` record; `"gas"` and `"water"` keys used.
     :param temperature: Reservoir temperature.
     :param unit_system: Unit system of the deck.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the gas phase.
     :raises ValidationError: If fewer than two pressures are given, a `Bg`, a viscosity or an
         `Rvw` is not positive, or `DENSITY` gives no water or gas density.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
-        dtype=dtype,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
     )
@@ -1500,11 +1469,12 @@ def build_gas_data_from_pvtgw(
     gas_density = density_record["gas"]
 
     pressure_values, pressure_rows = _read_pvtgw_rows(
-        pvtgw_records=pvtgw_records, unit_system=unit_system, dtype=dtype
+        pvtgw_records=pvtgw_records,
+        unit_system=unit_system,
     )
     n_pressures = len(pressure_values)
-    saturated_fvf = np.empty(n_pressures, dtype=dtype)
-    saturated_viscosity = np.empty(n_pressures, dtype=dtype)
+    saturated_fvf = np.empty(n_pressures, dtype=COMPUTE_DTYPE)
+    saturated_viscosity = np.empty(n_pressures, dtype=COMPUTE_DTYPE)
     for index, (_, fvf, viscosity) in enumerate(pressure_rows):
         saturated_fvf[index] = fvf[-1]
         saturated_viscosity[index] = viscosity[-1]
@@ -1512,11 +1482,10 @@ def build_gas_data_from_pvtgw(
     density = gas_density / saturated_fvf
     dbg_dp = PchipInterpolator(pressure_values, saturated_fvf).derivative(1)(pressure_values)
     compressibility = _broadcast_to_2d(
-        (-(1.0 / saturated_fvf) * dbg_dp).astype(dtype, copy=False), n_t
+        (-(1.0 / saturated_fvf) * dbg_dp).astype(COMPUTE_DTYPE, copy=False), n_t
     )
     clip_compressibility(
         compressibility,
-        dtype=dtype,
         unit_system=unit_system,
         pressure=pressure_values[:, np.newaxis],
         context="`PVTGW` gas compressibility",
@@ -1532,16 +1501,15 @@ def build_gas_data_from_pvtgw(
             "FloatArray[TwoDimensions]", _broadcast_to_2d(saturated_viscosity, n_t)
         ),
         density_table=typing.cast(
-            "FloatArray[TwoDimensions]", _broadcast_to_2d(density.astype(dtype, copy=False), n_t)
+            "FloatArray[TwoDimensions]",
+            _broadcast_to_2d(density.astype(COMPUTE_DTYPE, copy=False), n_t),
         ),
         compressibility_table=typing.cast("FloatArray[TwoDimensions]", compressibility),
         water_vapor=build_water_vapor_data_from_pvtgw(
             pvtgw_records=pvtgw_records,
             density_record=density_record,
             unit_system=unit_system,
-            dtype=dtype,
         ),
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -1550,7 +1518,6 @@ def _read_pvtgw_rows(
     pvtgw_records: list[dict[str, typing.Any]],
     *,
     unit_system: UnitSystem,
-    dtype: npt.DTypeLike,
 ) -> tuple[
     FloatArray[OneDimension],
     list[tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]]],
@@ -1565,7 +1532,6 @@ def _read_pvtgw_rows(
     :param pvtgw_records: List of row dicts with keys `"pressure"`, `"vaporized_wgr"`, `"fvf"`,
         `"viscosity"`.
     :param unit_system: Unit system of the deck.
-    :param dtype: Dtype of the pressure array.
     :returns: The increasing pressures and, for each, `(Rvw, Bg, viscosity)` arrays in the solver's
         units.
     :raises ValidationError: If fewer than two pressures are given or a row holds a negative
@@ -1604,7 +1570,7 @@ def _read_pvtgw_rows(
                 f"`PVTGW` viscosity values must be positive at pressure {pressure_key}."
             )
         pressure_rows.append((rvw, fvf, viscosity))  # type: ignore[arg-type]
-    return np.array(pressure_keys, dtype=dtype), pressure_rows  # type: ignore[return-value]
+    return np.array(pressure_keys, dtype=COMPUTE_DTYPE), pressure_rows  # type: ignore[return-value]
 
 
 def _extended_piecewise_linear(
@@ -1634,7 +1600,6 @@ def build_water_vapor_data_from_pvtgw(
     pvtgw_records: list[dict[str, typing.Any]],
     density_record: dict[str, Number] | None,
     unit_system: UnitSystem,
-    dtype: npt.DTypeLike = None,
 ) -> WaterVaporData:
     """
     Builds the water vapor tables of a model with oil from a parsed `PVTGW` record set.
@@ -1653,12 +1618,10 @@ def build_water_vapor_data_from_pvtgw(
         `"viscosity"`.
     :param density_record: `DENSITY` record; `"gas"` and `"water"` keys used.
     :param unit_system: Unit system of the deck.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: The vapor tables.
     :raises ValidationError: If `PVTGW` has fewer than two pressures or a row that is not valid,
         or `DENSITY` gives no water or gas density.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if density_record is None or not density_record.get("gas") or not density_record.get("water"):
         raise ValidationError(
             "`PVTGW` needs the gas and water densities of `DENSITY`, which give the volume the "
@@ -1668,7 +1631,8 @@ def build_water_vapor_data_from_pvtgw(
         get_stb_to_volume_factor(unit_system) * density_record["water"] / density_record["gas"]
     )
     pressures, pressure_rows = _read_pvtgw_rows(
-        pvtgw_records=pvtgw_records, unit_system=unit_system, dtype=dtype
+        pvtgw_records=pvtgw_records,
+        unit_system=unit_system,
     )
     n_pressures = len(pressures)
     saturated_ratio = np.array([rows[0][-1] for rows in pressure_rows])
@@ -1718,7 +1682,6 @@ def build_water_vapor_data_from_pvtgw(
         fractions=knots,  # type: ignore[arg-type]
         excess_inverse_fvf=excess_inverse_fvf,
         excess_inverse_fvf_viscosity=excess_inverse_fvf_viscosity,
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -1771,7 +1734,6 @@ def build_water_data_from_pvtw(
     n_pressure_points: int = 100,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
-    dtype: npt.DTypeLike = None,
 ) -> PVTData:
     """
     Builds water `PVTData` from a `PVTW` analytical record.
@@ -1800,18 +1762,15 @@ def build_water_data_from_pvtw(
     :param temperature: Reservoir temperature.
     :param salinity: Water salinity (ppm NaCl).
     :param n_pressure_points: Points in the synthetic pressure grid.
-    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the water phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
-        dtype=dtype,
         interpolation_method=interpolation_method,
         depth_range=depth_range,
     )
     n_t = len(temperatures)
-    salinities = np.array([salinity], dtype=dtype)
+    salinities = np.array([salinity], dtype=COMPUTE_DTYPE)
 
     reference_pressure = pvtw_record["reference_pressure"]
     reference_water_fvf = pvtw_record["fvf"]
@@ -1832,7 +1791,6 @@ def build_water_data_from_pvtw(
         n_points=n_pressure_points,
         lower_fraction=0.1,
         upper_multiple=10.0,
-        dtype=dtype,
     )
     n_p = len(pressures)
 
@@ -1844,7 +1802,9 @@ def build_water_data_from_pvtw(
 
     # Taylor's exponential approximation (more stable).
     x = water_compressibility * delta_p
-    water_fvf_1d = (reference_water_fvf / (1.0 + x + 0.5 * x * x)).astype(dtype, copy=False)
+    water_fvf_1d = (reference_water_fvf / (1.0 + x + 0.5 * x * x)).astype(
+        COMPUTE_DTYPE, copy=False
+    )
 
     # The product μw·Bw as (μw_ref·Bw_ref) / (1 + Y + Y²/2) with
     # Y = (cw - cv)·ΔP; dividing by Bw(P) = Bw_ref / (1 + X + X²/2) gives μw.
@@ -1852,13 +1812,13 @@ def build_water_data_from_pvtw(
     y = (water_compressibility - water_viscosibility) * delta_p
     water_viscosity_1d = (
         reference_water_viscosity * (1.0 + x + 0.5 * x * x) / (1.0 + y + 0.5 * y * y)
-    ).astype(dtype, copy=False)
+    ).astype(COMPUTE_DTYPE, copy=False)
 
     water_fvf_2d = _broadcast_to_2d(water_fvf_1d, n_t)
     water_viscosity_2d = _broadcast_to_2d(water_viscosity_1d, n_t)
     # Expand to 3-D: (n_p, n_t, n_s=1)
-    water_fvf_3d = water_fvf_2d[:, :, np.newaxis].astype(dtype, copy=False)
-    water_viscosity_3d = water_viscosity_2d[:, :, np.newaxis].astype(dtype, copy=False)
+    water_fvf_3d = water_fvf_2d[:, :, np.newaxis].astype(COMPUTE_DTYPE, copy=False)
+    water_viscosity_3d = water_viscosity_2d[:, :, np.newaxis].astype(COMPUTE_DTYPE, copy=False)
 
     stock_tank_water_density: Number | None = None
     if density_record is not None:
@@ -1867,11 +1827,13 @@ def build_water_data_from_pvtw(
     # Density: ρw = ρw,SC / Bw
     water_density_3d: npt.NDArray | None = None
     if stock_tank_water_density is not None:
-        water_density_3d = (stock_tank_water_density / water_fvf_3d).astype(dtype, copy=False)
+        water_density_3d = (stock_tank_water_density / water_fvf_3d).astype(
+            COMPUTE_DTYPE, copy=False
+        )
 
     # Compressibility: cw is constant for this model - store as a uniform table
     # so the lookup API is consistent with oil and gas phases
-    water_compressibility_3d = np.full((n_p, n_t, 1), water_compressibility, dtype=dtype)
+    water_compressibility_3d = np.full((n_p, n_t, 1), water_compressibility, dtype=COMPUTE_DTYPE)
 
     return PVTData(
         phase=FluidPhase.WATER,
@@ -1885,7 +1847,6 @@ def build_water_data_from_pvtw(
         else None,
         compressibility_table=typing.cast("FloatArray[ThreeDimensions]", water_compressibility_3d),
         gas_free_water_fvf_table=typing.cast("FloatArray[TwoDimensions]", water_fvf_2d),
-        dtype=dtype,
         unit_system=unit_system,
     )
 
@@ -1898,7 +1859,7 @@ def build_co2_temperature_axis(
     step_fraction: Number | None = None,
     minimum_step: Number | None = None,
     maximum_points: Integer = 200,
-    dtype: npt.DTypeLike = None,  # type: ignore[assignment]
+    # type: ignore[assignment]
 ) -> npt.NDArray:
     """
     Returns the temperatures the CO2 storage tables of a region are built at, in F.
@@ -1919,7 +1880,6 @@ def build_co2_temperature_axis(
     :param minimum_step: The smallest step of the axis, in F.
         Defaults to the `CO2_TEMPERATURE_MINIMUM_STEP` constant.
     :param maximum_points: The most points the axis of a varying temperature may have.
-    :param dtype: Dtype of the axis.
     :returns: Strictly increasing temperatures in F.
     """
     if minimum_step is None:
@@ -1927,18 +1887,17 @@ def build_co2_temperature_axis(
     if step_fraction is None:
         step_fraction = typing.cast(Number, c.CO2_TEMPERATURE_STEP_FRACTION)
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     minimum_points = max(get_min_temperature_points(interpolation_method), 2)
     factors = get_conversion_factors(unit_system, UnitSystem.FIELD)
     scale, offset = factors["temperature"], factors["temperature_offset"]
     if not isinstance(temperature, TemperatureGradient | TemperatureTable):
         value = float(temperature) * scale + offset
         half_width = 1.0e-3 * scale
-        return np.linspace(value - half_width, value + half_width, minimum_points, dtype=dtype)
+        return np.linspace(
+            value - half_width, value + half_width, minimum_points, dtype=COMPUTE_DTYPE
+        )
 
-    deck_axis = generate_temperature_axis(
-        temperature, dtype=np.float64, interpolation_method=interpolation_method
-    )
+    deck_axis = generate_temperature_axis(temperature, interpolation_method=interpolation_method)
     low, high = float(deck_axis[0]) * scale + offset, float(deck_axis[-1]) * scale + offset
     critical = (float(PropsSI("TCRIT", "CO2")) - 273.15) * 9.0 / 5.0 + 32.0
     points = [low]
@@ -1947,8 +1906,10 @@ def build_co2_temperature_axis(
         points.append(min(points[-1] + step, high))
 
     if points[-1] < high or len(points) < minimum_points:
-        return np.linspace(low, high, max(minimum_points, maximum_points // 2), dtype=dtype)
-    return np.asarray(points, dtype=dtype)
+        return np.linspace(
+            low, high, max(minimum_points, maximum_points // 2), dtype=COMPUTE_DTYPE
+        )
+    return np.asarray(points, dtype=COMPUTE_DTYPE)
 
 
 def load_co2_storage_pvt_regions(
@@ -1961,7 +1922,7 @@ def load_co2_storage_pvt_regions(
     interpolation_method: InterpolationMethod = "linear",
     validate: Boolean = True,
     warn_on_extrapolation: Boolean = False,
-    dtype: npt.DTypeLike = None,  # type: ignore[assignment]
+    # type: ignore[assignment]
 ) -> dict[Integer, PVTRegion]:
     """
     Builds the PVT regions of a CO2 storage deck, whose fluid properties are computed.
@@ -1983,20 +1944,18 @@ def load_co2_storage_pvt_regions(
     :param interpolation_method: Interpolation method of the tables.
     :param validate: Whether the tables check their own data.
     :param warn_on_extrapolation: Whether the tables log a warning for a query outside their axes.
-    :param dtype: Dtype of the tables. `bores.precision.get_compute_dtype()` if not given.
     :returns: Mapping of 1-based `PVTNUM` region index to its `PVTRegion`, in the deck's unit system.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     unit_system = deck_file.unit_system
     to_field = get_conversion_factors(unit_system, UnitSystem.FIELD)
     if unit_system != temperature.unit_system:
         temperature = temperature.convert(unit_system)
 
     if salinity is None:
-        deck_salinity = load_salinity(deck_file, n_cells=1, dtype=np.float64)
+        deck_salinity = load_salinity(deck_file, n_cells=1)
         salinity = typing.cast("Number", 0.0 if deck_salinity is None else deck_salinity[0])
 
-    salinity_axis = build_co2_salinity_axis(salinity, dtype=dtype)
+    salinity_axis = build_co2_salinity_axis(salinity)
     reference_salinity = float(np.mean(np.asarray(salinity, dtype=np.float64)))
 
     if pressure_range is None:
@@ -2017,7 +1976,7 @@ def load_co2_storage_pvt_regions(
             pressure_range[1] * to_field["pressure"],
         )
 
-    pressures = build_co2_pressure_axis(field_range, dtype=dtype)
+    pressures = build_co2_pressure_axis(field_range)
 
     pvtnum = deck_file.get("PVTNUM") if deck_file.has("PVTNUM") else None
     n_regions = 1 if pvtnum is None else int(np.max(pvtnum))
@@ -2028,7 +1987,6 @@ def load_co2_storage_pvt_regions(
             temperature.region(pvtnum_index),
             unit_system=unit_system,
             interpolation_method=interpolation_method,
-            dtype=dtype,
         )
         static, tables = build_co2_storage_tables(
             pressures=pressures,
@@ -2040,7 +1998,6 @@ def load_co2_storage_pvt_regions(
             interpolation_method=interpolation_method,
             validate=validate,
             warn_on_extrapolation=warn_on_extrapolation,
-            dtype=dtype,
         )
         regions[pvtnum_index] = PVTRegion(
             static=static, tables=tables, unit_system=UnitSystem.FIELD
@@ -2092,7 +2049,6 @@ def load_pvt_regions(
     interpolation_method: InterpolationMethod = "linear",
     validate: Boolean = True,
     warn_on_extrapolation: Boolean = False,
-    dtype: npt.DTypeLike = None,
     phases: Phases | None = None,
     salinity: Number | CellArray | None = None,
     pressure_range: tuple[Number, Number] | None = None,
@@ -2134,7 +2090,6 @@ def load_pvt_regions(
     :raises ValidationError: If a table the phases need is missing, or no recognisable oil PVT
         keyword is found when no phases are declared.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
     if phases is None and declares_phases(deck_file):
         phases = read_deck_phases(deck_file)
@@ -2157,7 +2112,6 @@ def load_pvt_regions(
                 interpolation_method=interpolation_method,
                 validate=validate,
                 warn_on_extrapolation=warn_on_extrapolation,
-                dtype=dtype,
             )
 
         missing = find_missing(deck_file, **pvt_requirements(phases))
@@ -2241,7 +2195,6 @@ def load_pvt_regions(
         interpolation_method=interpolation_method,
         validate=validate,
         warn_on_extrapolation=warn_on_extrapolation,
-        dtype=dtype,
         pvt_extrapolation=pvt_extrapolation,
     )
     regions: dict[Integer, PVTRegion] = {}
@@ -2268,7 +2221,6 @@ def load_pvt_regions(
                 temperature=temperature.region(pvtnum),
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
             )
         elif pvco_records is not None and region_idx < len(pvco_records):
             # PVCO: live oil, one row per bubble point (constant undersaturated co / cv)
@@ -2278,7 +2230,6 @@ def load_pvt_regions(
                 temperature=temperature.region(pvtnum),
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
             )
         elif pvdo_records is not None and region_idx < len(pvdo_records):
             oil_data = build_oil_data_from_pvdo(
@@ -2287,7 +2238,6 @@ def load_pvt_regions(
                 temperature=temperature.region(pvtnum),
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
             )
         elif pvcdo_records is not None and region_idx < len(pvcdo_records):
             # PVCDO: single-record dead oil (constant compressibility / viscosibility)
@@ -2299,7 +2249,6 @@ def load_pvt_regions(
                     temperature=temperature.region(pvtnum),
                     unit_system=unit_system,
                     interpolation_method=interpolation_method,
-                    dtype=dtype,
                 )
 
         # Gas Phase
@@ -2311,7 +2260,6 @@ def load_pvt_regions(
                 temperature=temperature.region(pvtnum),
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
             )
         elif pvtg_records is not None and region_idx < len(pvtg_records):
             gas_data = build_gas_data_from_pvtg(
@@ -2320,7 +2268,6 @@ def load_pvt_regions(
                 temperature=temperature.region(pvtnum),
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
             )
         elif pvdg_records is not None and region_idx < len(pvdg_records):
             gas_data = build_gas_data_from_pvdg(
@@ -2329,7 +2276,6 @@ def load_pvt_regions(
                 temperature=temperature.region(pvtnum),
                 unit_system=unit_system,
                 interpolation_method=interpolation_method,
-                dtype=dtype,
             )
 
         if (
@@ -2343,7 +2289,6 @@ def load_pvt_regions(
                 pvtgw_records=pvtgw_records[region_idx],
                 density_record=density_record,
                 unit_system=unit_system,
-                dtype=dtype,
             )
             check_water_vapor_agrees_with_gas(gas_data=gas_data, water_vapor=water_vapor)
             gas_data = attrs.evolve(gas_data, water_vapor=water_vapor)
@@ -2361,7 +2306,6 @@ def load_pvt_regions(
                     unit_system=unit_system,
                     salinity=salinity,
                     interpolation_method=interpolation_method,
-                    dtype=dtype,
                 )
 
         # `StaticPVT` for this region

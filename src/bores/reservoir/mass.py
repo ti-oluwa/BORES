@@ -5,12 +5,11 @@ import warnings
 
 import numba  # type: ignore[import-untyped]
 import numpy as np
-import numpy.typing as npt
 
 from bores.blackoil.pvt.water_vapor import read_inverse_fvf_excess
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.regions import iterate_regions
 from bores.types import (
     Boolean,
@@ -88,7 +87,6 @@ def compute_masses(
     vaporized_water: Boolean = False,
     held_vaporized_water_ratio: CellArray | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
-    dtype: npt.DTypeLike = None,
 ) -> Masses:
     """
     Computes per-cell phase masses from saturations, pore volume, and PVT
@@ -143,7 +141,6 @@ def compute_masses(
     :param unit_system: Needed to apply the `FIELD`-only ft3<->bbl
         correction between `Rs`/`Rsw` (SCF/STB), `Rv` (STB/SCF) and the
         oil/water/gas volumes they scale.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `Masses` for every cell.
     :raises ValidationError: If a `PVTNUM` region needed by at least one
         cell has no oil PVT table, no `stock_tank_oil_density`, is
@@ -153,7 +150,6 @@ def compute_masses(
     # Imported here: `bores.blackoil` imports `bores.reservoir.workspace`, which imports this module.
     from bores.blackoil.pressure import compute_phase_pressures
 
-    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n_cells = len(pressure)
     if pvt_region_index is None:
         pvt_region_index = typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
@@ -169,14 +165,14 @@ def compute_masses(
     if has_capillary_pressure and reference_phase is None:
         reference_phase = FluidPhase.OIL if pvt.has_oil else FluidPhase.WATER
 
-    oil_mass = np.zeros(n_cells, dtype=dtype)
-    water_mass = np.zeros(n_cells, dtype=dtype)
-    free_gas_mass = np.zeros(n_cells, dtype=dtype)
-    dissolved_gas_mass_in_oil = np.zeros(n_cells, dtype=dtype)
-    dissolved_gas_mass_in_water = np.zeros(n_cells, dtype=dtype)
-    vaporized_oil_mass_in_gas = np.zeros(n_cells, dtype=dtype)
-    vaporized_water_gas_ratio = np.zeros(n_cells, dtype=dtype)
-    vaporized_water_mass_in_gas = np.zeros(n_cells, dtype=dtype)
+    oil_mass = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    water_mass = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    free_gas_mass = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    dissolved_gas_mass_in_oil = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    dissolved_gas_mass_in_water = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    vaporized_oil_mass_in_gas = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    vaporized_water_gas_ratio = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
+    vaporized_water_mass_in_gas = np.zeros(n_cells, dtype=COMPUTE_DTYPE)
 
     # `UnitSystem.FIELD` mixes two volume "families": oil/water are barrels (STB), gas is
     # cubic feet (SCF), and 1 barrel = 5.614583 ft3 (`c.BARRELS_TO_CUBIC_FEET`).
@@ -252,7 +248,7 @@ def compute_masses(
         if vaporized_water and pvt_region.tables.gas is not None:
             rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(pressure=p_gas, temperature=t)
             if rvw is not None:
-                rvw = np.asarray(rvw, dtype=dtype)
+                rvw = np.asarray(rvw, dtype=COMPUTE_DTYPE)
                 if held_vaporized_water_ratio is not None and rho_w_sc and rho_g_sc:
                     # A cell with no value (`NaN`) holds the saturated one
                     held = held_vaporized_water_ratio[mask]
@@ -279,8 +275,8 @@ def compute_masses(
                         vapor_volume_factor = None
                         inverse_fvf_excess = read_inverse_fvf_excess(
                             tables=vapor_tables,
-                            pressure=np.ascontiguousarray(p_gas, dtype=np.float64),
-                            ratio=np.ascontiguousarray(
+                            pressure=np.ascontiguousarray(p_gas, dtype=np.float64),  # type: ignore[arg-type]
+                            ratio=np.ascontiguousarray(  # type: ignore[arg-type]
                                 np.where(holds_less, held, np.nan), dtype=np.float64
                             ),
                         )

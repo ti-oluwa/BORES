@@ -18,9 +18,8 @@ import typing
 
 import numba
 import numpy as np
-import numpy.typing as npt
 
-from bores.precision import get_compute_dtype
+from bores.precision import COMPUTE_DTYPE
 from bores.reservoir.boundary.aquifers import carter_tracy, fetkovich
 from bores.reservoir.boundary.compile import (
     CARTER_TRACY_AQUIFER_KIND,
@@ -348,7 +347,6 @@ def compute_boundary_cache(
     aquifer_workspace: AquiferWorkspace,
     pressure: CellArray,
     time: Number,
-    dtype: npt.DTypeLike = None,
     out: BoundaryCache | None = None,
     phase_pressures: FloatArray[TwoDimensions] | None = None,
 ) -> BoundaryCache:
@@ -360,14 +358,12 @@ def compute_boundary_cache(
     :param pressure: Current (trial or accepted) cell pressures.
     :param time: The time being solved for, the end of the step in progress. An aquifer's rate
         is its influx since the last committed time divided by the length of that step.
-    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :param out: Reuse an existing `BoundaryCache`'s buffers instead of allocating new ones.
     :param phase_pressures: Shape `(n_cells, 3)` pressure of each phase, columns oil, water, gas.
         When given, a productivity index face reads the pressure of its own phase and an aquifer
         the water pressure. `None` reads `pressure` for all of them.
     :returns: This iteration's `BoundaryCache`.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n_aquifers = compiled.aquifers.kinds.shape[0]
     if out is not None:
         pressure_values, flux_values, is_dirichlet, flux_derivatives, rate_derivatives = out
@@ -377,11 +373,11 @@ def compute_boundary_cache(
         flux_derivatives[:] = 0.0
         rate_derivatives[:] = 0.0
     else:
-        pressure_values = compiled.static_pressure_values.astype(resolved_dtype, copy=True)
-        flux_values = compiled.static_flux_values.astype(resolved_dtype, copy=True)
+        pressure_values = compiled.static_pressure_values.astype(COMPUTE_DTYPE, copy=True)
+        flux_values = compiled.static_flux_values.astype(COMPUTE_DTYPE, copy=True)
         is_dirichlet = compiled.static_is_dirichlet.copy()
-        flux_derivatives = np.zeros(compiled.n_faces, dtype=resolved_dtype)
-        rate_derivatives = np.zeros(n_aquifers, dtype=resolved_dtype)
+        flux_derivatives = np.zeros(compiled.n_faces, dtype=COMPUTE_DTYPE)
+        rate_derivatives = np.zeros(n_aquifers, dtype=COMPUTE_DTYPE)
 
     use_phase_pressures = phase_pressures is not None
     phase_pressure_array = NO_PHASE_PRESSURES if phase_pressures is None else phase_pressures

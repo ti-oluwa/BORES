@@ -60,7 +60,7 @@ class TestImbibitionEndpoints:
             "IKRW\n 0.4 0.5 0.6 /\n"
             "IPCW\n 10 20 30 /\n"
         )
-        endpoints = ImbibitionEndpoints.from_deck(deck_file, n_cells=3, dtype=np.float64)
+        endpoints = ImbibitionEndpoints.from_deck(deck_file, n_cells=3)
         assert endpoints is not None
         np.testing.assert_allclose(endpoints.connate_water_saturation, [0.18, 0.2, 0.22])
         np.testing.assert_allclose(endpoints.critical_gas_saturation, [0.05, 0.06, 0.07])
@@ -101,7 +101,8 @@ class TestImbibitionEndpoints:
 
     def test_unset_cells_stay_nan_so_they_take_the_table_endpoint(self) -> None:
         endpoints = ImbibitionEndpoints.from_deck(
-            _deck("EQUALS\nISGCR 0.1 1 2 1 1 1 1 /\n/\n"), n_cells=3, dtype=np.float64
+            _deck("EQUALS\nISGCR 0.1 1 2 1 1 1 1 /\n/\n"),
+            n_cells=3,
         )
         assert endpoints is not None
         assert np.isnan(endpoints.critical_gas_saturation[2])
