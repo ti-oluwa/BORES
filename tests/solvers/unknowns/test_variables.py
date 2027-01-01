@@ -264,7 +264,8 @@ class TestChopAtTheRegimeEdge:
         )
         assert applied == pytest.approx([40.0, 0.0, -0.1])
 
-    def test_a_ratio_passing_its_saturated_value_takes_the_part_that_reaches_it(self) -> None:
+    def test_a_ratio_passing_its_saturated_value_is_cut_alone(self) -> None:
+        # The saturated value moves with the pressure, so the rest of the row takes its full step
         x, applied = update_one_row(
             x=[1000.0, 0.3, 90.0],
             dx=[60.0, 0.0, 40.0],
@@ -272,8 +273,7 @@ class TestChopAtTheRegimeEdge:
             ratio_scale=100.0,
             maximum_ratio_change_relative=1.0,
         )
-        fraction = (100.0 * (1.0 + 2e-6) - 90.0) / 40.0
-        assert applied[0] == pytest.approx(60.0 * fraction)
+        assert applied[0] == pytest.approx(60.0)
         assert x[2] == pytest.approx(100.0 * (1.0 + 2e-6))
 
     @pytest.mark.parametrize(
@@ -498,6 +498,12 @@ class TestVariableSwitching:
         x, tag, count = switch_one_row(x=[3000.0, 0.2, 0.8 + 1e-3], tag=SATURATED)
         assert (tag, count) == (UNDERSATURATED_GAS, 1)
         assert x[2] == RV_SAT
+
+    def test_a_cell_full_of_water_stays_saturated_when_its_oil_runs_out(self) -> None:
+        # With no room for gas there is nothing to hold vaporized oil
+        x, tag, _ = switch_one_row(x=[3000.0, 1.0, 1e-3], tag=SATURATED)
+
+        assert (tag, x[2]) == (SATURATED, 0.0)
 
     def test_dissolved_gas_past_the_bubble_point_becomes_the_free_gas_that_holds_its_mass(
         self,

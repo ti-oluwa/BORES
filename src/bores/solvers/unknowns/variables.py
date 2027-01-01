@@ -303,10 +303,11 @@ def apply_newton_update(
     - a saturation that starts above its critical value and would cross it stops 1e-6 above it
       (the Appleyard rule), where the critical value is not `NaN`;
     - water saturation stays in `[0, 1]`;
-    - a row whose regime variable would cross the edge of its regime (a free gas saturation below
-      zero, or a dissolved ratio above its saturated value) takes only the part of its whole
-      update that reaches the edge, plus a margin of two `switch_tolerance` so that the switch
-      sees the crossing. Without this, the other unknowns of the row take the full step of a
+    - a dissolved or vaporized ratio that would pass its saturated value is cut to the part that
+      reaches it, plus a margin of two `switch_tolerance` so that the switch sees the crossing. The
+      rest of the row takes its full step, since the saturated value moves with the pressure;
+    - a row whose free gas saturation would pass zero takes only the part of its whole update
+      that reaches zero, plus the same margin. Without this, the other unknowns of the row take the full step of a
       linearization that no longer holds once the regime has changed, and the pressure of a cell
       that is about to change regime swings by tens of bars. A row that has used its switches is
       not chopped. A row with free gas is chopped only when it can switch (`can_leave_saturated`):
@@ -384,6 +385,7 @@ def apply_newton_update(
                 may_dry = x[row, switch_column] > 2.0 * gas_presence_saturation
 
         step = relaxation
+        ratio_fraction = 1.0
         if switch_column >= 0 and switch_count[row] < maximum_switches:
             fraction = 1.0
             start = x[row, switch_column]
@@ -400,7 +402,7 @@ def apply_newton_update(
             elif row_tag != SATURATED:
                 edge = ratio_scale[row] * (1.0 + margin)
                 if raw > 0.0 and ratio_scale[row] > 0.0 and start + raw > edge > start:
-                    fraction = (edge - start) / raw
+                    ratio_fraction = (edge - start) / raw
             if dry_water:
                 # The water ratio of the row meets its saturated value
                 start_water = x[row, water_column]
@@ -470,7 +472,7 @@ def apply_newton_update(
 
         change_ratio = 0.0
         if switch_column >= 0 and not has_gas_saturation:
-            change_ratio = step * update[row, switch_column]
+            change_ratio = min(step, relaxation * ratio_fraction) * update[row, switch_column]
             limit = maximum_ratio_change_relative * max(
                 abs(x[row, switch_column]), ratio_scale[row]
             )
@@ -526,7 +528,8 @@ def apply_variable_switching(
 
     - `SATURATED`, `Sg < -eps`: to `UNDERSATURATED_OIL` at `Rs_sat` when there is oil to dissolve
       into, else `Sg = 0`. In a gas-water system to `UNDERSATURATED_WATER` at `Rsw_sat`.
-    - `SATURATED`, `So < -eps` with vaporizing oil and gas present: to `UNDERSATURATED_GAS` at `Rv_sat`.
+    - `SATURATED`, `So < -eps` with vaporizing oil, gas present and room for it beside the water: to `UNDERSATURATED_GAS`
+      at `Rv_sat`.
     - `UNDERSATURATED_OIL`, `Rs > Rs_sat (1 + eps)`: to `SATURATED`, `Sg = (Rs - Rs_sat) So Bg / (f Bo)`.
     - `UNDERSATURATED_GAS`, `Rv > Rv_sat (1 + eps)`: to `SATURATED`, with the oil
       `So = (Rv - Rv_sat) f Sg Bo / Bg` that dropped out.
@@ -617,7 +620,14 @@ def apply_variable_switching(
                 else:
                     x[row, switch_column] = 1.0
             elif has_oil and 1.0 - water - unknown < -switch_tolerance:
-                if allow_undersaturated_gas and unlocked and unknown > oil_presence_saturation:
+                # Without room for gas there is no gas to hold oil, and the row of an `Rv` is
+                # singular
+                if (
+                    allow_undersaturated_gas
+                    and unlocked
+                    and unknown > oil_presence_saturation
+                    and 1.0 - water > oil_presence_saturation
+                ):
                     tags[row] = UNDERSATURATED_GAS
                     x[row, switch_column] = saturated_vaporized_oil_gas_ratio[cell]
                     counts[row] += 1
