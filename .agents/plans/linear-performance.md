@@ -440,3 +440,25 @@ below the tolerance, brings the Newton count back, at no gain in wall time:
 
 Nothing changes: the default is the fastest. `pre_sweep` also brings it to 135 Newton (14.8 s), but costs
 time on SPE9 and Norne (L1).
+
+## P3 result: `NONNC`
+
+A reference run of a 3 x 1 x 3 deck with a fault, a pinched-out cell and two `NNC` records shows
+`NONNC` removes the fault connections, the connection across the pinched-out cell and the `NNC`
+connection of cells that are not neighbours. The grid does the same.
+
+## Results of the later items
+
+- `TUNING` regrowth and well iteration limits and `WELSPECS` auto_shut are followed (f5ef8076). On
+  Norne, regrowth of 1.1 against 1.2 after a failed step reached day 421 in 109 steps, 10 cuts,
+  544 Newton iterations and 156 s against 124, 16, 567 and 171 s. The deck's value is kept.
+- `outputs=True` or a directory writes what the deck asks for, and `MULTOUT` writes a file for each
+  report step (95221f81).
+- Linear PVT tables are continued outside the deck's pressures, `pvt_extrapolation` (f0bf150c). SPE9
+  moved to 107 steps and 301 Newton iterations, and `"hold"` gives the old digest. SPE10 model 1:
+  872 steps, 1942 Newton, 10 cuts, against 1941 Newton with `"hold"`.
+- Precision API stages 1 to 4 (79b0d9f8, dd94267c). Digests unchanged.
+- Well and group control defects (c45bafff to b12131c7), checked against `flow` on the tester's
+  decks, matched by date. Digests unchanged. The water-filled cell stagnation was there before this
+  work (also at 55a0e5f8).
+

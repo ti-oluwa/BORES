@@ -12,8 +12,9 @@ queue of keyword and output work in `open-work.md` is secondary: do not start it
   `preconditioners/{jacobi,ilu,amg,cpr,dispatch,data}.py` and `direct.py`.
 - Assembly is in `solvers/assembly/` and the Newton loop in `solvers/newton/`. The map of the
   package is `.agents/codemap/solvers.md` (line 69 describes the linear package).
-- The default chain is `block_ilu0` with BiCGSTAB. CPR needs a third of the iterations but was
-  not faster on SPE9 or on the 30 thousand cell model.
+- The default chain is chosen per model (`"auto"`): CPR for the models and sizes where it paid,
+  with FGMRES, and ILU0 otherwise. The measurements behind the choice are in
+  `../plans/linear-performance.md`.
 - `scripts/benchmarks/linear_solve.py` and `scripts/benchmarks/step_cost.py` measure runs.
 
 ## What is known and what is not
@@ -44,14 +45,13 @@ queue of keyword and output work in `open-work.md` is secondary: do not start it
 - A change that keeps the algorithm must keep the results bit identical. The gates hash
   `workspace.state.x.tobytes()` of every converged step after t=0:
 
-  | Deck | Digest | Steps / Newton |
+  | Deck | Digest of the states | Steps / Newton |
   | --- | --- | --- |
-  | SPE1 | `71f047eb…` | 124 / 300 |
-  | SPE3 | `23a49293…` | 180 / 394 |
-  | SPE9_CP | `98c5f301…` | 107 / 301 |
-  | `data/GASWATER_VAPWAT.DATA` | `69e95e8acbe969a5e5a9fd15` | 22 / 52 |
-  | `data/OILGASWATER_VAPWAT.DATA` | `7fb759e7127f7b6dd51d7354` | 63 / 178 |
-
+  | SPE1 | `e12548699bdd66b485a77cea` | 124 / 300 |
+  | SPE3 | `845eedb120416a68e2dee721` | 181 / 390 |
+  | SPE9_CP | `18a2f581ede9e8f1de0b14d0` | 107 / 301 |
+  | `data/GASWATER_VAPWAT.DATA` | `7af9344f7211d6df23662efd` | 22 / 49 |
+  | `data/OILGASWATER_VAPWAT.DATA` | `0ecb6277b16177937679bf55` | 63 / 189 |
 - A faster but different algorithm (a new default preconditioner, say) moves the digests on
   purpose. Report the old and new step and Newton counts, and wait for the owner before the new
   digests are accepted.
