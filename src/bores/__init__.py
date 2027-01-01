@@ -247,6 +247,7 @@ if typing.TYPE_CHECKING:
     from bores.schedule import any_of as any_of
     from bores.schedule import record_at as record_at
     from bores.schedule import record_every as record_every
+    from bores.schedule.summary import SummaryReport as SummaryReport
     from bores.schedule.summary import TrackSummary as TrackSummary
     from bores.serde import DataStream as DataStream
     from bores.serde import open_store as open_store

@@ -388,7 +388,7 @@ def run_case(
     if case.has_run:
         raise CaseValidationError(
             "The case was run before, and its summary holds that run. Run a copy of it, which "
-            "starts from the beginning: `case.update(summary=SummaryReport())`, or `case.update` "
+            "starts from the beginning: `case.update(summary=bores.SummaryReport())`, or `case.update` "
             "with any other change."
         )
 

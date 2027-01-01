@@ -63,7 +63,7 @@ summary = update.summary
 print(summary.steps, "steps,", summary.rejections, "cut and retried")
 ```
 
-A case object runs only once, so the examples below call `load_spe1()` again when they need a fresh one.
+A case runs once, since its summary then holds that run. `case.update(...)` gives you a copy that starts from the beginning, with or without other changes, so you don't have to load anything again. The examples below use `case.update(summary=bores.SummaryReport())`, a copy with an empty summary.
 
 Before it starts, `bores.run` checks your case. If something is wrong, such as cells with no pore volume, it warns you or refuses to run. You can pass `validate=False` if you want to skip that check. It also estimates how much memory the run needs. If that's more than the machine can give, it refuses to start with a `MemoryLimitError`, and it stops the run if the process grows past the limit later on (`RunSpec.memory_options` sets the limit).
 
@@ -441,7 +441,7 @@ With 200 mD there, the gas-oil ratio stays lower and you keep more oil.
 Nothing is printed unless you ask for it. You can pick how you want to watch the run, and you can attach observers to record it:
 
 ```python
-case = load_spe1()  # a fresh case, since each one runs once
+case = case.update(summary=bores.SummaryReport())  # a copy that starts from the beginning
 history = bores.HistoryObserver()
 for _ in case.run(display="panel", observers=[history]):  # "panel", "bar", "log" or "none"
     pass
@@ -460,7 +460,7 @@ def mean_pressure(context):
     return context.state().reservoir.pressure.mean()
 
 
-case = load_spe1()  # a fresh case, since each one runs once
+case = case.update(summary=bores.SummaryReport())  # a copy that starts from the beginning
 history = bores.HistoryObserver()
 *_, summary = bores.run(case, observers=[history], metrics=[mean_pressure])
 ```
@@ -472,7 +472,7 @@ If you need more control, subclass `bores.RunObserver` and override only the hoo
 You can make a run stop itself when something happens:
 
 ```python
-case = load_spe1()  # a fresh case, since each one runs once
+case = case.update(summary=bores.SummaryReport())  # a copy that starts from the beginning
 for update in bores.run(case, yield_states=True):
     if update.state.reservoir.pressure.min() < 500:
         bores.stop("Pressure fell below 500.")  # ends cleanly after this step
@@ -483,7 +483,8 @@ If you want to stop it from another thread, give the run a handle with `bores.Ru
 You can also take a **checkpoint** and **restart** from it later. The restarted run gives exactly the results the run would have given if it was never interrupted. You can even write a checkpoint to a file, so a long job survives a crash or a cluster time-out.
 
 ```python
-case, case_again = load_spe1(), load_spe1()  # the same case, built twice
+case = case.update(summary=bores.SummaryReport())
+case_again = case.update(summary=bores.SummaryReport())  # the same case, not run yet
 
 for progress in bores.run(case):  # each item is the run summary so far
     if progress.steps == 5:
@@ -493,12 +494,13 @@ for progress in bores.run(case):  # each item is the run summary so far
 *_, summary = bores.run(case_again, restart=checkpoint)
 ```
 
-Keep in mind that a case object runs only once, so the restart goes to `case_again`, the same case built again.
+The restart goes to `case_again`, because `case` has already run. In a new process you'd build the same case first and restart that.
 
 You can also start from a **restart file**, the one a run writes (see below) or one another simulator wrote for the same grid. Pick a report step, and the case starts at that date with the wells and the schedule brought up to it.
 
 ```python
-for update in bores.run(load_spe1(), outputs=bores.OutputPlan(directory="results/base", name="SPE1", overwrite=True)):
+case = case.update(summary=bores.SummaryReport())
+for update in bores.run(case, outputs=bores.OutputPlan(directory="results/base", name="SPE1", overwrite=True)):
     pass
 
 later = bores.load_case(
@@ -518,7 +520,7 @@ A deck with `RESTART` in it does the same, and `bores.run(case, restart="BASE.UN
 A big run shouldn't have to fit all yielded state in memory. With `DataStream`, each state is written to a store as it's produced. This can happen on a background thread, so the solver "mostly" never waits for the disk. The file extension picks the format. Use `.h5` if you want one file that most tools can open, `.zarr` if you want a directory you can read while the run is still writing, or `.json` and `.yaml` for small, readable, or config files. Arrays are compressed without any loss.
 
 ```python
-case = load_spe1()  # a fresh case, since each one runs once
+case = case.update(summary=bores.SummaryReport())  # a copy that starts from the beginning
 states = bores.states_of(case.run(yield_states=True))
 with bores.DataStream(
     bores.blackoil.BlackOilModelState,
@@ -547,7 +549,7 @@ A store can have only one writer at a time, but any number of readers. And if a 
 If you'd like the usual result files next to a run, give it an `OutputPlan`. BORES then writes the summary files, a restart file with the pressures, saturations and wells at each report step, the grid file and the file with the static cell properties. Viewers and other tools can open them. Nothing is written unless you ask, and a run refuses to replace files that are already there until you say `overwrite=True`.
 
 ```python
-case = load_spe1()  # a fresh case, since each one runs once
+case = case.update(summary=bores.SummaryReport())  # a copy that starts from the beginning
 plan = bores.OutputPlan(directory="results/spe1", name="SPE1", overwrite=True)
 for update in bores.run(case, outputs=plan):
     pass
@@ -654,7 +656,7 @@ If you mistype a name, BORES refuses it and lists the names the case has, so `ca
 The defaults suit most cases. When a hard case needs some help, you can change the Newton iteration and the linear solvers through options:
 
 ```python
-case = load_spe1()  # a fresh case, since each one runs once
+case = case.update(summary=bores.SummaryReport())  # a copy that starts from the beginning
 options = bores.NewtonOptions(maximum_newton_iterations=15, newton_tolerance=1e-5)
 *_, summary = bores.run(case, newton_options=options)
 ```
