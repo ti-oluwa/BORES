@@ -44,8 +44,9 @@ class RunSpec:
 
     phases: Phases | None = None
     """
-    The fluid phases the model has and which of them exchange components, as its deck declared
-    them. `None` when they were not declared, so they are to be inferred from the data supplied.
+    The fluid phases the model has and which of them exchange components. A deck declares them.
+    When `None`, a `SimulationCase` infers them from the PVT tables of its model (see
+    `PVT.infer_phases`). Phases given are kept, and refused if the tables cannot provide them.
     """
 
     saturation_options: SaturationOptions = attrs.field(factory=SaturationOptions)

@@ -2,9 +2,11 @@
 
 import typing
 
+import attrs
 import numpy as np
 import pytest
 
+from bores.errors import ValidationError
 from bores.simulation.case.base import SimulationCase
 from tests.simulation.factories import timer_of
 from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
@@ -104,3 +106,26 @@ class TestPickling:
             list(each.run(display="none", yield_states=True))[-1].state for each in (case, copy)
         ]
         assert np.array_equal(final[0].reservoir.pressure, final[1].reservoir.pressure)
+
+
+@pytest.mark.integration
+class TestPhases:
+    """A case takes its phases from its tables when none are declared."""
+
+    def test_undeclared_phases_are_read_from_the_tables(self) -> None:
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        inferred = case.update(runspec=lambda runspec: runspec.update(phases=None))
+        assert inferred.runspec.phases == case.model.fluid.pvt.infer_phases()
+        assert inferred.runspec.phases.dissolved_gas_in_oil
+
+    def test_declared_phases_the_tables_cannot_provide_are_refused(self) -> None:
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        declared = attrs.evolve(case.runspec.phases, vaporized_oil=True)
+        with pytest.raises(ValidationError, match="vaporized_oil=False"):
+            case.update(runspec=lambda runspec: runspec.update(phases=declared))
+
+    def test_dissolved_gas_left_out_of_the_phases_is_warned_about(self) -> None:
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        declared = attrs.evolve(case.runspec.phases, dissolved_gas_in_oil=False)
+        with pytest.warns(UserWarning, match="dissolved_gas_in_oil"):
+            case.update(runspec=lambda runspec: runspec.update(phases=declared))

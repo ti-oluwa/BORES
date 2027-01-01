@@ -1020,6 +1020,9 @@ class Phases:
 
     This describes the model, whatever it was built from. Which tables or keywords carry each
     phase's properties is not part of it.
+
+    The phases are required. Every exchange of components between them is off unless it is
+    switched on, as in a deck without its keyword.
     """
 
     oil: Boolean
@@ -1031,19 +1034,19 @@ class Phases:
     gas: Boolean
     """Whether the model has a gas phase."""
 
-    dissolved_gas_in_oil: Boolean
+    dissolved_gas_in_oil: Boolean = False
     """Whether gas can dissolve in the oil phase (`DISGAS` in a model with oil)."""
 
-    vaporized_oil: Boolean
+    vaporized_oil: Boolean = False
     """Whether oil can vaporize into the gas phase (`VAPOIL`)."""
 
-    dissolved_gas_in_water: Boolean
+    dissolved_gas_in_water: Boolean = False
     """Whether gas can dissolve in the water phase (`DISGASW`, or `DISGAS` in a CO2 storage deck)."""
 
-    vaporized_water: Boolean
+    vaporized_water: Boolean = False
     """Whether water can vaporize into the gas phase (`VAPWAT`)."""
 
-    co2_storage: Boolean
+    co2_storage: Boolean = False
     """Whether the model is CO2 storage in brine, whose fluid properties are computed rather than tabulated."""
 
     @property

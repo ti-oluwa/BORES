@@ -31,7 +31,7 @@ Import from submodules: `from bores.deck import DeckFile`, `from bores.simulatio
 
 - Enums: `UnitSystem{FIELD,METRIC,LAB,SI}` (case-insensitive `_missing_`), `Orientation{X,Y,Z}`, `FluidPhase{WATER,GAS,DISSOLVED_GAS,OIL,LIQUID_OIL,VAPOURIZED_OIL}`,
   `Side` (six bbox flanks), `Wettability`, `RelPermHysteresisModel`, `WellFluidType`(exported).
-- `Phases` (attrs frozen): flags `oil,water,gas,dissolved_gas_in_oil,vaporized_oil,dissolved_gas_in_water,vaporized_water,co2_storage`; helpers
+- `Phases` (attrs frozen): flags `oil,water,gas,dissolved_gas_in_oil,vaporized_oil,dissolved_gas_in_water,vaporized_water,co2_storage` (the exchanges default to `False`, the phases are required); helpers
   `phases, phase_count, is_three_phase, is_gas_water, is_single_phase, reference_phase`. (`deck/phases.py: DeckPhases(Phases)` reads them from RUNSPEC.)
 - Numeric aliases (`Number, Integer, Float, Boolean, NumberArray, IntArray, FloatArray, BooleanArray, CellArray, OneDimension/TwoDimensions/ThreeDimensions/AnyDimension, NDimension TypeVar`),
   `InterpolationMethod = "linear"|"cubic"`, `Spacing = "cosine"|"linear"`, `GridIntersectionMethod = "aabb"|"exact"`.

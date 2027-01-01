@@ -231,6 +231,87 @@ class PVT:
         """Checks whether any region has an oil table, which is how a model with no declared phases shows it has oil."""
         return any(region.tables.oil is not None for region in self.regions.values())
 
+    def infer_phases(self) -> Phases:
+        """
+        Works out the phases of a model from what its tables hold, for a case that declares none.
+
+        A phase is there if any region has its table. Gas dissolves in the oil if an oil table
+        holds an `Rs` above 0, oil vaporizes into the gas if a gas table holds an `Rv` above 0,
+        and water vaporizes into it if a gas table holds water vapor. Gas dissolves in the water
+        only where there is no oil and a gas table holds its solubility. `co2_storage` is never
+        inferred, as the tables of CO2 and brine look like any others.
+
+        :returns: The phases.
+        """
+        tables = [region.tables for region in self.regions.values()]
+        oil = any(item.oil is not None for item in tables)
+        water = any(item.water is not None for item in tables)
+        gas = any(item.gas is not None for item in tables)
+        gas_tables = [item.gas for item in tables if item.gas is not None]
+        return Phases(
+            oil=oil,
+            water=water,
+            gas=gas,
+            dissolved_gas_in_oil=gas
+            and any(item.oil is not None and item.oil.has_dissolved_gas for item in tables),
+            vaporized_oil=oil and any(table.has_vaporized_oil for table in gas_tables),
+            dissolved_gas_in_water=water
+            and not oil
+            and any(table.has_solubility_in_water for table in gas_tables),
+            vaporized_water=water and any(table.has_vaporized_water for table in gas_tables),
+        )
+
+    def check_phases(self, phases: Phases) -> list[str]:
+        """
+        Lists what `phases` declares that the tables cannot provide. Declaring less than the
+        tables hold is allowed.
+
+        What gas does in water is not checked, and neither is anything a CO2 storage model
+        computes rather than tabulates.
+
+        :param phases: The phases declared for a model with these tables.
+        :returns: One message per contradiction, each saying what to set. Empty if there is none.
+        """
+        problems: list[str] = []
+        for name in ("oil", "water", "gas"):
+            if not getattr(phases, name):
+                continue
+            for number, region in sorted(self.regions.items()):
+                if getattr(region.tables, name) is None:
+                    problems.append(
+                        f"`phases.{name}` is True but PVT region {number} has no {name} table. "
+                        f"Give it one, or set `{name}=False`."
+                    )
+
+        for flag, needed in (
+            ("dissolved_gas_in_oil", ("oil", "gas")),
+            ("vaporized_oil", ("oil", "gas")),
+            ("dissolved_gas_in_water", ("water", "gas")),
+            ("vaporized_water", ("water", "gas")),
+        ):
+            missing = [name for name in needed if not getattr(phases, name)]
+            if getattr(phases, flag) and missing:
+                problems.append(
+                    f"`phases.{flag}` needs the {' and '.join(needed)} phases. Set "
+                    f"{' and '.join(f'`{name}=True`' for name in missing)}, or `{flag}=False`."
+                )
+
+        if problems or phases.co2_storage:
+            return problems
+
+        inferred = self.infer_phases()
+        for flag, table in (
+            ("dissolved_gas_in_oil", "no oil table holds dissolved gas (`Rs`)"),
+            ("vaporized_oil", "no gas table holds vaporized oil (`Rv`)"),
+            ("vaporized_water", "no gas table holds water vapor (`Rvw`)"),
+        ):
+            if getattr(phases, flag) and not getattr(inferred, flag):
+                problems.append(
+                    f"`phases.{flag}` is True but {table}. Set `{flag}=False`, or give tables "
+                    "that hold it."
+                )
+        return problems
+
     def region(self, pvtnum: Integer) -> PVTRegion:
         """
         Returns the `PVTRegion` for a given 1-based region index.

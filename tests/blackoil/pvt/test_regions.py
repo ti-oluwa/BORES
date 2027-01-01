@@ -7,7 +7,7 @@ from bores.blackoil.pvt.regions import PVT, PVTRegion
 from bores.constants import c
 from bores.deck import DeckFile
 from bores.errors import ValidationError
-from bores.types import FloatArray, Number, OneDimension, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, Phases, UnitSystem
 
 TEMPERATURE = 200.0
 T = np.array([TEMPERATURE])
@@ -454,3 +454,47 @@ class TestUnitSystem:
         converted = pvt.convert(UnitSystem.FIELD)
         assert converted.unit_system is UnitSystem.FIELD
         assert converted.region(1).tables.oil is pvt.region(1).tables.oil
+
+
+def make_phases(
+    *, oil: bool = True, water: bool = True, gas: bool = True, **flags: bool
+) -> Phases:
+    return Phases(oil=oil, water=water, gas=gas, **flags)
+
+
+class TestPhasesFromTables:
+    """What the tables hold says which phases a model has and what moves between them."""
+
+    def test_live_oil_and_wet_gas_exchange_gas_and_oil(self, pvt: PVT) -> None:
+        assert pvt.infer_phases() == make_phases(dissolved_gas_in_oil=True, vaporized_oil=True)
+
+    def test_dead_oil_and_dry_gas_exchange_nothing(self) -> None:
+        deck = make_deck(
+            "PVDO\n 1000 1.2 1.0\n 3000 1.1 1.1 /\nPVDG\n 1000 3.2 0.014\n 3000 1.0 0.02 /\n"
+            + PVTW
+            + DENSITY,
+            phases="OIL\nGAS\nWATER",
+        )
+        assert PVT.from_deck(deck, temperature=TEMPERATURE).infer_phases() == make_phases()
+
+    def test_a_phase_without_a_table_is_not_there(self) -> None:
+        deck = make_deck(
+            "PVDO\n 1000 1.2 1.0\n 3000 1.1 1.1 /\n" + PVTW + DENSITY, phases="OIL\nWATER"
+        )
+        pvt = PVT.from_deck(deck, temperature=TEMPERATURE)
+        assert pvt.infer_phases() == make_phases(gas=False)
+
+    def test_declaring_less_than_the_tables_hold_is_allowed(self, pvt: PVT) -> None:
+        assert pvt.check_phases(make_phases()) == []
+
+    @pytest.mark.parametrize(
+        ("phases", "message"),
+        [
+            (make_phases(vaporized_water=True), "vaporized_water=False"),
+            (make_phases(gas=False, dissolved_gas_in_oil=True), "gas=True"),
+        ],
+    )
+    def test_declaring_what_cannot_be_is_listed_with_what_to_set(
+        self, pvt: PVT, phases: Phases, message: str
+    ) -> None:
+        assert any(message in problem for problem in pvt.check_phases(phases))

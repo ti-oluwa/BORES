@@ -5,6 +5,7 @@ import warnings
 from pathlib import Path
 
 import attrs
+import numpy as np
 import numpy.typing as npt
 from typing_extensions import Self
 
@@ -162,6 +163,41 @@ class SimulationCase:
         if timer is not None and timer.unit_system != self.runspec.unit_system:
             raise CaseValidationError(
                 "Simulation case's timer and runspec must share the same unit system."
+            )
+        self._resolve_phases()
+
+    def _resolve_phases(self) -> None:
+        """
+        Fills in `runspec.phases` from the PVT tables if it has none, and otherwise checks the
+        phases given against them.
+
+        :raises CaseValidationError: If the phases given declare what the tables cannot provide.
+        """
+        pvt = self.model.fluid.pvt
+        phases = self.runspec.phases
+        if phases is None:
+            runspec = attrs.evolve(self.runspec, phases=pvt.infer_phases())
+            object.__setattr__(self, "runspec", runspec)
+            return
+
+        problems = pvt.check_phases(phases)
+        if problems:
+            raise CaseValidationError(
+                "`runspec.phases` contradicts the PVT tables. " + " ".join(problems)
+            )
+
+        if (
+            phases.oil
+            and phases.gas
+            and not phases.dissolved_gas_in_oil
+            and np.any(self.initial_state.solution_gor > 0)
+        ):
+            warnings.warn(
+                "The initial state has gas dissolved in the oil, but "
+                "`runspec.phases.dissolved_gas_in_oil` is False, so the run leaves that gas out. "
+                "Set it to True, or leave `phases` unset to have it inferred.",
+                UserWarning,
+                stacklevel=3,
             )
 
     def __getstate__(self) -> dict[str, typing.Any]:

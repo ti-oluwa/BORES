@@ -4807,6 +4807,18 @@ class PVTTable(StoreSerializable):
     pd = pdew = p_dew = dew_point_pressure
 
     @property
+    def has_dissolved_gas(self) -> Boolean:
+        """Checks whether this oil holds gas in solution (an `Rs` above 0). Oil phase only."""
+        table = self._data.solution_gor_table
+        return self._phase == FluidPhase.OIL and table is not None and bool(np.any(table > 0))
+
+    @property
+    def has_vaporized_oil(self) -> Boolean:
+        """Checks whether this gas holds vaporized oil (an `Rv` above 0). Gas phase only."""
+        table = self._data.vaporized_oil_ratio_table
+        return self._phase == FluidPhase.GAS and table is not None and bool(np.any(table > 0))
+
+    @property
     def has_solubility_in_water(self) -> bool:
         """Checks whether this table holds gas solubility in water (`Rsw`) data. Gas phase only."""
         return self._phase == FluidPhase.GAS and "solubility_in_water" in self._interpolatants
