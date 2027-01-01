@@ -26,6 +26,7 @@ import attrs
 import numpy as np
 import numpy.typing as npt
 
+from bores.arrays import array
 from bores.blackoil.pvt.data import PVTDataSet
 from bores.blackoil.pvt.regions import (
     PVT,
@@ -83,17 +84,7 @@ def to_column(values: npt.ArrayLike) -> NumberArray[OneDimension]:
     :returns: The column as a one-dimensional double array.
     :raises ValidationError: If it is not a flat column of finite numbers.
     """
-    try:
-        column = np.array(values, dtype=np.float64)
-    except (TypeError, ValueError) as exc:
-        raise ValidationError(f"A table column must hold numbers only: {exc}") from exc
-    if column.ndim != 1:
-        raise ValidationError(
-            f"A table column must be one list of numbers; got {column.ndim} dimensions."
-        )
-    if not np.all(np.isfinite(column)):
-        raise ValidationError("A table column holds a value that is not a finite number.")
-    return column  # type: ignore[return-value]
+    return array(values, name="a table column")
 
 
 def check_same_length(table: typing.Any) -> None:

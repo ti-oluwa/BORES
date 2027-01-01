@@ -67,6 +67,8 @@ Pattern: `thing.validate(report=report)` composes into parents (see `BlackOilMod
 
 ## updates.py
 
+`arrays.py` (also `bores.array`, `bores.cells`, `bores.layers`, `bores.regions`): flat checked arrays for setup from lists, numbers or arrays; not for hot paths. `build_pvt`'s columns go through `array`.
+
 `bores.update(obj, **changes)` (singledispatch) returns a changed copy of a frozen attrs object, `Reservoir`, `BlackOilModel`, dict or named tuple (`CompiledBlackOilModel`); `x.update(...)` is the same as a method (typed explicit keywords on `SimulationCase` and `RunSpec`, `**changes` elsewhere: options classes, `Timer`, `Rock`, `Regions`, `WellSystem`, `Schedule`, `ReservoirState`, `BlackOilModelState`). A value is a new value, or a plain function/lambda/method/partial of the current one (a callable object, or a field typed `Callable`, is the value). Rules: only `init=True` public fields, unknown names raise with a did-you-mean, `unit_system` refused (use `convert`), unchanged -> returns the same object, validators re-run, errors are `ValidationError` naming the path. `SimulationCase.update` also gives the copy a fresh timer and an empty summary (a run mutates both) and warns if `model` changes without `source_model`. `Reservoir.update`/`BlackOilModel.update` build via `object.__new__` (no fault re-application, no conversion; transmissibility cache dropped). `UNSET`/`Unset`/`Change`/`collect_changes`/`resolve_changes` are for writing a typed `update`; `tests/test_updates.py` has a drift test for the typed signatures. `WellControls.update` (mutating) was renamed `modify`.
 
 ## utils.py

@@ -177,6 +177,18 @@ __version__ = "0.1.0"
 
 # Imported on first use (see `bores.exports`)
 if typing.TYPE_CHECKING:
+    from bores.arrays import (
+        array as array,
+    )
+    from bores.arrays import (
+        cells as cells,
+    )
+    from bores.arrays import (
+        layers as layers,
+    )
+    from bores.arrays import (
+        regions as regions,
+    )
     from bores.blackoil import (
         BlackOil as BlackOil,
     )
