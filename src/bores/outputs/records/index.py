@@ -99,7 +99,7 @@ class RecordIndex:
     def __len__(self) -> int:
         return int(self.counts.shape[0])
 
-    def __getitem__(self, position: int) -> RecordEntry:
+    def __getitem__(self, position: Integer) -> RecordEntry:
         """
         Builds the entry of one record.
 

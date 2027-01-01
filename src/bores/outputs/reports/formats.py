@@ -155,6 +155,7 @@ class RunReport(ReportFormat):
         if resumed_at is not None:
             if not appended:
                 write(self.describe_run(info=info, start_date=start_date))
+
             write(
                 f"\nRUN CONTINUED from step {resumed_at.steps}, time "
                 f"{resumed_at.time:g} {self.time_unit} (run {info.run_id or '-'}). Lines above "
@@ -205,6 +206,7 @@ class RunReport(ReportFormat):
             lines.append(f"  Status               STOPPED ({summary.stop_reason})")
         else:
             lines.append("  Status               COMPLETED")
+
         if summary is not None:
             lines += [
                 f"  Time reached         {summary.time:g} {self.time_unit}",
@@ -219,6 +221,7 @@ class RunReport(ReportFormat):
             for text, count in self.warnings.items():
                 suffix = f"  (x{count})" if count > 1 else ""
                 lines.append(f"  {text.splitlines()[0] if text else ''}{suffix}")
+
         if summary is not None and summary.profile is not None and summary.steps:
             lines += ["", "PROFILE", "-------", summary.describe_profile()]
         write("\n".join(lines))

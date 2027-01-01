@@ -24,6 +24,7 @@ from pathlib import Path
 
 import attrs
 import numpy as np
+from typing_extensions import Self
 
 from bores.errors import ValidationError
 from bores.files.names import to_path
@@ -932,9 +933,9 @@ class RestartFile:
         :returns: The position of the record among the records, `None` if the group has none.
         """
         positions = self.file.entries.positions(name)
-        low, high = int(self.starts[group]), int(self.ends[group])
+        low, high = (self.starts[group]), (self.ends[group])
         inside = positions[(positions >= low) & (positions <= high)]
-        return int(inside[0]) if inside.shape[0] else None
+        return (inside[0]) if inside.shape[0] else None
 
     def read(self, name: str, *, group: Integer) -> typing.Any:
         """
@@ -948,7 +949,7 @@ class RestartFile:
         position = self.find(name, group=group)
         if position is None:
             raise KeyError(f"Group {group} of the restart file has no record {name!r}.")
-        return self.file.read(self.file.entries[int(position)])
+        return self.file.read(self.file.entries[position])
 
     def cut_after(
         self, *, time: Number, tolerance: Number = 1e-9
@@ -962,12 +963,12 @@ class RestartFile:
             (`-1` if none), and the byte offset where the last kept group ends (`0` if none).
         """
         limit = time + abs(time) * tolerance + 1e-12
-        kept = int(np.searchsorted(self.times, limit, side="right"))
+        kept = np.searchsorted(self.times, limit, side="right")
         if kept == 0:
             return 0, -1, 0
 
-        end = int(self.file.entries.ends[int(self.ends[kept - 1])])
-        return kept, int(self.sequences[kept - 1]), end
+        end = self.file.entries.ends[self.ends[kept - 1]]
+        return kept, self.sequences[kept - 1], int(end)
 
     def cut_at(self, *, kept: Integer) -> tuple[Integer, Integer]:
         """
@@ -979,14 +980,14 @@ class RestartFile:
         """
         if kept <= 0:
             return -1, 0
-        end = int(self.file.entries.ends[int(self.ends[kept - 1])])
-        return int(self.sequences[kept - 1]), end
+        end = self.file.entries.ends[self.ends[kept - 1]]
+        return int(self.sequences[kept - 1]), int(end)
 
     def close(self) -> None:
         """Closes the file."""
         self.file.close()
 
-    def __enter__(self) -> "RestartFile":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: typing.Any) -> None:
