@@ -138,6 +138,46 @@ class TestSaturationMap:
         )
         assert three == pytest.approx(two)
 
+    @pytest.mark.parametrize(
+        ("saturation", "table_middle", "mapped"),
+        [(0.35, 1.0, 0.55), (0.7, 1.0, 1.0), (0.35, 0.1, 0.1), (0.7, 0.1, 0.55)],
+    )
+    def test_a_table_middle_on_an_end_leaves_the_cell_three_point(
+        self, saturation: Number, table_middle: Number, mapped: Number
+    ) -> None:
+        result, _ = scaling_common.map_saturation(
+            saturation=saturation,
+            low=0.2,
+            middle=0.5,
+            high=0.9,
+            table_low=0.1,
+            table_middle=table_middle,
+            table_high=1.0,
+            three_point=True,
+            epsilon=EPSILON,
+        )
+        assert result == pytest.approx(mapped)
+
+    @pytest.mark.parametrize(
+        ("table_saturation", "table_middle", "saturation"),
+        [(0.55, 1.0, 0.35), (1.0, 1.0, 0.5), (0.55, 0.1, 0.7), (0.1, 0.1, 0.5)],
+    )
+    def test_the_inverse_of_a_segment_of_no_width_stops_at_the_cells_middle_point(
+        self, table_saturation: Number, table_middle: Number, saturation: Number
+    ) -> None:
+        result = scaling_common.unmap_saturation(
+            table_saturation=table_saturation,
+            low=0.2,
+            middle=0.5,
+            high=0.9,
+            table_low=0.1,
+            table_middle=table_middle,
+            table_high=1.0,
+            three_point=True,
+            epsilon=EPSILON,
+        )
+        assert result == pytest.approx(saturation)
+
     @pytest.mark.parametrize(("saturation", "mapped"), [(0.3, 0.2), (0.5, 1.0)])
     def test_a_range_of_no_width_is_a_step(self, saturation: Number, mapped: Number) -> None:
         result = scaling_common.map_saturation(

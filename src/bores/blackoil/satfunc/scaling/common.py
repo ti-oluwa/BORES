@@ -87,9 +87,11 @@ def map_saturation(
 
     The map is two-point, through `(low, high)` onto `(table_low, table_high)`, or three-point,
     through `(low, middle, high)` onto `(table_low, table_middle, table_high)`, in which case the
-    slope at `middle` is that of the upper segment. A middle point that is not strictly between
-    the ends, in either range, leaves that cell two-point. The map is not clamped: the table
-    holds its values constant beyond its ends.
+    slope at `middle` is that of the upper segment. A cell whose middle point is not strictly
+    between its ends is two-point. A table's middle point may be one of its ends, as for a table
+    whose oil is mobile down to no saturation at all: the cell's segment on that side then reads
+    that one end of the table. The map is not clamped: the table holds its values constant beyond
+    its ends.
 
     A range of no width has no slope, so the cell is a step from `table_low` to `table_high`.
 
@@ -108,7 +110,7 @@ def map_saturation(
         return (table_low if saturation <= low else table_high), 0.0
     if table_high - table_low <= epsilon:
         return table_low, 0.0
-    if three_point and low < middle < high and table_low < table_middle < table_high:
+    if three_point and low < middle < high and table_low <= table_middle <= table_high:
         if saturation >= middle:
             slope = (table_high - table_middle) / (high - middle)
             return table_middle + (saturation - middle) * slope, slope
@@ -709,11 +711,19 @@ def unmap_saturation(
     if table_high - table_low <= epsilon:
         return low
 
-    if three_point and low < middle < high and table_low < table_middle < table_high:
+    if three_point and low < middle < high and table_low <= table_middle <= table_high:
+        # A segment of the table with no width is reached where the cell's middle point is
         if table_saturation >= table_middle:
+            if table_high - table_middle <= epsilon:
+                return middle
+
             return middle + (table_saturation - table_middle) * (high - middle) / (
                 table_high - table_middle
             )
+
+        if table_middle - table_low <= epsilon:
+            return low
+
         return low + (table_saturation - table_low) * (middle - low) / (table_middle - table_low)
     return low + (table_saturation - table_low) * (high - low) / (table_high - table_low)
 
