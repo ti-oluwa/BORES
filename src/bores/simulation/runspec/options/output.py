@@ -159,9 +159,9 @@ class OutputOptions:
     Held on `RunSpec.output_options`.
 
     `output_frequency` and `output_at_report_times` decide which states a run yields for
-    `yield_states=True`. The echo, file and format flags, the message limits and the report
-    requests are loaded from the deck or kept as settings, and nothing reads them yet, as the API
-    they configure is not built.
+    `yield_states=True`. The file and format flags and the report requests decide what a run
+    given `outputs=True` or a directory writes. The echo flags and message limits are loaded from
+    the deck and not read yet.
     """
 
     output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))
@@ -223,8 +223,17 @@ class OutputOptions:
     write_grid_file: Boolean = False
     """Whether the grid geometry file is written (`GRIDFILE` with its first item set)."""
 
-    write_extended_grid_file: Boolean = False
-    """Whether the extended grid geometry file is written (`GRIDFILE` with its second item set)."""
+    write_extended_grid_file: Boolean = True
+    """Whether the extended grid geometry file is written, unless `GRIDFILE` turns its second item
+    off."""
+
+    from_deck: Boolean = False
+    """Whether these were read from a deck, whose keywords then say which files a run that asks
+    for `outputs` writes. Without it the defaults of `OutputPlan` are taken."""
+
+    file_name: str | None = None
+    """The base name of the output files of the case, the name of the deck's file, or `None` to
+    take one from the case's title."""
 
     write_run_summary: Boolean = False
     """Whether a run summary is written (`RUNSUM`)."""

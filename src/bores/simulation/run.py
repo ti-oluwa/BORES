@@ -8,7 +8,7 @@ import numpy as np
 
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import ValidationError
-from bores.outputs.run import OutputPlan
+from bores.outputs.run import OutputRequest
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.checkpoint import RunCheckpoint
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
@@ -43,7 +43,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -58,7 +58,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
     restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
@@ -74,7 +74,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
     restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
@@ -90,7 +90,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
     restart: RunCheckpoint | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
@@ -121,7 +121,7 @@ def run(
     validate: Boolean = True,
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
     restart: RunCheckpoint | None = None,
     member_observers: MemberObserverFactory | None = None,
     group: RunGroup | None = None,
@@ -184,7 +184,8 @@ def run(
         (`summary.capture_checkpoint()` while that run is between two items). The run continues
         from it instead of from the start.
     :param outputs: For one case only: the summary files to write while it runs, a row for each
-        accepted step (`OutputPlan`). `None` (the default) writes none. A write that fails does
+        accepted step (an `OutputPlan`, a directory or `True`, see `run_case`). `None` (the
+        default) writes none. A write that fails does
         not stop the run, and is listed in `RunSummary.output_errors`.
     :param group: For an ensemble only: the `RunGroup` to add a handle to for each member, to stop
         them together or one by one. Its name takes the place of the ensemble's in the run ids.

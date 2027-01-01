@@ -36,10 +36,11 @@ from bores.errors import (
 )
 from bores.outputs.reports.observer import ReportObserver
 from bores.outputs.run import (
-    OutputPlan,
+    OutputRequest,
     ResumePoint,
     RunOutputs,
     collect_summary_quantities,
+    resolve_output_plan,
 )
 from bores.profiling import (
     CONTROL,
@@ -175,7 +176,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -192,7 +193,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -209,7 +210,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run_case(
@@ -226,7 +227,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
 def run_case(
@@ -243,7 +244,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -261,7 +262,7 @@ def run_case(
     profile: Boolean | None = None,
     handle: RunHandle | None = None,
     restart: RunCheckpoint | None = None,
-    outputs: OutputPlan | None = None,
+    outputs: OutputRequest = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs one case to the end of its timer with the fully implicit solver, yielding progress.
@@ -309,14 +310,19 @@ def run_case(
         to continue from. The run goes on from its time, step count and timer, with the schedule
         not replayed and the initial state not yielded again. It gives the results the
         uninterrupted run would have given.
-    :param outputs: The result files to write while the run goes: the summary, with one row for
-        each accepted step and the vectors the case's schedule records, and the restart file,
-        in the unit labels the files use. `None` (the default) writes no files and costs the run
-        nothing. A write that fails does not stop the run: it is listed in
-        `RunSummary.output_errors`, and the step it failed at is left out of the file. The files are closed when
-        the run ends, however it ends, so a run that is cut short leaves files that read. With
-        `restart`, the files that are there are cut back to the checkpoint's time and appended
-        to, so that the files of a run that was stopped and continued equal those of a whole run.
+    :param outputs: What to write while the run goes. `None` or `False` writes nothing and costs
+        the run nothing. `True` writes the files the case asks for (for a deck, what `RPTRST`,
+        `INIT`, `FMTOUT`, `MULTOUT` and the rest say) under `BORES_OUTPUT_DIR`, or `outputs` in
+        the working directory, in a directory named after the case. A path writes those files in
+        it. An `OutputPlan` is taken as it is. Files that are there are refused unless the plan
+        sets `overwrite`. The summary has one row for the start and for every accepted step, with
+        the vectors the case's schedule records, and the restart file the unit labels the files
+        use. A write that fails does not stop the run: it is listed in
+        `RunSummary.output_errors`, and the step it failed at is left out of the file. The files
+        are closed when the run ends, however it ends, so a run that is cut short leaves files
+        that read. With `restart`, the files that are there are cut back to the checkpoint's time
+        and appended to, so that the files of a run that was stopped and continued equal those of
+        a whole run.
     :returns: A generator that runs the case as it is iterated over. What it yields follows from
         `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for a
         collection or a predicate, and one or the other for a `bool` known only at run time. The
@@ -370,9 +376,8 @@ def run_case(
     summary = RunSummary()
     # The files are claimed last, after everything that can refuse the run, so a refused run
     # leaves no claim behind
-    run_outputs = (
-        RunOutputs(plan=outputs, resume=restart is not None) if outputs is not None else None
-    )
+    plan = resolve_output_plan(outputs, options=case.runspec.output_options, title=case.title)
+    run_outputs = RunOutputs(plan=plan, resume=restart is not None) if plan is not None else None
     try:
         if run_outputs is not None:
             summary.output_errors = run_outputs.errors

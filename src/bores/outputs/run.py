@@ -14,6 +14,7 @@ out of the file: the next step is written.
 import datetime
 import enum
 import logging
+import os
 import typing
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from bores.outputs.connections import MINIMUM_PAIR_TRANSMISSIBILITY, sort_connec
 from bores.outputs.evaluation import RowReader
 from bores.outputs.grid import write_grid_file
 from bores.outputs.initial import write_initial_file
-from bores.outputs.naming import CaseFiles, OutputFile, to_file_text
+from bores.outputs.naming import CaseFiles, OutputFile, SeparateFile, to_file_text
 from bores.outputs.records import RecordFile, write_records
 from bores.outputs.records.shapes import as_matrix, as_number_vector, as_whole_vector
 from bores.outputs.reports.formats import (
@@ -48,6 +49,13 @@ from bores.outputs.restart import (
     get_period_index,
 )
 from bores.outputs.resume import SummaryCut, find_summary_cut
+from bores.outputs.separate import (
+    SeparateRestartWriter,
+    SeparateSummaryCut,
+    SeparateSummaryWriter,
+    find_separate_restart_cut,
+    find_separate_summary_cut,
+)
 from bores.outputs.summary import (
     DEFAULT_START_DATE,
     SPECIFICATION_NAME_WIDTH,
@@ -88,10 +96,12 @@ __all__ = [
     "OutputError",
     "OutputFormat",
     "OutputPlan",
+    "OutputRequest",
     "ResumePoint",
     "RunOutputs",
     "collect_summary_quantities",
     "count_report_steps",
+    "resolve_output_plan",
 ]
 
 if typing.TYPE_CHECKING:
@@ -99,6 +109,7 @@ if typing.TYPE_CHECKING:
     from bores.deck import DeckFile
     from bores.reservoir.model import Reservoir
     from bores.reservoir.state import ReservoirState
+    from bores.simulation.runspec.options.output import OutputOptions
     from bores.solvers.assembly.topology import Connections
     from bores.timestep.targets import TimeTargets
     from bores.wells.runtime.compile import CompiledWellSystem
@@ -125,6 +136,50 @@ class OutputFormat(enum.Enum):
 
 DEFAULT_REPORTS: tuple[ReportFormat, ...] = (RunReport(), StepTable(), BalanceReport())
 """The reports a plan writes unless it is given others."""
+
+
+OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE = "BORES_OUTPUT_DIR"
+"""The environment variable that names the directory `outputs=True` writes under, each case in a
+directory of its own. It only chooses the place and never turns writing on."""
+
+DEFAULT_OUTPUT_DIRECTORY = "outputs"
+"""The directory `outputs=True` writes under without the variable, relative to where the run is
+started, so that files are never put beside a deck."""
+
+
+def resolve_output_plan(
+    outputs: "OutputRequest", *, options: "OutputOptions", title: str
+) -> "OutputPlan | None":
+    """
+    Turns what a run is asked to write into a plan.
+
+    :param outputs: `None` or `False` to write nothing, `True` for the files the case asks for in
+        the default directory, a directory for those files there, or a plan taken as it is.
+    :param options: The output options of the case.
+    :param title: The title of the case, which names the files of a case without a deck file.
+    :returns: The plan, `None` for nothing to write.
+    """
+    if outputs is None or outputs is False:
+        return None
+    if isinstance(outputs, OutputPlan):
+        return outputs
+
+    from bores.outputs.deck import make_output_plan
+
+    name = options.file_name
+    if name is None:
+        try:
+            check_name(title, what="case name")
+            name = title
+        except ValidationError:
+            name = DEFAULT_CASE_NAME
+
+    if outputs is True:
+        root = os.environ.get(OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE) or DEFAULT_OUTPUT_DIRECTORY
+        directory = Path(root) / name
+    else:
+        directory = Path(outputs)
+    return make_output_plan(options=options, directory=directory, name=name)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -165,6 +220,13 @@ class OutputPlan:
     )
     """The text reports to write, each into the file of its extension (`.PRT`, `.DBG`, `.MSG`),
     several in one file in the order given. Empty for none."""
+
+    unified: Boolean = True
+    """
+    Whether one summary file and one restart file hold the whole run. Without it there is a
+    summary file for each report step (`.S0001`) and a restart file for each group (`.X0001`),
+    numbered by its report step (deck `MULTOUT`).
+    """
 
     overwrite: Boolean = False
     """Whether to replace files that are there. Without it a run whose files exist is refused
@@ -247,6 +309,10 @@ class OutputPlan:
         return CaseFiles(directory=self.directory, name=self.name)
 
 
+OutputRequest = OutputPlan | str | os.PathLike[str] | bool | None
+"""What a run is asked to write, see `resolve_output_plan`."""
+
+
 @attrs.define(slots=True)
 class OutputError:
     """A write that failed, with when, and how often the same failure came again."""
@@ -295,10 +361,10 @@ class FormatFiles:
     initial: Path | None = None
     """The path of the static properties file, `None` if the plan writes none."""
 
-    writer: SummaryWriter | None = None
+    writer: SummaryWriter | SeparateSummaryWriter | None = None
     """The writer of the summary file, `None` until it is open and after it failed to open."""
 
-    restart_writer: RestartWriter | None = None
+    restart_writer: RestartWriter | SeparateRestartWriter | None = None
     """The writer of the restart file, `None` until it is open and after it failed to open."""
 
 
@@ -496,6 +562,12 @@ class RunOutputs:
         self.last_restart_step: Integer = -1
         """The accepted steps of the run at the last group written to the restart file."""
 
+        self.separate_cuts: dict[OutputFormat, SeparateSummaryCut] = {}
+        """For a run that continues with a summary file for each report step, what they keep."""
+
+        self.stale: list[Path] = []
+        """The files of later report steps of a continued run, removed when the run starts."""
+
         self.resume_point: ResumePoint | None = None
         """Where the checkpoint is, for a run that continues."""
 
@@ -563,6 +635,8 @@ class RunOutputs:
             if self.column_path is not None and self.column_path.exists():
                 there.append(self.column_path)
 
+            there.extend(self.find_separate_files())
+
             there.extend(
                 path
                 for path in (names.path(kind) for kind in self.get_report_files())
@@ -571,11 +645,46 @@ class RunOutputs:
             if there:
                 raise FileExistsError(
                     f"The files {', '.join(str(path) for path in there)} are there already. Give "
-                    "`overwrite=True` to replace them, or another directory or name."
+                    "another directory or name, or replace them with "
+                    "`outputs=OutputPlan(..., overwrite=True)` (`--overwrite` of "
+                    "`examples/case.py`)."
                 )
 
         plan.directory.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(path=plan.directory / f".{plan.name}.outputs.writer").acquire(wait=0)
+        if plan.overwrite and not resume:
+            self.remove_replaced_files()
+
+    def find_separate_files(self) -> list[Path]:
+        """
+        Finds the files of single report steps of the forms the plan writes.
+
+        :returns: Their paths.
+        """
+        names = self.plan.files
+        return [
+            path
+            for format in self.plan.formats
+            for kind in SeparateFile
+            for _, path in names.separate_steps(kind, formatted=format is OutputFormat.FORMATTED)
+        ]
+
+    def remove_replaced_files(self) -> None:
+        """
+        Removes the files of an earlier run that this one does not write over and a reader would
+        take for its own: those of single report steps and, for a run that writes such files,
+        the files of the whole run.
+        """
+        stale = self.find_separate_files()
+        if not self.plan.unified:
+            names = self.plan.files
+            stale.extend(
+                names.path(kind, formatted=format is OutputFormat.FORMATTED)
+                for format in self.plan.formats
+                for kind in (OutputFile.UNSMRY, OutputFile.UNRST)
+            )
+        for path in stale:
+            path.unlink(missing_ok=True)
 
     def get_report_files(self) -> list[OutputFile]:
         """
@@ -655,6 +764,8 @@ class RunOutputs:
         self.resume_point = resume_at
         if resume_at is not None:
             self.last_row_time = resume_at.time
+        for path in self.stale:
+            path.unlink(missing_ok=True)
         self.open_files(step=0, time=0.0)
         if reservoir is not None and connections is not None:
             self.write_static(reservoir=reservoir, connections=connections)
@@ -763,7 +874,15 @@ class RunOutputs:
             quantity=FileQuantity.TIME, unit_system=self.unit_system
         )
         for files in self.files:
-            if files.specification.exists() and files.summary.exists():
+            formatted = files.format is OutputFormat.FORMATTED
+            separate = None
+            if not self.plan.unified:
+                separate = find_separate_summary_cut(
+                    files=self.plan.files, formatted=formatted, time=file_time
+                )
+            if files.specification.exists() and (
+                files.summary.exists() if self.plan.unified else separate is not None
+            ):
                 with RecordFile(files.specification) as specification:
                     existing, _ = read_layout(specification)
 
@@ -775,7 +894,11 @@ class RunOutputs:
                         "them, and run from the start."
                     )
 
-                cut = find_summary_cut(path=files.summary, time=file_time)
+                cut = (
+                    find_summary_cut(path=files.summary, time=file_time)
+                    if separate is None
+                    else separate.cut
+                )
                 if resume_at.time > 0 and (
                     cut.last_time is None
                     or not np.isclose(cut.last_time, np.float32(file_time), rtol=1e-6)
@@ -786,25 +909,26 @@ class RunOutputs:
                         f"step at the checkpoint's time {file_time:g}, so a run cannot continue "
                         "it."
                     )
-                self.summary_cuts[files.summary] = cut
+                if separate is None:
+                    self.summary_cuts[files.summary] = cut
+                else:
+                    self.separate_cuts[files.format] = separate
+                    self.stale.extend(separate.later)
 
-            if files.restart is not None and files.restart.exists():
+            if files.restart is not None and not self.plan.unified:
+                self.check_resumable_steps(
+                    formatted=formatted,
+                    file_time=file_time,
+                    time_targets=time_targets,
+                    time_tolerance=time_tolerance,
+                )
+            elif files.restart is not None and files.restart.exists():
                 with RestartFile(files.restart) as restart:
                     kept, last, keep_until = restart.cut_after(time=file_time)
-                    if (
-                        kept
-                        and time_targets is not None
-                        and self.plan.writes_restart
-                        and not self.plan.restart_is_every_step
-                        and restart.times[kept - 1] > 0
-                        and time_targets.snap(
-                            restart.times[kept - 1]
-                            / to_file_factor(
-                                quantity=FileQuantity.TIME, unit_system=self.unit_system
-                            ),
-                            tolerance=time_tolerance,
-                        )
-                        is None
+                    if kept and self.is_end_of_stopped_run(
+                        file_time=restart.times[kept - 1],
+                        time_targets=time_targets,
+                        time_tolerance=time_tolerance,
                     ):
                         # The last group is the end of the run that was stopped, not a report
                         # step, so the report steps after it are numbered as in a whole run
@@ -814,6 +938,58 @@ class RunOutputs:
                         date = self.date_of_file_time(time=restart.times[kept - 1])
                         self.last_period = (date.year, date.month)
                 self.restart_cuts[files.restart] = (last, keep_until)
+
+    def is_end_of_stopped_run(
+        self,
+        *,
+        file_time: Number,
+        time_targets: "TimeTargets | None",
+        time_tolerance: Number,
+    ) -> Boolean:
+        """
+        Says whether the last restart group kept is the end of the run that was stopped and not a
+        report step, so that the report steps after it are numbered as in a whole run.
+
+        :param file_time: The time of the group, in the unit of the file.
+        :param time_targets: The times the case lands on, `None` to keep every group.
+        :param time_tolerance: How close a time must be to a target to be at it.
+        :returns: Whether the group is to be dropped.
+        """
+        assert self.unit_system is not None
+        if time_targets is None or self.plan.restart_is_every_step or not file_time > 0:
+            return False
+        time = file_time / to_file_factor(quantity=FileQuantity.TIME, unit_system=self.unit_system)
+        return time_targets.snap(time, tolerance=time_tolerance) is None
+
+    def check_resumable_steps(
+        self,
+        *,
+        formatted: Boolean,
+        file_time: Number,
+        time_targets: "TimeTargets | None",
+        time_tolerance: Number,
+    ) -> None:
+        """
+        Finds which restart files of single report steps a continued run keeps.
+
+        :param formatted: Whether they are text.
+        :param file_time: The time of the checkpoint, in the unit of the file.
+        :param time_targets: The times the case lands on, `None` to keep every group.
+        :param time_tolerance: How close a time must be to a target to be at it.
+        """
+        kept, later = find_separate_restart_cut(
+            files=self.plan.files, formatted=formatted, time=file_time
+        )
+        if kept and self.is_end_of_stopped_run(
+            file_time=kept[-1][2], time_targets=time_targets, time_tolerance=time_tolerance
+        ):
+            later.append(kept.pop()[1])
+        self.stale.extend(later)
+        if kept:
+            sequence, _, last_time = kept[-1]
+            self.last_sequence = max(self.last_sequence, sequence)
+            date = self.date_of_file_time(time=last_time)
+            self.last_period = (date.year, date.month)
 
     def open_files(self, *, step: Integer, time: Number) -> None:
         """
@@ -852,6 +1028,21 @@ class RunOutputs:
             records=layout_records(self.layout),
             formatted=formatted,
         )
+        if not self.plan.unified:
+            separate = self.separate_cuts.get(files.format)
+            files.writer = SeparateSummaryWriter(
+                files=self.plan.files,
+                layout=self.layout,
+                model_unit_system=self.unit_system,
+                formatted=formatted,
+                cut=None if separate is None else separate.cut,
+                sync_interval=self.plan.flush_interval,
+            )
+            resume_at = self.resume_point
+            if separate is None and resume_at is not None and resume_at.summary is not None:
+                self.write_recorded(writer=files.writer, report=resume_at.summary)
+            return
+
         if cut is not None:
             files.writer = SummaryWriter(
                 layout=self.layout,
@@ -878,7 +1069,9 @@ class RunOutputs:
         if resume_at is not None and resume_at.summary is not None:
             self.write_recorded(writer=files.writer, report=resume_at.summary)
 
-    def write_recorded(self, *, writer: SummaryWriter, report: SummaryReport) -> None:
+    def write_recorded(
+        self, *, writer: SummaryWriter | SeparateSummaryWriter, report: SummaryReport
+    ) -> None:
         """
         Writes the steps a checkpoint's report holds, for a summary file the run starts new.
 
@@ -896,7 +1089,14 @@ class RunOutputs:
             values[:, self.layout.keys[2:].index(key)] = table.values[:, column]
 
         for row in range(table.times.shape[0]):
-            writer.add_step(time=table.times[row], values=values[row], commit=False)
+            # Which report step each belonged to is not recorded, so files for each report step
+            # hold them all in the first
+            writer.add_step(
+                time=table.times[row],
+                values=values[row],
+                report=None if self.plan.unified else 1,  # type: ignore[arg-type]
+                commit=False,
+            )
         writer.commit()
 
     def open_restart(self, *, files: FormatFiles, formatted: Boolean) -> None:
@@ -907,6 +1107,15 @@ class RunOutputs:
         :param formatted: Whether they are text.
         """
         assert self.restart_layout is not None and files.restart is not None
+        if not self.plan.unified:
+            files.restart_writer = SeparateRestartWriter(
+                files=self.plan.files,
+                layout=self.restart_layout,
+                formatted=formatted,
+                sync_interval=self.plan.flush_interval,
+            )
+            return
+
         cut = self.restart_cuts.get(files.restart)
         if cut is not None:
             last, keep_until = cut
@@ -1281,7 +1490,15 @@ class RunOutputs:
         also when the run was continued.
         """
         assert self.column_path is not None and self.unit_system is not None
-        source = next((files.summary for files in self.files if files.summary.exists()), None)
+        # A specification file stands for the summary files of the report steps
+        source = next(
+            (
+                files.summary if self.plan.unified else files.specification
+                for files in self.files
+                if (files.summary if self.plan.unified else files.specification).exists()
+            ),
+            None,
+        )
         if source is None or self.layout is None:
             return
 

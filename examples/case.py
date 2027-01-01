@@ -19,12 +19,14 @@ import sys
 import typing
 from pathlib import Path
 
+import attrs
 import click
 from grid import show_grid
 
 import bores
 from bores.deck import DeckFile
 from bores.grids.factories.corner_point import InvertedCellPolicy
+from bores.outputs.run import resolve_output_plan
 from bores.reservoir.temperature import TEMPERATURE_KEYWORDS
 from bores.schedule.summary import SummaryReport, select_summary_keys
 from bores.simulation.case.results import RunUpdate
@@ -239,6 +241,18 @@ def plot_summary(
     type=click.Path(file_okay=False, path_type=Path),
     help="Write the logs of the wells and the warnings of the run to files in this directory.",
 )
+# Result files
+@click.option(
+    "--output-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Write the result files the deck asks for into this directory.",
+)
+@click.option(
+    "--overwrite",
+    is_flag=True,
+    help="Replace result files that are there. Writes the result files, under `outputs/` "
+    "without --output-dir.",
+)
 # Summary graphs
 @click.option(
     "--summary",
@@ -294,6 +308,8 @@ def main(
     validate: bool,
     profile: bool | None,
     log_dir: Path | None,
+    output_dir: Path | None,
+    overwrite: bool,
     summary_patterns: tuple[str, ...],
     list_summary: bool,
     summary_columns: int,
@@ -339,6 +355,14 @@ def main(
     if plot:
         yield_states = {0 if plot_step is None else plot_step}
 
+    outputs = None
+    if output_dir is not None or overwrite:
+        outputs = resolve_output_plan(
+            output_dir or True, options=case.runspec.output_options, title=case.title
+        )
+        assert outputs is not None
+        outputs = attrs.evolve(outputs, overwrite=overwrite)
+
     history = bores.HistoryObserver()
     chosen: RunUpdate | None = None
     chosen_step = 0
@@ -352,6 +376,7 @@ def main(
             every=every,
             validate=validate,
             profile=profile,
+            outputs=outputs,
         ):
             if not isinstance(update, RunUpdate):
                 continue

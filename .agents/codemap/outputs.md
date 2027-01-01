@@ -118,7 +118,7 @@ every formatted file is the same records as text. One layer serves SMSPEC, UNSMR
   ones the call gives. The values are the calls' to the last bit. Measured on SPE9_CP with 4398 vectors (26 wells x 17
   well vectors, 400 blocks x 10 block vectors, field and region vectors): 14.0 ms a row before, 4.5 ms after, and the 442 well vectors of that case 0.81 ms a row read one by one, 0.13 to 0.16 ms gathered; a step
   of that case is about 150 ms.
-- The run loop (`simulation/case/run.py`) takes `outputs: OutputPlan | None`: `run_case` makes the
+- The run loop (`simulation/case/run.py`) takes `outputs` (`None`/`False`, `True`, a directory or an `OutputPlan`, resolved by `resolve_output_plan`): `run_case` makes the
   `RunOutputs` (so the refusal comes before any step), `_run` calls `start` after the workspaces are
   built, `write_outputs(0.0)` after the first `advance_schedule`, and `write_outputs(time)` after every
   accepted step's `advance_schedule` (the same point where the schedule records, so the row holds the
@@ -181,3 +181,9 @@ as metric with a warning.
   (`MemberJob.case_files`, `attrs.evolve(plan, directory=..., overwrite=True)` in `executors/attempts.py`); needs a `directory`.
 - `records/shapes.py`: `as_number_vector`, `as_whole_vector`, `as_logical_vector`, `as_matrix` give an array the shape NumPy lost, so a
   value reaching a `Record` or a reader needs no cast or ignore.
+
+## Where a run writes, and files for each report step
+
+- `run.py`: `resolve_output_plan(outputs, options=, title=)`. `True` writes under `BORES_OUTPUT_DIR/<case>/` or `./outputs/<case>/`, a path writes there; both use `deck.make_output_plan(options=)`, which follows the deck's keywords when `OutputOptions.from_deck` and takes `OutputPlan` defaults otherwise. `<case>` is `OutputOptions.file_name` (the deck file's stem), else the title.
+- `OutputPlan.unified=False` (deck `MULTOUT`): `separate.py` has `SeparateSummaryWriter` (`.S0001` per report step), `SeparateRestartWriter` (`.X0000`, ... one group each, no `SEQNUM`), and the cuts a continued run makes. `RestartFile` reads a file without `SEQNUM`, its number taken from the name.
+- `overwrite` also removes the case's files of single report steps, which a reader would take for its own.

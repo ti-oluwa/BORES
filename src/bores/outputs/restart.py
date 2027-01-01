@@ -518,6 +518,7 @@ class RestartWriter:
         keep_until: Integer | None = None,
         overwrite: Boolean = False,
         sync_interval: Number = 30.0,
+        numbered: Boolean = True,
     ) -> None:
         """
         :param layout: What the groups share.
@@ -527,9 +528,14 @@ class RestartWriter:
         :param keep_until: With `append`, a byte offset at the end of a record to cut back to.
         :param overwrite: Without `append`, replace a file that is there.
         :param sync_interval: Seconds between the times the file is forced to disk.
+        :param numbered: Whether each group starts with its number (`SEQNUM`), which the file of
+            one report step leaves out, its number being in the name.
         """
         self.layout = layout
         """What the groups share."""
+
+        self.numbered = numbered
+        """Whether each group starts with `SEQNUM`."""
 
         self.writer = RecordWriter(
             path,
@@ -631,7 +637,8 @@ class RestartWriter:
             with_wells=with_wells,
         )
         add = self.writer.add
-        add(name="SEQNUM", values=[sequence], element_type=ElementType.INTEGER)
+        if self.numbered:
+            add(name="SEQNUM", values=[sequence], element_type=ElementType.INTEGER)
         add(name="INTEHEAD", values=integers, element_type=ElementType.INTEGER)
         add(name="LOGIHEAD", values=logicals, element_type=ElementType.LOGICAL)
         add(name="DOUBHEAD", values=doubles, element_type=ElementType.DOUBLE)
@@ -868,6 +875,11 @@ class RestartFile:
             self.starts = self.file.entries.positions("SEQNUM")
             """The position of the first record of each group."""
 
+            # The file of one report step has no `SEQNUM`, and its number is in its name
+            numbered = self.starts.shape[0] > 0
+            if not numbered:
+                self.starts = self.file.entries.positions("INTEHEAD")
+
             heads = self.file.entries.positions("DOUBHEAD")
             ends = self.file.entries.positions("ENDSOL")
             if not (self.starts.shape[0] == heads.shape[0] == ends.shape[0]):
@@ -880,8 +892,16 @@ class RestartFile:
             self.ends = ends
             """The position of the last record of each group."""
 
+            suffix = Path(path).suffix[2:]
             self.sequences = np.array(
-                [int(self.file.read(self.file.entries[int(at)])[0]) for at in self.starts],
+                [
+                    int(self.file.read(self.file.entries[int(at)])[0])
+                    if numbered
+                    else int(suffix)
+                    if suffix.isdigit()
+                    else 0
+                    for at in self.starts
+                ],
                 dtype=np.int64,
             )
             """The number of the report step of each group."""

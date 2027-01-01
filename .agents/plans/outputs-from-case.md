@@ -40,3 +40,10 @@ Once approved, this goes to the implementer's queue after the current items.
 
 ## Owner decisions
 Approved with the recommendations: A, default directory ./outputs/<case>/. B, a deck with neither UNIFOUT nor MULTOUT keeps single files.
+
+## Implemented
+
+All of sections 1 to 4. Notes:
+
+- A continued run with no files yet and `unified=False` puts what the checkpoint recorded in `.S0001`, as the report step of each row is not recorded.
+- `OutputOptions.write_extended_grid_file` is now on unless `GRIDFILE` turns it off.

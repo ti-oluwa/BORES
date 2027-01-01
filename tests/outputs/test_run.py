@@ -7,6 +7,7 @@ import types
 import typing
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
@@ -601,3 +602,136 @@ class TestVectorsOfAwkwardNames:
         with RecordFile(tmp_path / "CASE.SMSPEC") as file:
             names = [str(name).strip() for name in file["WGNAMES"].read()]
         assert "PUNO-1" in names
+
+
+class TestSeparateFilesOfARun:
+    """A file for each report step holds what the one file of the run holds."""
+
+    @pytest.fixture(scope="class")
+    def runs(self, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+        root = tmp_path_factory.mktemp("separate")
+        run_to_end(case=build_stepped_case(), plan=OutputPlan(directory=root / "one"))
+        run_to_end(
+            case=build_stepped_case(), plan=OutputPlan(directory=root / "each", unified=False)
+        )
+        return root / "one", root / "each"
+
+    def test_there_is_a_file_for_each_report_step_and_no_file_of_the_whole_run(
+        self, runs: tuple[Path, Path]
+    ) -> None:
+        _, each = runs
+        names = sorted(path.name for path in each.iterdir() if path.suffix[1:2] in "SX")
+        assert names == [
+            "CASE.S0001",
+            "CASE.S0002",
+            "CASE.S0003",
+            "CASE.SMSPEC",
+            "CASE.X0000",
+            "CASE.X0001",
+            "CASE.X0002",
+            "CASE.X0003",
+        ]
+        assert not (each / "CASE.UNSMRY").exists()
+        assert not (each / "CASE.UNRST").exists()
+
+    def test_the_summary_reads_as_that_of_the_one_file(self, runs: tuple[Path, Path]) -> None:
+        one, each = runs
+        with SummaryFile(one / "CASE") as whole, SummaryFile(each / "CASE") as parts:
+            for key in whole.keys:
+                np.testing.assert_array_equal(parts.read(key)[1], whole.read(key)[1])
+
+    def test_a_restart_file_of_one_step_holds_the_group_of_that_step(
+        self, runs: tuple[Path, Path]
+    ) -> None:
+        one, each = runs
+        with RestartFile(one / "CASE.UNRST") as whole, RestartFile(each / "CASE.X0002") as part:
+            assert part.sequences.tolist() == [2]
+            np.testing.assert_array_equal(
+                part.read("PRESSURE", group=0), whole.read("PRESSURE", group=2)
+            )
+
+    def test_another_reader_takes_the_files(self, runs: tuple[Path, Path]) -> None:
+        resfo = pytest.importorskip("resfo")
+        _, each = runs
+        names = [name.strip() for name, _ in resfo.read(each / "CASE.X0001")]
+        assert names[0] == "INTEHEAD"
+        assert "PRESSURE" in names
+
+    def test_a_stopped_and_continued_run_writes_the_bytes_of_a_whole_run(
+        self, runs: tuple[Path, Path], tmp_path: Path
+    ) -> None:
+        _, whole = runs
+        plan = OutputPlan(directory=tmp_path, unified=False)
+        stepper = run(build_stepped_case(), outputs=plan, yield_states=False)
+        checkpoint = None
+        for item in stepper:
+            if checkpoint is None and item.time >= 3.0:
+                assert item.capture_checkpoint is not None
+                checkpoint = item.capture_checkpoint()
+            elif checkpoint is not None and item.time > 6.0:
+                break
+        stepper.close()
+        assert checkpoint is not None
+
+        run_to_end(case=build_stepped_case(), plan=plan, restart=checkpoint)
+
+        written = sorted(path.name for path in whole.iterdir() if path.suffix[1:2] in "SX")
+        assert (
+            sorted(path.name for path in tmp_path.iterdir() if path.suffix[1:2] in "SX") == written
+        )
+        for name in written:
+            assert (tmp_path / name).read_bytes() == (whole / name).read_bytes(), name
+
+    def test_overwrite_removes_the_files_a_longer_run_left(self, tmp_path: Path) -> None:
+        (tmp_path / "CASE.S0009").write_bytes(b"old")
+        plan = OutputPlan(directory=tmp_path, unified=False)
+        with pytest.raises(FileExistsError, match="overwrite=True"):
+            run_to_end(case=build_stepped_case(), plan=plan)
+
+        run_to_end(case=build_stepped_case(), plan=attrs.evolve(plan, overwrite=True))
+
+        assert not (tmp_path / "CASE.S0009").exists()
+
+
+class TestWhereARunWrites:
+    """`outputs` says whether to write, and where."""
+
+    @pytest.mark.parametrize("outputs", [None, False])
+    def test_nothing_is_written_unless_asked(
+        self, outputs: bool | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("BORES_OUTPUT_DIR", str(tmp_path / "set"))
+        list(run(build_case(days=1.0), outputs=outputs))
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        ("variable", "root"), [(None, "outputs"), ("set", "set")], ids=["default", "variable"]
+    )
+    def test_true_writes_under_a_directory_of_the_case(
+        self,
+        variable: str | None,
+        root: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        if variable is None:
+            monkeypatch.delenv("BORES_OUTPUT_DIR", raising=False)
+        else:
+            monkeypatch.setenv("BORES_OUTPUT_DIR", variable)
+        case = build_case(days=1.0)
+        name = case.runspec.output_options.file_name
+        assert name is not None
+
+        list(run(case, outputs=True))
+
+        assert (tmp_path / root / name / f"{name}.UNSMRY").exists()
+
+    def test_a_directory_takes_the_files_of_the_deck(self, tmp_path: Path) -> None:
+        case = build_case(days=1.0)
+        name = case.runspec.output_options.file_name
+
+        list(run(case, outputs=tmp_path))
+
+        assert (tmp_path / f"{name}.UNSMRY").exists()

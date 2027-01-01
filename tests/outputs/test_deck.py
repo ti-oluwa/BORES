@@ -172,13 +172,13 @@ class TestKeywordsThatChangeWhatIsWritten:
     ) -> None:
         assert make_plan(tmp_path=tmp_path, summary=summary).report_steps_only is expected
 
-    def test_multout_is_said_to_write_the_one_file_all_the_same(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    @pytest.mark.parametrize(
+        ("runspec", "expected"), [("", True), ("UNIFOUT", True), ("MULTOUT", False)]
+    )
+    def test_multout_asks_for_a_file_for_each_report_step(
+        self, tmp_path: Path, runspec: str, expected: bool
     ) -> None:
-        with caplog.at_level(logging.WARNING, logger="bores.outputs.deck"):
-            make_plan(tmp_path=tmp_path, runspec="MULTOUT")
-        said = [record for record in caplog.records if "MULTOUT" in record.getMessage()]
-        assert len(said) == 1
+        assert make_plan(tmp_path=tmp_path, runspec=runspec).unified is expected
 
     def test_runsum_is_said_to_leave_the_table_to_the_summary_report(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

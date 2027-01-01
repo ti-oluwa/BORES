@@ -14,7 +14,7 @@ if typing.TYPE_CHECKING:
     from bores.outputs.run import OutputPlan
     from bores.simulation.runspec.options.output import OutputOptions, ReportRequest
 
-__all__ = ["get_restart_cadence", "get_restart_schedule", "load_output_plan"]
+__all__ = ["get_restart_cadence", "get_restart_schedule", "load_output_plan", "make_output_plan"]
 
 logger = logging.getLogger(__name__)
 
@@ -155,18 +155,39 @@ def load_output_plan(
     :param changes: Fields of the plan to set instead of what the deck says, such as `overwrite`.
     :returns: The plan.
     """
+    from bores.simulation.runspec.deck import load_output_options
+
+    options = options if options is not None else load_output_options(deck_file)
+    return make_output_plan(options=options, directory=directory, name=name, **changes)
+
+
+def make_output_plan(
+    *,
+    options: "OutputOptions",
+    directory: str | Path,
+    name: str | None = None,
+    **changes: typing.Any,
+) -> "OutputPlan":
+    """
+    Makes the plan that output options ask for. Options read from a deck give what
+    `load_output_plan` describes. Others give the defaults of `OutputPlan`.
+
+    :param options: The output options of a case.
+    :param directory: Where the files go.
+    :param name: The base name of the files, `options.file_name` if left out.
+    :param changes: Fields of the plan to set instead of what the options say.
+    :returns: The plan.
+    """
     from bores.outputs.run import (
         DEFAULT_CASE_NAME,
         DEFAULT_REPORTS,
         OutputFormat,
         OutputPlan,
     )
-    from bores.simulation.runspec.deck import load_output_options
 
-    options = options if options is not None else load_output_options(deck_file)
-    if name is None:
-        path = deck_file.path
-        name = Path(path).stem if path is not None else DEFAULT_CASE_NAME
+    name = name or options.file_name or DEFAULT_CASE_NAME
+    if not options.from_deck:
+        return OutputPlan(**{"directory": directory, "name": name, **changes})
 
     restart: RestartCadence | RestartSchedule | None = None
     requests = [request for request in options.report_requests if request.keyword == "RPTRST"]
@@ -188,7 +209,6 @@ def load_output_plan(
     if options.write_grid_file:
         logger.warning("`GRIDFILE` asks for the old grid file, which is not written.")
 
-    grid_off = deck_file.has("GRIDFILE") and not options.write_extended_grid_file
     wants_wells = any(
         request.keyword == "RPTSCHED"
         and any(
@@ -209,12 +229,6 @@ def load_output_plan(
             "is not followed. `RPTRST` decides when the restart file is written."
         )
 
-    if options.multiple_restart_files:
-        logger.warning(
-            "`MULTOUT` asks for a restart file for each report step. One file holds them all, "
-            "as `UNIFOUT` asks for."
-        )
-
     if options.write_run_summary:
         logger.info(
             "`RUNSUM` asks for a table of the summary at the end of the run, which is not "
@@ -226,7 +240,8 @@ def load_output_plan(
         "name": name,
         "formats": (OutputFormat.FORMATTED if options.formatted_output else OutputFormat.BINARY,),
         "restart": restart,
-        "grid": not grid_off,
+        "grid": options.write_extended_grid_file,
+        "unified": not options.multiple_restart_files,
         "initial": options.write_initial_file,
         "report_steps_only": options.summary_at_reports_only,
         "reports": (*DEFAULT_REPORTS, WellTable()) if wants_wells else DEFAULT_REPORTS,

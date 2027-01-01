@@ -2,6 +2,7 @@
 
 import typing
 import warnings
+from pathlib import Path
 
 import attrs
 import numpy as np
@@ -258,7 +259,10 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
         "RPTONLY",
         "RPTONLYO",
     )
+    path = deck_file.path
     settings: dict[str, typing.Any] = {
+        "from_deck": True,
+        "file_name": Path(path).stem if path is not None else None,
         "echo_input": not present["NOECHO"],
         "formatted_input": present["FMTIN"],
         "formatted_output": present["FMTOUT"],
