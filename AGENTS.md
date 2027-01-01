@@ -36,6 +36,9 @@ make format                 # ruff fix and format
   domain types (`UnitConversionFactors`, `TimerState`, ...). Use `typing.Any` only where a value
   really can be anything, not because the precise type is tedious.
 - Docstrings use `:param x:` and `:returns:` style.
+- Paths: public entry points take `PathOrStr` (a `str` or any path-like), or `TextOrPath` where a
+  `str` or `bytes` may also be deck or mesh text. Cast once at the boundary with
+  `bores.files.names.to_path`; everything behind it, attributes included, takes `pathlib.Path`.
 
 ## Performance
 
