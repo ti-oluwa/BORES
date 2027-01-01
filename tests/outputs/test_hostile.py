@@ -316,3 +316,10 @@ def test_a_case_of_many_step_files_keeps_only_some_of_them_open(tmp_path: Path) 
         assert summary.read_report_numbers(last_ends_report=True).shape[0] == count * 4
         open_now = [handle for handle, _ in summary.params if handle.source.descriptor is not None]
         assert len(open_now) == MAXIMUM_OPEN_FILES
+
+
+def test_a_summary_too_large_for_the_limit_is_refused_as_a_whole(tmp_path: Path) -> None:
+    write(directory=tmp_path, report=make_report())
+    with SummaryFile(tmp_path / "CASE") as summary:
+        with load_limits(array_bytes=200), pytest.raises(UnsafeDataError, match="over the limit"):
+            summary.to_report()

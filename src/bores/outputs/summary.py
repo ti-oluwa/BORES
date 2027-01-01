@@ -23,7 +23,7 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.constants import c
-from bores.errors import OutputFormatError, ValidationError
+from bores.errors import OutputFormatError, UnsafeDataError, ValidationError
 from bores.files.names import to_path
 from bores.logs.utils import warn_once
 from bores.outputs.keywords import (
@@ -52,6 +52,7 @@ from bores.outputs.units import (
     unit_system_of_code,
 )
 from bores.schedule.summary import SummaryReport
+from bores.serde.limits import get_array_limit
 from bores.types import (
     Boolean,
     IntArray,
@@ -869,7 +870,16 @@ class SummaryFile:
 
         :param columns: The places in a `PARAMS` record, `TIME` being 0.
         :returns: The values shaped `(steps, columns)`, 32-bit floats made into doubles.
+        :raises UnsafeDataError: If they would take more memory than the limit allows.
         """
+        steps = sum(found.shape[0] for _, found in self.params)
+        needed = steps * columns.shape[0] * 8
+        if needed > get_array_limit():
+            raise UnsafeDataError(
+                f"Reading {columns.shape[0]} vectors at {steps} steps takes {needed:,} bytes, over "
+                f"the limit of {get_array_limit():,}."
+            )
+
         parts = []
         for number, (handle, found) in enumerate(self.params):
             parts.append(read_params(handle=handle, positions=found, columns=columns))
@@ -990,7 +1000,9 @@ class SummaryFile:
         times = matrix[:, 0] * from_file_factor(
             quantity=FileQuantity.TIME, file_system=file_system, unit_system=target
         )
-        values = matrix[:, 1:] * np.array(factors, dtype=np.float64)[None, :]
+        # The matrix is this call's own, so its values are scaled where they are
+        values = matrix[:, 1:]
+        values *= np.array(factors, dtype=np.float64)[None, :]
 
         # Of steps at the same time the last stays: it is the state the run ended the time at
         keep = np.ones(times.shape[0], dtype=np.bool_)
@@ -1001,7 +1013,8 @@ class SummaryFile:
             later[1:] = times[kept][1:] > np.maximum.accumulate(times[kept])[:-1]
             kept = kept[later]
 
-        if kept.shape[0] != times.shape[0]:
+        every_step = kept.shape[0] == times.shape[0]
+        if not every_step:
             logger.warning(
                 "The summary of %s has %d steps at the time of a later step, or not later than "
                 "the one before. They were left out.",
@@ -1014,10 +1027,11 @@ class SummaryFile:
             date_after(start=self.layout.start_date, seconds=float(value) * float(seconds))
             for value in matrix[kept, 0]
         ]
+        # A run normally keeps every step, which needs no second copy of them
         return SummaryReport.from_columns(
             keys=keys,
-            times=as_number_vector(times[kept]),
-            values=as_matrix(values[kept]),
+            times=as_number_vector(times if every_step else times[kept]),
+            values=as_matrix(values if every_step else values[kept]),
             dates=dates,
         )
 
