@@ -30,3 +30,4 @@ benchmarks/runs
 *.log
 results/
 /data
+/outputs
