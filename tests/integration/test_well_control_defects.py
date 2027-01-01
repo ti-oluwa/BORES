@@ -212,6 +212,25 @@ class TestScheduleControls:
         ]
         assert statuses == [CompletionStatus.STOP]
 
+    @pytest.mark.parametrize(
+        ("record", "reopens"), [("'P' 'SHUT'", True), ("'P' 'SHUT' 0 0 0", False)]
+    )
+    def test_a_connection_item_of_zero_shuts_connections_which_opening_the_well_leaves(
+        self, tmp_path: Path, record: str, reopens: bool
+    ) -> None:
+        schedule = (
+            PRODUCER_AND_INJECTOR
+            + PRODUCTION
+            + STEPS
+            + f"WELOPEN\n {record} /\n/\n"
+            + STEPS
+            + PRODUCTION
+            + STEPS
+        )
+        last = run(load(tmp_path, schedule)).steps[-1]
+        rates = {well.name: well.oil_rate for well in last.wells}
+        assert (rates["P"] != 0.0) is reopens
+
     def test_weltarg_sets_a_water_injection_rate(self, tmp_path: Path) -> None:
         schedule = (
             PRODUCER_AND_INJECTOR

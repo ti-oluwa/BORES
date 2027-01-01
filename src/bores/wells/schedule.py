@@ -582,7 +582,8 @@ class UpdateWellStatuses(WellAction):
     Opens or shuts wells, or specific connections on them. A deck `WELOPEN` record loads as
     one of these, and so does the status item of a `WCONPROD` or `WCONINJE` record.
 
-    With no connection targeted (`i`, `j`, `k1` and `k2` all `0`), it sets each well's own
+    With no connection targeted (`i`, `j`, `k1` and `k2` all `0` and `connections_only` not set),
+    it sets each well's own
     open or shut flag, and leaves the status of its connections as it is. A shut well
     flows nothing, and when it is opened again its connections that were open flow again.
 
@@ -613,6 +614,12 @@ class UpdateWellStatuses(WellAction):
     k2: Integer = 0
     """The ending grid K index (1-based) of the targeted layer range, or `0`."""
 
+    connections_only: Boolean = False
+    """
+    Whether the action is on connections even with `i`, `j`, `k1` and `k2` all `0`, which then
+    selects every connection. A connection shut this way stays shut when its well is opened.
+    """
+
     def __call__(
         self, model: "CompiledBlackOilModel", context: ScheduleContext
     ) -> "CompiledBlackOilModel":
@@ -627,7 +634,7 @@ class UpdateWellStatuses(WellAction):
         well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
         status = broadcast_or_match(self.status, count=len(self.well_names), field_name="status")
         logging_changes = is_logging_changes()
-        if not (self.i or self.j or self.k1 or self.k2):
+        if not (self.connections_only or self.i or self.j or self.k1 or self.k2):
             before = (
                 read_statuses(wells=wells, well_rows=well_rows, label="open status")
                 if logging_changes

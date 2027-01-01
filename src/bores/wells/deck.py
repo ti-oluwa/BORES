@@ -164,8 +164,8 @@ def connection_layers(record: typing.Mapping[str, typing.Any], *, keyword: str) 
             "number (items 6 and 7), which is not supported. Select them by i, j and k."
         )
     if "k" not in record and ("k1" in record or "k2" in record):
-        return record.get("k1", 0), record.get("k2", 0)
-    layer = record.get("k", 0)
+        return record.get("k1") or 0, record.get("k2") or 0
+    layer = record.get("k") or 0
     return layer, layer
 
 
@@ -173,12 +173,17 @@ def is_whole_well_record(record: typing.Mapping[str, typing.Any], *, keyword: st
     """
     Checks whether the record names no connection, so it applies to the well as a whole.
 
+    A `WELOPEN` record names connections as soon as one of its connection items is written, even
+    as `0`, which matches any. A `WPIMULT` record names none while they are all `0`.
+
     :param record: A `WELOPEN` or `WPIMULT` record.
     :param keyword: Name of the keyword the record came from, for error messages.
     :returns: Whether the record names no connection, so it applies to the well as a whole.
     :raises NotSupportedError: If the record selects connections by completion number.
     """
     first_layer, last_layer = connection_layers(record, keyword=keyword)
+    if keyword == "WELOPEN":
+        return all(record.get(item) is None for item in ("i", "j", "k", "k1", "k2", "c1", "c2"))
     return not (record.get("i", 0) or record.get("j", 0) or first_layer or last_layer)
 
 
@@ -398,7 +403,7 @@ def load_well_from_records(
         Raises `ValidationError` if the record matches none, unless the cells it names are inactive.
         """
         time = record.get("schedule_time", 0.0)
-        i, j = record.get("i", 0), record.get("j", 0)
+        i, j = record.get("i") or 0, record.get("j") or 0
         k1, k2 = connection_layers(record, keyword=keyword)
         matched = [
             spec
@@ -3213,18 +3218,16 @@ def load_well_schedule(
         schedule_time = record["schedule_time"]
         welopen_layers = connection_layers(record, keyword="WELOPEN")
         # A whole well can be stopped, which a connection cannot
-        statuses = (
-            WELL_STATUS_MAP
-            if is_whole_well_record(record, keyword="WELOPEN")
-            else WELOPEN_STATUS_MAP
-        )
+        whole_well = is_whole_well_record(record, keyword="WELOPEN")
+        statuses = WELL_STATUS_MAP if whole_well else WELOPEN_STATUS_MAP
         action = UpdateWellStatuses(
             well_names=(record["well"],),
             status=statuses[record["status"]],
-            i=record.get("i", 0),
-            j=record.get("j", 0),
+            i=record.get("i") or 0,
+            j=record.get("j") or 0,
             k1=welopen_layers[0],
             k2=welopen_layers[1],
+            connections_only=not whole_well,
         )
         items.append(
             make_item(

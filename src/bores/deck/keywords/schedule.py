@@ -633,11 +633,11 @@ WELOPEN = ScheduledRecordKeyword[str | int](
             default="OPEN",
             options={"OPEN", "SHUT", "STOP", "AUTO", "POPN"},
         ),
-        Field("i", int, required=False, default=0),
-        Field("j", int, required=False, default=0),
-        Field("k", int, required=False, default=0),
-        Field("c1", int, required=False, default=0),
-        Field("c2", int, required=False, default=0),
+        Field("i", int, required=False, default=None),
+        Field("j", int, required=False, default=None),
+        Field("k", int, required=False, default=None),
+        Field("c1", int, required=False, default=None),
+        Field("c2", int, required=False, default=None),
     ],
 )
 """
@@ -650,12 +650,14 @@ Fields:
 - `status`: `OPEN`, `SHUT`, `STOP`, `AUTO`, or `POPN` (open, and put the well's
   completions back on their own status).
 - `i` / `j` / `k`: optional connection location to restrict the action to
-  the connection(s) at that cell; each defaults to `0`, meaning "any".
+  the connection(s) at that cell; `0` means "any", and a defaulted item is `None`.
 - `c1` / `c2`: optional first and last completion number to restrict the
-  action to; each defaults to `0`, meaning "any".
+  action to; `0` means "any", and a defaulted item is `None`.
 
-When all of `i`, `j`, `k`, `c1` and `c2` are absent (or `0`), the action applies
-to the whole well; when given, it applies only to the connection(s) that match.
+When all of `i`, `j`, `k`, `c1` and `c2` are defaulted, the action applies to the
+well as a whole. When any is written, even as `0`, it applies to the connections
+that match, so `'P' 'SHUT' 0 0 0` shuts every connection of the well, which
+opening the well alone does not undo.
 """
 
 WELTARG = ScheduledRecordKeyword[str | float](
