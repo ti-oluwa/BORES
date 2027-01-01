@@ -44,11 +44,9 @@ Let's start with the basics. You load a model from an Eclipse-style `.DATA` deck
 
 ```python
 import bores
-from bores.deck import DeckFile
-from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
-deck = DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
-tubing = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
+deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
+tubing = bores.homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
 
 
 def load_spe1():
@@ -109,11 +107,10 @@ Real reservoirs aren't boxes, and you don't have to pretend they are. BORES work
 
 ```python
 import pyvista as pv
-from bores.grids.utils import make_pyvista_mesh
 
 ...
 reservoir = state.reservoir
-mesh = make_pyvista_mesh(
+mesh = bores.grids.make_pyvista_mesh(
     case.model.reservoir.grid,
     cell_data={"So": reservoir.oil_saturation},
     use_hexahedra=True,
@@ -133,7 +130,7 @@ You don't need a deck at all. Everything a case is made of is an object you can 
 Say you only have a few lab measurements of your oil, and you're wondering how far you can trust a textbook correlation. You can check it. This one puts the Standing formation volume factor and the Vazquez-Beggs bubble point next to the SPE1 oil's lab values.
 
 ```python
-from bores.correlations.oil import (
+from bores.correlations import (
     compute_oil_bubble_point_pressure,
     compute_oil_formation_volume_factor_standing,
 )
@@ -167,12 +164,10 @@ Here's what that buys you. Shut SPE1's gas injector, so the field has to produce
 
 ```python
 import bores
-from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
-from bores.reservoir.boundary.factories import make_boundary_conditions
 
 deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 closed = bores.load_case(deck, temperature=200.0)
-aquifer = FetkovichAquifer(
+aquifer = bores.FetkovichAquifer(
     initial_pressure=4800.0,  # psia
     aquifer_productivity_index=50.0,  # bbl/day/psi
     initial_encroachable_water=2e8,  # bbl
@@ -180,7 +175,7 @@ aquifer = FetkovichAquifer(
 supported = bores.load_case(
     deck,
     temperature=200.0,
-    boundary_conditions=make_boundary_conditions(closed.model.reservoir.grid, sides={"south": aquifer}),
+    boundary_conditions=bores.make_boundary_conditions(closed.model.reservoir.grid, sides={"south": aquifer}),
 )
 
 for name, depleting in (("closed", closed), ("with aquifer", supported)):
@@ -207,21 +202,16 @@ You can add a rule of your own to a deck's case too. Say you'd like to halve the
 
 ```python
 import bores
-from bores.schedule.base import Schedule
-from bores.schedule.events import ComparisonOperator
-from bores.schedule.utils import item
-from bores.wells.controls import WellTargetMode
-from bores.wells.schedule import GasOilRatioThreshold, SetWellTargets
 
 deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 as_written = bores.load_case(deck, temperature=200.0)
-halve_injection = item(
-    event=GasOilRatioThreshold(well_name="PROD", op=ComparisonOperator.GT, threshold=5000.0),
-    action=SetWellTargets(well_names=["INJ"], control_mode=WellTargetMode.RATE, value=50e6),  # scf/d
+halve_injection = bores.schedule.item(
+    event=bores.GasOilRatioThreshold(well_name="PROD", op=bores.ComparisonOperator.GT, threshold=5000.0),
+    action=bores.SetWellTargets(well_names=["INJ"], control_mode=bores.WellTargetMode.RATE, value=50e6),  # scf/d
     name="halve injection at gas breakthrough",
 )
 with_rule = as_written.update(
-    schedule=lambda schedule: Schedule(items=[*schedule.items, halve_injection])
+    schedule=lambda schedule: bores.Schedule(items=[*schedule.items, halve_injection])
 )
 
 for name, studied in (("deck", as_written), ("with the rule", with_rule)):
@@ -508,8 +498,6 @@ Keep in mind that a case object runs only once, so the restart goes to `case_aga
 You can also start from a **restart file**, the one a run writes (see below) or one another simulator wrote for the same grid. Pick a report step, and the case starts at that date with the wells and the schedule brought up to it.
 
 ```python
-from bores.outputs.restart import RestartPoint
-
 for update in bores.run(load_spe1(), outputs=bores.OutputPlan(directory="results/base", name="SPE1", overwrite=True)):
     pass
 
@@ -517,7 +505,7 @@ later = bores.load_case(
     deck,
     tubing_performance=tubing,
     temperature=200.0,
-    restart=RestartPoint("results/base/SPE1.UNRST", step=10),
+    restart=bores.RestartPoint("results/base/SPE1.UNRST", step=10),
 )
 for update in bores.run(later):
     pass
@@ -530,15 +518,12 @@ A deck with `RESTART` in it does the same, and `bores.run(case, restart="BASE.UN
 A big run shouldn't have to fit all yielded state in memory. With `DataStream`, each state is written to a store as it's produced. This can happen on a background thread, so the solver "mostly" never waits for the disk. The file extension picks the format. Use `.h5` if you want one file that most tools can open, `.zarr` if you want a directory you can read while the run is still writing, or `.json` and `.yaml` for small, readable, or config files. Arrays are compressed without any loss.
 
 ```python
-from bores.blackoil.state import BlackOilModelState
-from bores.serde import DataStream, open_store
-
 case = load_spe1()  # a fresh case, since each one runs once
 states = bores.states_of(case.run(yield_states=True))
-with DataStream(
-    BlackOilModelState,
+with bores.DataStream(
+    bores.blackoil.BlackOilModelState,
     source=states,
-    store=open_store("spe1.h5"),
+    store=bores.open_store("spe1.h5"),
     batch_size=10,  # write ten states at a time
     background_io=True,
 ) as stream:
@@ -549,7 +534,7 @@ with DataStream(
 When you come back to it later, you can read it back. Only what you ask for is loaded:
 
 ```python
-stream = DataStream(BlackOilModelState, store=open_store("spe1.h5"))
+stream = bores.DataStream(bores.blackoil.BlackOilModelState, store=bores.open_store("spe1.h5"))
 print(stream.last().time)  # the final state
 for state in stream.replay(indices=[0, 10, 20]):  # a few states, not all of them
     print(state.time)
@@ -572,7 +557,7 @@ print(update.output_errors)  # a write that failed is listed here, the run goes 
 A plan also writes text reports next to those files. By default you get a `.PRT` with what was run, a line for every report step, the material balance and how the run ended. You can ask for more, such as a table of the wells, the solver's own events (`.DBG`) or the messages of the run (`.MSG`). The messages come from the log and don't touch how you've set logging up, so the console shows what it showed before. If a report can't be written, the run goes on and the failure is listed in `output_errors`.
 
 ```python
-from bores.outputs.reports import MessageLog, RunReport, StepTable, WellTable
+from bores.outputs import MessageLog, RunReport, StepTable, WellTable
 
 plan = bores.OutputPlan(
     directory="results/spe1",
@@ -705,7 +690,7 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 
 **Not there yet:**
 
-- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). Our results on decks with analytic aquifers can differ from other simulators' by a lot, so check those. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.support.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
+- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). Our results on decks with analytic aquifers can differ from other simulators' by a lot, so check those. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results have been compared with another proven simulator on the SPE1, SPE3 and SPE9 comparison cases, the Egg model and many small decks, one keyword at a time. Pressures and rates mostly agree to a fraction of a percent, but that covers only those cases, and not every feature has a comparison. Use the results to learn, to explore, and to compare cases with each other, not as the final answer.
 
