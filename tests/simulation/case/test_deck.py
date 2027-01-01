@@ -1,5 +1,6 @@
 """Tests for `bores.simulation.case.deck`."""
 
+import logging
 import re
 import typing
 import warnings
@@ -341,3 +342,14 @@ class TestKeywordStrictness:
         with pytest.raises(CaseLoadError, match="stop"):
             load_case(deck_with(tmp_path, ""), temperature=200.0, strictness="low")
         assert received["strictness"] == "low"
+
+
+class TestCO2StorageLog:
+    def test_the_size_and_surface_densities_are_logged(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.INFO, logger="bores.simulation.case.deck"):
+            load_case("data/CO2STORE_GW.DATA", strictness="low")
+
+        assert "total pore volume: 300000 m3" in caplog.text
+        assert "surface density of CO2 1.86818 kg/m3" in caplog.text

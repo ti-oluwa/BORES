@@ -367,6 +367,60 @@ def find_deck_restart(deck_file: DeckFile) -> RestartPoint | None:
     )
 
 
+UNIT_LABELS = {
+    UnitSystem.FIELD: ("ft3", "lb/ft3", "psia", "F"),
+    UnitSystem.METRIC: ("m3", "kg/m3", "bar", "C"),
+    UnitSystem.LAB: ("cm3", "g/cm3", "atm", "C"),
+    UnitSystem.SI: ("m3", "kg/m3", "Pa", "K"),
+}
+"""The labels of volume, density, pressure and temperature in each unit system."""
+
+
+def log_co2_storage(case: SimulationCase, *, pvt: PVT) -> None:
+    """
+    Logs the size of a CO2 storage model and the surface densities it computes with.
+
+    :param case: The loaded case.
+    :param pvt: Its PVT tables, in the unit system of the case.
+    """
+    if not logger.isEnabledFor(logging.INFO):
+        return
+
+    unit_system = case.model.reservoir.unit_system
+    volume, density, pressure, temperature = UNIT_LABELS[unit_system]
+    pore_volumes = case.model.reservoir.pore_volumes
+    statuses = case.model.reservoir.grid.cell_statuses
+    if statuses is not None:
+        pore_volumes = pore_volumes[statuses != int(CellStatus.INACTIVE)]
+
+    factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
+    logger.info("CO2 storage (`CO2STORE`) is enabled.")
+    logger.info(
+        "Active cells: %d, total pore volume: %.10g %s.",
+        pore_volumes.size,
+        float(pore_volumes.sum()),
+        volume,
+    )
+    for number, region in sorted(pvt.regions.items()):
+        logger.info(
+            "PVT region %d: surface density of CO2 %.7g %s, of brine %.7g %s.",
+            number,
+            region.static.stock_tank_gas_density,
+            density,
+            region.static.stock_tank_water_density,
+            density,
+        )
+
+    logger.info(
+        "The surface densities are computed at the reference pressure (%.4g %s) and temperature "
+        "(%.4g %s).",
+        c.STANDARD_PRESSURE_PSI * factors["pressure"],
+        pressure,
+        c.STANDARD_TEMPERATURE_FAHRENHEIT * factors["temperature"] + factors["temperature_offset"],
+        temperature,
+    )
+
+
 def count_from_restart(deck_file: DeckFile, *, restart: RestartPoint) -> DeckFile:
     """
     Gives a deck that restarts without `SKIPREST` with its `TSTEP` counting from the date of the
@@ -1137,4 +1191,7 @@ def load_case(
         len(case.model.wells.names) if case.model.wells else 0,
         unit_system.name,
     )
+    if pvt is not None and case.runspec.phases is not None and case.runspec.phases.co2_storage:
+        log_co2_storage(case, pvt=pvt)
+
     return case
