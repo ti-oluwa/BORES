@@ -394,14 +394,14 @@ def build_restart_layout(
         heads = np.zeros((len(names), 4), dtype=np.int32)
         directions = np.full(cells.shape[0], 3, dtype=np.int32)
         for row in range(len(names)):
-            rows = np.arange(int(offsets[row]), int(offsets[row + 1]), dtype=np.int64)
+            rows = np.arange(offsets[row], offsets[row + 1], dtype=np.int64)
             connections.append(rows)
             most = max(most, rows.shape[0])
             if rows.shape[0]:
                 spread = ijk[rows].max(axis=0) - ijk[rows].min(axis=0)
                 if spread.any():
                     # `k` wins a tie, as a vertical well is the common one
-                    directions[rows] = 3 - int(np.argmax(spread[::-1]))
+                    directions[rows] = 3 - np.argmax(spread[::-1])
                 heads[row] = (
                     ijk[rows[0], 0],
                     ijk[rows[0], 1],
@@ -723,13 +723,11 @@ class RestartWriter:
 
         for row in range(count):
             first = row * WELL_ITEMS[0]
-            kind = int(wells.well_kinds[row])
+            kind = wells.well_kinds[row]
             is_injector = kind == injector
             rows = layout.well_connections[row]
             head = layout.well_heads[row]
-            open_well = (
-                int(wells.schedule_statuses[row]) == 1 and int(wells.open_statuses[row]) == 1
-            )
+            open_well = wells.schedule_statuses[row] == 1 and wells.open_statuses[row] == 1
             mode = int(controls.control_modes[row])
             phase = int(controls.injected_phases[row]) if is_injector else 0
             sign = -1.0 if is_injector else 1.0
@@ -743,13 +741,13 @@ class RestartWriter:
                 is_injector=is_injector,
                 phase=phase,
                 limits=controls.limits,
-                limit_row=int(workspace.active_limit_rows[row]),
+                limit_row=workspace.active_limit_rows[row],
             )
             iwel[first + 7] = code
             iwel[first + 8] = code
             iwel[first + 10] = 1 if open_well else 0
 
-            target = float(controls.target_rates[row])
+            target = controls.target_rates[row]
             if np.isfinite(target):
                 if is_injector and mode == 0:
                     swel[row * WELL_ITEMS[1] + min(phase, 2)] = target * (
@@ -761,7 +759,7 @@ class RestartWriter:
                         gas_rate if mode == 2 else reservoir_rate if mode == 4 else liquid_rate
                     )
 
-            limit = float(controls.target_bhps[row])
+            limit = controls.target_bhps[row]
             if np.isfinite(limit):
                 swel[row * WELL_ITEMS[1] + 6] = limit * pressure
 
@@ -808,8 +806,8 @@ class RestartWriter:
                 icon[at] = number + 1
                 icon[at + 1 : at + 4] = ijk
                 is_open = (
-                    int(perforations.completion_statuses[position]) == 1
-                    and int(perforations.row_statuses[position]) == 1
+                    perforations.completion_statuses[position] == 1
+                    and perforations.row_statuses[position] == 1
                 )
                 icon[at + 5] = 1 if is_open else 0
                 icon[at + 13] = layout.connection_directions[position]

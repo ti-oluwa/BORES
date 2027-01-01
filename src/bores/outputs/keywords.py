@@ -329,4 +329,4 @@ def build_key(*, vector: VectorName, dimensions: tuple[Integer, Integer, Integer
     if vector.mnemonic in REGION_FLOW_MNEMONICS:
         second, first = divmod(int(vector.number), PAIR_SHIFT)
         return f"{vector.mnemonic}:{first}-{second - PAIR_OFFSET}"
-    return f"{vector.mnemonic}:{int(vector.number)}"
+    return f"{vector.mnemonic}:{vector.number}"

@@ -201,9 +201,9 @@ def data_bytes(*, count: Integer, element_type: ElementType, element_size: Integ
         return 0
 
     limit = block_elements(element_type)
-    blocks = -(-int(count) // limit)
+    blocks = -(-count // limit)
     return (
-        int(count) * element_bytes(element_type=element_type, element_size=element_size)
+        count * element_bytes(element_type=element_type, element_size=element_size)
         + 2 * MARKER_BYTES * blocks
     )
 

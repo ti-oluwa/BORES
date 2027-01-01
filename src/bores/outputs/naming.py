@@ -168,7 +168,7 @@ class CaseFiles:
             )
 
         letter = kind.formatted_letter if formatted else kind.letter
-        return self.directory / f"{self.name}.{letter}{int(step):0{STEP_DIGITS}d}"
+        return self.directory / f"{self.name}.{letter}{step:0{STEP_DIGITS}d}"
 
     def separate_steps(
         self, kind: SeparateFile, *, formatted: Boolean = False

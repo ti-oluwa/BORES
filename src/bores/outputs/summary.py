@@ -806,9 +806,9 @@ class SummaryFile:
         :param positions: Which vectors of the layout, `TIME` being 0.
         :returns: The values shaped `(steps, vectors)`, 32-bit floats made into doubles.
         """
-        columns = np.array([self.layout.columns[int(i)] for i in positions], dtype=np.int64)
+        columns = np.array([self.layout.columns[i] for i in positions], dtype=np.int64)
         if self.column_file is not None:
-            wanted = [self.column_file.find(f"V{int(column)}").read() for column in columns]
+            wanted = [self.column_file.find(f"V{column}").read() for column in columns]
             return as_matrix(np.column_stack(wanted).astype(np.float64))
 
         return self.read_records(columns=as_whole_vector(columns))
@@ -1157,7 +1157,7 @@ def read_params(
                     raise OutputFormatError("A PARAMS record has a wrong block marker.")
 
             for slot, offset in enumerate(inside.tolist()):
-                raw = handle.source.read_bytes(offset=int(data_offsets[row]) + offset, size=word)
+                raw = handle.source.read_bytes(offset=data_offsets[row] + offset, size=word)
                 if len(raw) != word:
                     raise OutputFormatError("The file ends inside a PARAMS record.")
                 out[row, slot] = np.frombuffer(raw, dtype=f"{order}f4")[0]
@@ -1169,9 +1169,9 @@ def read_params(
         while last + 1 < steps and ends[last + 1] - data_offsets[first] <= PIECE_BYTES:
             last += 1
 
-        start = int(data_offsets[first])
-        raw = handle.source.read_bytes(offset=start, size=int(ends[last]) - start)
-        if len(raw) != int(ends[last]) - start:
+        start = data_offsets[first]
+        raw = handle.source.read_bytes(offset=start, size=ends[last] - start)
+        if len(raw) != ends[last] - start:
             raise OutputFormatError("The file ends inside a PARAMS record.")
 
         words = np.frombuffer(raw, dtype=f"{order}f4")

@@ -25,8 +25,8 @@ def positioned_read(*, descriptor: int, size: Integer, offset: Integer) -> bytes
     if hasattr(os, "pread"):
         return os.pread(descriptor, int(size), int(offset))
 
-    os.lseek(descriptor, int(offset), os.SEEK_SET)  # pragma: no cover
-    return os.read(descriptor, int(size))  # pragma: no cover
+    os.lseek(descriptor, offset, os.SEEK_SET)  # pragma: no cover
+    return os.read(descriptor, size)  # pragma: no cover
 
 
 class PositionalFile:
@@ -104,10 +104,10 @@ class PositionalFile:
         total = len(view)
         while done < total:
             if hasattr(os, "preadv"):
-                got = os.preadv(descriptor, [view[done:]], int(offset) + done)
+                got = os.preadv(descriptor, [view[done:]], offset + done)
             else:  # pragma: no cover - Windows has no positioned read into a buffer
                 piece = positioned_read(
-                    descriptor=descriptor, size=total - done, offset=int(offset) + done
+                    descriptor=descriptor, size=total - done, offset=offset + done
                 )
                 got = len(piece)
                 view[done : done + got] = piece

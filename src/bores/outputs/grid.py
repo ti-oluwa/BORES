@@ -82,7 +82,7 @@ def get_corner_point_arrays(
         # The boxes are written exactly, which the warning about straight pillars does not apply to
         warnings.simplefilter("ignore")
         coord, zcorn, nx, ny, nz = rederive_corner_point_arrays(grid)
-    return coord.reshape(-1), zcorn.reshape(-1), int(nx), int(ny), int(nz)
+    return coord.reshape(-1), zcorn.reshape(-1), nx, ny, nz
 
 
 def get_cell_sizes(

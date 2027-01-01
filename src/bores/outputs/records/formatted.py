@@ -95,7 +95,7 @@ def formatted_data_bytes(
     full, remainder = divmod(int(count), int(limit))
     lines_per_block = -(-limit // per_line)
     lines = full * lines_per_block + (-(-remainder // per_line) if remainder else 0)
-    return int(count) * width + lines * int(line_ending)
+    return count * width + lines * line_ending
 
 
 def encode_header_line(
@@ -120,7 +120,7 @@ def encode_header_line(
         raise ValidationError(f"The record {name!r} has {count:,} elements, which is too many.")
 
     tag = format_tag(element_type=element_type, element_size=element_size)
-    return f" '{name.ljust(NAME_WIDTH)}' {int(count):11d} '{tag}'\n".encode("ascii")
+    return f" '{name.ljust(NAME_WIDTH)}' {count:11d} '{tag}'\n".encode("ascii")
 
 
 def decode_header_line(line: bytes | memoryview) -> tuple[str, int, str]:
@@ -270,15 +270,15 @@ def decode_values(
 
     _, width = field_layout(element_type=element_type, element_size=element_size)
     clean = text.replace(b"\r", b"").replace(b"\n", b"")
-    if len(clean) != int(count) * width:
+    if len(clean) != count * width:
         raise OutputFormatError(
             f"The record {name!r} has {len(clean)} characters in its fields where "
-            f"{int(count) * width} are needed."
+            f"{count * width} are needed."
         )
 
     if element_type in (ElementType.CHARACTER, ElementType.STRING):
         size = width - 3
-        grid = np.frombuffer(clean, dtype=np.uint8).reshape(int(count), width)
+        grid = np.frombuffer(clean, dtype=np.uint8).reshape(count, width)
         if count and (
             (grid[:, 0] != ord(" ")).any()
             or (grid[:, 1] != ord("'")).any()
@@ -294,7 +294,7 @@ def decode_values(
             ) from error
 
     if element_type is ElementType.LOGICAL:
-        grid = np.frombuffer(clean, dtype=np.uint8).reshape(int(count), width)
+        grid = np.frombuffer(clean, dtype=np.uint8).reshape(count, width)
         letters = grid[:, -1]
         if count and not np.isin(letters, (ord("T"), ord("F"))).all():
             raise OutputFormatError(f"The record {name!r} has a logical that is not T or F.")
@@ -308,7 +308,7 @@ def decode_values(
         clean = DROPPED_EXPONENT.sub(rb"E\1", clean)
 
     tokens = clean.split()
-    if len(tokens) != int(count):
+    if len(tokens) != count:
         raise OutputFormatError(f"The record {name!r} has {len(tokens)} numbers, not {count}.")
 
     # The array below makes every element as wide as the longest token, so one long token among

@@ -75,7 +75,7 @@ def block_dtype(*, element_type: ElementType, elements: Integer, byte_order: str
     code = STRUCT_CODES[element_type]
     return np.dtype([
         ("head", f"{byte_order}i4"),
-        ("data", f"{byte_order}{code}", (int(elements),)),
+        ("data", f"{byte_order}{code}", (elements,)),
         ("tail", f"{byte_order}i4"),
     ])
 
@@ -110,7 +110,7 @@ def encode_header(
         ">i8si4si",
         HEADER_PAYLOAD_BYTES,
         name.ljust(NAME_WIDTH).encode("ascii"),
-        int(count),
+        count,
         tag.encode("ascii"),
         HEADER_PAYLOAD_BYTES,
     )
@@ -241,7 +241,7 @@ def iter_encoded_blocks(
         return
 
     array = prepare_numeric(values=values, element_type=element_type, name=name)
-    count = int(array.shape[0])
+    count = array.shape[0]
     limit = block_elements(element_type)
     size = element_bytes(element_type=element_type, element_size=element_size)
     full, remainder = divmod(count, int(limit))
@@ -328,7 +328,7 @@ def check_blocks(*, view: typing.Any, elements: Integer, size: Integer, name: st
     :param name: The name of the record, for the error.
     :raises OutputFormatError: If a marker is not the length of its block.
     """
-    length = int(elements) * int(size)
+    length = elements * size
     if (view["head"] != length).any() or (view["tail"] != length).any():
         raise OutputFormatError(
             f"A block of the record {name!r} does not begin and end with its length of "
@@ -423,7 +423,7 @@ def join_blocks(
     code = f"{byte_order}i"
     pieces: list[bytes] = []
     position = 0
-    remaining = int(count)
+    remaining = count
     while remaining > 0:
         if element_size <= 0 or position + MARKER_BYTES > len(raw):
             raise OutputFormatError(f"The record {name!r} ends before its elements do.")
