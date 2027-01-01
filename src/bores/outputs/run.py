@@ -94,6 +94,7 @@ from bores.types import (
     OneDimension,
     PathOrStr,
     Phases,
+    TwoDimensions,
     UnitSystem,
 )
 from bores.wells.summary import WellBottomHolePressure
@@ -1387,6 +1388,7 @@ class RunOutputs:
         time: Number,
         step: Integer,
         report_steps: Integer,
+        connection_rates: NumberArray[TwoDimensions] | None = None,
     ) -> None:
         """
         Appends a group to the restart files, with the state at an accepted step.
@@ -1397,6 +1399,8 @@ class RunOutputs:
         :param time: The elapsed time of the step, in the unit of the model.
         :param step: The accepted steps so far, 0 for the start.
         :param report_steps: The times the case lands on that are reached, this one included.
+        :param connection_rates: The surface oil, water and gas rates of each compiled
+            connection.
         """
         if self.closed or self.restart_layout is None:
             return
@@ -1418,6 +1422,7 @@ class RunOutputs:
                     reservoir=reservoir,
                     wells=wells,
                     well_workspace=well_workspace,
+                    connection_rates=connection_rates,
                 )
                 wrote = True
             except Exception as error:

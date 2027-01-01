@@ -32,6 +32,7 @@ from bores.wells.runtime.compile import (
 )
 from tests.outputs.factories import make_phases
 from tests.outputs.test_run import build_recording_case
+from tests.solvers.factories import make_tiny_case
 
 IWEL_ITEMS = 155
 """The items of one well in `IWEL`."""
@@ -278,3 +279,31 @@ class TestWhichStepsAreWritten:
         assert not outputs.is_restart_due(time=10.0, is_report=True, report_steps=1)
         outputs.previous_row_time = 10.0
         assert outputs.is_restart_due(time=12.0, is_report=True, report_steps=2)
+
+
+class TestConnectionsOfAWellWithSeveral:
+    @pytest.fixture(scope="class")
+    def groups(self, tmp_path_factory: pytest.TempPathFactory) -> dict[str, typing.Any]:
+        directory = tmp_path_factory.mktemp("restart")
+        case, _, _ = make_tiny_case(name="layered_five_spot")
+        case = case.update(
+            runspec=lambda runspec: runspec.update(
+                timer=lambda timer: timer and timer.update(simulation_time=10.0)
+            )
+        )
+        list(run(case, outputs=OutputPlan(directory=directory, reports=()), yield_states=False))
+        with RestartFile(directory / "CASE.UNRST") as restart:
+            last = len(restart) - 1
+            return {
+                name: np.asarray(restart.read(name, group=last), dtype=np.float64)
+                for name in ("INTEHEAD", "IWEL", "XWEL", "XCON")
+            }
+
+    def test_their_surface_rates_add_up_to_those_of_the_well(
+        self, groups: dict[str, typing.Any]
+    ) -> None:
+        wells = groups["XWEL"].reshape(-1, XWEL_ITEMS)
+        connections = groups["XCON"].reshape(wells.shape[0], -1, XCON_ITEMS)
+        assert groups["IWEL"].reshape(-1, IWEL_ITEMS)[:, 4].tolist() == [3, 3]
+        assert connections[:, :, :3].sum(axis=1) == pytest.approx(wells[:, :3], rel=1e-6, abs=1e-9)
+        assert np.abs(connections[:, :, :2]).max() > 0.0

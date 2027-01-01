@@ -629,6 +629,7 @@ class RestartWriter:
         reservoir: "ReservoirState",
         wells: "CompiledWellSystem | None" = None,
         well_workspace: "WellsWorkspace | None" = None,
+        connection_rates: NumberArray[TwoDimensions] | None = None,
     ) -> None:
         """
         Writes one group: the state of the reservoir and of the wells at one time.
@@ -640,6 +641,8 @@ class RestartWriter:
         :param wells: The compiled wells, with `well_workspace`. Left out at the start, when the
             wells have not flowed.
         :param well_workspace: The rates and totals of the wells.
+        :param connection_rates: The surface oil, water and gas rates of each compiled
+            connection, one row each.
         :raises ValidationError: If a value does not fit its type in the file.
         :raises OSError: If the disk refuses the write. The file is cut back to the last group.
         """
@@ -654,7 +657,9 @@ class RestartWriter:
             )
             if writing_wells:
                 assert wells is not None and well_workspace is not None
-                self.write_wells(wells=wells, workspace=well_workspace)
+                self.write_wells(
+                    wells=wells, workspace=well_workspace, surface_rates=connection_rates
+                )
 
             self.writer.add(name="STARTSOL", element_type=ElementType.MESSAGE)
             self.write_solution(reservoir=reservoir)
@@ -727,7 +732,13 @@ class RestartWriter:
                 np.multiply(values, factor, out=values)
             self.writer.add(name=name, values=values, element_type=ElementType.REAL)
 
-    def write_wells(self, *, wells: "CompiledWellSystem", workspace: "WellsWorkspace") -> None:
+    def write_wells(
+        self,
+        *,
+        wells: "CompiledWellSystem",
+        workspace: "WellsWorkspace",
+        surface_rates: NumberArray[TwoDimensions] | None = None,
+    ) -> None:
         """
         Adds the records of the wells and of their connections.
 
@@ -834,7 +845,7 @@ class RestartWriter:
                 finite(workspace.cumulative_gas_volumes[row]) * gas_volume
             )
 
-        self.write_connections(wells=wells, workspace=workspace)
+        self.write_connections(wells=wells, workspace=workspace, surface_rates=surface_rates)
 
         add = self.writer.add
         names: list[str] = []
@@ -873,15 +884,20 @@ class RestartWriter:
         return gathered
 
     def write_connections(
-        self, *, wells: "CompiledWellSystem", workspace: "WellsWorkspace"
+        self,
+        *,
+        wells: "CompiledWellSystem",
+        workspace: "WellsWorkspace",
+        surface_rates: NumberArray[TwoDimensions] | None = None,
     ) -> None:
         """
         Fills `ICON`, `SCON` and `XCON`. `XWEL` and `signs` are filled first, as a well with one
-        connection gives it all it produces or takes, which is exact. With more, the workspace has
-        no surface rate of a connection, so those items stay 0.
+        connection gives it all it produces or takes, which is exact.
 
         :param wells: The compiled wells.
         :param workspace: The rates and totals of the wells.
+        :param surface_rates: The surface oil, water and gas rates of each compiled connection.
+            Without them those of a well with more than one connection are 0.
         """
         layout = self.layout
         rows = self.connection_rows
@@ -922,6 +938,16 @@ class RestartWriter:
         self.summed *= self.signs[self.connection_wells]
         self.summed *= reservoir_rate
         xcon[level + 49] = self.summed
+        if surface_rates is not None:
+            liquid = layout.factors[FileQuantity.LIQUID_RATE]
+            factors = (liquid, liquid, layout.factors[FileQuantity.GAS_RATE])
+            signs = self.signs[self.connection_wells]
+            for phase, factor in enumerate(factors):
+                values = self.gather(surface_rates[:, phase])
+                values *= signs
+                values *= factor
+                xcon[level + phase] = values
+
         xcon[self.single_values] = self.well_values[self.single_wells]
 
     def close(self) -> None:

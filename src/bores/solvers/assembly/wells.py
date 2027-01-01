@@ -121,6 +121,7 @@ __all__ = [
     "couple_wells",
     "find_invalid_well",
     "gather_slot_conditions",
+    "get_connection_surface_rates",
     "get_cross_entries",
     "judge_connection_limits",
     "judge_economic_limits",
@@ -518,6 +519,73 @@ def commit_injectivity_peaks(*, terms: WellTerms | None) -> Integer:
     return int(rows.shape[0])
 
 
+def split_surface_rates(
+    *,
+    terms: WellTerms,
+    slots: IntArray[OneDimension],
+    rows: IntArray[OneDimension],
+    carries: NumberArray[OneDimension],
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Makes the surface oil, water and gas rates of flowing connections from their reservoir rates
+    and the conditions of their cells, as those of a well are made.
+
+    :param terms: The well terms, with the wells solved.
+    :param slots: The connections' places among the flowing ones.
+    :param rows: The connections' rows.
+    :param carries: Whether each connection's phases bring to the surface what they hold in
+        solution or as vapor, which the pure phase of an injector does not.
+    :returns: The surface oil, water and gas rates of each connection.
+    """
+    fluids = terms.coupling.fluids
+    volume_factor = get_stb_to_volume_factor(terms.compiled.unit_system)
+    flowed = terms.workspace
+    oil = flowed.connection_oil_rates[rows] / (
+        fluids.oil_formation_volume_factors[slots] * volume_factor
+    )
+    water = flowed.connection_water_rates[rows] / (
+        fluids.water_formation_volume_factors[slots] * volume_factor
+    )
+    free_gas = flowed.connection_gas_rates[rows] / fluids.gas_formation_volume_factors[slots]
+    surface_oil = oil + np.where(carries, free_gas * fluids.vaporized_oil_gas_ratios[slots], 0.0)
+    surface_water = water + np.where(
+        carries, free_gas * fluids.vaporized_water_gas_ratios[slots], 0.0
+    )
+    surface_gas = free_gas + np.where(
+        carries,
+        oil * fluids.solution_gas_oil_ratios[slots]
+        + water * fluids.solution_gas_water_ratios[slots],
+        0.0,
+    )
+    return surface_oil, surface_water, surface_gas  # type: ignore[return-value]
+
+
+def get_connection_surface_rates(*, terms: WellTerms) -> NumberArray[TwoDimensions]:
+    """
+    Gives the surface rates of every connection of the wells, for the result files.
+
+    :param terms: The well terms, at a converged step.
+    :returns: The surface oil, water and gas rates of each compiled connection, one row each, 0
+        for a connection that is not flowing.
+    """
+    compiled = terms.compiled
+    perforations = compiled.perforations
+    coupling = terms.coupling
+    n_slots = int(coupling.flowing_offsets[-1])
+    rows = coupling.flowing_perforations[:n_slots]
+    well_rows = np.searchsorted(perforations.well_offsets, rows, side="right") - 1
+    rates = np.zeros((perforations.cell_indices.shape[0], 3), dtype=np.float64)
+    rates[rows] = np.column_stack(
+        split_surface_rates(
+            terms=terms,
+            slots=np.arange(n_slots),  # type: ignore[arg-type]
+            rows=rows,
+            carries=compiled.well_kinds[well_rows] != INJECTOR_KIND,  # type: ignore[arg-type]
+        )
+    )
+    return np.nan_to_num(rates, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+
+
 def get_connection_ratios(
     *, terms: WellTerms, slots: IntArray[OneDimension], rows: IntArray[OneDimension]
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
@@ -532,22 +600,11 @@ def get_connection_ratios(
     :param rows: The connections' rows.
     :returns: The water cut, gas-oil ratio and water-gas ratio of each connection.
     """
-    fluids = terms.coupling.fluids
-    volume_factor = get_stb_to_volume_factor(terms.compiled.unit_system)
-    flowed = terms.workspace
-    oil = flowed.connection_oil_rates[rows] / (
-        fluids.oil_formation_volume_factors[slots] * volume_factor
-    )
-    water = flowed.connection_water_rates[rows] / (
-        fluids.water_formation_volume_factors[slots] * volume_factor
-    )
-    free_gas = flowed.connection_gas_rates[rows] / fluids.gas_formation_volume_factors[slots]
-    surface_oil = oil + free_gas * fluids.vaporized_oil_gas_ratios[slots]
-    surface_water = water + free_gas * fluids.vaporized_water_gas_ratios[slots]
-    surface_gas = (
-        free_gas
-        + oil * fluids.solution_gas_oil_ratios[slots]
-        + water * fluids.solution_gas_water_ratios[slots]
+    surface_oil, surface_water, surface_gas = split_surface_rates(
+        terms=terms,
+        slots=slots,
+        rows=rows,
+        carries=np.ones(rows.shape[0], dtype=np.bool_),  # type: ignore[arg-type]
     )
     liquid = surface_oil + surface_water
     water_cut = np.divide(surface_water, liquid, out=np.zeros_like(liquid), where=liquid > 0.0)

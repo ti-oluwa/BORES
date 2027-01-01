@@ -93,7 +93,7 @@ from bores.simulation.runspec.schedule import (
     apply_well_solve_changes,
 )
 from bores.solvers.assembly.conditions import CellConditionsReader
-from bores.solvers.assembly.wells import refresh_well_layout
+from bores.solvers.assembly.wells import get_connection_surface_rates, refresh_well_layout
 from bores.solvers.newton.convergence import ConvergenceReport
 from bores.solvers.newton.ledger import build_ledger, compute_in_place_volumes
 from bores.solvers.newton.newton import NewtonFailure, NewtonResult
@@ -1008,6 +1008,7 @@ def _run(
             or outputs.is_restart_due(time=at, is_report=is_report, report_steps=report_steps)
         ):
             with_wells = not is_start
+            terms = solver_workspace.wells
             outputs.write_restart(
                 reservoir=get_state_builder().build_reservoir(time=at, step=summary.steps),
                 wells=case.model.wells if with_wells else None,
@@ -1015,6 +1016,11 @@ def _run(
                 time=at,
                 step=summary.steps,
                 report_steps=report_steps,
+                connection_rates=(
+                    get_connection_surface_rates(terms=terms)
+                    if with_wells and terms is not None
+                    else None
+                ),
             )
 
     recorder = MetricRecorder(metrics)
