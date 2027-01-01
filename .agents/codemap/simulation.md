@@ -47,7 +47,7 @@ Inside the package import from the defining module, not a package `__init__`. `c
 
 ## runspec/base.py — `RunSpec`
 
-`unit_system, constants, timer: Timer, start_date, phases: Phases|None, saturation_options, equilibration_options, dimensions: ModelDimensions, newton_options, step_limit_options, physics_options, phase_options, output_options, well_solve: WellSolveOptions, disabled: DisabledComponents, data_check_only,`; `validate` (checks the timer, the step limits, physics and phase options, and `well_solve.validate`), `convert`. Passed to schedule actions via `ScheduleContext`.
+`unit_system, constants, timer: Timer, start_date, phases: Phases|None, saturation_options, equilibration_options, dimensions: ModelDimensions, newton_options, step_limit_options, physics_options, phase_options, output_options, well_solve: WellSolveOptions, disabled: DisabledComponents, data_check_only,`; `validate` (checks the timer, the step limits, physics and phase options, and `well_solve.validate`), `convert`. Passed to schedule actions via `ScheduleContext`. A step over `maximum_pressure_change` is cut; `case/run.py` solves it without the limit (with a warning) once two cuts in a row leave the change at 0.9 of the last, or the timer has no smaller step.
 
 ## runspec/options/ — grouped run configs (attrs; each has `validate`, many `convert`)
 

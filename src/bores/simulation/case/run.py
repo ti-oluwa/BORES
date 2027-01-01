@@ -157,6 +157,12 @@ def read_nothing() -> Integer:
     return 0
 
 
+MAXIMUM_STALLED_CUTS = 2
+"""The cuts in a row that may leave a step's pressure change where it was before its limit is lifted."""
+
+STALLED_CHANGE_FRACTION = 0.9
+"""A cut step whose pressure change is this fraction of the one before it did not bring it down."""
+
 CLOSED_REASON = "The run was closed."
 """Why a run ended early whose generator was closed before the end."""
 
@@ -527,6 +533,22 @@ def run_case(
         if run_outputs is not None:
             # Held until the reports have written the end of the run
             run_outputs.release()
+
+
+def log_lifted_limit(*, step_size: Number, change: Number) -> None:
+    """
+    Warns that a step is taken over its pressure change limit, as no smaller step meets it.
+
+    :param step_size: The size of the step, in days.
+    :param change: The largest pressure change it made.
+    """
+    logger.warning(
+        "A step of %g days changes a cell's pressure by %g, over the limit of "
+        "`maximum_pressure_change`, and a smaller step does not change it less. It is solved "
+        "without the limit.",
+        step_size,
+        change,
+    )
 
 
 def add_hints(*, summary: RunSummary, options: NewtonOptions, run_id: str) -> None:
@@ -1111,8 +1133,12 @@ def _run(
         options = with_timer_balance_limits(
             options=base_options, timer=timer, pore_volume=total_pore_volume
         )
+        # Set once cutting the step is seen not to bring its pressure change within the limit
+        limit_lifted = False
+        refused_change: Number | None = None
+        stalled_cuts = 0
         while True:
-            limit = step_limits.maximum_pressure_change
+            limit = None if limit_lifted else step_limits.maximum_pressure_change
             saturation_limit = step_limits.maximum_saturation_change
             result = solve_timestep(
                 workspace=solver_workspace,
@@ -1149,6 +1175,25 @@ def _run(
                 newton_iterations=result.iterations,
             )
             failed_size = step_size
+            # A change that comes with no time having passed, as when an aquifer or a well is
+            # opened onto a large pressure difference, stays as the step is cut
+            over_pressure = (
+                result.reason is NewtonFailure.STEP_LIMIT
+                and bool(limit)
+                and result.maximum_pressure_change > limit  # type: ignore[operator]
+            )
+            if over_pressure:
+                stalled = (
+                    refused_change is not None
+                    and result.maximum_pressure_change >= STALLED_CHANGE_FRACTION * refused_change
+                )
+                stalled_cuts = stalled_cuts + 1 if stalled else 0
+                refused_change = result.maximum_pressure_change
+                if stalled_cuts >= MAXIMUM_STALLED_CUTS:
+                    limit_lifted = True
+                    log_lifted_limit(step_size=step_size * days_per_unit, change=refused_change)
+                    continue
+
             # The saturation change is only exact for a converged iterate, which is what a refused
             # step is
             refused = result.reason is NewtonFailure.STEP_LIMIT
@@ -1166,6 +1211,15 @@ def _run(
                     aggressive=result.reason is NewtonFailure.NOT_FINITE,
                 )
             except TimingError as exc:
+                if over_pressure:
+                    # There is no smaller step to try, and the solve itself was good
+                    limit_lifted = True
+                    log_lifted_limit(
+                        step_size=step_size * days_per_unit,
+                        change=result.maximum_pressure_change,
+                    )
+                    continue
+
                 # The timer only knows the step was refused, not why
                 raise TimingError(
                     f"{exc} The step was refused because of {reason}"

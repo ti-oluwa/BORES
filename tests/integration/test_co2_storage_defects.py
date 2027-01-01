@@ -163,11 +163,6 @@ class TestArrayKeywordInABox:
 
 
 class TestLargeEarlyPressureChange:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="The default pressure change limit of a step ends the run when no step is small "
-        "enough to meet it",
-    )
     def test_a_run_with_a_fast_large_drawdown_completes(self, tmp_path) -> None:
         case = load(tmp_path, PRESSURE_DROP_DECK)
 

@@ -570,7 +570,8 @@ class StepLimitOptions:
     The most the pressure of any cell may change in one time step, in the pressure unit of the
     run's unit system (psi in `FIELD`). A converged step that changes more is rejected and the
     step is cut, which also keeps density, viscosity and well control from jumping within a step.
-    `0` sets no limit.
+    A step whose change does not come down as it is cut, or that cannot be cut any further, is
+    solved without the limit, with a warning. `0` sets no limit.
     """
 
     maximum_saturation_change: Number = attrs.field(default=0.0, validator=attrs.validators.ge(0))
