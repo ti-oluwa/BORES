@@ -1,3 +1,5 @@
+import typing
+
 from bores.types import FluidPhase, Orientation
 from bores.wells.base import CompletionStatus
 from bores.wells.controls import (
@@ -125,6 +127,29 @@ WELTARG_RATE_QUANTITY = {
     "RESV": RateQuantity.RESERVOIR,
 }
 """The quantity of the rate limit a producer's `WELTARG` rate mode sets when it is not the well's mode."""
+
+
+INJECTOR_SURFACE_RATE_MODE: typing.Final[dict[FluidPhase, str]] = {
+    FluidPhase.OIL: "ORAT",
+    FluidPhase.WATER: "WRAT",
+    FluidPhase.GAS: "GRAT",
+}
+"""The `WELTARG` name of the surface rate of each injected phase, which is the injector's rate."""
+
+
+def get_injector_weltarg_mode(*, deck_mode: str, injected_phase: FluidPhase | None) -> str:
+    """
+    Gets the mode an injector's `WELTARG` record names.
+
+    A record may name the surface rate of the injected phase, which for an injector is its rate.
+
+    :param deck_mode: The record's control mode, as written in the deck.
+    :param injected_phase: The phase the well injects.
+    :returns: `RATE` for the surface rate of the injected phase, otherwise `deck_mode`.
+    """
+    if injected_phase is not None and INJECTOR_SURFACE_RATE_MODE.get(injected_phase) == deck_mode:
+        return "RATE"
+    return deck_mode
 
 
 def get_weltarg_limit(

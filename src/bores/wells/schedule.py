@@ -58,6 +58,7 @@ from bores.wells.mappings import (
     INJECTOR_CONTROL_MODE_MAP,
     PRODUCER_CONTROL_MODE_MAP,
     WELTARG_TARGET_FIELD,
+    get_injector_weltarg_mode,
     get_weltarg_limit,
 )
 from bores.wells.productivity import (
@@ -943,6 +944,10 @@ class MultiplyWellTargets(WellAction):
         is_injector = controls.well_kinds[well_row] == INJECTOR_KIND
         mode_map = INJECTOR_CONTROL_MODE_MAP if is_injector else PRODUCER_CONTROL_MODE_MAP
         deck_mode = self.control_mode.value
+        if is_injector:
+            deck_mode = get_injector_weltarg_mode(
+                deck_mode=deck_mode, injected_phase=controls.get_injected_phase(well_row=well_row)
+            )
         named_mode = mode_map.get(deck_mode)
         target_field = WELTARG_TARGET_FIELD[deck_mode]
         if named_mode is None or target_field is None:
@@ -1765,6 +1770,11 @@ class SetWellTargets(WellAction):
             is_injector = controls.well_kinds[well_row] == INJECTOR_KIND
             mode_map = INJECTOR_CONTROL_MODE_MAP if is_injector else PRODUCER_CONTROL_MODE_MAP
             deck_mode = one_mode.value
+            if is_injector:
+                deck_mode = get_injector_weltarg_mode(
+                    deck_mode=deck_mode,
+                    injected_phase=controls.get_injected_phase(well_row=well_row),
+                )
             try:
                 named_mode = mode_map[deck_mode]
             except KeyError:

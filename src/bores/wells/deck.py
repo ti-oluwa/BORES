@@ -71,6 +71,7 @@ from bores.wells.mappings import (
     WELOPEN_STATUS_MAP,
     WELSPECS_PHASE_MAP,
     WELTARG_TARGET_FIELD,
+    get_injector_weltarg_mode,
     get_weltarg_limit,
 )
 from bores.wells.runtime.compile import LimitKind
@@ -1584,6 +1585,11 @@ def apply_weltarg(
         to `control`'s kind (e.g. an oil-rate target on an injector).
     """
     control_mode = record["control_mode"]
+    if isinstance(control, InjectorControl):
+        control_mode = get_injector_weltarg_mode(
+            deck_mode=control_mode, injected_phase=control.injected_phase
+        )
+
     try:
         new_mode = (
             PRODUCER_CONTROL_MODE_MAP[control_mode]
@@ -3206,9 +3212,15 @@ def load_well_schedule(
             continue
         schedule_time = record["schedule_time"]
         welopen_layers = connection_layers(record, keyword="WELOPEN")
+        # A whole well can be stopped, which a connection cannot
+        statuses = (
+            WELL_STATUS_MAP
+            if is_whole_well_record(record, keyword="WELOPEN")
+            else WELOPEN_STATUS_MAP
+        )
         action = UpdateWellStatuses(
             well_names=(record["well"],),
-            status=WELOPEN_STATUS_MAP[record["status"]],
+            status=statuses[record["status"]],
             i=record.get("i", 0),
             j=record.get("j", 0),
             k1=welopen_layers[0],
