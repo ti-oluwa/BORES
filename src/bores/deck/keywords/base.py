@@ -30,7 +30,13 @@ from bores.deck.core import (
     split_segments,
     tokenize,
 )
-from bores.deck.operators import Operation, apply_operation, resolve_operations
+from bores.deck.operators import (
+    Operation,
+    apply_operation,
+    get_box_at,
+    get_box_view,
+    resolve_operations,
+)
 from bores.types import Boolean, FloatArray, Integer, Number, OneDimension
 
 __all__ = [
@@ -516,7 +522,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
 
         for _, kind, payload in events[start:count]:
             if kind == "assign":
-                self._assign(array, payload, dims, strict=deck.strict)
+                self._assign(array, payload, dims, strict=deck.strict, deck=deck)
             else:  # kind == "operate"
                 operation: Operation = payload
                 apply_operation(
@@ -633,11 +639,13 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         dims: GridDimensions,
         *,
         strict: bool,
+        deck: Deck | None = None,
     ) -> None:
         """
         Writes one explicit data block of this keyword into `array`.
 
-        The block must hold one value per cell, or (when the keyword has a `column_shape`) one per
+        Inside a `BOX` a block may hold one value per cell of the box, which are then the cells
+        written. Otherwise the block must hold one value per cell, or (when the keyword has a `column_shape`) one per
         column. A single value standing for the whole array is accepted unless `strict`. Defaulted
         (`N*`) entries cannot be given a value, so they are dropped from the block (which moves
         every value after them) with a warning, or rejected when `strict`.
@@ -646,6 +654,8 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         :param record: The record holding the data block.
         :param dims: Resolved grid dimensions.
         :param strict: Raise instead of warning.
+        :param deck: The deck of the record, whose `BOX` in force at the record is taken. `None`
+            takes no box.
         :raises DeckParseError: If a value is not a number or the block has the wrong size.
         """
         runs = parse_numeric_runs(first_segment(record.body), name=self.name)
@@ -675,6 +685,15 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
 
         # A short form (one value per column) is small by construction, so it is cheap to
         # expand before tiling it over the grid.
+        box = get_box_at(deck, dims, record.start) if deck is not None else None
+        if box is not None:
+            view = get_box_view(array, box, dims)
+            if total_count == view.size:
+                boxed = np.empty(total_count, dtype=np.float64)
+                fill_from_runs(boxed, runs)
+                view[...] = boxed.reshape(view.shape)
+                return
+
         short_count = self._short_form_count(dims) if self.column_shape is not None else None
         if short_count is not None and total_count == short_count:
             short_array = np.empty(total_count, dtype=np.float64)

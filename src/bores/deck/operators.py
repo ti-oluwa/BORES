@@ -323,6 +323,37 @@ def resolve_operations(
     return operations
 
 
+def get_box_at(
+    deck: Deck, dims: GridDimensions, position: Integer
+) -> tuple[Integer, Integer, Integer, Integer, Integer, Integer] | None:
+    """
+    Gives the box in force at a place in the deck.
+
+    :param deck: Scanned deck.
+    :param dims: Grid extent.
+    :param position: Character offset of a record in the deck.
+    :returns: The 0-based inclusive box of the last `BOX` before `position`, or `None` if none is
+        in force: there is none, or an `ENDBOX` follows it.
+    """
+    if not deck.has(BOX_KEYWORD):
+        return None
+
+    latest = None
+    for record in (*deck.get_records_for(BOX_KEYWORD), *deck.get_records_for(ENDBOX_KEYWORD)):
+        if record.start < position and (latest is None or record.start > latest.start):
+            latest = record
+
+    if latest is None or latest.keyword == ENDBOX_KEYWORD:
+        return None
+    return parse_box(
+        tokenize(first_segment(latest.body)),
+        get_default_box(dims),
+        dims,
+        label="`BOX` record",
+        strict=deck.strict,
+    )
+
+
 def warn_box_ignored(strict: bool) -> None:
     """Warns that an unreadable `BOX` was ignored and the previous box stays in force."""
     if not strict:

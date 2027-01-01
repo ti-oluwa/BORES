@@ -150,9 +150,6 @@ class TestCO2StorageWithBrineInTheOilSlot:
 
 
 class TestArrayKeywordInABox:
-    @pytest.mark.xfail(
-        strict=True, reason="BOX applies to operators only, not to arrays given inside it"
-    )
     def test_an_array_given_for_a_box_fills_the_box(self, tmp_path) -> None:
         path = tmp_path / "BOX.DATA"
         path.write_text(
