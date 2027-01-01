@@ -133,10 +133,6 @@ class TestCO2StorageWithBrineInTheOilSlot:
     def test_a_contact_at_depth_zero_loads(self, tmp_path) -> None:
         load(tmp_path, CO2_OIL_SLOT_DECK.format(goc=0, rsvd=0, rvvd=0))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="EQUIL item 8 asks for an RVVD table in a deck with no vaporized oil",
-    )
     def test_the_rv_switch_of_equil_is_ignored_without_vaporized_oil(self, tmp_path) -> None:
         load(tmp_path, CO2_OIL_SLOT_DECK.format(goc=0.001, rsvd=0, rvvd=1))
 

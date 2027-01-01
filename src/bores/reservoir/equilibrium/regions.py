@@ -672,6 +672,7 @@ def load_equilibrium_region(
     has_gas: Boolean = True,
     has_oil: Boolean = True,
     brine_in_oil_slot: Boolean = False,
+    has_vapor: Boolean = True,
 ) -> EquilibriumRegion:
     """
     Builds one `EquilibriumRegion` from a single parsed `EQUIL` record dict.
@@ -687,6 +688,9 @@ def load_equilibrium_region(
         the aquifer is all brine). With oil, `0` means that there is no contact.
     :param brine_in_oil_slot: Whether the deck's oil phase is brine (`OIL GAS CO2STORE`), which
         makes item 5 the gas-water contact, whose depth of `0` is a real depth.
+    :param has_vapor: Whether the gas can hold a vapor (`VAPOIL`, `VAPWAT`, or an `RVWVD`
+        table). Without one item 8
+        is ignored, as there is no ratio for its table to give.
     :returns: `EquilibriumRegion` for this record.
     :raises ValidationError: If the record fails validation.
     """
@@ -707,7 +711,7 @@ def load_equilibrium_region(
             pcgo_at_goc=(equil_record["pcgo_at_goc"] or 0.0) if has_gas else 0.0,
             # Items 7 and 8 are switches: positive means "use this region's own table"
             rsvd_table=eqlnum if (equil_record["rsvd_table"] or 0) > 0 else 0,
-            rvvd_table=eqlnum if (equil_record["rvvd_table"] or 0) > 0 else 0,
+            rvvd_table=eqlnum if has_vapor and (equil_record["rvvd_table"] or 0) > 0 else 0,
             accuracy_flag=equil_record["accuracy_flag"] or 0,
             unit_system=unit_system,
         )
@@ -727,6 +731,7 @@ def read_equilibrium_phases(deck_file: DeckFile) -> dict[str, Boolean]:
         "has_gas": deck_file.has("GAS"),
         "has_oil": has_oil,
         "brine_in_oil_slot": co2_storage and has_oil and not deck_file.has("WATER"),
+        "has_vapor": deck_file.has("VAPOIL") or deck_file.has("VAPWAT") or deck_file.has("RVWVD"),
     }
 
 
