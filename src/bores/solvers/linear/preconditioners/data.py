@@ -12,6 +12,7 @@ from bores.solvers.linear.preconditioners.amg import (
     DEFAULT_PARAMETERS as DEFAULT_AMG_PARAMETERS,
 )
 from bores.solvers.linear.preconditioners.amg import AmgData, AmgParameters
+from bores.solvers.linear.preconditioners.schedule import SweepSchedule
 from bores.solvers.linear.preconditioners.sparse_lu import SparseFactors
 from bores.types import Boolean, Integer, Number
 
@@ -80,6 +81,22 @@ of making a multigrid cycle."""
 DIRECT_PRESSURE_MAXIMUM_ROWS = 20_000
 """The rows above which a pressure matrix is not even ordered for a factorization."""
 
+PARALLEL_SWEEP_MINIMUM_ROWS = 8_000
+"""The rows from which the ILU(0) factorization and sweeps of one domain run on several threads,
+with the same result. Below it the threads cost more in waiting than they save."""
+
+SMALL_CHUNK_ROWS = 24
+"""The rows a thread takes at a time in those sweeps, below `LARGE_CHUNK_MINIMUM_ROWS`."""
+
+LARGE_CHUNK_ROWS = 48
+"""The rows a thread takes at a time from `LARGE_CHUNK_MINIMUM_ROWS` on."""
+
+LARGE_CHUNK_MINIMUM_ROWS = 20_000
+
+MAXIMUM_SWEEP_THREADS = 4
+"""The most threads those sweeps run on. They are held back by the rate memory is read, not by the
+processors, and more waiting threads only slow them."""
+
 DEFAULT_PRESSURE_INDEX = 0
 """The position of the pressure among a cell's unknowns."""
 
@@ -107,6 +124,9 @@ class PreconditionerParameters(typing.NamedTuple):
     """The operations of a factorization up to which CPR solves the pressure equations exactly,
     `0` to always make a multigrid cycle."""
 
+    parallel_sweep_rows: int
+    """The rows from which the ILU(0) runs on several threads, `0` for never."""
+
 
 def get_preconditioner_parameters(
     *,
@@ -116,6 +136,7 @@ def get_preconditioner_parameters(
     pressure_index: Integer = DEFAULT_PRESSURE_INDEX,
     amg: AmgParameters = DEFAULT_AMG_PARAMETERS,
     direct_pressure_operations: Integer = DEFAULT_DIRECT_PRESSURE_OPERATIONS,
+    parallel_sweep_rows: Integer = PARALLEL_SWEEP_MINIMUM_ROWS,
 ) -> PreconditionerParameters:
     """
     Makes the parameters of a preconditioner, each of the type the kernels are compiled for.
@@ -126,6 +147,7 @@ def get_preconditioner_parameters(
     :param pressure_index: See `PreconditionerParameters.pressure_index`.
     :param amg: The multigrid parameters.
     :param direct_pressure_operations: See `PreconditionerParameters.direct_pressure_operations`.
+    :param parallel_sweep_rows: See `PreconditionerParameters.parallel_sweep_rows`.
     :returns: The parameters.
     :raises ValidationError: If the second stage is not a key of `SECOND_STAGES`.
     """
@@ -140,6 +162,7 @@ def get_preconditioner_parameters(
         pre_sweep=int(pre_sweep),
         amg=amg,
         direct_pressure_operations=int(direct_pressure_operations),
+        parallel_sweep_rows=int(parallel_sweep_rows),
     )
 
 
@@ -189,6 +212,9 @@ class PreconditionerData(typing.NamedTuple):
     pressure_factors: SparseFactors
     """The factors of CPR's pressure matrix where it is solved exactly, empty where the multigrid
     solves it."""
+
+    schedule: SweepSchedule
+    """The chunks the ILU(0) sweeps run on several threads by, empty where they run on one."""
 
     parameters: PreconditionerParameters
     """The tunables."""

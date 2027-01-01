@@ -4,6 +4,10 @@ import numpy as np
 import pytest
 
 from bores.solvers.linear.preconditioners import ilu
+from bores.solvers.linear.preconditioners.schedule import (
+    EMPTY_SCHEDULE,
+    build_sweep_schedule,
+)
 from bores.solvers.linear.workspace import LinearWorkspace
 from tests.solvers.linear.factories import (
     BlockMatrix,
@@ -52,6 +56,7 @@ def factor_and_apply(
         out=out,
         scratch=scratch,
         domains=domains,
+        schedule=EMPTY_SCHEDULE,
     )
     return out, failures
 
@@ -125,3 +130,82 @@ class TestBlockIlu0:
 
         assert failures[0] >= 0
         assert np.all(np.isfinite(out))
+
+
+class TestSweepsOnSeveralThreads:
+    """The factorization and sweeps of one domain run over chunks of rows."""
+
+    @SIZES
+    @pytest.mark.parametrize("chunk_rows", (1, 7, 64))
+    def test_the_factors_and_the_result_are_those_of_one_thread(
+        self, size: int, chunk_rows: int
+    ) -> None:
+        matrix = make_grid_matrix(shape=(9, 7, 5), size=size, seed=size, heterogeneity=1.0)
+        workspace = matrix.make_workspace()
+        rhs = make_right_hand_side(matrix=matrix)
+        domains = ilu.build_single_domain(n_rows=workspace.n_rows)
+        expected, _ = factor_and_apply(
+            workspace=workspace, matrix=matrix, rhs=rhs, domains=domains
+        )
+        schedule = build_sweep_schedule(
+            indptr=workspace.indptr,
+            indices=workspace.indices,
+            size=size,
+            chunk_rows=chunk_rows,
+            threads=4,
+        )
+        factors = np.zeros_like(matrix.values)
+        inverses = np.zeros_like(workspace.inverses)
+        out = np.zeros_like(rhs)
+
+        # Several times over, so that an order that is only sometimes right shows
+        for _ in range(5):
+            failed = ilu.factorize_ilu0_scheduled(
+                block=workspace.block,
+                indptr=workspace.indptr,
+                indices=workspace.indices,
+                values=matrix.values,
+                diagonal_slots=workspace.diagonal_slots,
+                factors=factors,
+                inverses=inverses,
+                schedule=schedule,
+            )
+            ilu.apply_ilu0(
+                block=workspace.block,
+                indptr=workspace.indptr,
+                indices=workspace.indices,
+                factors=factors,
+                inverses=inverses,
+                rhs=rhs,
+                out=out,
+                scratch=np.zeros((1, size)),
+                domains=domains,
+                schedule=schedule,
+            )
+
+            assert failed == -1
+            np.testing.assert_array_equal(out, expected)
+
+    def test_a_chunk_waits_for_every_earlier_chunk_it_couples_to(self) -> None:
+        matrix = make_grid_matrix(shape=(6, 5, 4), size=1, seed=0)
+        workspace = matrix.make_workspace()
+
+        schedule = build_sweep_schedule(
+            indptr=workspace.indptr, indices=workspace.indices, size=1, chunk_rows=10, threads=4
+        )
+
+        chunk_of = np.repeat(np.arange(schedule.cut.shape[0] - 1), np.diff(schedule.cut))
+        for row in range(workspace.n_rows):
+            own = chunk_of[row]
+            for column in workspace.indices[workspace.indptr[row] : workspace.indptr[row + 1]]:
+                other = chunk_of[column]
+                if other < own:
+                    waits = schedule.lower[
+                        schedule.lower_indptr[own] : schedule.lower_indptr[own + 1]
+                    ]
+                    assert other in waits
+                elif other > own:
+                    waits = schedule.upper[
+                        schedule.upper_indptr[own] : schedule.upper_indptr[own + 1]
+                    ]
+                    assert other in waits

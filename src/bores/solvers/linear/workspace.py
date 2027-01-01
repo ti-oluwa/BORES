@@ -15,6 +15,7 @@ import numpy.typing as npt
 from bores.errors import ValidationError
 from bores.solvers.linear.dense import build_row_ranges, get_block_tag
 from bores.solvers.linear.preconditioners.amg import AmgData, build_empty_amg_data
+from bores.solvers.linear.preconditioners.schedule import SweepSchedule
 from bores.solvers.linear.preconditioners.sparse_lu import SparseFactors
 from bores.types import Boolean, Integer
 
@@ -111,6 +112,10 @@ class LinearWorkspace:
     exact_limit: Integer = 0
     """The key in `factors` of the ones the last setup of CPR solves the pressure equations with,
     `0` where it uses the multigrid."""
+
+    sweep_schedule: SweepSchedule | None = None
+    """The chunks the ILU(0) sweeps of this pattern run on several threads by, made when first
+    needed."""
 
     @property
     def n_rows(self) -> Integer:

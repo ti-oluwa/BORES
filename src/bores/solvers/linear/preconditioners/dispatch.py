@@ -48,6 +48,10 @@ from bores.solvers.linear.preconditioners.data import (
     DIRECT_PRESSURE_MAXIMUM_ROWS,
     ILU0_SECOND_STAGE,
     KINDS,
+    LARGE_CHUNK_MINIMUM_ROWS,
+    LARGE_CHUNK_ROWS,
+    MAXIMUM_SWEEP_THREADS,
+    SMALL_CHUNK_ROWS,
     PreconditionerData,
     PreconditionerParameters,
     SetupResult,
@@ -57,10 +61,16 @@ from bores.solvers.linear.preconditioners.ilu import (
     apply_ilu0,
     build_single_domain,
     factorize_ilu0,
+    factorize_ilu0_scheduled,
 )
 from bores.solvers.linear.preconditioners.jacobi import (
     invert_diagonals,
     multiply_by_inverse_diagonals,
+)
+from bores.solvers.linear.preconditioners.schedule import (
+    EMPTY_SCHEDULE,
+    SweepSchedule,
+    build_sweep_schedule,
 )
 from bores.solvers.linear.preconditioners.sparse_lu import (
     EMPTY_FACTORS,
@@ -153,6 +163,35 @@ def get_factors(
     return kept
 
 
+def get_schedule(
+    *, workspace: LinearWorkspace, matrix: MatrixData, minimum_rows: Integer
+) -> SweepSchedule:
+    """
+    The chunks the ILU(0) sweeps of a workspace's pattern run by, made on the first call, for the
+    threads numba has now.
+
+    :param workspace: The workspace of the matrix's pattern.
+    :param matrix: The matrix.
+    :param minimum_rows: See `PreconditionerParameters.parallel_sweep_rows`.
+    :returns: The schedule, empty where the sweeps run on one thread.
+    """
+    threads = min(numba.get_num_threads(), MAXIMUM_SWEEP_THREADS)
+    if minimum_rows <= 0 or workspace.n_rows < minimum_rows or threads < 2:
+        return EMPTY_SCHEDULE
+
+    if workspace.sweep_schedule is None:
+        workspace.sweep_schedule = build_sweep_schedule(
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            size=workspace.size,
+            chunk_rows=SMALL_CHUNK_ROWS
+            if workspace.n_rows < LARGE_CHUNK_MINIMUM_ROWS
+            else LARGE_CHUNK_ROWS,
+            threads=threads,
+        )
+    return workspace.sweep_schedule._replace(threads=threads)
+
+
 def setup_preconditioner(
     *,
     workspace: LinearWorkspace,
@@ -216,6 +255,7 @@ def setup_preconditioner(
         pressure_column=workspace.get_array(name="empty_column", shape=(0, size)),  # type: ignore[arg-type]
         amg=workspace.empty_amg,
         pressure_factors=EMPTY_FACTORS,
+        schedule=EMPTY_SCHEDULE,
         parameters=parameters,
     )
 
@@ -240,19 +280,37 @@ def setup_preconditioner(
                 ilu_inverses=workspace.get_array(name="ilu_inverses", shape=shape),  # type: ignore[arg-type]
                 markers=workspace.get_array(name="ilu_markers", shape=(n_rows,), dtype=np.int32),  # type: ignore[arg-type]
             )
-            factorize_ilu0(
-                block=workspace.block,
-                indptr=matrix.indptr,
-                indices=matrix.indices,
-                values=matrix.values,
-                diagonal_slots=matrix.diagonal_slots,
-                factors=data.factors,
-                inverses=data.ilu_inverses,
-                markers=data.markers,
-                scratch=data.scratch,
-                domains=domains,
-                failures=failures,
+            schedule = get_schedule(
+                workspace=workspace,
+                matrix=matrix,
+                minimum_rows=parameters.parallel_sweep_rows,
             )
+            if domain_count == 1 and schedule.threads > 1:
+                data = data._replace(schedule=schedule)
+                failures[0] = factorize_ilu0_scheduled(
+                    block=workspace.block,
+                    indptr=matrix.indptr,
+                    indices=matrix.indices,
+                    values=matrix.values,
+                    diagonal_slots=matrix.diagonal_slots,
+                    factors=data.factors,
+                    inverses=data.ilu_inverses,
+                    schedule=schedule,
+                )
+            else:
+                factorize_ilu0(
+                    block=workspace.block,
+                    indptr=matrix.indptr,
+                    indices=matrix.indices,
+                    values=matrix.values,
+                    diagonal_slots=matrix.diagonal_slots,
+                    factors=data.factors,
+                    inverses=data.ilu_inverses,
+                    markers=data.markers,
+                    scratch=data.scratch,
+                    domains=domains,
+                    failures=failures,
+                )
             row = get_first_failure(failures)
 
         if kind == CPR_KIND and parameters.second_stage == DILU_SECOND_STAGE:
@@ -421,6 +479,7 @@ def apply_preconditioner(
             out=out,
             scratch=data.scratch,
             domains=data.domains,
+            schedule=data.schedule,
         )
     elif data.kind == CPR_KIND:
         apply_cpr(block=block, matrix=matrix, data=data, rhs=rhs, out=out)

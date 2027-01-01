@@ -313,6 +313,7 @@ def apply_second_stage(
             out=out,
             scratch=data.scratch,
             domains=data.domains,
+            schedule=data.schedule,
         )
     elif data.parameters.second_stage == DILU_SECOND_STAGE:
         apply_dilu(

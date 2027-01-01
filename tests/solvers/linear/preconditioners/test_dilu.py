@@ -138,6 +138,7 @@ class TestBlockDilu:
             out=expected,
             scratch=factored.scratch,
             domains=factored.domains,
+            schedule=factored.schedule,
         )
 
         out = apply(matrix=matrix, rhs=rhs, domains=factored.domains)
