@@ -7,8 +7,8 @@ import pytest
 
 from bores.deck import DeckFile
 from bores.errors import ValidationError
-from bores.outputs.records import RecordFile
-from bores.outputs.rft import RFTSchedule
+from bores.outputs.records import ElementType, Record, RecordFile, write_records
+from bores.outputs.rft import RFTSchedule, find_rft_cut
 from bores.outputs.run import OutputPlan
 from bores.simulation.run import run
 from bores.simulation.runspec.options.output import RFTRequest
@@ -139,3 +139,20 @@ def test_the_deck_keywords_are_read(tmp_path: Path) -> None:
     deck = DeckFile(path, unit_system=UnitSystem.FIELD)
     assert [record["wells"] for record in deck.get("WRFT")] == [["A", "B"], []]
     assert [(record["well"], record["rft"]) for record in deck.get("WRFTPLT")] == [("A", "REPT")]
+
+
+def test_a_resumed_run_cuts_the_file_before_the_first_later_date(tmp_path: Path) -> None:
+    path = tmp_path / "CASE.RFT"
+    records = [
+        Record(
+            name="TIME", element_type=ElementType.REAL, values=np.array([time], dtype=np.float32)
+        )
+        for time in (10.0, 20.0)
+    ]
+    write_records(path=path, records=records)
+    with RecordFile(path) as file:
+        second = file.entries[1].offset
+        end = file.valid_end
+
+    assert find_rft_cut(path=path, time=10.0) == second
+    assert find_rft_cut(path=path, time=20.0) == end

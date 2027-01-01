@@ -25,8 +25,8 @@ def positioned_read(*, descriptor: int, size: Integer, offset: Integer) -> bytes
     if hasattr(os, "pread"):
         return os.pread(descriptor, int(size), int(offset))
 
-    os.lseek(descriptor, offset, os.SEEK_SET)  # pragma: no cover
-    return os.read(descriptor, size)  # pragma: no cover
+    os.lseek(descriptor, offset, os.SEEK_SET)  # type: ignore[arg-type]
+    return os.read(descriptor, size)  # type: ignore[arg-type]
 
 
 class PositionalFile:

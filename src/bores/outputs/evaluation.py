@@ -334,6 +334,7 @@ class RowReader:
             group.kind.get_values(well_rows=group.well_rows, workspace=workspace, out=group.buffer)
             if group.other_kind.size:
                 group.buffer[group.other_kind] = 0.0
+
             if group.kind.is_rate and np.isnan(group.buffer.sum()):
                 return False
         except Exception:

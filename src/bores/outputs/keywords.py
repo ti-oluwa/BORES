@@ -278,6 +278,7 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
 
     if scope in (VectorScope.WELL, VectorScope.GROUP):
         return VectorName(mnemonic=mnemonic, scope=scope, name=qualifier)
+
     if mnemonic in REGION_FLOW_MNEMONICS:
         pair = PAIR_QUALIFIER.match(qualifier)
         if pair is None or int(pair.group(1)) < 1 or int(pair.group(2)) < 1:
@@ -290,6 +291,7 @@ def parse_key(*, key: str, dimensions: tuple[Integer, Integer, Integer]) -> Vect
             scope=scope,
             number=first + PAIR_SHIFT * (second + PAIR_OFFSET),
         )
+
     if scope in (VectorScope.REGION, VectorScope.AQUIFER):
         if not qualifier.isdigit() or int(qualifier) < 1:
             raise ValidationError(f"{key!r} needs a number from 1 as its qualifier.")

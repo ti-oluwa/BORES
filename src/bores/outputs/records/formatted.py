@@ -302,6 +302,7 @@ def decode_values(
 
     if clean.translate(None, NUMBER_CHARACTERS):
         raise OutputFormatError(f"The record {name!r} has characters that are not in a number.")
+
     if element_type is ElementType.DOUBLE:
         clean = clean.replace(b"D", b"E").replace(b"d", b"E")
     if element_type in (ElementType.REAL, ElementType.DOUBLE):

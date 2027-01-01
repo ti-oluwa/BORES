@@ -951,7 +951,7 @@ class RestartWriter:
             factors = (liquid, liquid, layout.factors[FileQuantity.GAS_RATE])
             signs = self.signs[self.connection_wells]
             for phase, factor in enumerate(factors):
-                values = self.gather(surface_rates[:, phase])
+                values = self.gather(surface_rates[:, phase])  # type: ignore[arg-type]
                 values *= signs
                 values *= factor
                 xcon[level + phase] = values
@@ -989,9 +989,10 @@ class RestartFile:
             # Each group's records are those between its first and that of the next, so that a
             # group that lacks one cannot be given that of another
             following = np.append(self.starts[1:], len(self.file.entries))
-            head_places, complete = self.find_in_groups("DOUBHEAD", following=following)
-            end_places, ended = self.find_in_groups("ENDSOL", following=following)
-            complete &= ended
+            head_places, complete = self.find_in_groups("DOUBHEAD", following=following)  # type: ignore[arg-type]
+            end_places, ended = self.find_in_groups("ENDSOL", following=following)  # type: ignore[arg-type]
+            complete &= ended  # type: ignore[operator]
+
             # The last group is not served if it was cut off before its end
             if complete.shape[0] and not complete[-1]:
                 self.starts = self.starts[:-1]

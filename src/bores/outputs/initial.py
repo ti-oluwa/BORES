@@ -157,6 +157,7 @@ def build_initial_records(
     real("TRANX", connections.transmissibility_x, flow)
     real("TRANY", connections.transmissibility_y, flow)
     real("TRANZ", connections.transmissibility_z, flow)
+
     for name, multipliers in zip(
         ("MULTX", "MULTY", "MULTZ"),
         get_multipliers(grid, dimensions=layout.dimensions),

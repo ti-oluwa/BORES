@@ -119,10 +119,18 @@ class RFTSchedule:
         :returns: A mask of the wells they name.
         """
         if not wells:
-            return np.ones(len(self.names), dtype=np.bool_)
-        return np.array(
-            [any(fnmatch.fnmatchcase(name, pattern) for pattern in wells) for name in self.names],
-            dtype=np.bool_,
+            return typing.cast(
+                "NumberArray[OneDimension]", np.ones(len(self.names), dtype=np.bool_)
+            )
+        return typing.cast(
+            "NumberArray[OneDimension]",
+            np.array(
+                [
+                    any(fnmatch.fnmatchcase(name, pattern) for pattern in wells)
+                    for name in self.names
+                ],
+                dtype=np.bool_,
+            ),
         )
 
     def get_due(
@@ -141,23 +149,23 @@ class RFTSchedule:
             self.next += 1
             named = self.rows_of(request.wells)
             if request.mode == "NO":
-                self.once[named] = self.repeated[named] = self.first[named] = False
+                self.once[named] = self.repeated[named] = self.first[named] = False  # type: ignore[call-arg]
             elif request.mode in ("REPT", "TIMESTEP"):
-                self.repeated[named] = True
+                self.repeated[named] = True  # type: ignore[call-arg]
             elif request.mode == "YES":
-                self.once[named] = True
+                self.once[named] = True  # type: ignore[call-arg]
             elif request.mode == "FOPN":
-                self.first[named & ~self.opened] = True
+                self.first[named & ~self.opened] = True  # type: ignore[operator]
             else:
                 # `WRFT`: with no names only the wells that have not opened yet
                 if request.wells:
-                    self.once[named & is_open] = True
-                self.first[named & ~is_open & ~self.opened] = True
+                    self.once[named & is_open] = True  # type: ignore[operator]
+                self.first[named & ~is_open & ~self.opened] = True  # type: ignore[operator]
 
-        due = is_open & (self.once | self.repeated | self.first)
+        due = is_open & (self.once | self.repeated | self.first)  # type: ignore[operator]
         self.once[:] = False
-        self.first[is_open] = False
-        self.opened |= is_open
+        self.first[is_open] = False  # type: ignore[call-arg]
+        self.opened |= is_open  # type: ignore[operator]
         return np.flatnonzero(due).tolist()
 
     def skip_to(
@@ -185,8 +193,8 @@ def find_rft_cut(*, path: Path, time: Number) -> Integer:
         entries = file.entries
         for position in entries.positions("TIME"):
             entry = entries[int(position)]
-            if file.read(entry)[0] > time * (1 + 1e-6) + 1e-6:
-                return entry.header_offset
+            if file.read(entry)[0] > time * (1 + 1e-6) + 1e-6:  # type: ignore[operator]
+                return entry.offset
         return file.valid_end
 
 
@@ -312,7 +320,8 @@ class RFTWriter:
                 ("CONJPOS", (cells // nx) % ny + 1),
                 ("CONKPOS", cells // (nx * ny) + 1),
             ):
-                add(name=name, values=numbers, element_type=ElementType.INTEGER)
+                add(name=name, values=numbers, element_type=ElementType.INTEGER)  # type: ignore[arg-type]
+
             add(
                 name="HOSTGRID",
                 values=[""] * connections.shape[0],
@@ -324,7 +333,7 @@ class RFTWriter:
                 ("SWAT", water_saturation[cells]),
                 ("SGAS", gas_saturation[cells]),
             ):
-                add(name=name, values=values, element_type=ElementType.REAL)
+                add(name=name, values=values, element_type=ElementType.REAL)  # type: ignore[arg-type]
 
         if written:
             self.writer.commit()

@@ -293,6 +293,7 @@ class OutputPlan:
                 f"The case name must be at most {MAXIMUM_CASE_NAME_BYTES} bytes long, as the names "
                 "of its files add to it."
             )
+
         for name, values, kind in (
             ("formats", self.formats, OutputFormat),
             ("reports", self.reports, ReportFormat),
@@ -300,7 +301,8 @@ class OutputPlan:
         ):
             if not all(isinstance(value, kind) for value in values):
                 raise ValidationError(f"`{name}` holds `{kind.__name__}` values, not {values!r}.")
-        if not isinstance(self.rft, bool) and not all(
+
+        if not isinstance(self.rft, (bool, np.bool_)) and not all(
             isinstance(request, RFTRequest) for request in self.rft
         ):
             raise ValidationError(
@@ -317,13 +319,17 @@ class OutputPlan:
             raise ValidationError(
                 f"`flush_interval` is a number of seconds, not {self.flush_interval!r}."
             )
+
         if not self.formats:
             raise ValidationError("An output plan needs at least one format to write.")
+
         if len(set(self.formats)) != len(self.formats):
             raise ValidationError(f"The formats {self.formats} repeat one.")
+
         for name in ("log_maximum_bytes", "table_maximum_bytes", "report_flush_every"):
             if not getattr(self, name) >= 1:
                 raise ValidationError(f"`{name}` is at least 1, not {getattr(self, name)}.")
+
         if not self.flush_interval >= 0:
             raise ValidationError(
                 f"`flush_interval` is seconds and cannot be negative, not {self.flush_interval}."
@@ -916,12 +922,15 @@ class RunOutputs:
         requests = rft_requests if self.plan.rft is True else self.plan.rft or ()
         if requests and wells is not None and len(wells.names):
             self.rft_schedule = RFTSchedule(
-                requests=requests, names=[str(name) for name in wells.names]
+                requests=requests,  # type: ignore[arg-type]
+                names=[str(name) for name in wells.names],
             )
             if resume_at is not None:
                 # What was due up to the checkpoint is in the file of the run before
                 self.rft_schedule.skip_to(
-                    time=resume_at.time, tolerance=time_tolerance, is_open=get_open_wells(wells)
+                    time=resume_at.time,
+                    tolerance=time_tolerance,
+                    is_open=get_open_wells(wells),
                 )
 
         if self.resume and resume_at is not None and self.plan.rft is not False:
@@ -935,14 +944,17 @@ class RunOutputs:
                 )
                 if path.exists():
                     self.open_rft(
-                        format=format, keep_until=find_rft_cut(path=path, time=file_time)
+                        format=format,
+                        keep_until=find_rft_cut(path=path, time=file_time),
                     )
 
         self.resume_point = resume_at
         if resume_at is not None:
             self.last_row_time = resume_at.time
+
         for path in self.stale:
             path.unlink(missing_ok=True)
+
         self.open_files(step=0, time=0.0)
         if reservoir is not None and connections is not None:
             self.write_static(reservoir=reservoir, connections=connections)
@@ -1057,6 +1069,7 @@ class RunOutputs:
                 separate = find_separate_summary_cut(
                     files=self.plan.files, formatted=formatted, time=file_time
                 )
+
             if files.specification.exists() and (
                 files.summary.exists() if self.plan.unified else separate is not None
             ):
@@ -1088,6 +1101,7 @@ class RunOutputs:
                         f"step at the checkpoint's time {file_time:g}, so a run cannot continue "
                         "it."
                     )
+
                 if separate is None:
                     self.summary_cuts[files.summary] = cut
                 else:
@@ -1113,9 +1127,11 @@ class RunOutputs:
                         # step, so the report steps after it are numbered as in a whole run
                         kept -= 1
                         last, keep_until = restart.cut_at(kept=kept)
+
                     if kept:
                         date = self.date_of_file_time(time=restart.times[kept - 1])
                         self.last_period = (date.year, date.month)
+
                 self.restart_cuts[files.restart] = (last, keep_until)
 
     def is_end_of_stopped_run(
@@ -1163,6 +1179,7 @@ class RunOutputs:
             file_time=kept[-1][2], time_targets=time_targets, time_tolerance=time_tolerance
         ):
             later.append(kept.pop()[1])
+
         self.stale.extend(later)
         if kept:
             sequence, _, last_time = kept[-1]

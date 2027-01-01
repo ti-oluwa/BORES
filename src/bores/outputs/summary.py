@@ -704,7 +704,7 @@ def write_column_records(
         )
         yield Record(name="TSTEP", element_type=ElementType.INTEGER, values=steps)
         yield Record(name="V0", element_type=ElementType.REAL, values=times)
-        yield Record(name="V1", element_type=ElementType.REAL, values=years)
+        yield Record(name="V1", element_type=ElementType.REAL, values=years)  # type: ignore[arg-type]
 
         for start in range(0, vectors, group):
             values = read_columns(start, min(start + group, vectors))
@@ -713,7 +713,7 @@ def write_column_records(
                 yield Record(
                     name=f"V{start + column + 2}",
                     element_type=ElementType.REAL,
-                    values=values[:, column],
+                    values=values[:, column],  # type: ignore[arg-type]
                 )
 
     write_records(path=path, records=records())
@@ -838,6 +838,7 @@ class SummaryFile:
                     f"A PARAMS record of {str(source)!r} does not hold the {count} vectors of the "
                     "specification."
                 )
+
             # The words are picked out as `REAL`, so any other type would be read as wrong numbers
             if (handle.entries.codes[positions] != TYPE_CODES[ElementType.REAL]).any():
                 raise OutputFormatError(f"A PARAMS record of {str(source)!r} is not `REAL`.")
@@ -929,6 +930,7 @@ class SummaryFile:
             parts.append(read_params(handle=handle, positions=found, columns=columns))
             if number >= MAXIMUM_OPEN_FILES:
                 handle.source.park()
+
         if not parts:
             return np.empty((0, columns.shape[0]), dtype=np.float64)
         return as_matrix(np.concatenate(parts, axis=0))
@@ -967,9 +969,11 @@ class SummaryFile:
                 owner = np.searchsorted(headers, positions, side="right") - 1
                 report = np.where(owner >= 0, stated[np.maximum(owner, 0)], 0)
                 numbers = np.where(ends, report, 0).astype(np.int32)
+
             if number >= MAXIMUM_OPEN_FILES:
                 handle.source.park()
             parts.append(as_whole_vector(numbers))
+
         if not parts:
             return as_whole_vector(np.zeros(0, dtype=np.int32))
         return as_whole_vector(np.concatenate(parts))
@@ -1137,6 +1141,7 @@ def read_layout(spec: RecordFile) -> tuple[SummaryLayout, Integer]:
         raise OutputFormatError(
             "The names and numbers of the specification do not match its keywords."
         )
+
     if TIME_KEYWORD not in keywords:
         raise OutputFormatError("The summary specification has no TIME vector.")
 

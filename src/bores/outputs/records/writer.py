@@ -362,6 +362,7 @@ class RecordWriter:
                 )
                 if self.group.tell() >= GROUP_FLUSH_BYTES:
                     self.hand_over(file=file)
+
             self.hand_over(file=file)
         except BaseException:
             self.group.seek(0)

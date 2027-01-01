@@ -232,7 +232,7 @@ class RecordFile:
                 raise OutputFormatError(f"The file {str(self.path)!r} has no {name} record.")
             position = positions[0]
 
-        entry = self.entries[int(position)]
+        entry = self.entries[int(position)]  # type: ignore[arg-type]
         if entry.element_type not in types or entry.count < at_least:
             raise OutputFormatError(
                 f"The record {name} of {str(self.path)!r} is not what it should be: "
@@ -326,6 +326,7 @@ class RecordFile:
         raw = self.source.read_bytes(offset=entry.data_offset, size=entry.end - entry.data_offset)
         if len(raw) != entry.end - entry.data_offset:
             raise OutputFormatError(f"The file ends inside the record {entry.name!r}.")
+
         if self.formatted:
             return decode_values(
                 text=raw,
@@ -348,6 +349,7 @@ class RecordFile:
                 data[at : at + width].decode("ascii", errors="replace").rstrip(" ")
                 for at in range(0, len(data), width)
             ]
+
         code = f"{self.byte_order}{STRUCT_CODES[entry.element_type]}"
         values = np.frombuffer(data, dtype=code)
         if entry.element_type is ElementType.LOGICAL:
@@ -410,6 +412,7 @@ class RecordFile:
             else:
                 if scratch is None or scratch.shape[0] < high - low:
                     scratch = np.empty(min(entry.count, limit * BLOCKS_PER_BUFFER), dtype=dtype)
+
                 decode_numeric(
                     raw=raw,
                     element_type=entry.element_type,

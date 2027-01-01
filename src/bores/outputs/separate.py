@@ -141,7 +141,9 @@ class SeparateSummaryWriter:
 
         if cut is not None and cut.rows:
             self.writer = self.open_writer(
-                report=cut.last_report, append=True, keep_until=cut.keep_until
+                report=cut.last_report,
+                append=True,
+                keep_until=cut.keep_until,
             )
             self.report = cut.last_report
 
