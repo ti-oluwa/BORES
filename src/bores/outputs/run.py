@@ -673,20 +673,44 @@ class RunOutputs:
 
     def remove_replaced_files(self) -> None:
         """
-        Removes the files of an earlier run that this one does not write over and a reader would
-        take for its own: those of single report steps and, for a run that writes such files,
-        the files of the whole run.
+        Removes the files of an earlier run of this name that this run does not write, which a
+        reader would take for its own, and the files of single report steps. Only files named
+        exactly as a result file of the case are removed, so an input such as `NAME.DATA` is
+        never touched.
         """
-        stale = self.find_separate_files()
-        if not self.plan.unified:
-            names = self.plan.files
-            stale.extend(
-                names.path(kind, formatted=format is OutputFormat.FORMATTED)
-                for format in self.plan.formats
-                for kind in (OutputFile.UNSMRY, OutputFile.UNRST)
+        names = self.plan.files
+        written = {
+            path
+            for files in self.files
+            for path in (
+                files.specification,
+                files.summary if self.plan.unified else None,
+                files.restart if self.plan.unified else None,
+                files.grid,
+                files.initial,
             )
+            if path is not None
+        }
+        if self.column_path is not None:
+            written.add(self.column_path)
+
+        written.update(names.path(kind) for kind in self.get_report_files())
+        stale = [
+            path
+            for kind in OutputFile
+            for formatted in (False, True)
+            if not formatted or kind.formatted_extension is not None
+            if (path := names.path(kind, formatted=formatted)) not in written
+        ]
+        stale.extend(
+            path
+            for formatted in (False, True)
+            for kind in SeparateFile
+            for _, path in names.separate_steps(kind, formatted=formatted)
+        )
         for path in stale:
-            path.unlink(missing_ok=True)
+            if not path.is_dir():
+                path.unlink(missing_ok=True)
 
     def get_report_files(self) -> list[OutputFile]:
         """

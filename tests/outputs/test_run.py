@@ -143,6 +143,26 @@ class TestFilesThatAreThere:
         times, _ = SummaryFile(tmp_path / "CASE.UNSMRY").read("FOPR")
         assert times[0] == 0.0
 
+    def test_overwrite_leaves_no_file_of_the_earlier_run(self, tmp_path: Path) -> None:
+        old = ["CASE.EGRID", "CASE.INIT", "CASE.UNRST", "CASE.ESMRY", "CASE.PRT", "CASE.DBG"]
+        old += ["CASE.MSG", "CASE.FUNSMRY", "CASE.S0004", "CASE.RFT"]
+        kept = ["CASE.DATA", "OTHER.UNRST", "CASE.txt"]
+        for name in old + kept:
+            (tmp_path / name).write_bytes(b"old")
+        plan = OutputPlan(
+            directory=tmp_path,
+            overwrite=True,
+            grid=False,
+            initial=False,
+            restart=None,
+            reports=(),
+        )
+
+        run_to_end(case=build_recording_case(days=3.0), plan=plan)
+
+        assert [name for name in old if (tmp_path / name).exists()] == []
+        assert all((tmp_path / name).read_bytes() == b"old" for name in kept)
+
     def test_a_run_whose_files_are_being_written_by_another_is_refused(
         self, tmp_path: Path
     ) -> None:
