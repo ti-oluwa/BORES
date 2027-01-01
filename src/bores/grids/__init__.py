@@ -25,18 +25,10 @@ from bores.exports import export_lazily
 from bores.grids.base import CellStatus as CellStatus
 from bores.grids.base import ConnectionType as ConnectionType
 from bores.grids.base import Grid as Grid
-from bores.grids.factories import (
-    make_cartesian_grid as make_cartesian_grid,
-)
-from bores.grids.factories import (
-    make_corner_point_grid as make_corner_point_grid,
-)
-from bores.grids.factories import (
-    make_polyhedral_grid as make_polyhedral_grid,
-)
-from bores.grids.factories import (
-    make_voronoi_grid as make_voronoi_grid,
-)
+from bores.grids.factories import make_cartesian_grid as make_cartesian_grid
+from bores.grids.factories import make_corner_point_grid as make_corner_point_grid
+from bores.grids.factories import make_polyhedral_grid as make_polyhedral_grid
+from bores.grids.factories import make_voronoi_grid as make_voronoi_grid
 from bores.grids.factories import (
     rederive_corner_point_arrays as rederive_corner_point_arrays,
 )
@@ -44,8 +36,6 @@ from bores.grids.io import dump_grdecl as dump_grdecl
 from bores.grids.io import load_grdecl as load_grdecl
 
 if typing.TYPE_CHECKING:
-    from bores.grids.utils import (
-        make_pyvista_mesh as make_pyvista_mesh,
-    )
+    from bores.grids.utils import make_pyvista_mesh as make_pyvista_mesh
 else:
     __getattr__, __dir__, __all__ = export_lazily(__name__)

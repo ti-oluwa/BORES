@@ -24,10 +24,7 @@ from bores.schedule.base import Action, Event, Schedule, ScheduleItem
 from bores.schedule.changes import list_names
 from bores.schedule.events import AllOf, AnyOf, ComparisonOperator, TimeEvent, TimeWindowEvent
 from bores.schedule.summary import Summary, build_summary_schedule
-from bores.simulation.runspec.options.wells import (
-    DECK_CONNECTION_PRESSURE_MODE,
-    WellSolveOptions,
-)
+from bores.simulation.runspec.options.wells import DECK_CONNECTION_PRESSURE_MODE, WellSolveOptions
 from bores.timestep.deck import get_tuning_at_start
 from bores.timestep.targets import TimeTargets
 from bores.types import FluidPhase, Integer, Number, UnitSystem

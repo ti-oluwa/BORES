@@ -30,12 +30,7 @@ from bores.wells.controls import (
     WellControls,
 )
 from bores.wells.geometry.trajectory import WellTrajectory
-from bores.wells.groups import (
-    GroupControl,
-    GroupControls,
-    GroupInjectorControlMode,
-    WellGroups,
-)
+from bores.wells.groups import GroupControl, GroupControls, GroupInjectorControlMode, WellGroups
 from bores.wells.hydraulics.base import WellBoreModel
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.mappings import QUANTITY_GROUP_CONTROL_MODES

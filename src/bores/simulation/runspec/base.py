@@ -22,10 +22,7 @@ from bores.simulation.runspec.options.newton import (
 )
 from bores.simulation.runspec.options.output import OutputOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
-from bores.simulation.runspec.options.wells import (
-    DECK_CONNECTION_PRESSURE_MODE,
-    WellSolveOptions,
-)
+from bores.simulation.runspec.options.wells import DECK_CONNECTION_PRESSURE_MODE, WellSolveOptions
 from bores.timestep.control import Timer
 from bores.types import Boolean, Integer, Phases, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table

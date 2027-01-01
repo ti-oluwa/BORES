@@ -199,8 +199,4 @@ class TestFluids:
 
     def test_a_missing_density_says_which_and_why(self) -> None:
         with pytest.raises(ValidationError, match=r"densities\.gas.*dissolved gas"):
-            make_pvt(
-                oil=live_oil(),
-                densities=SurfaceDensities(oil=53.0),
-                temperature=TEMPERATURE,
-            )
+            make_pvt(oil=live_oil(), densities=SurfaceDensities(oil=53.0), temperature=TEMPERATURE)
