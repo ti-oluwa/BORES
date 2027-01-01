@@ -11,6 +11,7 @@ from bores.simulation.case.base import SimulationCase
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.types import UnitSystem
 from bores.wells.base import CompletionStatus
+from bores.wells.controls import RateQuantity
 from bores.wells.deck import load_injector_control_from_record, load_producer_control_from_record
 from bores.wells.schedule import UpdateWellStatuses
 
@@ -241,6 +242,22 @@ class TestScheduleControls:
             + STEPS
         )
         assert run(load(tmp_path, schedule)).steps[-1].time == pytest.approx(60.0)
+
+
+class TestInjectorRates:
+    def test_a_reservoir_rate_is_not_exceeded_by_a_surface_rate_control(self) -> None:
+        record = {
+            "well": "I",
+            "injector_type": "WATER",
+            "control_mode": "RATE",
+            "rate": 8000.0,
+            "reservoir_volume_rate": 3000.0,
+        }
+        control = load_injector_control_from_record(record, unit_system=UnitSystem.FIELD)
+        limits = {limit.quantity: limit.max_value for limit in control.limits}
+        assert limits == {
+            RateQuantity.RESERVOIR: pytest.approx(3000.0 * CUBIC_FEET_PER_BARREL, rel=1e-5)
+        }
 
 
 class TestEconomicLimits:

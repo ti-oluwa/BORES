@@ -1342,8 +1342,10 @@ def load_injector_control_from_record(
     :param record: One parsed `WCONINJE` record.
     :param unit_system: The deck's unit system.
     :returns: Constructed `InjectorControl`. Adds an implicit `BHPLimit(max_value=bhp)`
-        when `bhp` is given and mode isn't `BHP`, and an implicit
-        `THPLimit(max_value=thp)` when `thp` is given and mode isn't `THP`.
+        when `bhp` is given and mode isn't `BHP`, an implicit
+        `THPLimit(max_value=thp)` when `thp` is given and mode isn't `THP`, and a
+        `RateLimit` for each of the surface and reservoir rates given that the mode does not
+        hold the well to.
     """
     mode = INJECTOR_CONTROL_MODE_MAP[record["control_mode"]]
     phase = FluidPhase(record["injector_type"].lower())
@@ -1356,12 +1358,19 @@ def load_injector_control_from_record(
     if thp is not None and mode is not InjectorControlMode.THP:
         limits.append(THPLimit(max_value=thp, unit_system=unit_system))
 
-    if mode is InjectorControlMode.RESERVOIR_VOLUME_RATE:
-        rate = from_deck_reservoir_rate(record.get("reservoir_volume_rate"), unit_system)
-    else:
-        rate = record.get("rate")
-        if phase is FluidPhase.GAS:
-            rate = from_deck_gas_rate(rate, unit_system)
+    surface_rate = record.get("rate")
+    if phase is FluidPhase.GAS:
+        surface_rate = from_deck_gas_rate(surface_rate, unit_system)
+    reservoir_rate = from_deck_reservoir_rate(record.get("reservoir_volume_rate"), unit_system)
+    rate = reservoir_rate if mode is InjectorControlMode.RESERVOIR_VOLUME_RATE else surface_rate
+
+    # Whatever the control mode, neither rate the record gives is exceeded
+    for controlling, quantity, value in (
+        (InjectorControlMode.RATE, RateQuantity(phase.value), surface_rate),
+        (InjectorControlMode.RESERVOIR_VOLUME_RATE, RateQuantity.RESERVOIR, reservoir_rate),
+    ):
+        if mode is not controlling and value is not None and value > 0.0:
+            limits.append(RateLimit(quantity=quantity, max_value=value, unit_system=unit_system))
 
     vfp_table = record.get("vfp_table")
     return InjectorControl(
