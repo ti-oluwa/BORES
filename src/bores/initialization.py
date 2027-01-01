@@ -3557,6 +3557,7 @@ def initialize_state_and_rock(
     free_phase_saturation: Number | None = None,
     pressure_consistency_tolerance: Number | None = None,
     capillary_effects_enabled: Boolean = True,
+    check_consistency: Boolean = True,
 ) -> tuple[ReservoirState, Rock]:
     """
     Builds a complete `ReservoirState` from equilibration data (e.g `EQUIL`) and/or explicit
@@ -3657,6 +3658,10 @@ def initialize_state_and_rock(
         gas dissolved in water. Match it to `PhysicsOptions.capillary_effects_enabled`, so that
         the initial state agrees with the PVT cache of the simulation. If `False`, every phase is
         evaluated at the reference pressure.
+    :param check_consistency: Warn about cells whose pressure, saturations and bubble or dew point
+        cannot coexist. Turn it off for a state a run has already solved, such as one read from a
+        restart file, where `DRSDT` or `DRVDT` can leave free gas in oil below its saturated
+        `Rs`.
     :raises ValidationError: If some field is covered by neither an
         explicit array/keyword nor `equilibrium`/`deck_file`, if `reservoir`
         and `pvt` unit systems disagree, or if `equilibrium`/`satfunc`
@@ -4088,20 +4093,21 @@ def initialize_state_and_rock(
                 if gas_dew_point is not None:
                     gas_dew_point_pressure_array[mask] = gas_dew_point  # type: ignore
 
-    warn_on_inconsistent_phase_state(
-        pressure=pressure_array,
-        oil_bubble_point_pressure=typing.cast(CellArray, oil_bubble_point_pressure_array),
-        gas_dew_point_pressure=typing.cast(CellArray, gas_dew_point_pressure_array),
-        water_saturation=water_saturation_array,
-        gas_saturation=gas_saturation_array,
-        oil_saturation=oil_saturation_array,
-        active=get_active_cells(grid=reservoir.grid, n_cells=n_cells),
-        explicit_fields=[field for field, value in explicit.items() if value is not None],
-        oil_presence_saturation=oil_presence_saturation,
-        gas_presence_saturation=gas_presence_saturation,
-        free_phase_saturation=free_phase_saturation,
-        pressure_consistency_tolerance=pressure_consistency_tolerance,
-    )
+    if check_consistency:
+        warn_on_inconsistent_phase_state(
+            pressure=pressure_array,
+            oil_bubble_point_pressure=typing.cast(CellArray, oil_bubble_point_pressure_array),
+            gas_dew_point_pressure=typing.cast(CellArray, gas_dew_point_pressure_array),
+            water_saturation=water_saturation_array,
+            gas_saturation=gas_saturation_array,
+            oil_saturation=oil_saturation_array,
+            active=get_active_cells(grid=reservoir.grid, n_cells=n_cells),
+            explicit_fields=[field for field, value in explicit.items() if value is not None],
+            oil_presence_saturation=oil_presence_saturation,
+            gas_presence_saturation=gas_presence_saturation,
+            free_phase_saturation=free_phase_saturation,
+            pressure_consistency_tolerance=pressure_consistency_tolerance,
+        )
 
     solubility_in_water_input = gas_solubility_in_water
     if solubility_in_water_input is None and deck_file is not None:

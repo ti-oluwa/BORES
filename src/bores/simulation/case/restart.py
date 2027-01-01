@@ -586,6 +586,8 @@ def build_restart_state(
         free_phase_saturation=options.phase_appearance_tolerance,
         pressure_consistency_tolerance=options.pressure_consistency_tolerance,
         capillary_effects_enabled=runspec.physics_options.capillary_effects_enabled,
+        # A run solved this state, and `DRSDT` can leave its free gas and oil apart
+        check_consistency=False,
         **arrays,  # type: ignore[arg-type]
     )
 

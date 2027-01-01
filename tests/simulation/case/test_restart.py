@@ -1,5 +1,6 @@
 """Tests for starting a case from a step of a restart file."""
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -96,6 +97,12 @@ class TestStartFromRestart:
         assert first.time == pytest.approx(full["times"][MIDDLE])
         assert_close(first.reservoir, full["states"][full["times"][MIDDLE]])
         assert_close(last.reservoir, full["states"][max(full["states"])])
+
+    def test_a_solved_state_is_not_reported_as_inconsistent(self, full: dict) -> None:
+        # SPE1 holds gas back from the oil (`DRSDT 0`), which its starting data never would
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message=".*bubble point")
+            load(full["deck"], restart=RestartPoint(full["path"], MIDDLE))
 
     def test_run_takes_the_path_of_a_restart_file(self, full: dict) -> None:
         case = load(full["deck"])
