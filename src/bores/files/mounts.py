@@ -23,6 +23,7 @@ __all__ = [
     "find_mount",
     "get_local_locks_reason",
     "has_local_locks_only",
+    "is_on_network",
     "is_on_smb",
     "list_mounts",
 ]
@@ -49,6 +50,27 @@ SMB_TYPES = frozenset({"cifs", "smb3"})
 
 SSHFS_TYPES = frozenset({"fuse.sshfs", "sshfs"})
 """Types of sshfs mounts: sshfs takes `flock` and keeps it on the machine."""
+
+NETWORK_TYPES = (
+    NFS_TYPES
+    | SMB_TYPES
+    | SSHFS_TYPES
+    | frozenset({
+        "smbfs",
+        "afpfs",
+        "webdav",
+        "9p",
+        "afs",
+        "ceph",
+        "fuse.ceph",
+        "fuse.glusterfs",
+        "glusterfs",
+        "lustre",
+        "gpfs",
+        "beegfs",
+    })
+)
+"""Types of file systems that more than one machine can mount, as Linux and macOS name them."""
 
 LOCAL_NFS_OPTIONS = frozenset({
     "nolock",
@@ -181,3 +203,29 @@ def is_on_smb(path: Path, *, platform: str = sys.platform) -> bool:
     except Exception:
         return False
     return mount is not None and mount.fstype in SMB_TYPES
+
+
+def is_on_network(path: Path, *, platform: str = sys.platform) -> bool:
+    """
+    Whether a path is on a file system that other machines can mount, whether or not its locks
+    reach them. On Windows that is a UNC path or a mapped network drive.
+
+    :param path: A file or directory, which need not exist.
+    :param platform: `sys.platform` of the machine.
+    :returns: `False` also where the system cannot say.
+    """
+    try:
+        target = os.path.realpath(path)
+        if platform == "win32":
+            if target.startswith("\\\\"):
+                return True
+            import ctypes
+
+            drive = os.path.splitdrive(target)[0]
+            kernel32: typing.Any = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            # 4 is `DRIVE_REMOTE`
+            return kernel32.GetDriveTypeW(drive + "\\") == 4
+        mount = find_mount(Path(os.path.dirname(target)))
+    except Exception:
+        return False
+    return mount is not None and mount.fstype in NETWORK_TYPES

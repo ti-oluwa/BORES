@@ -182,6 +182,11 @@ class TestFilesThatAreThere:
         outputs.finish(step=0, time=0.0)
         outputs.release()
 
+    def test_the_file_that_claims_the_outputs_is_gone_after_the_run(self, tmp_path: Path) -> None:
+        run_to_end(case=build_recording_case(days=3.0), plan=OutputPlan(directory=tmp_path))
+        assert (tmp_path / "CASE.UNSMRY").exists()
+        assert not (tmp_path / ".CASE.outputs.writer").exists()
+
     def test_a_run_whose_files_are_being_written_by_another_is_refused(
         self, tmp_path: Path
     ) -> None:

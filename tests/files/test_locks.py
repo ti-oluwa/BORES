@@ -415,3 +415,91 @@ class TestLockFileThatIsNotOne:
         path = tmp_path / "a.lock"
         path.write_bytes(b"\x00" + b"12@evil\x1b[2Khost\n-name")
         assert FileLock(path=path).holder_host == "evil2Khost-name"
+
+
+class TestRemovingTheLockFile:
+    """A lock made to remove its file leaves none, and still keeps everyone else out."""
+
+    def test_release_removes_the_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.lock"
+        with FileLock(path=path, remove=True):
+            assert path.exists()
+        assert not path.exists()
+        assert FileLock(path=path).acquire().is_held
+
+    def test_the_file_is_kept_where_other_machines_can_mount_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.files import mounts
+
+        point = mounts.Mount(mountpoint=str(tmp_path), fstype="nfs4", options=("rw",))
+        monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
+        FileLock(path=tmp_path / "a.lock", remove=True).acquire().release()
+        assert (tmp_path / "a.lock").exists()
+
+    def test_the_file_is_kept_where_the_file_system_has_no_locks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import fcntl
+
+        def refuse(descriptor: int, operation: int) -> None:
+            raise OSError(errno.ENOSYS, "no locks here")
+
+        monkeypatch.setattr(fcntl, "flock", refuse)
+        FileLock(path=tmp_path / "a.lock", remove=True).acquire().release()
+        assert (tmp_path / "a.lock").exists()
+
+    @needs_links
+    def test_threads_hold_it_one_at_a_time_as_it_is_removed_and_made_again(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "a.lock"
+        inside = 0
+        most_inside = 0
+        guard = threading.Lock()
+        errors: list[BaseException] = []
+
+        def work() -> None:
+            nonlocal inside, most_inside
+            try:
+                for _ in range(100):
+                    with FileLock(path=path, wait=60, remove=True):
+                        with guard:
+                            inside += 1
+                            most_inside = max(most_inside, inside)
+                        with guard:
+                            inside -= 1
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+        assert errors == []
+        assert most_inside == 1
+        assert not path.exists()
+
+    @needs_links
+    def test_a_file_removed_as_it_is_opened_is_opened_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "a.lock"
+        real_open = os.open
+        removed: list[bool] = []
+
+        def open_and_remove(target: typing.Any, *args: typing.Any) -> int:
+            descriptor = real_open(target, *args)
+            if Path(target) == path and not removed:
+                removed.append(True)
+                path.unlink()
+            return descriptor
+
+        monkeypatch.setattr(os, "open", open_and_remove)
+        lock = FileLock(path=path).acquire()
+        assert removed
+        assert path.exists()
+        with pytest.raises(FileLockError):
+            FileLock(path=path).acquire()
+        lock.release()

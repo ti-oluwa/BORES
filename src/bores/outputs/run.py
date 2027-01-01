@@ -623,7 +623,8 @@ class RunOutputs:
 
         plan.directory.mkdir(parents=True, exist_ok=True)
         # Taken before the files are looked at, so no run can write them between the two
-        self.lock = FileLock(path=plan.directory / f".{plan.name}.outputs.writer").acquire(wait=0)
+        path = plan.directory / f".{plan.name}.outputs.writer"
+        self.lock = FileLock(path=path, remove=True).acquire(wait=0)
         try:
             if not plan.overwrite and not resume:
                 self.refuse_existing_files()
