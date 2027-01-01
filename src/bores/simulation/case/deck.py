@@ -65,6 +65,7 @@ from bores.types import (
     InterpolationMethod,
     Number,
     Phases,
+    PVTExtrapolation,
     Spacing,
     UnitSystem,
 )
@@ -342,6 +343,7 @@ def load_case(
     hysteresis_enabled: Boolean | None = None,
     saturation_samples: Integer | None = None,
     interpolation_method: InterpolationMethod = "linear",
+    pvt_extrapolation: PVTExtrapolation = "linear",
     boundary_conditions: BoundaryConditions | None = None,
     salinity: Number | CellArray | None = None,
     hysteresis: Hysteresis | None = None,
@@ -422,6 +424,9 @@ def load_case(
         Forwarded to `initialize_reservoir_state`.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param interpolation_method: Interpolation method for `Rock.from_deck` and `PVT.from_deck`.
+    :param pvt_extrapolation: What the linear PVT tables do outside their pressures:
+        `"linear"` (default) continues them from their two end rows, `"hold"` keeps the end
+        values.
     :param salinity: Water salinity in ppm by weight of salt, which is the same in every unit
         system. A single value applies to every cell, or give one value per cell. When omitted it
         is read from the deck's `SALINITY` keyword, given there as a molality, and without one the
@@ -717,6 +722,7 @@ def load_case(
                 deck_file,
                 temperature=typing.cast(Temperature, temperature),
                 interpolation_method=interpolation_method,
+                pvt_extrapolation=pvt_extrapolation,
                 warn_on_extrapolation=warn_on_extrapolation,
                 phases=phases,
                 salinity=resolved_salinity,

@@ -5,6 +5,7 @@ import itertools
 import numpy as np
 import pytest
 
+from bores.blackoil.pvt.tables import PVTTable
 from tests.blackoil.pvt.synthetic_tables import (
     PRESSURES,
     RS_AXIS,
@@ -64,7 +65,8 @@ class TestViscosityBetweenRows:
         np.testing.assert_allclose(slope, difference, rtol=1e-6, atol=1e-12)
 
     def test_outside_the_rows_it_holds_the_end_value(self, build) -> None:
-        table = build()
+        built = build()
+        table = PVTTable(built._data, pvt=built._pvt, validate=False, pvt_extrapolation="hold")
         viscosity = np.asarray(table._data.viscosity_table)[:, 1]
         below = float(table.viscosity(PRESSURES[0] - 100.0, TEMPERATURE))
         above = float(table.viscosity(PRESSURES[-1] + 100.0, TEMPERATURE))

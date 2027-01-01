@@ -172,7 +172,7 @@ def load_minimum_pore_volume(
         if scalars:
             # A cell `MINPVV` leaves unset has the limit of `MINPORV` or `MINPV`
             limits = np.where(limits > 0.0, limits, scalars[0] * factor)
-        return limits
+        return limits  # type: ignore[return-value]
 
     if not scalars:
         return None

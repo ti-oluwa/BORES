@@ -58,8 +58,10 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    PVTExtrapolation,
     TableQuery,
     TableResult,
+    TwoDimensions,
     UnitSystem,
 )
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
@@ -173,6 +175,82 @@ Interpolators registered on `1/table` and inverted at query time (see `invert_in
 A formation volume factor is much closer to linear in `1/B` than in `B` (ideal-gas `Bg ∝ 1/P`),
 so linear interpolation between tabulated pressures is far more accurate on `1/B`.
 """
+
+
+SLOPE_EXTRAPOLATED_TABLES = (
+    "formation_volume_factor",
+    "inverse_fvf",
+    "inverse_fvf_viscosity",
+    "viscosity",
+    "density",
+)
+"""
+Interpolators whose interpolated quantity (`1/B`, `1/(B·μ)`, `ρ`, ...) is continued outside the
+table's pressures on the slope of its two end rows.
+"""
+
+RATIO_EXTRAPOLATED_TABLES = ("solution_gor", "vaporized_oil_gas_ratio")
+"""Interpolators continued like `SLOPE_EXTRAPOLATED_TABLES`, but down to zero."""
+
+EXTRAPOLATION_TOP_FACTOR = 10.0
+"""How many times the highest tabulated pressure the continued tables reach, at least."""
+
+EXTRAPOLATION_TOP_PRESSURE_PSI = 1.0e5
+"""The pressure in psi the continued tables reach, at least."""
+
+LOW_END_FRACTION = 1.0e-3
+"""The least a continued quantity falls to below a table, as a fraction of its lowest row."""
+
+HIGH_END_FRACTION = 1.0e-2
+"""The least a continued quantity falls to above a table, as a fraction of its highest row."""
+
+
+def extend_pressure_rows(
+    *,
+    pressures: NumberArray[OneDimension],
+    values: NumberArray[TwoDimensions],
+    name: str,
+    top_pressure: Number,
+) -> tuple[NumberArray[OneDimension], NumberArray[TwoDimensions]]:
+    """
+    Adds a row at zero pressure and one at a high pressure to a 2-D table, so that reading it
+    outside its own pressures continues it. Rows between the old ends read as before.
+
+    :param pressures: Pressure knots of the table.
+    :param values: The quantity the table interpolates, shape `(n_pressures, n_temperatures)`.
+    :param name: Property key. The ones in `SLOPE_EXTRAPOLATED_TABLES` and
+        `RATIO_EXTRAPOLATED_TABLES` are continued on their end slopes, the others hold their
+        end values.
+    :param top_pressure: The pressure of the high row, in the unit of `pressures`.
+    :returns: The pressures and values with the rows added.
+    """
+    pressures = np.asarray(pressures)
+    values = np.asarray(values)
+    base = name.removeprefix("undersaturated_")
+    sloped = base in SLOPE_EXTRAPOLATED_TABLES
+    ratio = base in RATIO_EXTRAPOLATED_TABLES
+    knots = [pressures]
+    rows = [values]
+    if pressures[-1] < top_pressure:
+        top = values[-1]
+        if sloped or ratio:
+            slope = (values[-1] - values[-2]) / (pressures[-1] - pressures[-2])
+            floor = 0.0 if ratio else HIGH_END_FRACTION * top
+            top = np.maximum(values[-1] + slope * (top_pressure - pressures[-1]), floor)
+
+        knots.append(np.array([top_pressure], dtype=pressures.dtype))
+        rows.append(top[None, :].astype(values.dtype, copy=False))
+
+    if pressures[0] > 0:
+        bottom = values[0]
+        if sloped or ratio:
+            slope = (values[1] - values[0]) / (pressures[1] - pressures[0])
+            floor = 0.0 if ratio else LOW_END_FRACTION * bottom
+            bottom = np.maximum(values[0] - slope * pressures[0], floor)
+
+        knots.insert(0, np.zeros(1, dtype=pressures.dtype))
+        rows.insert(0, bottom[None, :].astype(values.dtype, copy=False))
+    return np.concatenate(knots), np.concatenate(rows)
 
 
 def build_derived_tables(data: PVTData, pvt: StaticPVT, dtype: npt.DTypeLike = None) -> PVTData:
@@ -627,6 +705,8 @@ _REBUILT_ON_LOAD = (
     "_gas_water_tables",
     "_water_vapor_tables",
     "_warned_outside_range",
+    "_warned_accepted_outside",
+    "_cells_outside",
 )
 """The attributes of a `PVTTable` that a pickle leaves out and `__setstate__` builds again."""
 
@@ -691,6 +771,7 @@ class PVTTable(StoreSerializable):
         warn_on_extrapolation: bool = False,
         pvt: StaticPVT | None = None,
         dtype: npt.DTypeLike = None,
+        pvt_extrapolation: PVTExtrapolation = "linear",
     ) -> None:
         """
         Builds a `PVTTable` from raw tabulated data.
@@ -705,6 +786,8 @@ class PVTTable(StoreSerializable):
             When provided, missing `density_table` and `compressibility_table` entries are
             built automatically, and the stock-tank densities are used to recompute oil
             density above the bubble point. Converted to `data.unit_system` if they differ.
+        :param pvt_extrapolation: What the linear tables do outside their pressures, see
+            `bores.types.PVTExtrapolation`. The cubic tables are not continued.
         :param dtype: Floating-point dtype of the tables and interpolators. Defaults to the
             dtype of `data`, or the active `BORES` precision.
         """
@@ -712,6 +795,10 @@ class PVTTable(StoreSerializable):
             raise ValidationError(
                 f"Invalid interpolation_method {interpolation_method!r}. "
                 f"Must be one of: {list(INTERPOLATION_DEGREES.keys())}"
+            )
+        if pvt_extrapolation not in ("linear", "hold"):
+            raise ValidationError(
+                f"Invalid `pvt_extrapolation` {pvt_extrapolation!r}. Must be 'linear' or 'hold'."
             )
         if not isinstance(data, PVTData):
             pvt_data = PVTData.read(data)  # type: ignore[assignment]
@@ -723,6 +810,7 @@ class PVTTable(StoreSerializable):
         self.interpolation_method: InterpolationMethod = interpolation_method
         self._validate_on_build = validate
         self.warn_on_extrapolation = warn_on_extrapolation
+        self.pvt_extrapolation: PVTExtrapolation = pvt_extrapolation
         # Multiplier from this table's pressure unit to psi, for correlations fitted in psia
         self._pressure_to_psi = get_conversion_factors(data.unit_system, UnitSystem.FIELD)[
             "pressure"
@@ -812,6 +900,9 @@ class PVTTable(StoreSerializable):
         self._water_vapor_tables: WaterVaporTables | None = None
         """The tables of the water vapor pass, found on first use."""
         self._warned_outside_range: bool = False
+        self._warned_accepted_outside: bool = False
+        # How many cells the last evaluation of every cell found outside the deck's pressures
+        self._cells_outside: Integer = 0
         """Whether the fused evaluation has said that cells left the pressure knots."""
         self._third_derivative_interpolatants: dict[str, typing.Any] = {}
         """Slopes of the undersaturated tables along their `Rs` or `Rv` axis, by table name."""
@@ -835,6 +926,12 @@ class PVTTable(StoreSerializable):
         temperatures = data.temperatures
         salinities = data.salinities
         use_pchip = self.interpolation_method == "cubic"
+        # The cubic tables are left as they are
+        extends = not use_pchip and self.pvt_extrapolation == "linear"
+        top_pressure = max(
+            EXTRAPOLATION_TOP_FACTOR * float(pressures[-1]),
+            EXTRAPOLATION_TOP_PRESSURE_PSI / float(self._pressure_to_psi),
+        )
 
         # Where each undersaturated branch leaves the saturation curve: the bubble point of its
         # `Rs`, or the saturated `Rv` of its pressure. The linear tables blend their branches from
@@ -864,11 +961,19 @@ class PVTTable(StoreSerializable):
                     interpolant, derivative = invert_interpolators(interpolant, derivative)
             else:
                 # Compiled kernels, with `B = 1 / g` and `-g' / g²` fused in for a `1/B` table
+                knots = pressures
+                if extends:
+                    knots, values = extend_pressure_rows(
+                        pressures=pressures,
+                        values=values,
+                        name=name,
+                        top_pressure=top_pressure,
+                    )
                 interpolant = build_linear_2d_interpolator(
-                    pressures, temperatures, values, reciprocal=reciprocal, dtype=self.dtype
+                    knots, temperatures, values, reciprocal=reciprocal, dtype=self.dtype
                 )
                 derivative = build_linear_2d_interpolator(
-                    pressures,
+                    knots,
                     temperatures,
                     values,
                     reciprocal=reciprocal,
@@ -904,6 +1009,15 @@ class PVTTable(StoreSerializable):
                 # One value on the third axis: the property is flat along it, so interpolate
                 # over pressure and temperature and ignore the third coordinate
                 flat_values = values[:, :, 0]
+                flat_pressures = pressures
+                if extends:
+                    # The knots of the 2-D tables, which are read beside this one
+                    flat_pressures, flat_values = extend_pressure_rows(
+                        pressures=pressures,
+                        values=flat_values,
+                        name=name,
+                        top_pressure=top_pressure,
+                    )
                 if use_pchip:
                     flat = build_pchip_2d_interpolator(
                         pressures, temperatures, flat_values, dtype=self.dtype
@@ -915,14 +1029,14 @@ class PVTTable(StoreSerializable):
                         flat, flat_derivative = invert_interpolators(flat, flat_derivative)
                 else:
                     flat = build_linear_2d_interpolator(
-                        pressures,
+                        flat_pressures,
                         temperatures,
                         flat_values,
                         reciprocal=reciprocal,
                         dtype=self.dtype,
                     )
                     flat_derivative = build_linear_2d_interpolator(
-                        pressures,
+                        flat_pressures,
                         temperatures,
                         flat_values,
                         reciprocal=reciprocal,
@@ -1196,6 +1310,8 @@ class PVTTable(StoreSerializable):
         self._gas_water_tables = {}
         self._water_vapor_tables = None
         self._warned_outside_range = False
+        self._warned_accepted_outside = False
+        self._cells_outside = 0
         self.build_interpolants(self._data)
 
     def __dump__(self) -> dict[str, typing.Any]:
@@ -1204,6 +1320,7 @@ class PVTTable(StoreSerializable):
             "interpolation_method": self.interpolation_method,
             "validate": self._validate_on_build,
             "warn_on_extrapolation": self.warn_on_extrapolation,
+            "pvt_extrapolation": self.pvt_extrapolation,
         }
         if self._pvt is not None:
             dumped["pvt"] = self._pvt.dump()
@@ -1219,6 +1336,7 @@ class PVTTable(StoreSerializable):
             validate=data.get("validate", True),
             warn_on_extrapolation=data.get("warn_on_extrapolation", False),
             pvt=static_pvt,
+            pvt_extrapolation=data.get("pvt_extrapolation", "linear"),
         )
 
     @property
@@ -1292,6 +1410,7 @@ class PVTTable(StoreSerializable):
             warn_on_extrapolation=self.warn_on_extrapolation,
             pvt=self._pvt.convert(target, table=table) if self._pvt is not None else None,
             dtype=self.dtype,
+            pvt_extrapolation=self.pvt_extrapolation,
         )
 
     def has(self, name: str) -> bool:
@@ -1500,25 +1619,64 @@ class PVTTable(StoreSerializable):
 
     def warn_outside_pressure_range(self, count: Integer) -> None:
         """
-        Logs, once per table, that cells hold a pressure outside the table's knots.
+        Notes how many cells an evaluation found with a pressure outside the table's own, and
+        says so once per table: a warning if the table holds its end values there, a note if it
+        is continued, which an iterate of the solver may well need.
 
-        Outside them a 2-D curve holds its end value and a 3-D branch continues its end cell, so a
-        gas is incompressible above its last row and a cell can jump regime where the two differ.
-        The fused evaluation counts such cells for free; `warn_on_extrapolation` is the
+        The fused evaluation counts such cells for free. `warn_on_extrapolation` is the
         per-query check, which the fused evaluation does not serve.
 
         :param count: How many cells are outside, from the fused evaluation.
         """
+        self._cells_outside = count
         if count <= 0 or self._warned_outside_range:
             return
+
         self._warned_outside_range = True
         low, high = self._extrapolation_bounds["pressure"]
+        phase = self._phase.value if self._phase is not None else "fluid"  # type: ignore[union-attr]
+        if self.pvt_extrapolation == "linear" and self.interpolation_method != "cubic":
+            logger.info(
+                "%d cell(s) hold a %s pressure outside the deck's PVT table [%.6g, %.6g]; the "
+                "table is continued in a straight line from its last two rows.",
+                int(count),
+                phase,
+                float(low),
+                float(high),
+            )
+            return
+
         logger.warning(
             "%d cell(s) hold a %s pressure outside the PVT table's range [%.6g, %.6g]. Beyond it "
             "the table holds its end values, so the fluid is taken as incompressible there "
             "(gas above its last row) and its properties can jump where a cell changes regime. "
             "Extend the table to cover the pressures reached. Said once per table.",
             int(count),
+            phase,
+            float(low),
+            float(high),
+        )
+
+    def warn_accepted_outside(self) -> None:
+        """
+        Warns, once per table, if the last evaluation found cells outside the deck's pressures
+        of a table that is continued there. Called for the state a step is accepted with.
+        """
+        if (
+            self._cells_outside <= 0
+            or self._warned_accepted_outside
+            or self.pvt_extrapolation != "linear"
+            or self.interpolation_method == "cubic"
+        ):
+            return
+
+        self._warned_accepted_outside = True
+        low, high = self._extrapolation_bounds["pressure"]
+        logger.warning(
+            "A step was accepted with %d cell(s) holding a %s pressure outside the deck's PVT "
+            "table [%.6g, %.6g], where the table is continued in a straight line from its last "
+            "two rows. Extend the table to cover the pressures reached. Said once per table.",
+            int(self._cells_outside),
             self._phase.value if self._phase is not None else "fluid",  # type: ignore[union-attr]
             float(low),
             float(high),
@@ -1621,10 +1779,20 @@ class PVTTable(StoreSerializable):
         ):
             return None
 
+        knots, solubility_rows = data.pressures, solubility_table[:, :, 0]
+        if self.pvt_extrapolation == "linear" and self.interpolation_method != "cubic":
+            knots, solubility_rows = extend_pressure_rows(
+                pressures=knots,
+                values=solubility_rows,
+                name="solubility_in_water",
+                top_pressure=max(
+                    EXTRAPOLATION_TOP_FACTOR * float(knots[-1]),
+                    EXTRAPOLATION_TOP_PRESSURE_PSI / float(self._pressure_to_psi),
+                ),
+            )
+
         solubility = getattr(
-            build_linear_2d_interpolator(
-                data.pressures, data.temperatures, solubility_table[:, :, 0]
-            ),
+            build_linear_2d_interpolator(knots, data.temperatures, solubility_rows),
             "table",
             None,
         )
@@ -1649,6 +1817,7 @@ class PVTTable(StoreSerializable):
             stock_tank_water_density=water_density,
             stock_tank_gas_density=gas_density,
             stb_to_volume=self._stb_to_volume,
+            pressure_range=self._extrapolation_bounds["pressure"],
         )
 
     def _build_fused_tables(self) -> LiveTables | FlatTables | None:
@@ -1669,7 +1838,12 @@ class PVTTable(StoreSerializable):
         if phase == FluidPhase.WATER:
             if not self._water_constant_salinity or self.has("dissolved_gas_volume"):
                 return None
-            return build_flat_tables(fvf=fvf, viscosity=viscosity, density=density)
+            return build_flat_tables(
+                fvf=fvf,
+                viscosity=viscosity,
+                density=density,
+                pressure_range=self._extrapolation_bounds["pressure"],
+            )
 
         ratio_name, saturation_pressure_name = (
             ("solution_gor", "bubble_point_pressure")
@@ -1689,7 +1863,13 @@ class PVTTable(StoreSerializable):
 
         live_names = (ratio_name, saturation_pressure_name, *branch_names)
         if not any(self.has(name) for name in live_names):
-            return build_flat_tables(fvf=fvf, viscosity=viscosity, density=density)
+            return build_flat_tables(
+                fvf=fvf,
+                viscosity=viscosity,
+                density=density,
+                pressure_range=self._extrapolation_bounds["pressure"],
+            )
+
         if (
             phase == FluidPhase.OIL
             and self.has(ratio_name)
@@ -1699,7 +1879,11 @@ class PVTTable(StoreSerializable):
             ratio_table = self.get_linear_table(ratio_name)
             if ratio_table is not None and not np.any(ratio_table.values):
                 return build_flat_tables(
-                    fvf=fvf, viscosity=viscosity, density=density, zero_ratio=True
+                    fvf=fvf,
+                    viscosity=viscosity,
+                    density=density,
+                    pressure_range=self._extrapolation_bounds["pressure"],
+                    zero_ratio=True,
                 )
 
         ratio = self.get_linear_table(ratio_name)
@@ -1714,6 +1898,7 @@ class PVTTable(StoreSerializable):
             or self._stock_tank_gas_density is None
         ):
             return None
+
         return build_live_tables(
             fvf=fvf,
             viscosity=viscosity,
@@ -1723,6 +1908,7 @@ class PVTTable(StoreSerializable):
             stock_tank_oil_density=self._stock_tank_oil_density,
             stock_tank_gas_density=self._stock_tank_gas_density,
             stb_to_volume=self._stb_to_volume,
+            pressure_range=self._extrapolation_bounds["pressure"],
         )
 
     def _get_split_tables(self, name: str) -> tuple[LinearTable, LinearTable] | None:
@@ -4832,6 +5018,7 @@ class PVTTables(StoreSerializable):
         warn_on_extrapolation: bool = False,
         pvt: StaticPVT | None = None,
         dtype: npt.DTypeLike = None,
+        pvt_extrapolation: PVTExtrapolation = "linear",
     ) -> Self:
         """
         Builds a `PVTTables` bundle from a `PVTDataSet`.
@@ -4843,6 +5030,8 @@ class PVTTables(StoreSerializable):
         :param pvt: Reference densities for derived table construction
             (`stock_tank_oil_density`, `stock_tank_gas_density`, `stock_tank_water_density`).
         :param dtype: Floating-point dtype of the tables.
+        :param pvt_extrapolation: What the linear tables do outside their pressures, see
+            `bores.types.PVTExtrapolation`.
         :returns: `PVTTables` ready for simulation.
         """
         base_kwargs: dict[str, typing.Any] = dict(
@@ -4851,6 +5040,7 @@ class PVTTables(StoreSerializable):
             warn_on_extrapolation=warn_on_extrapolation,
             pvt=pvt,
             dtype=dtype,
+            pvt_extrapolation=pvt_extrapolation,
         )
         oil_table = PVTTable(dataset.oil, **base_kwargs) if dataset.oil is not None else None
         gas_table = PVTTable(dataset.gas, **base_kwargs) if dataset.gas is not None else None

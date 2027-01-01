@@ -982,7 +982,7 @@ class TestSaturatedDensityBetweenKnots:
 
 
 class TestOutsideTheTable:
-    """Cells beyond the pressure knots are said once per table, as the tables hold their ends."""
+    """Cells beyond the pressure knots are noted once per table, as the tables are continued there."""
 
     def test_cells_beyond_the_pressure_knots_are_logged_once_per_table(
         self, caplog: pytest.LogCaptureFixture
@@ -1005,7 +1005,7 @@ class TestOutsideTheTable:
             "gas_is_saturated": np.zeros(4, dtype=bool),
             "out": make_new_cache(4, dtype=np.float64, diagnostics=False),
         }
-        with caplog.at_level("WARNING", logger="bores.blackoil.pvt.tables"):
+        with caplog.at_level("INFO", logger="bores.blackoil.pvt.tables"):
             compute_pvt_cache(**arguments)  # type: ignore[arg-type]
             compute_pvt_cache(**arguments)  # type: ignore[arg-type]
         messages = [record.getMessage() for record in caplog.records]
@@ -1016,7 +1016,7 @@ class TestOutsideTheTable:
     def test_cells_inside_the_knots_say_nothing(self, caplog: pytest.LogCaptureFixture) -> None:
         double = np.dtype(np.float64)
         pvt = SingleRegionPVT(oil=build_dead_oil_table(double))
-        with caplog.at_level("WARNING", logger="bores.blackoil.pvt.tables"):
+        with caplog.at_level("INFO", logger="bores.blackoil.pvt.tables"):
             compute_pvt_cache(
                 pressure=np.array([1500.0, 3000.0]),
                 temperature=np.full(2, TEMPERATURE),

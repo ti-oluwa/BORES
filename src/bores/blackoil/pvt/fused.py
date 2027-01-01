@@ -133,6 +133,15 @@ class LiveTables(typing.NamedTuple):
     (`quotient_viscosity`), instead of `μ`.
     """
 
+    branch_pressures: NumberArray[OneDimension]
+    """Pressure knots of the undersaturated tables, which are not continued by added rows."""
+
+    lowest_pressure: Number
+    """The lowest pressure of the deck's table. The knots can reach further (`extend_pressure_rows`)."""
+
+    highest_pressure: Number
+    """The highest pressure of the deck's table."""
+
 
 class FlatTables(typing.NamedTuple):
     """The linear tables of a phase with nothing dissolved in it, flat for the same reason."""
@@ -169,6 +178,12 @@ class FlatTables(typing.NamedTuple):
     Whether the phase has a `Rs` table that is zero everywhere, which is what a deck's dead oil
     (`PVDO`, `PVCDO`) carries. The evaluation then fills the ratio fields with it.
     """
+
+    lowest_pressure: Number
+    """The lowest pressure of the deck's table. The knots can reach further (`extend_pressure_rows`)."""
+
+    highest_pressure: Number
+    """The highest pressure of the deck's table."""
 
 
 class LiveFields(typing.NamedTuple):
@@ -334,6 +349,12 @@ class GasWaterTables(typing.NamedTuple):
     stb_to_volume: Number
     """Converts a ratio in standard volumes per stock-tank barrel to a volume ratio."""
 
+    lowest_pressure: Number
+    """The lowest pressure of the deck's table. The knots can reach further (`extend_pressure_rows`)."""
+
+    highest_pressure: Number
+    """The highest pressure of the deck's table."""
+
 
 class GasWaterFields(typing.NamedTuple):
     """The cache arrays a gas-water pair writes, of the cache's own dtype and length `n_cells`."""
@@ -437,6 +458,7 @@ def build_flat_tables(
     fvf: LinearTable,
     viscosity: LinearTable,
     density: LinearTable,
+    pressure_range: tuple[Number, Number],
     zero_ratio: Boolean = False,
 ) -> FlatTables | None:
     """
@@ -445,6 +467,7 @@ def build_flat_tables(
     :param fvf: The formation volume factor table, stored as `1 / B`.
     :param viscosity: The viscosity table.
     :param density: The density table.
+    :param pressure_range: The lowest and highest pressure of the deck's table.
     :param zero_ratio: Whether the phase has a `Rs` table that is zero everywhere.
     :returns: The tables, or `None` if the kernel cannot read them.
     """
@@ -469,6 +492,8 @@ def build_flat_tables(
         density_slopes=density.slopes,
         viscosity_quotient=bool(viscosity.quotient),
         zero_ratio=bool(zero_ratio),
+        lowest_pressure=float(pressure_range[0]),
+        highest_pressure=float(pressure_range[1]),
     )
 
 
@@ -482,6 +507,7 @@ def build_live_tables(
     stock_tank_oil_density: Number,
     stock_tank_gas_density: Number,
     stb_to_volume: Number,
+    pressure_range: tuple[Number, Number],
 ) -> LiveTables | None:
     """
     Gathers the tables of a live phase for `evaluate_live_phase`.
@@ -494,6 +520,7 @@ def build_live_tables(
     :param stock_tank_oil_density: Density of the oil at stock-tank conditions.
     :param stock_tank_gas_density: Density of the gas at stock-tank conditions.
     :param stb_to_volume: Converts a standard-volume ratio to a volume ratio.
+    :param pressure_range: The lowest and highest pressure of the deck's table.
     :returns: The tables, or `None` if the kernel cannot read them.
     """
     if not (
@@ -505,9 +532,12 @@ def build_live_tables(
     ):
         return None
 
-    knots = get_shared_knots([fvf, viscosity, ratio, branch_fvf, branch_viscosity])
+    knots = get_shared_knots([fvf, viscosity, ratio])
+    branch_knots = get_shared_knots([branch_fvf, branch_viscosity])
     if (
         knots is None
+        or branch_knots is None
+        or not np.array_equal(knots[1], branch_knots[1])
         or not np.array_equal(branch_fvf.thirds, branch_viscosity.thirds)
         or branch_fvf.anchored_along != branch_viscosity.anchored_along
         or not np.array_equal(branch_fvf.anchors, branch_viscosity.anchors)
@@ -533,6 +563,9 @@ def build_live_tables(
         stock_tank_gas_density=float(stock_tank_gas_density),
         stb_to_volume=float(stb_to_volume),
         viscosity_quotient=bool(viscosity.quotient),
+        branch_pressures=branch_knots[0],
+        lowest_pressure=float(pressure_range[0]),
+        highest_pressure=float(pressure_range[1]),
     )
 
 
@@ -549,6 +582,7 @@ def build_gas_water_tables(
     stock_tank_water_density: Number,
     stock_tank_gas_density: Number,
     stb_to_volume: Number,
+    pressure_range: tuple[Number, Number],
 ) -> GasWaterTables | None:
     """
     Gathers the tables of a dry gas and the water that holds it for `evaluate_gas_water`.
@@ -564,6 +598,7 @@ def build_gas_water_tables(
     :param stock_tank_water_density: Density of the water at stock-tank conditions.
     :param stock_tank_gas_density: Density of the gas at stock-tank conditions.
     :param stb_to_volume: Converts a standard-volume ratio to a volume ratio.
+    :param pressure_range: The lowest and highest pressure of the deck's gas table.
     :returns: The tables, or `None` if the kernel cannot read them.
     """
     reciprocals = (water_fvf, gas_fvf)
@@ -607,6 +642,8 @@ def build_gas_water_tables(
         stock_tank_gas_density=float(stock_tank_gas_density),
         stb_to_volume=float(stb_to_volume),
         gas_viscosity_quotient=bool(gas_viscosity.quotient),
+        lowest_pressure=float(pressure_range[0]),
+        highest_pressure=float(pressure_range[1]),
     )
 
 
@@ -849,12 +886,15 @@ def evaluate_live_phase(
     :param write_regime: Whether to record the regime a ceiling leaves in `regime`.
     :param regime: Where the regime is recorded, read if `write_regime`.
     :param fields: The cache arrays written.
-    :returns: How many of the cells have a pressure outside the tables' knots, where a curve holds
-        its end value and a branch continues its end cell.
+    :returns: How many of the cells have a pressure outside the deck's table, where a curve is
+        continued or holds its end value and a branch continues its end cell.
     """
     # Unpacked here, not read through the tuples in the loop: numba then compiles the loop to
     # plain array reads
     pressures = tables.pressures
+    branch_pressures = tables.branch_pressures
+    lowest_pressure = tables.lowest_pressure
+    highest_pressure = tables.highest_pressure
     temperatures = tables.temperatures
     thirds = tables.thirds
     fvf = tables.fvf
@@ -894,7 +934,7 @@ def evaluate_live_phase(
         p = pressure[cell]
         t = temperature[cell]
         held = state[cell]
-        if p < pressures[0] or p > pressures[-1]:
+        if p < lowest_pressure or p > highest_pressure:
             outside += 1
         is_saturated = saturated[cell]
 
@@ -983,18 +1023,21 @@ def evaluate_live_phase(
         k = find_knot_interval(knots=thirds, x=held)
         toward_next_third = (held - thirds[k]) / (thirds[k + 1] - thirds[k])
         toward_next_t = (t - temperatures[j]) / (temperatures[j + 1] - temperatures[j])
-        toward_next_p = (p - pressures[i]) / (pressures[i + 1] - pressures[i])
+        ib = find_knot_interval(knots=branch_pressures, x=p)
+        toward_next_p = (p - branch_pressures[ib]) / (
+            branch_pressures[ib + 1] - branch_pressures[ib]
+        )
         on_knot = k > 0 and held == thirds[k]
         inverse_b, inverse_b_dp, inverse_b_dstate = read_branch(
             values=branch_fvf,
             slopes=branch_fvf_slopes,
-            pressures=pressures,
+            pressures=branch_pressures,
             thirds=thirds,
             anchors=branch_anchors,
             anchored_along=branch_anchored_along,
             pressure=p,
             third=held,
-            i=i,
+            i=ib,
             j=j,
             k=k,
             toward_next_temperature=toward_next_t,
@@ -1012,13 +1055,13 @@ def evaluate_live_phase(
         mu, dmu_dp, dmu_dstate = read_branch(
             values=branch_viscosity,
             slopes=branch_viscosity_slopes,
-            pressures=pressures,
+            pressures=branch_pressures,
             thirds=thirds,
             anchors=branch_anchors,
             anchored_along=branch_anchored_along,
             pressure=p,
             third=held,
-            i=i,
+            i=ib,
             j=j,
             k=k,
             toward_next_temperature=toward_next_t,
@@ -1082,9 +1125,11 @@ def evaluate_flat_phase(
         for a saturated one.
     :param switching_only: Write only the formation volume factor.
     :param fields: The cache arrays written.
-    :returns: How many of the cells have a pressure outside the tables' knots.
+    :returns: How many of the cells have a pressure outside the deck's table.
     """
     pressures = tables.pressures
+    lowest_pressure = tables.lowest_pressure
+    highest_pressure = tables.highest_pressure
     temperatures = tables.temperatures
     fvf = tables.fvf
     fvf_slopes = tables.fvf_slopes
@@ -1111,7 +1156,7 @@ def evaluate_flat_phase(
     outside = 0
     for position in numba.prange(count):
         cell = np.int64(position) if every_cell else np.int64(cells[position])
-        if pressure[cell] < pressures[0] or pressure[cell] > pressures[-1]:
+        if pressure[cell] < lowest_pressure or pressure[cell] > highest_pressure:
             outside += 1
         i, j, toward_next_t, toward_this_t, toward_next_p, inside = locate_cell(
             pressures, temperatures, pressure[cell], temperature[cell]
@@ -1223,6 +1268,8 @@ def evaluate_gas_water(
     :returns: How many pressures, water and gas, lie outside the tables' knots.
     """
     pressures = tables.pressures
+    lowest_pressure = tables.lowest_pressure
+    highest_pressure = tables.highest_pressure
     temperatures = tables.temperatures
     water_fvf = tables.water_fvf
     water_fvf_slopes = tables.water_fvf_slopes
@@ -1268,9 +1315,9 @@ def evaluate_gas_water(
     outside = 0
     for position in numba.prange(count):
         cell = np.int64(position) if every_cell else np.int64(cells[position])
-        if water_pressure[cell] < pressures[0] or water_pressure[cell] > pressures[-1]:
+        if water_pressure[cell] < lowest_pressure or water_pressure[cell] > highest_pressure:
             outside += 1
-        if gas_pressure[cell] < pressures[0] or gas_pressure[cell] > pressures[-1]:
+        if gas_pressure[cell] < lowest_pressure or gas_pressure[cell] > highest_pressure:
             outside += 1
 
         # The water, at its own pressure

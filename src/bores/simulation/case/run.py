@@ -1200,6 +1200,8 @@ def _run(
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
+        # The last evaluation of the properties was of the state that was accepted
+        case.model.fluid.pvt.warn_accepted_outside()
         logs.log_event(
             logger,
             logging.DEBUG,

@@ -50,6 +50,7 @@ from bores.types import (
     NumberArray,
     OneDimension,
     Phases,
+    PVTExtrapolation,
     ThreeDimensions,
     TwoDimensions,
     UnitConversionTable,
@@ -261,6 +262,7 @@ class PVT:
         phases: Phases | None = None,
         salinity: Number | CellArray | None = None,
         pressure_range: tuple[Number, Number] | None = None,
+        pvt_extrapolation: PVTExtrapolation = "linear",
     ) -> Self:
         """
         Builds all PVT regions' tables from a parsed `DeckFile`.
@@ -281,6 +283,8 @@ class PVT:
         :param pressure_range: Lowest and highest pressure in the deck's unit system that the
             tables of a CO2 storage deck cover. From the standard pressure to three times the
             highest `EQUIL` datum pressure if omitted.
+        :param pvt_extrapolation: What the linear tables do outside their pressures, see
+            `bores.types.PVTExtrapolation`. A CO2 storage deck's tables hold their end values.
         :returns: `PVT` keyed by 1-based PVTNUM index.
         """
         regions = load_pvt_regions(
@@ -295,6 +299,7 @@ class PVT:
             phases=phases,
             salinity=salinity,
             pressure_range=pressure_range,
+            pvt_extrapolation=pvt_extrapolation,
         )
         return cls(regions=regions)
 
@@ -342,6 +347,17 @@ class PVT:
 
     def __contains__(self, key: object) -> bool:
         return key in self.regions
+
+    def warn_accepted_outside(self) -> None:
+        """
+        Warns, once per table, of a table that is continued outside its pressures and that the
+        last evaluation read there. See `PVTTable.warn_accepted_outside`.
+        """
+        for region in self.regions.values():
+            tables = region.tables
+            for table in (tables.oil, tables.gas, tables.water):
+                if table is not None:
+                    table.warn_accepted_outside()
 
 
 def get_min_temperature_points(interpolation_method: InterpolationMethod) -> int:
@@ -2080,6 +2096,7 @@ def load_pvt_regions(
     phases: Phases | None = None,
     salinity: Number | CellArray | None = None,
     pressure_range: tuple[Number, Number] | None = None,
+    pvt_extrapolation: PVTExtrapolation = "linear",
 ) -> dict[Integer, PVTRegion]:
     """
     Builds a `PVT` object from a parsed `DeckFile`.
@@ -2225,6 +2242,7 @@ def load_pvt_regions(
         validate=validate,
         warn_on_extrapolation=warn_on_extrapolation,
         dtype=dtype,
+        pvt_extrapolation=pvt_extrapolation,
     )
     regions: dict[Integer, PVTRegion] = {}
     if unit_system != temperature.unit_system:

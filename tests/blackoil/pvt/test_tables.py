@@ -72,8 +72,14 @@ def assert_derivative_matches(
         )
 
 
-def resample(table: PVTTable, method: str) -> PVTTable:
-    return PVTTable(table._data, interpolation_method=method, pvt=table._pvt, validate=False)
+def resample(table: PVTTable, method: str, pvt_extrapolation: str = "linear") -> PVTTable:
+    return PVTTable(
+        table._data,
+        interpolation_method=method,
+        pvt=table._pvt,
+        validate=False,
+        pvt_extrapolation=pvt_extrapolation,
+    )
 
 
 PRESSURES = np.array([4700.0, 200.0, 3456.0, 10000.0, 4000.0])
@@ -415,7 +421,7 @@ class TestGas:
 
 
 class TestLinearTablesAreFlatOutsideTheirPressureKnots:
-    """A linear 2-D table holds its value outside the pressure knots, and so its slope is zero."""
+    """A linear 2-D table that holds its ends holds its value outside the pressure knots, and so its slope is zero."""
 
     @pytest.fixture(autouse=True)
     def without_warnings(self) -> Iterator[None]:
@@ -428,7 +434,7 @@ class TestLinearTablesAreFlatOutsideTheirPressureKnots:
     def test_the_pressure_slope_is_zero_where_the_value_is_held(
         self, quantity: str, pressure: Number
     ) -> None:
-        oil = resample(synthetic.build_oil_table(False), "linear")
+        oil = resample(synthetic.build_oil_table(False), "linear", "hold")
         state = {"solution_gor": 300.0, "bubble_point_pressure": 20000.0}
         derivative = {"formation_volume_factor": oil.db_dp, "viscosity": oil.dμ_dp}[quantity]
         value = getattr(oil, quantity)

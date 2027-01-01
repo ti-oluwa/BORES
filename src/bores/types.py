@@ -159,6 +159,12 @@ TableResult = NumberOrArray[NDimension]
 InterpolationMethod = typing.Literal["linear", "cubic"]
 """Supported interpolation methods for table lookup."""
 
+PVTExtrapolation = typing.Literal["linear", "hold"]
+"""
+What a linear PVT table does outside its pressures: `"linear"` continues it in a straight line
+from its two end rows, `"hold"` keeps the end values.
+"""
+
 
 class Orientation(enum.Enum):
     """
