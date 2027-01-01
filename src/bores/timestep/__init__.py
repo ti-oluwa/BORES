@@ -1,4 +1,22 @@
-"""Simulation timestep management and control."""
+"""
+How time moves in a run.
+
+A run takes steps. The timer picks each one: it grows them while the solver finds them easy, cuts
+them when it doesn't, and lands exactly on the times you want results or events at. `Time` turns
+"2 years" into the run's own time unit.
+
+```python
+import bores
+
+timer = bores.Timer(
+    initial_step_size=bores.Time(days=1),
+    maximum_step_size=bores.Time(days=30),
+    minimum_step_size=bores.Time(days=0.01),
+    simulation_time=bores.Time(years=2),
+)
+print(timer.simulation_time)
+```
+"""
 
 import typing
 

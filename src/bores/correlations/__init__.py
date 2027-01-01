@@ -1,7 +1,42 @@
-"""Empirical correlations for the PVT properties of oil, gas and water.
+"""
+Empirical correlations for the properties of oil, gas and water.
 
-Every correlation in `gas`, `oil` and `water` that is defined with `elementwise` works on
-scalars and arrays alike, and can be called with keyword or positional arguments.
+When you don't have a lab report, a correlation estimates the property from what you do have, such
+as API gravity, gas gravity and temperature. You can use these to fill PVT tables, to check a
+table you were given, or on their own. Units are field units (psia, °F, scf/STB), and most work on
+single numbers and arrays alike.
+
+```python
+import numpy as np
+
+from bores.correlations import (
+    compute_gas_compressibility_factor,
+    compute_oil_bubble_point_pressure,
+)
+
+bubble_point = compute_oil_bubble_point_pressure(
+    gas_gravity=0.8, oil_api_gravity=35.0, temperature=180.0, gas_to_oil_ratio=600.0
+)
+z = compute_gas_compressibility_factor(
+    pressure=np.array([1000.0, 3000.0]), temperature=180.0, gas_gravity=0.7
+)
+print(bubble_point, z)
+```
+
+What's here, by fluid (`oil`, `gas`, `water`, and `core` for what they share): bubble point,
+solution gas-oil ratio, formation volume factors, viscosities, densities, compressibilities, the
+gas compressibility factor and the gas dissolved in water. Fluids without a correlation go through
+CoolProp.
+
+References:
+    Standing, M. B. (1947). A pressure-volume-temperature correlation for mixtures of California
+        oils and gases. Drilling and Production Practice, API, 275-287.
+    Vazquez, M. and Beggs, H. D. (1980). Correlations for fluid physical property prediction.
+        Journal of Petroleum Technology 32(6), 968-970.
+    Dranchuk, P. M. and Abou-Kassem, J. H. (1975). Calculation of Z factors for natural gases using
+        equations of state. Journal of Canadian Petroleum Technology 14(3), 34-36.
+
+Each module lists the sources of its own correlations.
 """
 
 from bores.correlations.core import (

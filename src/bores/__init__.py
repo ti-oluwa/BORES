@@ -1,6 +1,107 @@
 """
 **BORES**: Black-Oil Reservoir Simulation Framework.
 
+BORES simulates oil, water and gas flowing through a reservoir over time, and tells you what the
+wells produce and how pressures and saturations change. It is a black-oil simulator (the fluids are
+oil, water and gas, with gas able to dissolve in the liquids and oil in the gas) that solves the
+equations fully implicitly. You can use it to study a recovery plan, to try many versions of a
+reservoir, or to learn how a simulator works.
+
+With it you can run a deck you already have, build a case from your own numbers, change a case and
+run it again, record and write results, restart a run, and run many cases at once.
+
+Start with a deck. This runs the first 90 days of SPE1.
+
+```python
+import bores
+
+deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
+case = bores.load_case(deck, temperature=200.0)
+timer = case.runspec.timer.update(simulation_time=90.0)
+case = case.update(runspec=case.runspec.update(timer=timer))
+
+for summary in case.run():
+    pass
+
+print(summary.report.as_dataframe()[["time", "FOPR"]].tail(1))
+```
+
+Or build one yourself, from plain numbers. Here is a small box with water and oil, one producer,
+and one month of time.
+
+```python
+import numpy as np
+
+import bores
+
+grid = bores.make_cartesian_grid(
+    nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+)
+satfunc = bores.build_satfunc_from_tables(
+    water_saturation=[0.2, 0.5, 1.0],
+    water_relperm=[0.0, 0.2, 1.0],
+    oil_water_relperm=[1.0, 0.3, 0.0],
+)
+reservoir = bores.build_reservoir(
+    grid,
+    porosity=0.2,
+    permeability=bores.layers(grid, [200.0, 50.0]),
+    satfunc=satfunc,
+    rock_compressibility=3e-6,
+    reference_pressure=2000.0,
+)
+pvt = bores.build_pvt(
+    oil=bores.DeadOil(pressure=[500.0, 5000.0], fvf=[1.2, 1.15], viscosity=[1.0, 1.1]),
+    water=bores.WaterPVT(reference_pressure=2000.0, fvf=1.02, compressibility=3e-6, viscosity=0.5),
+    densities=bores.SurfaceDensities(oil=53.0, water=64.0, gas=0.06),
+    temperature=150.0,
+)
+producer = bores.make_producer(
+    name="PROD",
+    preferred_phase=bores.FluidPhase.OIL,
+    wellbore_radius=0.25,
+    target_rate=100.0,
+    min_bhp=500.0,
+    **bores.get_vertical_placement(grid, i=4, j=4, k=(0, 1)),
+)
+case = bores.build_case(
+    title="A small box",
+    reservoir=reservoir,
+    pvt=pvt,
+    satfunc=satfunc,
+    temperature=150.0,
+    wells=bores.make_well_system(producer),
+    equilibrium=bores.build_equilibrium(
+        datum_depth=5000.0, datum_pressure=2000.0, woc_depth=5500.0
+    ),
+    report_times=np.arange(1, 31),
+    quantities=[bores.FieldOilProductionRate()],
+)
+
+for summary in case.run():
+    pass
+
+print(summary.report.as_dataframe().tail(1))
+```
+
+What you'll use most is reachable as `bores.<name>` (and `from bores import *`). The rest lives in
+its package.
+
+- `bores.blackoil`: fluid properties (PVT) and saturation functions
+- `bores.reservoir`: rock, regions, equilibrium, boundaries and aquifers
+- `bores.grids`: Cartesian, corner-point, polyhedral and Voronoi grids
+- `bores.wells`: wells, controls, groups, tubing models and well results
+- `bores.simulation`: the case, the run settings, ensembles and watching a run
+- `bores.schedule` and `bores.timestep`: what happens when, and how time moves
+- `bores.deck`: reading keyword decks
+- `bores.outputs`: result files and restart files
+- `bores.serde`: saving and loading objects
+- `bores.logs`: logging
+- `bores.correlations`: PVT correlations
+- `bores.solvers`: the Newton and linear solvers
+
+Importing `bores` is kept light. A name is imported when you first use it.
+
 @author - Daniel T. Afolayan (ti-oluwa)
 """
 
@@ -278,6 +379,9 @@ if typing.TYPE_CHECKING:
     )
     from bores.outputs.summary import (
         SummaryFile as SummaryFile,
+    )
+    from bores.outputs.summary import (
+        write_summary_files as write_summary_files,
     )
     from bores.reservoir import (
         BoundaryConditions as BoundaryConditions,

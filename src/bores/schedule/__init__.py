@@ -1,4 +1,22 @@
-"""Event-driven scheduling API"""
+"""
+What happens during a run, and when.
+
+A schedule is a list of events and the actions they trigger. An event can be a time, a date, every
+so often, or a threshold such as a water cut. An action can shut a well, change a target, record a
+result or end the run. A schedule is how you say "from the third year, inject gas".
+
+```python
+import bores
+
+schedule = bores.Schedule(
+    items=[
+        bores.record_every(every=30.0, quantities=[bores.FieldOilProductionRate()]),
+        bores.ScheduleItem(event=bores.TimeEvent(at=365.0), action=bores.EndRun()),
+    ]
+)
+print(len(schedule.items))
+```
+"""
 
 import typing
 

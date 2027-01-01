@@ -1,4 +1,23 @@
-"""Simulation run configuration and orchestration."""
+"""
+The case you run, how it runs, and many runs at once.
+
+A `SimulationCase` is a compiled model, its starting state, a schedule and the run settings
+(`RunSpec`). `load_case` makes one from a deck and `build_case` from your own objects. `case.run()`
+yields a summary as it goes, and `case.update(...)` gives you a changed copy. `bores.simulation`
+also watches a run (`monitoring`) and runs many at once (`ensemble`).
+
+```python
+import bores
+
+case = bores.load_case(
+    bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+)
+tighter = case.update(
+    runspec=case.runspec.update(newton_options=bores.NewtonOptions(linear_tolerance=1e-6))
+)
+print(tighter.runspec.newton_options.linear_tolerance)
+```
+"""
 
 import typing
 

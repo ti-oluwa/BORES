@@ -1,6 +1,24 @@
 """
 Serialization and the stores that keep what is serialized.
 
+With it you can save rock, fluid tables, equilibrium and states to a file and read them back (`to_file`,
+`from_file`, or `dump` and `load` for plain data),
+keep a run's states in a file as it goes (`DataStream`, `open_store`), and pick the format by the
+file's name (`.json`, `.yaml`, `.h5`, `.zarr`).
+
+```python
+import tempfile
+
+import bores
+
+table = bores.DepthTable(
+    depths=bores.array([8300.0, 8450.0]), values=bores.array([1270.0, 1270.0])
+)
+with tempfile.TemporaryDirectory() as folder:
+    table.to_file(f"{folder}/table.json")
+    print(bores.DepthTable.from_file(f"{folder}/table.json").at_depth(8400.0))
+```
+
 **Safety of what is read**: a `.zarr`, `.h5`, `.json` or `.yaml` file is read as data. BORES runs no
 code from it, opens no other file for it and limits what it may allocate (`load_limits` lowers the
 limits for one call). `ZarrStore` reads the usual compressors and the one given as `compressor=`.

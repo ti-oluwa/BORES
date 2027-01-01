@@ -1,4 +1,28 @@
-"""Well models, controls, groups, hydraulics, and deck loading."""
+"""
+Wells: where they are, how they are controlled and what they do.
+
+You can make vertical or deviated producers and injectors, hold them to rates and pressures with
+limits, put them in groups that share a target, give them tubing models, change them during a run
+with a schedule, and record their rates and pressures. `load_wells` reads them from a deck.
+
+```python
+import bores
+
+grid = bores.make_cartesian_grid(
+    nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+)
+producer = bores.make_producer(
+    name="PROD",
+    preferred_phase=bores.FluidPhase.OIL,
+    wellbore_radius=0.25,
+    target_rate=1000.0,
+    min_bhp=800.0,
+    **bores.get_vertical_placement(grid, i=4, j=4, k=(0, 1)),
+)
+system = bores.make_well_system(producer)
+print(system.wells, system.well_controls)
+```
+"""
 
 import typing
 

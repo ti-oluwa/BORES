@@ -1,5 +1,32 @@
 """
-Reservoir characterization. Its rock/region/temperature inputs, boundary conditions, transmissibility, and state.
+The reservoir: its grid, its rock, its regions and its starting conditions.
+
+`build_reservoir` makes one from a grid and plain numbers, and `Rock`, `Regions` and `Reservoir`
+let you set everything yourself. You can also add faults, aquifers and boundary conditions, set the
+equilibrium a run starts from (`build_equilibrium`, `Equilibrium`), and record pressures,
+saturations and volumes in place while it runs.
+
+```python
+import bores
+
+grid = bores.make_cartesian_grid(
+    nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+)
+satfunc = bores.build_satfunc_from_tables(
+    water_saturation=[0.2, 0.5, 1.0],
+    water_relperm=[0.0, 0.2, 1.0],
+    oil_water_relperm=[1.0, 0.3, 0.0],
+)
+reservoir = bores.build_reservoir(
+    grid,
+    porosity=0.2,
+    permeability=bores.layers(grid, [200.0, 50.0]),
+    satfunc=satfunc,
+    rock_compressibility=3e-6,
+    reference_pressure=2000.0,
+)
+print(reservoir.rock.porosity.size)
+```
 """
 
 import typing

@@ -1,4 +1,25 @@
-"""Black-oil simulation model: `BlackOilModel`, its compiled form, and its state."""
+"""
+The black-oil model: the fluids, and everything the solver needs about them.
+
+Here you describe the fluids with PVT tables (`build_pvt` and `LiveOil`, `DryGas`, `WetGas`,
+`DeadOil`, `WaterPVT`, from plain columns of numbers) and how they move past each other with
+saturation functions (`build_satfunc_from_tables`, or the table and curve classes for hysteresis and
+several regions). `BlackOilModel` puts a reservoir, fluids and wells together, and `compile_model`
+turns it into the flat arrays the solver reads. `bores.build_case` does those last two steps for
+you.
+
+```python
+import bores
+
+pvt = bores.build_pvt(
+    oil=bores.DeadOil(pressure=[500.0, 5000.0], fvf=[1.2, 1.15], viscosity=[1.0, 1.1]),
+    water=bores.WaterPVT(reference_pressure=2000.0, fvf=1.02, compressibility=3e-6, viscosity=0.5),
+    densities=bores.SurfaceDensities(oil=53.0, water=64.0, gas=0.06),
+    temperature=150.0,
+)
+print(pvt.infer_phases())
+```
+"""
 
 import typing
 
