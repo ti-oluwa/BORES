@@ -167,7 +167,7 @@ class TestUnsupportedEndpointScaling:
     @pytest.mark.parametrize("record", ["DIRECT REVERS", "DIRECT IRREVERS"])
     def test_endscale_with_direct_is_rejected(self, record: str, tmp_path: Path) -> None:
         deck = write_endscale_deck(record=record, tmp_path=tmp_path)
-        with pytest.raises(UnsupportedKeywordError, match="ENDSCALE item directional = DIRECT"):
+        with pytest.raises(UnsupportedKeywordError, match="ENDSCALE item `directional` = DIRECT"):
             SimulationCase.from_deck(deck, temperature=200.0)
 
     def test_the_case_still_refuses_it_when_the_keyword_check_is_relaxed(
