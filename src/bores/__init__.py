@@ -35,7 +35,13 @@ import numpy as np
 import bores
 
 grid = bores.make_cartesian_grid(
-    nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+    nx=5,
+    ny=5,
+    nz=2,
+    dx=100.0,
+    dy=100.0,
+    dz=10.0,
+    origin=(0.0, 0.0, 5000.0),
 )
 satfunc = bores.make_satfunc_from_tables(
     water_saturation=[0.2, 0.5, 1.0],
@@ -51,8 +57,17 @@ reservoir = bores.make_reservoir(
     reference_pressure=2000.0,
 )
 pvt = bores.make_pvt(
-    oil=bores.DeadOil(pressure=[500.0, 5000.0], fvf=[1.2, 1.15], viscosity=[1.0, 1.1]),
-    water=bores.WaterPVT(reference_pressure=2000.0, fvf=1.02, compressibility=3e-6, viscosity=0.5),
+    oil=bores.DeadOil(
+        pressure=[500.0, 5000.0],
+        fvf=[1.2, 1.15],
+        viscosity=[1.0, 1.1],
+    ),
+    water=bores.WaterPVT(
+        reference_pressure=2000.0,
+        fvf=1.02,
+        compressibility=3e-6,
+        viscosity=0.5,
+    ),
     densities=bores.SurfaceDensities(oil=53.0, water=64.0, gas=0.06),
     temperature=150.0,
 )
@@ -72,7 +87,9 @@ case = bores.make_case(
     temperature=150.0,
     wells=bores.make_well_system(producer),
     equilibrium=bores.make_equilibrium(
-        datum_depth=5000.0, datum_pressure=2000.0, woc_depth=5500.0
+        datum_depth=5000.0,
+        datum_pressure=2000.0,
+        woc_depth=5500.0,
     ),
     report_times=np.arange(1, 31),
     quantities=[bores.FieldOilProductionRate()],
