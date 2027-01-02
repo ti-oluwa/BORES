@@ -17,6 +17,7 @@ from bores.dataframes import (
     get_grid_columns,
     get_label_column,
     resolve_backend,
+    resolve_backend_name,
     resolve_times,
 )
 from bores.errors import ValidationError
@@ -636,7 +637,21 @@ class WellStates(
     def as_dataframe(
         self,
         *,
-        backend: typing.Literal["pandas"] = "pandas",
+        backend: None = None,
+        level: WellLevel = ...,
+        time: Number | None = ...,
+        wells: str | typing.Sequence[str] | None = ...,
+        open_only: Boolean = ...,
+        grid: Grid | None = ...,
+        centroids: Boolean = ...,
+        unit_system: UnitSystem | None = ...,
+        categorical: Boolean = ...,
+    ) -> AnyDataFrame: ...
+    @typing.overload
+    def as_dataframe(
+        self,
+        *,
+        backend: typing.Literal["pandas"],
         level: WellLevel = ...,
         time: Number | None = ...,
         wells: str | typing.Sequence[str] | None = ...,
@@ -677,7 +692,7 @@ class WellStates(
     def as_dataframe(
         self,
         *,
-        backend: Backend = "pandas",
+        backend: Backend | None = None,
         level: WellLevel = "well",
         time: Number | None = None,
         wells: str | typing.Sequence[str] | None = None,
@@ -767,7 +782,21 @@ def select_well_names(
 def as_dataframe(
     states: WellStates | typing.Iterable[WellStates],
     *,
-    backend: typing.Literal["pandas"] = "pandas",
+    backend: None = None,
+    level: WellLevel = ...,
+    times: Number | typing.Sequence[Number] | None = ...,
+    wells: str | typing.Sequence[str] | None = ...,
+    open_only: Boolean = ...,
+    grid: Grid | None = ...,
+    centroids: Boolean = ...,
+    unit_system: UnitSystem | None = ...,
+    categorical: Boolean = ...,
+) -> AnyDataFrame: ...
+@typing.overload
+def as_dataframe(
+    states: WellStates | typing.Iterable[WellStates],
+    *,
+    backend: typing.Literal["pandas"],
     level: WellLevel = ...,
     times: Number | typing.Sequence[Number] | None = ...,
     wells: str | typing.Sequence[str] | None = ...,
@@ -808,7 +837,7 @@ def as_dataframe(
 def as_dataframe(
     states: WellStates | typing.Iterable[WellStates],
     *,
-    backend: Backend = "pandas",
+    backend: Backend | None = None,
     level: WellLevel = "well",
     times: Number | typing.Sequence[Number] | None = None,
     wells: str | typing.Sequence[str] | None = None,
@@ -861,7 +890,8 @@ def as_dataframe(
         well, `times` does not match the states, or the states use different unit systems.
     :raises ImportError: If the library behind `backend` is not installed.
     """
-    resolve_backend(backend)
+    backend_name = resolve_backend_name(backend)
+    resolve_backend(backend_name)
     if level not in ("well", "perforation"):
         raise ValidationError(f"`level` must be 'well' or 'perforation'; got {level!r}.")
     if level == "well" and (grid is not None or centroids):
@@ -903,7 +933,7 @@ def as_dataframe(
     if level == "perforation":
         return build_perforation_dataframe(
             rows,
-            backend=backend,
+            backend=backend_name,
             times=time_values,
             count=len(snapshots),
             is_single=is_single,
@@ -913,7 +943,7 @@ def as_dataframe(
         )
     return build_well_dataframe(
         rows,
-        backend=backend,
+        backend=backend_name,
         times=time_values,
         count=len(snapshots),
         is_single=is_single,

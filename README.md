@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.svg" alt="BORES Logo" width="150">
+  <img src="docs/images/logo.svg" alt="BORES Logo" width="180">
 </p>
 
 <h2 align="center">BORES</h2>
@@ -9,30 +9,67 @@
 </p>
 
 [![Documentation](https://img.shields.io/badge/docs-ti--oluwa.github.io%2Fbores-blue)](https://ti-oluwa.github.io/bores)
-[![PyPI](https://img.shields.io/pypi/v/bores-framework)](https://pypi.org/project/bores-framework/)
 [![License](https://img.shields.io/github/license/ti-oluwa/bores)](LICENSE)
 
 BORES is a black-oil reservoir simulator written in Python.
 
-You can define a field (its rock, its fluids, its wells and what you plan to do with them), and it steps that field forward in time. What you get back are pressures, saturations, well rates and material balances, as plain arrays and tables you can work with. It handles the three fluids of the black-oil model (oil, water and gas), including gas that dissolves in oil.
+You can describe a field — its rock, fluids, wells and operating plan — and simulate how it changes over time. BORES returns pressures, saturations, well rates and material balances as arrays and tables. It models oil, water and gas, including gas dissolved in oil.
 
-It is made for students, researchers and engineers who want to see how a simulator works, change it, and script it. You can try an idea in minutes, or set a few hundred cases running overnight.
+BORES is for students, researchers and engineers who want to run, inspect and adapt simulations in Python. It reads and writes Eclipse-style decks, GRDECL and VTU files, and works with Cartesian, corner-point and unstructured polyhedral grids.
+
+## Why BORES exists
+
+BORES began as my final-year research project. For it, I built an IMPES-style three-dimensional Cartesian-only simulator, and that work made me think about what I would want from a simulator as a student and researcher. BORES brings black-oil reservoir simulation and analysis into Python workflows. It is for students and researchers who want to run a case, inspect its physics, and adapt its results to their own questions.
+
+- **A framework, not just a solver.** As you move beyond a single grid and workflow, BORES lets you explore how different grid geometries, black-oil fluid behavior, rock regions, wells, boundary conditions and schedules affect a simulation. It provides easy-to-use and intuitive interfaces for reservoir simulation setup, configuration and run, and returns results in a form that can be easily manipulated, analyzed and visualized in Python.
+- **A Python-first workflow.** Many established simulators are built in C/C++ or Julia and often run as separate applications. Python bindings and tools for particular tasks exist, but I wanted one Python-native framework for the reservoir simulation loop, not just a wrapper around an external executable.
+- **One place for the research loop.** Python is already used to prepare and analyze data, parameterize cases, run experiments, analyze results and make plots. Keeping those tasks close to the simulator makes it easier to connect a reservoir model to the scripts and tools researchers already use.
+- **Numerical depth without hiding the method.** I want the code to be approachable enough to inspect and change, while still letting users work with it.
+- **Python at the interface, JIT-compiled kernels where needed.** The API is written for Python workflows, while Numba JIT-compiles performance-critical numerical kernels. That lets BORES keep the flexibility of Python without running every cell-level calculation as a Python loop.
 
 > [!IMPORTANT]
-> BORES is for **education, research and prototyping**. It isn't production-grade, and its results have only been compared with another established simulator on a limited set of cases. Please don't use it for business or regulatory decisions.
+> BORES is for **education, research and prototyping**. It isn't production-grade yet. Its results have only been compared with another established simulator on a limited set of cases - which is not exhaustive. Please don't use it for business or regulatory decisions.
 
 **Documentation:** [https://ti-oluwa.github.io/BORES](https://ti-oluwa.github.io/BORES)
 
+> [!WARNING]
+> The documentation site is out of date and may describe an older interface. This README describes the current `main` branch.
+
 ## Install
 
+The latest API for BORES has not been published to PyPI yet. Install it from the `main` branch on GitHub:
+
 ```bash
-pip install bores-framework          # or: uv add bores-framework
-uv add "git+https://github.com/ti-oluwa/bores.git@main"   # the latest code, ahead of PyPI
+pip install "bores-framework @ git+https://github.com/ti-oluwa/BORES.git@main"
 ```
 
-You need Python 3.10 or newer. Don't be surprised if your first run takes a few minutes, because the solver's inner loops compile then. They're cached, so every run after that starts straight away.
+With uv:
 
-Some things need an optional extra. Tables of results come with `pandas`, which is installed for you, and `polars` works too if you prefer it. `.h5` stores need `hdf5`, `.zarr` stores need `zarr`, 3D views need `pyvista`, and mesh files need `meshio`. There are also `loguru`, `tbb`, `yaml` and `toml`. You add one like this, `uv add "bores-framework[polars,hdf5]"`.
+```bash
+uv add "bores-framework @ git+https://github.com/ti-oluwa/BORES.git@main"
+```
+
+You need Python 3.10 or newer. BORES keeps performance up by JIT-compiling the major numerical kernels with Numba, including the implicit solver assembly and the well and reservoir assembly paths. The first run can therefore take a few minutes while those kernels compile. They are cached, so later runs start much faster. If a compilation or runtime error is related to Numba or the threading setup, please open a [GitHub issue](https://github.com/ti-oluwa/BORES/issues) with the Python and operating system you use, the Numba version and the text of the error.
+
+On Linux x86-64 and Windows, install the TBB threading backend when you can:
+
+```bash
+pip install tbb
+# or
+uv add tbb
+```
+
+TBB gives BORES better multicore scheduling for the solver and its parallel kernels, with less overhead than the fallback `workqueue` backend. The extra is also included for Linux and Windows:
+
+```bash
+pip install "bores-framework[tbb] @ git+https://github.com/ti-oluwa/BORES.git@main"
+# or
+uv add "bores-framework[tbb] @ git+https://github.com/ti-oluwa/BORES.git@main"
+```
+
+PyPI's Numba packages do not provide a TBB-enabled setup for macOS. On macOS, install OpenMP if you use conda (`conda install llvm-openmp`) or otherwise make sure `libomp.dylib` is available. Numba falls back to `workqueue` if it finds neither TBB nor OpenMP. BORES can run with `workqueue`, but it is less suitable for nested parallel kernel calls and may warn about the threaded setup, so OpenMP is preferred.
+
+Some functionalities of the framework need an optional extra. Tables of results come with `pandas`, which is installed for you, and `polars` works too if you prefer it. `.h5` stores need `hdf5`, `.zarr` stores need `zarr`, 3D views need `pyvista`, and mesh files need `meshio`. CoolProp-backed fluid properties need `coolprop`. There are also `loguru`, `tbb`, `yaml` and `toml`. Add extras with pip or uv by putting them before the GitHub source, for example `pip install "bores-framework[polars,hdf5] @ git+https://github.com/ti-oluwa/BORES.git@main"` or `uv add "bores-framework[polars,hdf5] @ git+https://github.com/ti-oluwa/BORES.git@main"`.
 
 ## What you can do with it
 
@@ -54,7 +91,6 @@ def load_spe1():
 
 
 case = load_spe1()
-
 for update in bores.run(case, yield_states=True):
     state = update.state
     print(f"day {state.time:7.1f}  mean pressure {state.reservoir.pressure.mean():8.1f}")
@@ -85,19 +121,26 @@ print(cube[2, 0, 1] == pressure[n])  # True
 
 Inactive cells (an `ACTNUM` of 0, for example) keep their number and stay in the arrays, but they're cut off from their neighbours. Unstructured meshes have no `i, j, k`, so their cells are simply numbered 0 to `n_cells - 1` in the order of the mesh.
 
-The model is solved **fully implicitly**. That means that at each step, the pressures, saturations and well rates are found together, using Newton's method. This costs more per step than the shortcuts, but it stays stable when you take long steps or the physics is strongly coupled. And if a step turns out to be inaccurate, BORES simply cuts it and tries again.
+The model is solved **fully implicitly**. That means that at each step, the pressures, saturations and well rates are found together, using Newton's method. This costs more per step than sequential or operator-splitting schemes that solve these equations in separate passes, but it stays stable when you take long steps or the physics is strongly coupled. And if a step turns out to be inaccurate, BORES simply cuts it and tries again.
 
 ### Read the results
 
-Every step of a run carries a `RunSummary`. You get it as `update.summary` when you ask for states, or as the item itself when you don't. It's one object that's updated in place, so after the last step it holds the whole run: the steps taken, the steps cut, the time spent and how well mass was conserved. The summary vectors your deck asked for (field oil rate, gas-oil ratio, well pressures and so on) are in there too, and you can turn them into a table.
+Every step of a run carries a `RunSummary`. You get it as `update.summary` when you ask for states, or as the item itself when you don't. It's one object that's updated in place, so after the last step it holds for the whole run; the steps taken, the steps cut, the time spent and how well mass was conserved. The summary vectors your deck asked for (field oil rate, gas-oil ratio, well pressures and so on) are in there too, and you can turn them into a table.
 
 ```python
 print(summary.maximum_mass_balance_error)  # fraction of pore volume; small means mass is conserved
 print(summary.ledger)  # material balance by component
 
-table = summary.report.as_dataframe()  # pandas (polars works too)
+table = summary.report.as_dataframe()  # pandas
 print(table[["time", "FOPR", "FGOR"]].tail())
+
+# Install polars, then ask for it explicitly
+# pip install "bores-framework[polars] @ git+https://github.com/ti-oluwa/BORES.git@main"
+polars_table = summary.report.as_dataframe(backend="polars")
+print(polars_table.select("time", "FOPR", "FGOR").tail())
 ```
+
+You can also choose Polars once for the whole process. Set `BORES_DATAFRAME_BACKEND=polars` before starting Python, then calls such as `summary.report.as_dataframe()` use Polars without a `backend=` argument. The default is Pandas, and an explicit `backend="pandas"` or `backend="polars"` overrides the environment variable.
 
 If a run can't go on, it raises a `SimulationCaseError`. Don't worry about losing the work, because the error carries a `summary` with everything the run did up to that point.
 
@@ -122,10 +165,11 @@ mesh.plot(scalars="So", show_edges=True)
 
 You don't need a deck at all. Everything a case is made of is an object you can build by hand, whether it's the grid, the rock, the fluids, the wells or the boundaries (there's a whole one [further down](#build-a-case-without-a-deck)). Here's what you can describe.
 
-- **Fluid properties (PVT)** come from standard correlations or from tables. Dissolved gas, oil and water that vaporize into gas, brine salinity, and a CO2-storage mode are all covered.
+- **Fluid properties (PVT)** come from standard correlations or from tables. Dissolved gas, oil and water that vaporize into gas, brine salinity, and a CO2-storage mode are all covered. Some equation-of-state calculations use [CoolProp](https://coolprop.org/) for named fluids, particularly CO2 and gas density, viscosity and compressibility.
 - **Relative permeability and capillary pressure** can use Brooks-Corey, LET or tabulated curves, with three-phase mixing rules, end-point scaling and the Leverett J-function. Different regions can have different rock.
 - **Hysteresis** lets the curves change depending on whether a fluid is draining or coming back. You'll want this for gas storage and water-alternating-gas.
 - **Rock compressibility** and **regions** are there too.
+- **Wells** can be producers or injectors, with perforations, tubing models, bottom-hole-pressure or rate controls, limits and groups. They can use homogeneous flow or Beggs and Brill, Hagedorn and Brown, Gray, and Woldesemayat and Ghajar hydraulic models. VFP tables are available too, so tubing and lift losses take part in the wellbore solution.
 
 Say you only have a few lab measurements of your oil, and you're wondering how far you can trust a textbook correlation. You can check it. This one puts the Standing formation volume factor and the Vazquez-Beggs bubble point next to the SPE1 oil's lab values.
 
@@ -240,7 +284,7 @@ The rule fires once, by itself, and you can see what you trade for it. The gas-o
 
 ### Build a case without a deck
 
-A deck is the quickest way in when you already have one. Building by hand is better when you don't have one yet, when your numbers come from your own code (a correlation, a property model, a loop over a hundred rock realizations), or when you want to see exactly what a model is made of. It takes more typing, and you're responsible for the units.
+A deck is the quickest way in when you already have one. Building by hand is better when you don't have one yet, when your numbers come from your own code (a correlation, a property model, a loop over a hundred rock realizations), or when you want to see exactly what a model is made of. It takes more typing, and you're responsible for units consistency, although BORES makes that easier by providing conversion factors tables for conversions between unit systems.
 
 With a deck, SPE1 is these three lines.
 
@@ -631,18 +675,18 @@ print(metric_grid.vertex_coordinates[1, 0])  # metres
 For a temporary change to the active unit system, use `bores.UnitSystemContext`. `bores.u` and `bores.UNIT_SYSTEM` both read the active system. Keep dimensional objects inside the system that owns them, and convert them before mixing them.
 
 ```python
-print(bores.u.value.value)  # field outside a context
+print(bores.u.value.value)  # "field" outside a context
 with bores.UnitSystemContext(UnitSystem.SI):
-    print(bores.u.value.value)  # si
+    print(bores.u.value.value)  # "si" inside the context
 
-print(bores.u.value.value)  # field again
+print(bores.u.value.value)  # "field" again
 ```
 
 You can also change the process-local default and read it back directly:
 
 ```python
 bores.set_unit_system(UnitSystem.METRIC)
-print(bores.get_unit_system().value)  # metric
+print(bores.get_unit_system().value)  # "metric"
 
 bores.set_unit_system(UnitSystem.FIELD)  # restore the default
 ```
@@ -655,14 +699,14 @@ print(bores.c.BARRELS_TO_CUBIC_FEET)
 ```
 
 You can override constants for controlled experiments or test settings with `ConstantsContext`. The override is temporary, and it doesn't rewrite a model or a constant in another process.
-Talk api units sytem API and constants API and precision APi in the README
-The solver always calculates in double precision. `bores.Precision.SINGLE` and `bores.Precision.DOUBLE` control only the precision of states that a case keeps and writes. The default is double precision.
+
+The solver always calculates in double precision. `bores.Precision.SINGLE` and `bores.Precision.DOUBLE` control only the precision of states that a case outputs and writes. The default is double precision.
 
 ```python
 with bores.output_precision("single"):
-    print(bores.precision.get_output_precision().value)  # float32
+    print(bores.precision.get_output_precision().value)  # "float32"
 
-print(bores.precision.get_output_precision().value)  # float64 again
+print(bores.precision.get_output_precision().value)  # "float64" again
 ```
 
 The precision context applies to cases made inside it; a case keeps the precision it was given. Use `bores.precision.set_output_precision(...)` to change the process-local default, or `bores.output_precision(...)` for a temporary block.
@@ -716,12 +760,14 @@ You can also take a **checkpoint** and **restart** from it later. The restarted 
 ```python
 case = case.update(summary=bores.SummaryReport())
 case_again = case.update(summary=bores.SummaryReport())  # the same case, not run yet
+checkpoint = None
 
 for progress in bores.run(case):  # each item is the run summary so far
     if progress.steps == 5:
         checkpoint = progress.capture_checkpoint()
         break
 
+assert checkpoint is not None
 *_, summary = bores.run(case_again, restart=checkpoint)
 ```
 
@@ -786,6 +832,7 @@ case = case.update(summary=bores.SummaryReport())  # a copy that starts from the
 plan = bores.OutputPlan(directory="results/spe1", name="SPE1", overwrite=True)
 for update in bores.run(case, outputs=plan):
     pass
+
 print(update.output_errors)  # a write that failed is listed here, the run goes on
 ```
 
@@ -847,7 +894,7 @@ def main():
     #   update.summary.results["tol-1e-05"].load_report().as_dataframe()
 
 
-if __name__ == "__main__":  # required with worker processes
+if __name__ == "__main__":  # required with worker processes (`executor="process"`)
     main()
 ```
 
@@ -925,7 +972,7 @@ BORES is in the middle of a rewrite, moving from simple boxes to free-form grids
 
 **Not there yet:**
 
-- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). Our results on decks with analytic aquifers can differ from other simulators' by a lot, so check those. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
+- Some deck keywords are still not supported. Most of them belong to whole families BORES doesn't model yet, such as thermal, tracers, polymer, solvent, foam, brine tracking, radial grids, local grid refinement, dual porosity, surface networks, gas lift and user defined quantities. A few that matter inside the core are `GRAVDR` (gravity drainage), `WELLSTRE` and `WINJGAS` (an injected gas stream), directional end point scaling (`DIRECT`), `OLDTRAN`, and threshold pressures that depend on a fault's depth (`THPRESFT`). BORES's results on decks with analytic aquifers can differ from other simulators' by a lot, so check those. A deck with a keyword BORES can't honour is refused by default, with an `UnsupportedKeywordError` that names the keyword and its line. Pass `strictness='low'` and it loads with warnings instead, and you decide whether the results still make sense. `bores.deck.describe_keyword_support(table=True)` lists what each keyword does. Parametric Killough and Carlson hysteresis curves with end point scaling aren't supported either.
 - CO2 injection into brine doesn't always converge.
 - Results have been compared with another proven simulator on the SPE1, SPE3 and SPE9 comparison cases, the Egg model and many small decks, one keyword at a time. Pressures and rates mostly agree to a fraction of a percent, but that covers only those cases, and not every feature has a comparison. Use the results to learn, to explore, and to compare cases with each other, not as the final answer.
 

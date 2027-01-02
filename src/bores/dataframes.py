@@ -1,6 +1,7 @@
 """Shared API for turning result models into pandas or polars data frames."""
 
 import importlib
+import os
 import typing
 
 import attrs
@@ -17,6 +18,7 @@ if typing.TYPE_CHECKING:
 
 __all__ = [
     "BACKENDS",
+    "DATAFRAME_BACKEND_ENVIRONMENT_VARIABLE",
     "AnyDataFrame",
     "Backend",
     "Column",
@@ -33,6 +35,9 @@ Backend = typing.Literal["pandas", "polars"]
 
 BACKENDS: tuple[str, ...] = ("pandas", "polars")
 """Every supported `Backend`."""
+
+DATAFRAME_BACKEND_ENVIRONMENT_VARIABLE = "BORES_DATAFRAME_BACKEND"
+"""Environment variable that selects the default pandas or polars backend."""
 
 AnyDataFrame = typing.Union["pd.DataFrame", "pl.DataFrame"]
 """A `pandas.DataFrame` or a `polars.DataFrame`."""
@@ -71,7 +76,30 @@ class Column:
     """For a `str` column, whether to store it as a categorical, which saves memory when the same few strings repeat."""
 
 
-def resolve_backend(backend: str) -> typing.Any:
+def resolve_backend_name(backend: Backend | str | None = None) -> Backend:
+    """
+    Resolves the default dataframe backend.
+
+    :param backend: Explicit backend, or `None` to read
+        `BORES_DATAFRAME_BACKEND`.
+    :returns: The resolved `"pandas"` or `"polars"` backend name.
+    :raises ValidationError: If the explicit or environment value is unknown.
+    """
+    chosen = (
+        backend
+        if backend is not None
+        else os.environ.get(DATAFRAME_BACKEND_ENVIRONMENT_VARIABLE, "pandas")
+    )
+    chosen = chosen.strip().lower()
+    if chosen not in BACKENDS:
+        raise ValidationError(
+            f"`backend` must be one of {list(BACKENDS)}; got {chosen!r}. "
+            f"Set {DATAFRAME_BACKEND_ENVIRONMENT_VARIABLE} to 'pandas' or 'polars'."
+        )
+    return typing.cast("Backend", chosen)
+
+
+def resolve_backend(backend: Backend | str | None = None) -> typing.Any:
     """
     Imports the data frame library behind a backend.
 
@@ -80,8 +108,7 @@ def resolve_backend(backend: str) -> typing.Any:
     :raises ValidationError: If `backend` is not one of the supported names.
     :raises ImportError: If the library is not installed (only `polars` is optional), with how to install it.
     """
-    if backend not in BACKENDS:
-        raise ValidationError(f"`backend` must be one of {list(BACKENDS)}; got {backend!r}.")
+    backend = resolve_backend_name(backend)
     try:
         return importlib.import_module(backend)
     except ImportError as exc:
@@ -91,7 +118,9 @@ def resolve_backend(backend: str) -> typing.Any:
         ) from exc
 
 
-def build_dataframe(columns: typing.Sequence[Column], *, backend: str) -> AnyDataFrame:
+def build_dataframe(
+    columns: typing.Sequence[Column], *, backend: Backend | str | None = None
+) -> AnyDataFrame:
     """
     Builds a data frame from columns.
 
@@ -102,7 +131,8 @@ def build_dataframe(columns: typing.Sequence[Column], *, backend: str) -> AnyDat
         differ in length.
     :raises ImportError: If the library behind `backend` is not installed.
     """
-    library = resolve_backend(backend)
+    backend_name = resolve_backend_name(backend)
+    library = resolve_backend(backend_name)
 
     names = [column.name for column in columns]
     repeated = sorted({name for name in names if names.count(name) > 1})
@@ -114,7 +144,7 @@ def build_dataframe(columns: typing.Sequence[Column], *, backend: str) -> AnyDat
     if len(set(lengths.values())) > 1:
         raise ValidationError(f"Data frame columns must have equal lengths; got {lengths}.")
 
-    if backend == "pandas":
+    if backend_name == "pandas":
         return library.DataFrame({column.name: to_pandas(library, column) for column in columns})
     return library.DataFrame([to_polars(library, column) for column in columns])
 

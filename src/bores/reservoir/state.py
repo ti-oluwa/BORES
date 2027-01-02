@@ -15,6 +15,7 @@ from bores.dataframes import (
     get_grid_columns,
     get_label_column,
     resolve_backend,
+    resolve_backend_name,
     resolve_times,
     select_cells,
 )
@@ -909,7 +910,21 @@ class ReservoirState(StoreSerializable):
     def as_dataframe(
         self,
         *,
-        backend: typing.Literal["pandas"] = "pandas",
+        backend: None = None,
+        fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
+        time: Number | None = ...,
+        cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
+        grid: Grid | None = ...,
+        active_only: Boolean = ...,
+        centroids: Boolean = ...,
+        unit_system: UnitSystem | None = ...,
+        dtype: npt.DTypeLike = ...,
+    ) -> AnyDataFrame: ...
+    @typing.overload
+    def as_dataframe(
+        self,
+        *,
+        backend: typing.Literal["pandas"],
         fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
         time: Number | None = ...,
         cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
@@ -950,7 +965,7 @@ class ReservoirState(StoreSerializable):
     def as_dataframe(
         self,
         *,
-        backend: Backend = "pandas",
+        backend: Backend | None = None,
         fields: typing.Sequence[str] | typing.Literal["all"] | None = None,
         time: Number | None = None,
         cells: typing.Sequence[Integer] | npt.NDArray | None = None,
@@ -1080,7 +1095,21 @@ def get_dataframe_field(state: ReservoirState, name: str) -> typing.Any:
 def as_dataframe(
     states: ReservoirState | typing.Iterable[ReservoirState],
     *,
-    backend: typing.Literal["pandas"] = "pandas",
+    backend: None = None,
+    fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
+    times: Number | typing.Sequence[Number] | None = ...,
+    cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
+    active_only: Boolean = ...,
+    grid: Grid | None = ...,
+    centroids: Boolean = ...,
+    unit_system: UnitSystem | None = ...,
+    dtype: npt.DTypeLike = ...,
+) -> AnyDataFrame: ...
+@typing.overload
+def as_dataframe(
+    states: ReservoirState | typing.Iterable[ReservoirState],
+    *,
+    backend: typing.Literal["pandas"],
     fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
     times: Number | typing.Sequence[Number] | None = ...,
     cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
@@ -1121,7 +1150,7 @@ def as_dataframe(
 def as_dataframe(
     states: ReservoirState | typing.Iterable[ReservoirState],
     *,
-    backend: Backend = "pandas",
+    backend: Backend | None = None,
     fields: typing.Sequence[str] | typing.Literal["all"] | None = None,
     times: Number | typing.Sequence[Number] | None = None,
     cells: typing.Sequence[Integer] | npt.NDArray | None = None,
@@ -1173,7 +1202,8 @@ def as_dataframe(
         `active_only` or `centroids` are inconsistent with the states.
     :raises ImportError: If the library behind `backend` is not installed.
     """
-    resolve_backend(backend)
+    backend_name = resolve_backend_name(backend)
+    resolve_backend(backend_name)
     is_single = isinstance(states, ReservoirState)
     snapshots = [states] if isinstance(states, ReservoirState) else list(states)
     for position, snapshot in enumerate(snapshots):
@@ -1240,7 +1270,7 @@ def as_dataframe(
             ),
             *(Column(name=name, values=np.empty(0)) for name in chosen),
         ]
-        return build_dataframe(columns, backend=backend)
+        return build_dataframe(columns, backend=backend_name)
 
     n_cells = snapshots[0].pressure.shape[0]
     for position, snapshot in enumerate(snapshots):
@@ -1285,4 +1315,4 @@ def as_dataframe(
                     name=name, values=values if dtype is None else values.astype(dtype, copy=False)
                 )
             )
-    return build_dataframe(columns, backend=backend)
+    return build_dataframe(columns, backend=backend_name)

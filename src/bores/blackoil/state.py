@@ -6,7 +6,12 @@ import attrs
 import numpy.typing as npt
 from typing_extensions import Self
 
-from bores.dataframes import AnyDataFrame, Backend, resolve_backend
+from bores.dataframes import (
+    AnyDataFrame,
+    Backend,
+    resolve_backend,
+    resolve_backend_name,
+)
 from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.reservoir.state import ReservoirState
@@ -88,7 +93,24 @@ class BlackOilModelState(Serializable):
     def as_dataframe(
         self,
         *,
-        backend: typing.Literal["pandas"] = "pandas",
+        backend: None = None,
+        part: ModelStatePart = ...,
+        fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
+        cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
+        active_only: Boolean = ...,
+        wells: str | typing.Sequence[str] | None = ...,
+        open_only: Boolean = ...,
+        grid: Grid | None = ...,
+        centroids: Boolean = ...,
+        unit_system: UnitSystem | None = ...,
+        dtype: npt.DTypeLike = ...,
+        categorical: Boolean = ...,
+    ) -> AnyDataFrame: ...
+    @typing.overload
+    def as_dataframe(
+        self,
+        *,
+        backend: typing.Literal["pandas"],
         part: ModelStatePart = ...,
         fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
         cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
@@ -138,7 +160,7 @@ class BlackOilModelState(Serializable):
     def as_dataframe(
         self,
         *,
-        backend: Backend = "pandas",
+        backend: Backend | None = None,
         part: ModelStatePart = "reservoir",
         fields: typing.Sequence[str] | typing.Literal["all"] | None = None,
         cells: typing.Sequence[Integer] | npt.NDArray | None = None,
@@ -207,7 +229,24 @@ class BlackOilModelState(Serializable):
 def as_dataframe(
     states: BlackOilModelState | typing.Iterable[BlackOilModelState],
     *,
-    backend: typing.Literal["pandas"] = "pandas",
+    backend: None = None,
+    part: ModelStatePart = ...,
+    fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
+    cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
+    active_only: Boolean = ...,
+    wells: str | typing.Sequence[str] | None = ...,
+    open_only: Boolean = ...,
+    grid: Grid | None = ...,
+    centroids: Boolean = ...,
+    unit_system: UnitSystem | None = ...,
+    dtype: npt.DTypeLike = ...,
+    categorical: Boolean = ...,
+) -> AnyDataFrame: ...
+@typing.overload
+def as_dataframe(
+    states: BlackOilModelState | typing.Iterable[BlackOilModelState],
+    *,
+    backend: typing.Literal["pandas"],
     part: ModelStatePart = ...,
     fields: typing.Sequence[str] | typing.Literal["all"] | None = ...,
     cells: typing.Sequence[Integer] | npt.NDArray | None = ...,
@@ -257,7 +296,7 @@ def as_dataframe(
 def as_dataframe(
     states: BlackOilModelState | typing.Iterable[BlackOilModelState],
     *,
-    backend: Backend = "pandas",
+    backend: Backend | None = None,
     part: ModelStatePart = "reservoir",
     fields: typing.Sequence[str] | typing.Literal["all"] | None = None,
     cells: typing.Sequence[Integer] | npt.NDArray | None = None,
@@ -307,7 +346,8 @@ def as_dataframe(
         system, or none of the states carries well states for a wells part.
     :raises ImportError: If the library behind `backend` is not installed.
     """
-    resolve_backend(backend)
+    backend_name = resolve_backend_name(backend)
+    resolve_backend(backend_name)
     if part not in ("reservoir", "wells", "perforations"):
         raise ValidationError(
             f"`part` must be 'reservoir', 'wells' or 'perforations'; got {part!r}."
@@ -358,7 +398,7 @@ def as_dataframe(
     if part == "reservoir":
         return as_reservoir_dataframe(
             [snapshot.reservoir for snapshot in snapshots],
-            backend=backend,
+            backend=backend_name,
             fields=fields,
             times=[snapshot.time for snapshot in snapshots],
             cells=cells,
@@ -375,7 +415,7 @@ def as_dataframe(
         )
     return as_wells_dataframe(
         [typing.cast("WellStates", snapshot.wells) for snapshot in with_wells],
-        backend=backend,
+        backend=backend_name,
         level="well" if part == "wells" else "perforation",
         times=[snapshot.time for snapshot in with_wells],
         wells=wells,

@@ -25,7 +25,14 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.constants import c
-from bores.dataframes import AnyDataFrame, Backend, Column, build_dataframe, resolve_backend
+from bores.dataframes import (
+    AnyDataFrame,
+    Backend,
+    Column,
+    build_dataframe,
+    resolve_backend,
+    resolve_backend_name,
+)
 from bores.errors import SummaryError, ValidationError
 from bores.schedule.base import (
     Action,
@@ -903,7 +910,21 @@ class SummaryReport(StoreSerializable):
     def as_dataframe(
         self,
         *,
-        backend: typing.Literal["pandas"] = "pandas",
+        backend: None = None,
+        layout: SummaryLayout = ...,
+        keys: str | typing.Sequence[str] | None = ...,
+        start: Number | None = ...,
+        end: Number | None = ...,
+        include_dates: Boolean | None = ...,
+        include_time_steps: Boolean | None = ...,
+        split_keys: Boolean = ...,
+        categorical: Boolean = ...,
+    ) -> AnyDataFrame: ...
+    @typing.overload
+    def as_dataframe(
+        self,
+        *,
+        backend: typing.Literal["pandas"],
         layout: SummaryLayout = ...,
         keys: str | typing.Sequence[str] | None = ...,
         start: Number | None = ...,
@@ -944,7 +965,7 @@ class SummaryReport(StoreSerializable):
     def as_dataframe(
         self,
         *,
-        backend: Backend = "pandas",
+        backend: Backend | None = None,
         layout: SummaryLayout = "wide",
         keys: str | typing.Sequence[str] | None = None,
         start: Number | None = None,
@@ -1374,7 +1395,21 @@ def get_time_step_values(steps: IntArray[OneDimension]) -> typing.Any:
 def as_dataframe(
     report: SummaryReport,
     *,
-    backend: typing.Literal["pandas"] = "pandas",
+    backend: None = None,
+    layout: SummaryLayout = ...,
+    keys: str | typing.Sequence[str] | None = ...,
+    start: Number | None = ...,
+    end: Number | None = ...,
+    include_dates: Boolean | None = ...,
+    include_time_steps: Boolean | None = ...,
+    split_keys: Boolean = ...,
+    categorical: Boolean = ...,
+) -> AnyDataFrame: ...
+@typing.overload
+def as_dataframe(
+    report: SummaryReport,
+    *,
+    backend: typing.Literal["pandas"],
     layout: SummaryLayout = ...,
     keys: str | typing.Sequence[str] | None = ...,
     start: Number | None = ...,
@@ -1415,7 +1450,7 @@ def as_dataframe(
 def as_dataframe(
     report: SummaryReport,
     *,
-    backend: Backend = "pandas",
+    backend: Backend | None = None,
     layout: SummaryLayout = "wide",
     keys: str | typing.Sequence[str] | None = None,
     start: Number | None = None,
@@ -1460,7 +1495,8 @@ def as_dataframe(
         or a key matches no recorded vector.
     :raises ImportError: If the library behind `backend` is not installed.
     """
-    resolve_backend(backend)
+    backend_name = resolve_backend_name(backend)
+    resolve_backend(backend_name)
     if layout not in ("wide", "long"):
         raise ValidationError(f"`layout` must be 'wide' or 'long'; got {layout!r}.")
     if layout == "wide" and (split_keys or categorical):
@@ -1558,7 +1594,7 @@ def as_dataframe(
                     name="date", values=dates_by_moment[selected_moments].tolist(), kind="datetime"
                 )
             )
-        return build_dataframe(columns, backend=backend)
+        return build_dataframe(columns, backend=backend_name)
 
     series: dict[str, tuple[NumberArray[OneDimension], NumberArray[OneDimension]]] = {}
     for key in chosen:
@@ -1601,4 +1637,4 @@ def as_dataframe(
         column = np.full(n_rows, np.nan, dtype=np.float64)
         column[np.searchsorted(row_times, times)] = values
         columns.append(Column(name=key, values=column, missing_is_null=True))
-    return build_dataframe(columns, backend=backend)
+    return build_dataframe(columns, backend=backend_name)

@@ -89,7 +89,7 @@ Numerical building block shared by the compiled parts of BORES. Tests: `tests/te
 
 ## dataframes.py (309L)
 
-Shared plumbing for `as_dataframe` on result models: `Column(name, values, kind, missing_is_null, categorical)`, `build_dataframe(columns, backend="pandas"|"polars")`,
+Shared plumbing for `as_dataframe` on result models: `Column(name, values, kind, missing_is_null, categorical)`, `build_dataframe(columns, backend="pandas"|"polars"|None)`. If `backend=None`, `BORES_DATAFRAME_BACKEND` selects `"pandas"` or `"polars"` and defaults to pandas. An explicit backend wins.
 `select_cells`, `get_grid_columns`, `resolve_times`, `get_label_column`. Used by `ReservoirState`, `WellStates`, `BlackOilModelState`, `SummaryReport`. (pandas/polars are optional extras.) `Column.values` may be used by the frame as it is (polars does not copy a NumPy array), so callers pass arrays nothing else holds. An empty text column is object/String, a bool column with `None` is pandas `boolean`. Tests: `tests/test_dataframes.py`.
 
 ## `logs/` - logging

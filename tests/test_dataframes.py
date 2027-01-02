@@ -14,6 +14,7 @@ from bores.dataframes import (
     get_grid_columns,
     get_label_column,
     resolve_backend,
+    resolve_backend_name,
     resolve_times,
     select_cells,
 )
@@ -36,6 +37,24 @@ class FakeGrid:
 def test_unknown_backend_is_rejected() -> None:
     with pytest.raises(ValidationError, match="backend"):
         resolve_backend("arrow")
+
+
+def test_environment_variable_selects_default_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BORES_DATAFRAME_BACKEND", "polars")
+    pytest.importorskip("polars")
+
+    assert resolve_backend_name() == "polars"
+    frame = build_dataframe([Column(name="x", values=np.array([1.0]))])
+    assert type(frame).__module__.startswith("polars")
+
+
+def test_explicit_backend_overrides_environment_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BORES_DATAFRAME_BACKEND", "polars")
+    pytest.importorskip("pandas")
+
+    assert resolve_backend_name("pandas") == "pandas"
+    frame = build_dataframe([Column(name="x", values=np.array([1.0]))], backend="pandas")
+    assert type(frame).__module__.startswith("pandas")
 
 
 @pytest.mark.parametrize("name", ["pandas", "polars"])
