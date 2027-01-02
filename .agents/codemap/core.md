@@ -42,7 +42,7 @@ Import from submodules: `from bores.deck import DeckFile`, `from bores.simulatio
 
 ## units.py (708L)
 
-`UnitSystemContext` (temporary process-local override), `get_unit_system()/set_unit_system()` (+ proxy), `build_unit_conversion_table(constants=None)`,
+`UnitSystemContext` (temporary process-local override), `get_unit_system()/set_unit_system()` (+ proxy; also top-level `bores` exports), `build_unit_conversion_table(constants=None)`,
 `resolve_unit_conversion_table(table)`, `get_conversion_factors(from, to, table=)` -> `UnitConversionFactors`. `UnitConversionTable` is the per-pair table
 type everything's `.convert(target, table=)` takes. Reservoir/BlackOilModel constructors build one table and share it. Also `get_hydrostatic_gradient_factor`, `get_darcy_flow_constant` (unit-system constants) and `get_current_date`/`get_current_time` (elapsed time <-> calendar date, `TIME_UNIT_PER_UNIT_SYSTEM`).
 

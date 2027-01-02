@@ -176,6 +176,9 @@ from .timestep import Timer as Timer
 from .timestep.deck import load_timer as load_timer
 from .types import UnitSystem as UnitSystem
 from .units import UNIT_SYSTEM as UNIT_SYSTEM
+from .units import UnitSystemContext as UnitSystemContext
+from .units import get_unit_system as get_unit_system
+from .units import set_unit_system as set_unit_system
 from .units import u as u
 from .updates import update as update
 

@@ -187,6 +187,15 @@ class TestSetUnitSystem:
             set_unit_system(UnitSystem.FIELD)
         assert get_unit_system() is UnitSystem.FIELD
 
+    def test_top_level_api_sets_the_default(self) -> None:
+        import bores
+
+        try:
+            bores.set_unit_system("metric")
+            assert bores.get_unit_system() is UnitSystem.METRIC
+        finally:
+            bores.set_unit_system(UnitSystem.FIELD)
+
 
 class TestHydrostaticGradientFactor:
     """The factor turns a density into a pressure gradient in the unit system's units."""

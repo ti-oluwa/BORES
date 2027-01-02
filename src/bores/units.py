@@ -165,7 +165,7 @@ def get_unit_system() -> UnitSystem:
     return _unit_system_context.get()[0]
 
 
-def set_unit_system(unit_system: UnitSystem, /) -> None:
+def set_unit_system(unit_system: UnitSystem | str, /) -> None:
     """
     Sets the process-local default unit system.
 

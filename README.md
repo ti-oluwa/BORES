@@ -591,6 +591,82 @@ for time in (730.0, 1825.0, 3650.0):
 
 With 200 mD there, the gas-oil ratio stays lower and you keep more oil.
 
+### Choose units and precision
+
+Most values in BORES belong to a unit system. `bores.UnitSystem` has the four systems a deck or a model can use: `FIELD`, `METRIC`, `LAB` and `SI`. The default is `FIELD`, so a constructor that doesn't specify `unit_system` reads its numbers as field units: feet, square feet, cubic feet, psi and °F.
+
+When you build a model by hand, give the unit system explicitly when the numbers aren't field units. Think of it as labelling the ruler: passing `unit_system=UnitSystem.METRIC` means the next `dx=100.0` is 100 metres, not 100 feet. Objects that hold dimensional values carry `unit_system`, and you can make a converted copy with `.convert(...)`. The original stays unchanged.
+
+```python
+import bores
+from bores.types import UnitSystem
+
+field_grid = bores.make_cartesian_grid(
+    nx=2,
+    ny=1,
+    nz=1,
+    dx=100.0,
+    dy=100.0,
+    dz=10.0,
+)
+metric_grid = field_grid.convert(UnitSystem.METRIC)
+
+# Or give metric numbers and declare them at construction
+metric_box = bores.make_cartesian_grid(
+    nx=2,
+    ny=1,
+    nz=1,
+    dx=30.48,
+    dy=30.48,
+    dz=3.048,
+    unit_system=UnitSystem.METRIC,
+)
+
+print(field_grid.unit_system.value)  # field
+print(metric_grid.unit_system.value)  # metric
+print(metric_box.unit_system.value)  # metric
+print(metric_grid.vertex_coordinates[1, 0])  # metres
+```
+
+For a temporary change to the active unit system, use `bores.UnitSystemContext`. `bores.u` and `bores.UNIT_SYSTEM` both read the active system. Keep dimensional objects inside the system that owns them, and convert them before mixing them.
+
+```python
+print(bores.u.value.value)  # field outside a context
+with bores.UnitSystemContext(UnitSystem.SI):
+    print(bores.u.value.value)  # si
+
+print(bores.u.value.value)  # field again
+```
+
+You can also change the process-local default and read it back directly:
+
+```python
+bores.set_unit_system(UnitSystem.METRIC)
+print(bores.get_unit_system().value)  # metric
+
+bores.set_unit_system(UnitSystem.FIELD)  # restore the default
+```
+
+Physical constants and conversion factors are available directly through `bores.c` or `bores.CONSTANTS`. A constant access gives its value, while `bores.c["FEET_TO_METERS"]` gives the `Constant` object with its description and unit.
+
+```python
+print(bores.c.FEET_TO_METERS)
+print(bores.c.BARRELS_TO_CUBIC_FEET)
+```
+
+You can override constants for controlled experiments or test settings with `ConstantsContext`. The override is temporary, and it doesn't rewrite a model or a constant in another process.
+Talk api units sytem API and constants API and precision APi in the README
+The solver always calculates in double precision. `bores.Precision.SINGLE` and `bores.Precision.DOUBLE` control only the precision of states that a case keeps and writes. The default is double precision.
+
+```python
+with bores.output_precision("single"):
+    print(bores.precision.get_output_precision().value)  # float32
+
+print(bores.precision.get_output_precision().value)  # float64 again
+```
+
+The precision context applies to cases made inside it; a case keeps the precision it was given. Use `bores.precision.set_output_precision(...)` to change the process-local default, or `bores.output_precision(...)` for a temporary block.
+
 ### Watch a run and record it
 
 Nothing is printed unless you ask for it. You can pick how you want to watch the run, and you can attach observers to record it:
