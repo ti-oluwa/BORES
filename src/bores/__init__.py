@@ -220,13 +220,77 @@ if typing.TYPE_CHECKING:
     from bores.outputs.restart import read_restart as read_restart
     from bores.outputs.summary import SummaryFile as SummaryFile
     from bores.outputs.summary import write_summary_files as write_summary_files
+    from bores.reservoir import AAQP as AAQP
+    from bores.reservoir import AAQR as AAQR
+    from bores.reservoir import AAQT as AAQT
+    from bores.reservoir import ANQP as ANQP
+    from bores.reservoir import ANQR as ANQR
+    from bores.reservoir import ANQT as ANQT
+    from bores.reservoir import BGKR as BGKR
+    from bores.reservoir import BGSAT as BGSAT
+    from bores.reservoir import BOKR as BOKR
+    from bores.reservoir import BOSAT as BOSAT
+    from bores.reservoir import BPORV as BPORV
+    from bores.reservoir import BPR as BPR
+    from bores.reservoir import BPRESSUR as BPRESSUR
+    from bores.reservoir import BRS as BRS
+    from bores.reservoir import BRV as BRV
+    from bores.reservoir import BSGAS as BSGAS
+    from bores.reservoir import BSOIL as BSOIL
+    from bores.reservoir import BSWAT as BSWAT
+    from bores.reservoir import BWKR as BWKR
+    from bores.reservoir import BWSAT as BWSAT
+    from bores.reservoir import FGIP as FGIP
+    from bores.reservoir import FGIPG as FGIPG
+    from bores.reservoir import FGIPL as FGIPL
+    from bores.reservoir import FOIP as FOIP
+    from bores.reservoir import FOIPG as FOIPG
+    from bores.reservoir import FOIPL as FOIPL
+    from bores.reservoir import FPORV as FPORV
+    from bores.reservoir import FPR as FPR
+    from bores.reservoir import FPRH as FPRH
+    from bores.reservoir import FPRP as FPRP
+    from bores.reservoir import FWIP as FWIP
+    from bores.reservoir import FWIPG as FWIPG
+    from bores.reservoir import FWIPL as FWIPL
+    from bores.reservoir import RGFR as RGFR
+    from bores.reservoir import RGFT as RGFT
+    from bores.reservoir import RGFTG as RGFTG
+    from bores.reservoir import RGFTL as RGFTL
+    from bores.reservoir import RGIP as RGIP
+    from bores.reservoir import RGIPG as RGIPG
+    from bores.reservoir import RGIPL as RGIPL
+    from bores.reservoir import ROFR as ROFR
+    from bores.reservoir import ROFT as ROFT
+    from bores.reservoir import ROFTG as ROFTG
+    from bores.reservoir import ROFTL as ROFTL
+    from bores.reservoir import ROIP as ROIP
+    from bores.reservoir import ROIPG as ROIPG
+    from bores.reservoir import ROIPL as ROIPL
+    from bores.reservoir import RPORV as RPORV
+    from bores.reservoir import RPR as RPR
+    from bores.reservoir import RPRH as RPRH
+    from bores.reservoir import RPRP as RPRP
+    from bores.reservoir import RWFR as RWFR
+    from bores.reservoir import RWFT as RWFT
+    from bores.reservoir import RWIP as RWIP
+    from bores.reservoir import RWIPG as RWIPG
+    from bores.reservoir import RWIPL as RWIPL
+    from bores.reservoir import BoundaryCondition as BoundaryCondition
     from bores.reservoir import BoundaryConditions as BoundaryConditions
+    from bores.reservoir import BoundaryConditionType as BoundaryConditionType
+    from bores.reservoir import BoundaryRegion as BoundaryRegion
+    from bores.reservoir import CarterTracyAquifer as CarterTracyAquifer
+    from bores.reservoir import ConstantFluxBoundary as ConstantFluxBoundary
+    from bores.reservoir import ConstantPressureBoundary as ConstantPressureBoundary
     from bores.reservoir import DepthTable as DepthTable
     from bores.reservoir import Equilibrium as Equilibrium
     from bores.reservoir import EquilibriumRegion as EquilibriumRegion
     from bores.reservoir import Fault as Fault
     from bores.reservoir import FetkovichAquifer as FetkovichAquifer
+    from bores.reservoir import FluxBasis as FluxBasis
     from bores.reservoir import Permeability as Permeability
+    from bores.reservoir import ProductivityIndexBoundary as ProductivityIndexBoundary
     from bores.reservoir import Regions as Regions
     from bores.reservoir import Reservoir as Reservoir
     from bores.reservoir import ReservoirState as ReservoirState
@@ -234,6 +298,7 @@ if typing.TYPE_CHECKING:
     from bores.reservoir import RockCompressibilityTable as RockCompressibilityTable
     from bores.reservoir import RockCompressibilityTables as RockCompressibilityTables
     from bores.reservoir import Temperature as Temperature
+    from bores.reservoir import load_boundary_conditions as load_boundary_conditions
     from bores.reservoir import make_boundary_conditions as make_boundary_conditions
     from bores.reservoir import make_boundary_region as make_boundary_region
     from bores.reservoir.equilibrium.factories import make_equilibrium as make_equilibrium
@@ -286,6 +351,38 @@ if typing.TYPE_CHECKING:
     from bores.timestep.schedule import RetuneTimer as RetuneTimer
     from bores.types import FluidPhase as FluidPhase
     from bores.types import Phases as Phases
+    from bores.wells import FGIR as FGIR
+    from bores.wells import FGIT as FGIT
+    from bores.wells import FGOR as FGOR
+    from bores.wells import FGPR as FGPR
+    from bores.wells import FGPT as FGPT
+    from bores.wells import FLPR as FLPR
+    from bores.wells import FOIR as FOIR
+    from bores.wells import FOIT as FOIT
+    from bores.wells import FOPR as FOPR
+    from bores.wells import FOPT as FOPT
+    from bores.wells import FWCT as FWCT
+    from bores.wells import FWIR as FWIR
+    from bores.wells import FWIT as FWIT
+    from bores.wells import FWPR as FWPR
+    from bores.wells import FWPT as FWPT
+    from bores.wells import WBHP as WBHP
+    from bores.wells import WGIR as WGIR
+    from bores.wells import WGIT as WGIT
+    from bores.wells import WGOR as WGOR
+    from bores.wells import WGPR as WGPR
+    from bores.wells import WGPT as WGPT
+    from bores.wells import WLPR as WLPR
+    from bores.wells import WOIR as WOIR
+    from bores.wells import WOIT as WOIT
+    from bores.wells import WOPR as WOPR
+    from bores.wells import WOPT as WOPT
+    from bores.wells import WTHP as WTHP
+    from bores.wells import WWCT as WWCT
+    from bores.wells import WWIR as WWIR
+    from bores.wells import WWIT as WWIT
+    from bores.wells import WWPR as WWPR
+    from bores.wells import WWPT as WWPT
     from bores.wells import BHPLimit as BHPLimit
     from bores.wells import RateLimit as RateLimit
     from bores.wells import RateQuantity as RateQuantity

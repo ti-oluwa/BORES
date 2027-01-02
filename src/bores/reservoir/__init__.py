@@ -10,7 +10,13 @@ saturations and volumes in place while it runs.
 import bores
 
 grid = bores.make_cartesian_grid(
-    nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+    nx=5,
+    ny=5,
+    nz=2,
+    dx=100.0,
+    dy=100.0,
+    dz=10.0,
+    origin=(0.0, 0.0, 5000.0),
 )
 satfunc = bores.make_satfunc_from_tables(
     water_saturation=[0.2, 0.5, 1.0],
@@ -40,7 +46,9 @@ from bores.reservoir.boundary import CarterTracyAquifer as CarterTracyAquifer
 from bores.reservoir.boundary import ConstantFluxBoundary as ConstantFluxBoundary
 from bores.reservoir.boundary import ConstantPressureBoundary as ConstantPressureBoundary
 from bores.reservoir.boundary import FetkovichAquifer as FetkovichAquifer
+from bores.reservoir.boundary import FluxBasis as FluxBasis
 from bores.reservoir.boundary import ProductivityIndexBoundary as ProductivityIndexBoundary
+from bores.reservoir.boundary import load_boundary_conditions as load_boundary_conditions
 from bores.reservoir.boundary import make_boundary_conditions as make_boundary_conditions
 from bores.reservoir.boundary import (
     make_boundary_region as make_boundary_region,
@@ -80,6 +88,62 @@ if typing.TYPE_CHECKING:
     from bores.initialization import initialize_reservoir_state as initialize_reservoir_state
     from bores.reservoir.equilibrium.factories import make_equilibrium as make_equilibrium
     from bores.reservoir.factories import make_reservoir as make_reservoir
+    from bores.reservoir.summary import AAQP as AAQP
+    from bores.reservoir.summary import AAQR as AAQR
+    from bores.reservoir.summary import AAQT as AAQT
+    from bores.reservoir.summary import ANQP as ANQP
+    from bores.reservoir.summary import ANQR as ANQR
+    from bores.reservoir.summary import ANQT as ANQT
+    from bores.reservoir.summary import BGKR as BGKR
+    from bores.reservoir.summary import BGSAT as BGSAT
+    from bores.reservoir.summary import BOKR as BOKR
+    from bores.reservoir.summary import BOSAT as BOSAT
+    from bores.reservoir.summary import BPORV as BPORV
+    from bores.reservoir.summary import BPR as BPR
+    from bores.reservoir.summary import BPRESSUR as BPRESSUR
+    from bores.reservoir.summary import BRS as BRS
+    from bores.reservoir.summary import BRV as BRV
+    from bores.reservoir.summary import BSGAS as BSGAS
+    from bores.reservoir.summary import BSOIL as BSOIL
+    from bores.reservoir.summary import BSWAT as BSWAT
+    from bores.reservoir.summary import BWKR as BWKR
+    from bores.reservoir.summary import BWSAT as BWSAT
+    from bores.reservoir.summary import FGIP as FGIP
+    from bores.reservoir.summary import FGIPG as FGIPG
+    from bores.reservoir.summary import FGIPL as FGIPL
+    from bores.reservoir.summary import FOIP as FOIP
+    from bores.reservoir.summary import FOIPG as FOIPG
+    from bores.reservoir.summary import FOIPL as FOIPL
+    from bores.reservoir.summary import FPORV as FPORV
+    from bores.reservoir.summary import FPR as FPR
+    from bores.reservoir.summary import FPRH as FPRH
+    from bores.reservoir.summary import FPRP as FPRP
+    from bores.reservoir.summary import FWIP as FWIP
+    from bores.reservoir.summary import FWIPG as FWIPG
+    from bores.reservoir.summary import FWIPL as FWIPL
+    from bores.reservoir.summary import RGFR as RGFR
+    from bores.reservoir.summary import RGFT as RGFT
+    from bores.reservoir.summary import RGFTG as RGFTG
+    from bores.reservoir.summary import RGFTL as RGFTL
+    from bores.reservoir.summary import RGIP as RGIP
+    from bores.reservoir.summary import RGIPG as RGIPG
+    from bores.reservoir.summary import RGIPL as RGIPL
+    from bores.reservoir.summary import ROFR as ROFR
+    from bores.reservoir.summary import ROFT as ROFT
+    from bores.reservoir.summary import ROFTG as ROFTG
+    from bores.reservoir.summary import ROFTL as ROFTL
+    from bores.reservoir.summary import ROIP as ROIP
+    from bores.reservoir.summary import ROIPG as ROIPG
+    from bores.reservoir.summary import ROIPL as ROIPL
+    from bores.reservoir.summary import RPORV as RPORV
+    from bores.reservoir.summary import RPR as RPR
+    from bores.reservoir.summary import RPRH as RPRH
+    from bores.reservoir.summary import RPRP as RPRP
+    from bores.reservoir.summary import RWFR as RWFR
+    from bores.reservoir.summary import RWFT as RWFT
+    from bores.reservoir.summary import RWIP as RWIP
+    from bores.reservoir.summary import RWIPG as RWIPG
+    from bores.reservoir.summary import RWIPL as RWIPL
     from bores.reservoir.summary import BlockGasSaturation as BlockGasSaturation
     from bores.reservoir.summary import BlockOilSaturation as BlockOilSaturation
     from bores.reservoir.summary import BlockPressure as BlockPressure

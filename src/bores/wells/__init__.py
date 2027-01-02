@@ -9,7 +9,13 @@ with a schedule, and record their rates and pressures. `load_wells` reads them f
 import bores
 
 grid = bores.make_cartesian_grid(
-    nx=5, ny=5, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+    nx=5,
+    ny=5,
+    nz=2,
+    dx=100.0,
+    dy=100.0,
+    dz=10.0,
+    origin=(0.0, 0.0, 5000.0),
 )
 producer = bores.make_producer(
     name="PROD",
@@ -103,22 +109,67 @@ if typing.TYPE_CHECKING:
     from bores.wells.factories import make_well_controls as make_well_controls
     from bores.wells.factories import make_well_system as make_well_system
     from bores.wells.factories import make_wells as make_wells
+    from bores.wells.summary import FGIR as FGIR
+    from bores.wells.summary import FGIT as FGIT
+    from bores.wells.summary import FGOR as FGOR
+    from bores.wells.summary import FGPR as FGPR
+    from bores.wells.summary import FGPT as FGPT
+    from bores.wells.summary import FLPR as FLPR
+    from bores.wells.summary import FOIR as FOIR
+    from bores.wells.summary import FOIT as FOIT
+    from bores.wells.summary import FOPR as FOPR
+    from bores.wells.summary import FOPT as FOPT
+    from bores.wells.summary import FWCT as FWCT
+    from bores.wells.summary import FWIR as FWIR
+    from bores.wells.summary import FWIT as FWIT
+    from bores.wells.summary import FWPR as FWPR
+    from bores.wells.summary import FWPT as FWPT
+    from bores.wells.summary import WBHP as WBHP
+    from bores.wells.summary import WGIR as WGIR
+    from bores.wells.summary import WGIT as WGIT
+    from bores.wells.summary import WGOR as WGOR
+    from bores.wells.summary import WGPR as WGPR
+    from bores.wells.summary import WGPT as WGPT
+    from bores.wells.summary import WLPR as WLPR
+    from bores.wells.summary import WOIR as WOIR
+    from bores.wells.summary import WOIT as WOIT
+    from bores.wells.summary import WOPR as WOPR
+    from bores.wells.summary import WOPT as WOPT
+    from bores.wells.summary import WTHP as WTHP
+    from bores.wells.summary import WWCT as WWCT
+    from bores.wells.summary import WWIR as WWIR
+    from bores.wells.summary import WWIT as WWIT
+    from bores.wells.summary import WWPR as WWPR
+    from bores.wells.summary import WWPT as WWPT
     from bores.wells.summary import FieldGasInjectionRate as FieldGasInjectionRate
     from bores.wells.summary import FieldGasOilRatio as FieldGasOilRatio
     from bores.wells.summary import FieldGasProductionRate as FieldGasProductionRate
+    from bores.wells.summary import FieldLiquidProductionRate as FieldLiquidProductionRate
+    from bores.wells.summary import FieldOilInjectionRate as FieldOilInjectionRate
+    from bores.wells.summary import FieldOilInjectionTotal as FieldOilInjectionTotal
     from bores.wells.summary import FieldOilProductionRate as FieldOilProductionRate
     from bores.wells.summary import FieldOilProductionTotal as FieldOilProductionTotal
     from bores.wells.summary import FieldWaterCut as FieldWaterCut
     from bores.wells.summary import FieldWaterInjectionRate as FieldWaterInjectionRate
+    from bores.wells.summary import FieldWaterInjectionTotal as FieldWaterInjectionTotal
     from bores.wells.summary import FieldWaterProductionRate as FieldWaterProductionRate
+    from bores.wells.summary import FieldWaterProductionTotal as FieldWaterProductionTotal
     from bores.wells.summary import WellBottomHolePressure as WellBottomHolePressure
     from bores.wells.summary import WellGasInjectionRate as WellGasInjectionRate
+    from bores.wells.summary import WellGasInjectionTotal as WellGasInjectionTotal
     from bores.wells.summary import WellGasOilRatio as WellGasOilRatio
     from bores.wells.summary import WellGasProductionRate as WellGasProductionRate
+    from bores.wells.summary import WellGasProductionTotal as WellGasProductionTotal
+    from bores.wells.summary import WellLiquidProductionRate as WellLiquidProductionRate
+    from bores.wells.summary import WellOilInjectionRate as WellOilInjectionRate
+    from bores.wells.summary import WellOilInjectionTotal as WellOilInjectionTotal
     from bores.wells.summary import WellOilProductionRate as WellOilProductionRate
     from bores.wells.summary import WellOilProductionTotal as WellOilProductionTotal
+    from bores.wells.summary import WellTubingHeadPressure as WellTubingHeadPressure
     from bores.wells.summary import WellWaterCut as WellWaterCut
     from bores.wells.summary import WellWaterInjectionRate as WellWaterInjectionRate
+    from bores.wells.summary import WellWaterInjectionTotal as WellWaterInjectionTotal
     from bores.wells.summary import WellWaterProductionRate as WellWaterProductionRate
+    from bores.wells.summary import WellWaterProductionTotal as WellWaterProductionTotal
 else:
     __getattr__, __dir__, __all__ = export_lazily(__name__)
