@@ -432,8 +432,8 @@ def start_from_restart(
     model = fill_default_thresholds(model=model, step=step)
     if not equilibrated:
         model = set_aquifer_initial_pressures(model=model, step=step)
-    warn_on_missing_records(model=model, step=step)
 
+    warn_on_missing_records(model=model, step=step)
     if runspec.physics_options.freeze_saturation_pressure:
         warnings.warn(
             "Saturation pressures are frozen at those of the state of the restart, not those of "
@@ -441,6 +441,7 @@ def start_from_restart(
             UserWarning,
             stacklevel=2,
         )
+
     if runspec.equilibration_options.quiescent_start:
         # The imbalance of a state that has flowed is not one to cancel
         warnings.warn(

@@ -139,9 +139,16 @@ oil_specific_gravity = 53.66 / 62.366  # stock tank oil density over that of wat
 api_gravity = 141.5 / oil_specific_gravity - 131.5
 gas_gravity = 0.0533 / 0.0765  # surface gas density over that of air
 
-for gor, measured_pb, measured_bo in ((371, 1014.7, 1.295), (636, 2014.7, 1.435), (1270, 4014.7, 1.695)):
+for gor, measured_pb, measured_bo in (
+    (371, 1014.7, 1.295),
+    (636, 2014.7, 1.435),
+    (1270, 4014.7, 1.695),
+):
     bubble_point = compute_oil_bubble_point_pressure(
-        gas_gravity=gas_gravity, oil_api_gravity=api_gravity, temperature=200.0, gas_to_oil_ratio=gor
+        gas_gravity=gas_gravity,
+        oil_api_gravity=api_gravity,
+        temperature=200.0,
+        gas_to_oil_ratio=gor,
     )
     bo = compute_oil_formation_volume_factor_standing(
         temperature=200.0,
@@ -149,7 +156,9 @@ for gor, measured_pb, measured_bo in ((371, 1014.7, 1.295), (636, 2014.7, 1.435)
         gas_gravity=gas_gravity,
         gas_to_oil_ratio=gor,
     )
-    print(f"Rs {gor:5}  Pb {bubble_point:6.0f} (lab {measured_pb})  Bo {bo:.3f} (lab {measured_bo})")
+    print(
+        f"Rs {gor:5}  Pb {bubble_point:6.0f} (lab {measured_pb})  Bo {bo:.3f} (lab {measured_bo})"
+    )
 ```
 
 Bo comes within 5% of the lab values, but the bubble point is far too high for this oil (6,075 psia against 4,015). So when you have lab data, use it as a table.
@@ -175,7 +184,9 @@ aquifer = bores.FetkovichAquifer(
 supported = bores.load_case(
     deck,
     temperature=200.0,
-    boundary_conditions=bores.make_boundary_conditions(closed.model.reservoir.grid, sides={"south": aquifer}),
+    boundary_conditions=bores.make_boundary_conditions(
+        closed.model.reservoir.grid, sides={"south": aquifer}
+    ),
 )
 
 for name, depleting in (("closed", closed), ("with aquifer", supported)):
@@ -206,8 +217,12 @@ import bores
 deck = bores.DeckFile("data/spe1/SPE1CASE1.DATA", encoding="utf-8")
 as_written = bores.load_case(deck, temperature=200.0)
 halve_injection = bores.schedule.item(
-    event=bores.GasOilRatioThreshold(well_name="PROD", op=bores.ComparisonOperator.GT, threshold=5000.0),
-    action=bores.SetWellTargets(well_names=["INJ"], control_mode=bores.WellTargetMode.RATE, value=50e6),  # scf/d
+    event=bores.GasOilRatioThreshold(
+        well_name="PROD", op=bores.ComparisonOperator.GT, threshold=5000.0
+    ),
+    action=bores.SetWellTargets(
+        well_names=["INJ"], control_mode=bores.WellTargetMode.RATE, value=50e6
+    ),  # scf/d
     name="halve injection at gas breakthrough",
 )
 with_rule = as_written.update(
@@ -263,16 +278,75 @@ Relative permeability comes as two sets of curves, water with oil (against water
 kro = [1, 1, 0.997, 0.98, 0.7, 0.35, 0.2, 0.09, 0.021, 0.01, 0.001, 0.0001, 0, 0, 0]
 
 satfunc = bores.make_satfunc_from_tables(
-    water_saturation=[0.12, 0.18, 0.24, 0.3, 0.36, 0.42, 0.48, 0.54, 0.6, 0.66, 0.72, 0.78, 0.84, 0.91, 1.0],
+    water_saturation=[
+        0.12,
+        0.18,
+        0.24,
+        0.3,
+        0.36,
+        0.42,
+        0.48,
+        0.54,
+        0.6,
+        0.66,
+        0.72,
+        0.78,
+        0.84,
+        0.91,
+        1.0,
+    ],
     water_relperm=[
-        0, 4.64876033057851e-8, 1.86e-7, 4.18388429752066e-7, 7.43801652892562e-7,
-        1.16219008264463e-6, 1.67355371900826e-6, 2.27789256198347e-6, 2.97520661157025e-6,
-        3.7654958677686e-6, 4.64876033057851e-6, 5.625e-6, 6.69421487603306e-6,
-        8.05914256198347e-6, 1e-5,
+        0,
+        4.64876033057851e-8,
+        1.86e-7,
+        4.18388429752066e-7,
+        7.43801652892562e-7,
+        1.16219008264463e-6,
+        1.67355371900826e-6,
+        2.27789256198347e-6,
+        2.97520661157025e-6,
+        3.7654958677686e-6,
+        4.64876033057851e-6,
+        5.625e-6,
+        6.69421487603306e-6,
+        8.05914256198347e-6,
+        1e-5,
     ],
     oil_water_relperm=kro,
-    gas_saturation=[0, 0.001, 0.02, 0.05, 0.12, 0.2, 0.25, 0.3, 0.4, 0.45, 0.5, 0.6, 0.7, 0.85, 0.88],
-    gas_relperm=[0, 0, 0, 0.005, 0.025, 0.075, 0.125, 0.19, 0.41, 0.6, 0.72, 0.87, 0.94, 0.98, 0.984],
+    gas_saturation=[
+        0,
+        0.001,
+        0.02,
+        0.05,
+        0.12,
+        0.2,
+        0.25,
+        0.3,
+        0.4,
+        0.45,
+        0.5,
+        0.6,
+        0.7,
+        0.85,
+        0.88,
+    ],
+    gas_relperm=[
+        0,
+        0,
+        0,
+        0.005,
+        0.025,
+        0.075,
+        0.125,
+        0.19,
+        0.41,
+        0.6,
+        0.72,
+        0.87,
+        0.94,
+        0.98,
+        0.984,
+    ],
     oil_gas_relperm=kro,
 )
 ```
@@ -297,16 +371,97 @@ The oil holds dissolved gas, the gas is dry, and the water is described by a few
 ```python
 pvt = bores.make_pvt(
     oil=bores.LiveOil(
-        solution_gor=[0.001, 0.0905, 0.18, 0.371, 0.636, 0.775, 0.93, 1.27, 1.27, 1.618, 1.618],
-        pressure=[14.7, 264.7, 514.7, 1014.7, 2014.7, 2514.7, 3014.7, 4014.7, 9014.7, 5014.7, 9014.7],
-        fvf=[1.062, 1.15, 1.207, 1.295, 1.435, 1.5, 1.565, 1.695, 1.579, 1.827, 1.737],
-        viscosity=[1.04, 0.975, 0.91, 0.83, 0.695, 0.641, 0.594, 0.51, 0.74, 0.449, 0.631],
+        solution_gor=[
+            0.001,
+            0.0905,
+            0.18,
+            0.371,
+            0.636,
+            0.775,
+            0.93,
+            1.27,
+            1.27,
+            1.618,
+            1.618,
+        ],
+        pressure=[
+            14.7,
+            264.7,
+            514.7,
+            1014.7,
+            2014.7,
+            2514.7,
+            3014.7,
+            4014.7,
+            9014.7,
+            5014.7,
+            9014.7,
+        ],
+        fvf=[
+            1.062,
+            1.15,
+            1.207,
+            1.295,
+            1.435,
+            1.5,
+            1.565,
+            1.695,
+            1.579,
+            1.827,
+            1.737,
+        ],
+        viscosity=[
+            1.04,
+            0.975,
+            0.91,
+            0.83,
+            0.695,
+            0.641,
+            0.594,
+            0.51,
+            0.74,
+            0.449,
+            0.631,
+        ],
         solution_gor_unit="Mscf/STB",
     ),
     gas=bores.DryGas(
-        pressure=[14.7, 264.7, 514.7, 1014.7, 2014.7, 2514.7, 3014.7, 4014.7, 5014.7, 9014.7],
-        fvf=[166.666, 12.093, 6.274, 3.197, 1.614, 1.294, 1.08, 0.811, 0.649, 0.386],
-        viscosity=[0.008, 0.0096, 0.0112, 0.014, 0.0189, 0.0208, 0.0228, 0.0268, 0.0309, 0.047],
+        pressure=[
+            14.7,
+            264.7,
+            514.7,
+            1014.7,
+            2014.7,
+            2514.7,
+            3014.7,
+            4014.7,
+            5014.7,
+            9014.7,
+        ],
+        fvf=[
+            166.666,
+            12.093,
+            6.274,
+            3.197,
+            1.614,
+            1.294,
+            1.08,
+            0.811,
+            0.649,
+            0.386,
+        ],
+        viscosity=[
+            0.008,
+            0.0096,
+            0.0112,
+            0.014,
+            0.0189,
+            0.0208,
+            0.0228,
+            0.0268,
+            0.0309,
+            0.047,
+        ],
         fvf_unit="rb/Mscf",
     ),
     water=bores.WaterPVT(
@@ -500,7 +655,9 @@ You can also start from a **restart file**, the one a run writes (see below) or 
 
 ```python
 case = case.update(summary=bores.SummaryReport())
-for update in bores.run(case, outputs=bores.OutputPlan(directory="results/base", name="SPE1", overwrite=True)):
+for update in bores.run(
+    case, outputs=bores.OutputPlan(directory="results/base", name="SPE1", overwrite=True)
+):
     pass
 
 later = bores.load_case(

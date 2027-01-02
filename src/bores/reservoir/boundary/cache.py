@@ -286,11 +286,18 @@ def apply_aquifer_rates(
             rate_derivative = influx_derivative / elapsed_time
         out_rate_derivatives[row] = rate_derivative
 
+        # Each face is driven by its own cell's pressure against the aquifer's pressure at that
+        # depth. The rate is linear in the pressure, so the faces add up to the rate at the mean.
         for i in range(region_offsets[row], region_offsets[row + 1]):
-            out_flux_values[face_positions[i]] = rate * face_weights[i]
-            out_flux_derivatives[face_positions[i]] = (
-                rate_derivative * face_weights[i] * face_weights[i]
+            if use_phase_pressures:
+                cell_pressure = phase_pressures[aquifers.owner_cells[i], WATER_COLUMN]
+            else:
+                cell_pressure = pressure[aquifers.owner_cells[i]]
+            departure = cell_pressure - aquifers.face_heads[i] - boundary_pressure
+            out_flux_values[face_positions[i]] = face_weights[i] * (
+                rate + rate_derivative * departure
             )
+            out_flux_derivatives[face_positions[i]] = rate_derivative * face_weights[i]
 
 
 @numba.njit(cache=True)

@@ -136,6 +136,13 @@ class CompiledAquifers(typing.NamedTuple):
     initial_pressures: NumberArray[OneDimension]
     """Shape `(n_aquifers,)`. Both kinds' own `initial_pressure`."""
 
+    face_heads: NumberArray[OneDimension]
+    """
+    Shape `(n_faces,)`, same order as `face_positions`. How much higher the aquifer's pressure is
+    at each face's depth than at the weighted mean depth of the aquifer's faces, which is where
+    `initial_pressures` holds. The weighted mean of one aquifer's heads is zero.
+    """
+
     # Carter-Tracy fields
 
     influence_table_offsets: IntArray[OneDimension]
@@ -633,6 +640,7 @@ def compile_boundary_conditions(
     aquifer_owner_cells: list[Integer] = []
     aquifer_face_positions: list[Integer] = []
     aquifer_face_weights: list[Number] = []
+    aquifer_face_heads: list[Number] = []
     aquifer_influence_table_offsets: list[Integer] = [0]
     aquifer_influence_table_times: list[Number] = []
     aquifer_influence_table_pressures: list[Number] = []
@@ -693,7 +701,12 @@ def compile_boundary_conditions(
         aquifer_owner_cells.extend(owner_cells.tolist())
         aquifer_face_positions.extend(kept_positions.tolist())
         aquifer_face_weights.extend(normalized_weights.tolist())
+        static_flux_surface[face_positions] = condition.surface
         aquifer_owner_depths.extend(owner_depths.tolist())
+        gradient = condition.water_gradient if condition.datum_depth is not None else 0.0
+        aquifer_face_heads.extend(
+            (gradient * (owner_depths - np.dot(normalized_weights, owner_depths))).tolist()
+        )
         aquifer_water_gradients.append(
             condition.water_gradient if condition.datum_depth is not None else 0.0
         )
@@ -770,6 +783,7 @@ def compile_boundary_conditions(
         owner_cells=np.asarray(aquifer_owner_cells, dtype=np.int64),  # type: ignore[arg-type]
         face_positions=np.asarray(aquifer_face_positions, dtype=np.int64),  # type: ignore[arg-type]
         face_weights=np.asarray(aquifer_face_weights, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
+        face_heads=np.asarray(aquifer_face_heads, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         initial_pressures=np.asarray(aquifer_initial_pressures, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
         influence_table_offsets=np.asarray(aquifer_influence_table_offsets, dtype=np.int64),  # type: ignore[arg-type]
         influence_table_times=np.asarray(aquifer_influence_table_times, dtype=COMPUTE_DTYPE),  # type: ignore[arg-type]
@@ -897,6 +911,7 @@ def restrict_to_faces(
     kept_slices: list[IntArray[OneDimension]] = []
     new_weights: list[NumberArray[OneDimension]] = []
     pressures = aquifers.initial_pressures.copy()
+    heads = aquifers.face_heads.copy()
     encroachable = aquifers.encroachable_waters.copy()
     constants = aquifers.aquifer_constants.copy()
     indices = aquifers.productivity_indices.copy()
@@ -928,6 +943,7 @@ def restrict_to_faces(
         if gradient != 0.0:
             old_depth = np.dot(old_weights, compiled.aquifer_owner_depths[start:stop])
             new_depth = np.dot(kept_weights, compiled.aquifer_owner_depths[keep])
+            heads[keep] = gradient * (compiled.aquifer_owner_depths[keep] - new_depth)
             moved = pressures[row] + gradient * (new_depth - old_depth)
             if aquifers.kinds[row] == FETKOVICH_AQUIFER_KIND:
                 encroachable[row] *= moved / pressures[row]
@@ -940,6 +956,7 @@ def restrict_to_faces(
         face_positions=aquifers.face_positions[keep_all],
         face_weights=(np.concatenate(new_weights) if new_weights else aquifers.face_weights[:0]),  # type: ignore[arg-type]
         initial_pressures=pressures,
+        face_heads=heads[keep_all],
         encroachable_waters=encroachable,
         aquifer_constants=constants,
         productivity_indices=indices,
@@ -1002,6 +1019,7 @@ def drop_boundaries(
                     owner_cells=table.owner_cells[keep_faces],  # type: ignore[arg-type]
                     face_positions=table.face_positions[keep_faces],  # type: ignore[arg-type]
                     face_weights=table.face_weights[keep_faces],  # type: ignore[arg-type]
+                    face_heads=table.face_heads[keep_faces],  # type: ignore[arg-type]
                     initial_pressures=table.initial_pressures[keep_rows],  # type: ignore[arg-type]
                     influence_table_offsets=table_offsets.astype(
                         table.influence_table_offsets.dtype

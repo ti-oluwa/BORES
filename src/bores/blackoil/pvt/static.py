@@ -35,6 +35,7 @@ def load_density_records(deck_file: DeckFile) -> list[list[dict[str, Number]]] |
     density = deck_file.get_shared("DENSITY")
     if density is not None:
         return density
+
     gravity = deck_file.get_shared("GRAVITY")
     if gravity is None:
         return None

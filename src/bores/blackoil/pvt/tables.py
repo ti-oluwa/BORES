@@ -916,8 +916,8 @@ class PVTTable(StoreSerializable):
         # The cubic tables are left as they are
         extends = not use_pchip and self.pvt_extrapolation == "linear"
         top_pressure = max(
-            EXTRAPOLATION_TOP_FACTOR * float(pressures[-1]),
-            EXTRAPOLATION_TOP_PRESSURE_PSI / float(self._pressure_to_psi),
+            EXTRAPOLATION_TOP_FACTOR * pressures[-1],  # type: ignore[arg-type]
+            EXTRAPOLATION_TOP_PRESSURE_PSI / self._pressure_to_psi,  # type: ignore[arg-type]
         )
 
         # Where each undersaturated branch leaves the saturation curve: the bubble point of its
@@ -1668,8 +1668,8 @@ class PVTTable(StoreSerializable):
         low, high = self._extrapolation_bounds["pressure"]
         logger.warning(
             "A step was accepted with %d cell(s) holding a %s pressure outside the deck's PVT "
-            "table [%.6g, %.6g], where the table is continued in a straight line from its last "
-            "two rows. Extend the table to cover the pressures reached. Said once per table.",
+            "table range [%.6g, %.6g], where the table is continued in a straight line from its last "
+            "two rows. Extend the table to cover the pressures reached.",
             int(self._cells_outside),
             self._phase.value if self._phase is not None else "fluid",  # type: ignore[union-attr]
             float(low),

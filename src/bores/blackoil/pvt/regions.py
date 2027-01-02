@@ -2079,7 +2079,7 @@ def load_co2_storage_pvt_regions(
             interpolation_method=interpolation_method,
         )
         if phases.dissolved_gas_in_water:
-            check_co2_solubility_temperature(temperatures, unit_system=unit_system)
+            check_co2_solubility_temperature(temperatures, unit_system=unit_system)  # type: ignore[arg-type]
 
         static, tables = build_co2_storage_tables(
             pressures=pressures,
@@ -2495,6 +2495,7 @@ def load_pvt_regions(
             salinity,
         )
 
+    assert phases is not None
     if phases.dissolved_gas_in_water and not any(
         region.tables.gas is not None and region.tables.gas.has_solubility_in_water
         for region in regions.values()

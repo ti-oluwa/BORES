@@ -30,7 +30,7 @@ from bores.reservoir.boundary.base import (
     require_finite,
     require_positive,
 )
-from bores.types import Integer, Number, UnitConversionTable, UnitSystem
+from bores.types import Boolean, Integer, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
 from bores.utils import scale
 
@@ -250,6 +250,12 @@ class FetkovichAquifer(BoundaryCondition):
 
     angle: Number = attrs.field(default=360.0)
     """Aquifer encroachment angle in degrees. Physical mode only."""
+
+    surface: Boolean = attrs.field(default=False)
+    """
+    Whether the influx is a surface volume of water, as the reference simulator takes that of a
+    deck's aquifer, and not a volume at the conditions of the cell it enters.
+    """
 
     unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
     """Unit system for all dimensional parameters."""
@@ -567,6 +573,7 @@ def load_fetkovich_aquifer_from_record(
     volume_factor = c.BARRELS_TO_CUBIC_FEET if unit_system is UnitSystem.FIELD else 1.0
     return FetkovichAquifer(
         aquifer_id=aquifer_id,
+        surface=True,
         initial_pressure=initial_pressure,
         aquifer_productivity_index=record["productivity_index"] * volume_factor,
         aquifer_compressibility=record["total_compressibility"],

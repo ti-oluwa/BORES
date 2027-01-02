@@ -12,7 +12,13 @@ place its points), and read or write GRDECL geometry with `load_grdecl` and `dum
 import bores
 
 grid = bores.make_cartesian_grid(
-    nx=4, ny=3, nz=2, dx=100.0, dy=100.0, dz=10.0, origin=(0.0, 0.0, 5000.0)
+    nx=4,
+    ny=3,
+    nz=2,
+    dx=100.0,
+    dy=100.0,
+    dz=10.0,
+    origin=(0.0, 0.0, 5000.0),
 )
 print(grid.n_cells, grid.dimensions, grid.get_cell_center_at(0, 0, 0))
 ```

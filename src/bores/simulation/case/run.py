@@ -898,7 +898,7 @@ def _run(
     tick = clock.perf_counter_ns if profiling else read_nothing
 
     # The reference pore volumes never change during a run
-    total_pore_volume = float(solver_workspace.static.reference_pore_volumes.sum())
+    total_pore_volume = solver_workspace.static.reference_pore_volumes.sum()
 
     # Made on the first state asked for, so a run that needs none allocates nothing for them
     state_builder: ModelStateBuilder | None = None
@@ -1169,6 +1169,7 @@ def _run(
             # The state at the start is read with each ratio as the file has it, not at its
             # saturated value
             start_step_ceilings(workspace=solver_workspace)
+
         refresh_well_layout(
             workspace=solver_workspace,
             cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]

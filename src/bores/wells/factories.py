@@ -628,15 +628,15 @@ def get_vertical_placement(
     x, y, _ = grid.get_cell_center_at(i, j, first)
     columns = np.array([first, last])
     faces = grid.get_cell_top_bottom_faces(
-        grid.flat_indices(np.full(2, i), np.full(2, j), columns)
+        grid.flat_indices(np.full(2, i), np.full(2, j), columns)  # type: ignore[arg-type]
     )
-    top, bottom = float(faces.top_depth[0]), float(faces.bottom_depth[1])
+    top, bottom = faces.top_depth[0], faces.bottom_depth[1]
     if reference_depth is None:
-        reference_depth = (top + float(faces.bottom_depth[0])) / 2.0
+        reference_depth = (top + faces.bottom_depth[0]) / 2.0
     return VerticalPlacement(
-        surface_location=(float(x), float(y)),
+        surface_location=(x, y),
         perforation_depths=(top, bottom),
-        reference_depth=reference_depth,
+        reference_depth=reference_depth,  # type: ignore[arg-type]
     )
 
 

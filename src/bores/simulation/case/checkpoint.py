@@ -193,6 +193,7 @@ def apply_workspace_arrays(
         raise ValidationError(
             f"The checkpoint is not of this case: the arrays {different} are in only one of them."
         )
+
     for path, saved in arrays.items():
         target = live[path]
         if target.shape != saved.shape or target.dtype != saved.dtype:

@@ -432,8 +432,8 @@ def make_pvt_region(
         needed.append(("oil", "the density of wet gas holds its vaporized oil"))
     if water is not None:
         needed.append(("water", "there is water"))
-    check_densities(densities, needed=needed)
 
+    check_densities(densities, needed=needed)
     density_record = attrs.asdict(densities)
     shared: dict[str, typing.Any] = dict(
         density_record=density_record,

@@ -709,6 +709,12 @@ class CarterTracyAquifer(BoundaryCondition):
     angle: Number = attrs.field(default=360.0)
     """Aquifer encroachment angle in degrees."""
 
+    surface: Boolean = attrs.field(default=False)
+    """
+    Whether the influx is a surface volume of water, as the reference simulator takes that of a
+    deck's aquifer, and not a volume at the conditions of the cell it enters.
+    """
+
     unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
     """Unit system for all dimensional parameters and returned flux values."""
 
@@ -1227,6 +1233,7 @@ def load_carter_tracy_aquifer_from_record(
         inner_radius=record["radius"],
         aquifer_thickness=record["thickness"],
         bounded_aquifer=False,
+        surface=True,
         angle=record["influence_angle"],
         influence_table=influence_table,
         pvt_table_number=pvt_table_number,

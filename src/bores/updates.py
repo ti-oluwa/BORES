@@ -191,6 +191,7 @@ def resolve_values(
                 value = value(current[name])
             except Exception as error:
                 raise as_validation_error(error, f"while updating {owner}.{name}") from error
+
         if value is not current[name]:
             resolved[name] = value
     return resolved

@@ -251,7 +251,7 @@ def build_oil_pvt_data(
 
     oil_api_gravity = typing.cast(
         Number,
-        correlations.compute_oil_api_gravity(oil_specific_gravity=oil_specific_gravity),
+        correlations.compute_oil_api_gravity(oil_specific_gravity=oil_specific_gravity),  # type: ignore[arg-type]
     )
     oil_api_gravity_table = np.full((n_p, n_t), oil_api_gravity, dtype=COMPUTE_DTYPE)
     specific_gravity_table = np.full((n_p, n_t), oil_specific_gravity, dtype=COMPUTE_DTYPE)
